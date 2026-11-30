@@ -110,7 +110,9 @@ browser (PMS pages) or from the connector (app permissions).
   SharePoint folder in the `BACKUP_FOLDER_URL` secret through pms-mcp
   `/admin/backup/*` (upload sessions; paths limited by `backupExport.ts`).
   Runs are logged in `pms_backup_runs`; a missing night alerts as
-  `backup-offsite-stale`. Restore: `docs/RESTORE.md` and
+  `backup-offsite-stale`, and so does an empty table in production (a run that
+  cannot reach the database cannot record itself: from 2026-11-22 to 11-29
+  every run failed on a missing `SUPABASE_DB_URL` repo secret, silently). Restore: `docs/RESTORE.md` and
   `.github/scripts/restore.sh` (refuses a non-empty database). A new big table
   with rebuildable data belongs in the `--exclude-table-data` list.
 - "The Outlook pane is slow / hung": read `pms_addin_telemetry` (one row per

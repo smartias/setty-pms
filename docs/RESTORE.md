@@ -71,7 +71,11 @@ quotes, commas and line breaks. Repeat a restore into a scratch database
 ## When the backup fails
 
 `pms-cron-alert` emails "No off-site backup has reached SharePoint in the last
-30 hours" (`backup-offsite-stale`). Each run is recorded in
+30 hours" (`backup-offsite-stale`), or, when `pms_backup_runs` has no rows at
+all, "The off-site backup has never recorded a run" (same key; production only,
+since 2026-11-30). The second means the workflow stopped before it could reach
+the database, almost always because the repo secret `SUPABASE_DB_URL` is
+missing or wrong: read the latest run's log in GitHub Actions. Each run is recorded in
 `public.pms_backup_runs` with the files it wrote, or the error it stopped on,
 and a link to the GitHub Actions run:
 
