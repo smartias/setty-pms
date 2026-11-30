@@ -124,9 +124,21 @@ the executed agreement, task order, purchase order and amendments, then
 `read_document` on the payment, compensation and reimbursable sections.
 
 **Filed email.** Invoice emails carry the invoice and its backup as
-attachments, and the amount is usually only there: open the attachment with
-`read_document` when an amount or a period matters. `search_emails` on the
-project, several narrow queries, not one broad one: "invoice", "billing", "payment application", "pay app",
+attachments, and the amount is usually only there. `read_email` lists the
+attachment names but cannot open them. An attachment can be read only when
+it was also filed as a document: look for it by name with `find_document`
+and open it with `read_document`. Proposals, agreements and fee workbooks
+usually are filed; invoice PDFs usually are not. When the invoice is not
+filed, say that its amount is in an attachment you could not open, and take
+the amount from the accounting export the user gives you. Never work an
+amount out from the email text around it.
+
+When a proposal or fee exists in more than one filed version (a scope PDF
+and a later fee workbook, a revised agreement), read each and compare the
+fee, the hours and the date. If they differ, show both with their dates and
+say which one the billing job was set up with, if an email says.
+
+`search_emails` on the project, several narrow queries, not one broad one: "invoice", "billing", "payment application", "pay app",
 "backup", "timesheet", "purchase order", "PO number", "accounts payable",
 "remit", "resubmit invoice", "rejected", "W-9", "lien waiver", "certified
 payroll", "MWBE utilization". Run incoming and outgoing. `read_email` every
