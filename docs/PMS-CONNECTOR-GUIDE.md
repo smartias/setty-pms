@@ -139,7 +139,7 @@ Photos from the Field Photos app are searchable by project, phase and date.
 
 ## Bigger jobs Claude knows how to run
 
-Six workflows are written as skills in the firm's Claude skill library. Ask in plain words; with the skill loaded, Claude follows the firm's procedure and produces a draft for your review. It never files, sends or closes anything on its own.
+Seven workflows are written as skills in the firm's Claude skill library. Ask in plain words; with the skill loaded, Claude follows the firm's procedure and produces a draft for your review. It never files, sends or closes anything on its own.
 
 Check the skill is on your seat before relying on it: type / in a chat and look for its name. If it is missing, ask Sara. The tools still answer without it, but Claude then improvises the method instead of following the firm's evidence and review steps, which matters most for QA and submittal reviews.
 
@@ -154,6 +154,8 @@ Check the skill is on your seat before relying on it: type / in a chat and look 
 **Project risk review.** "Risk review on Tabler" rates the project Red, Yellow or Green on schedule and deliverables, the construction-administration backlog, QA and technical risk, and client or scope signals, with the records behind each rating. It is a triage report for the PM or director. It only reads: it never changes the PMS, closes or reassigns anything, or contacts anyone.
 
 **Meeting minutes.** "File minutes for the OAC meeting on Tabler" turns a voice memo transcript or rough notes into minutes in the firm's format: decisions, action items with an owner and date, open items. You check the draft; only then is it filed. Action items owned by Setty staff become tracked action items, and what an outside party owes you goes on your follow-up list. Nothing is emailed to attendees; sending the minutes is your step.
+
+**Invoice tracking.** "Billing sheet for Tabler" or "which invoices are unpaid on SAPX229002.00" gathers what the contract, filed email and the agency's known practice require of an invoice, the work completed in the billing cycle, the hours position on hourly and not-to-exceed work, unpaid invoices, and additional services the client has not approved. Each line names its source. The accounting system is not connected, so give Claude the aging report or timesheet export when amounts and hours matter; without it Claude says what it could not see. It needs the fees permission for amounts. It never creates or sends an invoice or marks anything paid; it saves the instructions or adds follow-ups only when you say yes.
 
 ## What to expect
 
