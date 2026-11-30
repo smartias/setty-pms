@@ -102,3 +102,20 @@ test("get_cost_estimates is read-only and fenced like fee data", () => {
   assert.ok(skill.includes("`get_cost_estimates`"), "the design-narrative skill reads the cost estimate");
   assert.ok(!skill.includes("`get_cost_estimate_packet`"), "and never starts a review from a narrative");
 });
+
+// Codex review on PR 615: a plain slice(0, 15) dropped high-severity findings
+// stored after 15 medium/low ones. Run the tool's own expression.
+test("get_cost_estimates keeps every high-severity reconciliation finding", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const fn = src.match(/function severityRank\(s: unknown\): number \{[\s\S]*?\n\}/)[0].replace(": unknown", "").replace("): number", ")");
+  const expr = src.match(/findings: (\[\.\.\.findings\]\.sort\([\s\S]*?i < 15\))/)[1].replace(/: any/g, "").replace(/: number/g, "");
+  const pick = new Function("findings", fn + "\nreturn " + expr + ";");
+  const f = (severity, n) => ({ severity, issue: severity + n });
+  const findings = [...Array.from({ length: 16 }, (_, i) => f(i % 2 ? "low" : "medium", i)), f("high", "A"), f("high", "B")];
+  const out = pick(findings);
+  assert.equal(out.length, 15);
+  assert.deepEqual(out.slice(0, 2).map((x) => x.issue), ["highA", "highB"]);
+  assert.deepEqual(out.slice(2, 4).map((x) => x.issue), ["medium0", "medium2"], "order kept within a severity");
+  const many = Array.from({ length: 20 }, (_, i) => f("high", i));
+  assert.equal(pick([f("low", 0), ...many]).length, 20, "more than 15 highs all come back");
+});

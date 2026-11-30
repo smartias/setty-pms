@@ -13625,6 +13625,12 @@ async function costReviewGate(projectNumber: string, needEdit: boolean): Promise
 // skill's output, shown on the Construction Costs tab). For a design narrative,
 // a briefing or any question about the estimates: unlike get_cost_estimate_packet
 // it marks nothing as started and writes nothing.
+// Sort key for reconciliation findings: high first, then medium, low, anything else.
+function severityRank(s: unknown): number {
+  const i = ["high", "medium", "low"].indexOf(String(s));
+  return i < 0 ? 3 : i;
+}
+
 mcp.tool("get_cost_estimates", {
   description:
     "READ what the PMS holds on a project's CONSTRUCTION COST, writing nothing: the construction cost on record, " +
@@ -13667,7 +13673,8 @@ mcp.tool("get_cost_estimates", {
             against: rec.against || undefined,
             notRun: rec.notRun || undefined,
             findingsBySeverity: ["high", "medium", "low"].map((sv) => ({ severity: sv, count: findings.filter((f: any) => f.severity === sv).length })).filter((x) => x.count),
-            findings: findings.slice(0, 15).map((f: any) => ({ severity: f.severity, discipline: f.discipline ? estimateDisciplineLabel(f.discipline) : undefined, issue: f.issue, estimate: f.estimate || undefined, drawings: f.drawings || undefined, sheets: f.sheets?.length ? f.sheets : undefined })),
+            // High-severity findings always come back; medium and low fill up to 15.
+            findings: [...findings].sort((a: any, b: any) => severityRank(a.severity) - severityRank(b.severity)).filter((f: any, i: number) => f.severity === "high" || i < 15).map((f: any) => ({ severity: f.severity, discipline: f.discipline ? estimateDisciplineLabel(f.discipline) : undefined, issue: f.issue, estimate: f.estimate || undefined, drawings: f.drawings || undefined, sheets: f.sheets?.length ? f.sheets : undefined })),
           } : undefined,
           lineItemsStored: r.lines && r.lines.count ? { count: r.lines.count, readFrom: r.lines.source === "workbook" ? "the workbook, cell by cell" : "the PDF, transcribed" } : undefined,
         };
