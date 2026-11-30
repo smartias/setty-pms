@@ -43,6 +43,7 @@ const findRfiDuplicates = findRfiDuplicatesJs as (rfis: any[]) => Record<string,
 const rfiLikelyDuplicates = rfiLikelyDuplicatesJs as (candidate: { number?: string; title?: string; description?: string }, rfis: any[]) => RfiTwin[];
 import { changeSummary, listChanges, readChange, isSettyPrime } from "./constructionChangesView.ts";
 import { closeoutSummary, listCloseout } from "./closeoutView.ts";
+import { billingView } from "./billingView.ts";
 // Raw-bytes path (1.19.0): signed single-file links behind download_document /
 // upload_document and the /file/<token> routes. Pure; see fileLinks.ts.
 import {
@@ -1556,7 +1557,7 @@ function summarizeProject(p: any): Record<string, unknown> {
 // conflict on this line.
 const BUILD = buildLabel(deploymentIdFromEnv((n) => Deno.env.get(n)));
 const mcp = new McpServer({
-  name: "setty-pms", version: "1.33.0",
+  name: "setty-pms", version: "1.34.0",
   schemaAdapter: (schema) => z.toJSONSchema(schema as z.ZodType),
 });
 const asText = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -2466,6 +2467,7 @@ mcp.tool("get_project", {
     "Milestones, phases, team, and contacts come in full; RFIs, submittals, construction changes, closeout, notes, and " +
     "emails are summarized (counts + status) — use search_rfis_submittals, list_construction_changes, list_closeout_items, list_milestones, " +
     "search_notes, or search_emails to read those in detail. " +
+    "For an invoicing or billing question call get_project_billing instead: this record is large and the billing fields are a small part of it. " +
     "NOT A STATUS ANSWER ON ITS OWN. These are the same fields anyone can read off the PMS web app " +
     "in seconds, so reciting them back is not useful. If the question is 'what is going on with " +
     "<project>' or anything like it, call project_briefing instead — it returns this record PLUS " +
@@ -4811,6 +4813,48 @@ mcp.tool("read_construction_change", {
       return asText({ error: `No construction change "${number}" on ${p.projectNumber || p.name}.`, logged: have });
     }
     return asText({ project: p.projectNumber || p.name || projectNumber, ...c });
+  },
+});
+
+// get_project_billing (1.34.0) — only a project's billing fields.
+//
+// get_project returns the whole blob (55,000 characters on DFRB South End
+// Courts, 2026-11-30: over the size one tool result may carry), and the
+// invoice-tracking skill needs perhaps a twentieth of it. The view is
+// billingView.ts. Amounts are redacted for callers without fees.view by the
+// same key-based pass as every other tool; the view's key names are chosen for
+// that (billingView.test.mjs).
+mcp.tool("get_project_billing", {
+  description:
+    "A project's BILLING fields from the PMS, and nothing else: who is invoiced and the contract references, fee " +
+    "type and billing method, whether the job is hourly, the hourly rate schedule, the payment and reimbursable " +
+    "terms captured by the contract review, each billable milestone with its fee, % complete and how much of it " +
+    "the PMS invoices cover, the invoices (amount, paid, balance, days since the invoice date, hours billed), and " +
+    "Setty's own ADDITIONAL SERVICES with the client (sent / approved / not sent, days waiting). Use for 'what " +
+    "invoices are open', 'is Add Service 3 approved', 'what does the contract say about invoicing', 'how much of " +
+    "the CD fee is billed', and as the first call of a billing sheet. Much smaller than get_project. " +
+    "THE PMS IS NOT THE ACCOUNTING RECORD: these fields are filled in on some projects and empty or out of date " +
+    "on most. `emptyFields` lists what is empty and `reliability` says how to word it; an empty invoice list does " +
+    "not mean nothing was invoiced. Confirm against filed email (search_emails) and the accounting aging report " +
+    "before telling anyone an invoice is unpaid or a service unapproved. The PMS keeps no timesheets: hours here " +
+    "are hours billed on invoices, not hours worked. additionalServices is NOT the construction change log (ASI, " +
+    "PR, COR, CO between owner and contractor): that is list_construction_changes. Read-only.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name."),
+    openOnly: z.boolean().optional().describe("Only invoices with a balance and additional services not approved (default false). The totals still cover everything."),
+    includeLineItems: z.boolean().optional().describe("Add each hourly invoice's lines: person, role, rate, hours, amount (default false)."),
+    scopeChars: z.number().optional().describe("How much of each additional service's scope text to return (default 400, max 4000, 0 for none)."),
+  }),
+  handler: async ({ projectNumber, openOnly, includeLineItems, scopeChars }) => {
+    const pid = await resolveProjectId(projectNumber);
+    if (!pid) return asText({ error: `No project matching \"${projectNumber}\"`, nextStep: "search_projects finds projects by number or name." });
+    const p = await getProjectById(pid);
+    if (!p) return asText({ error: `No project matching \"${projectNumber}\"`, nextStep: "search_projects finds projects by number or name." });
+    const today = new Date().toISOString().slice(0, 10);
+    return asText({
+      project: p.projectNumber || p.name || projectNumber, asOf: today,
+      ...billingView(p, { openOnly, includeLineItems, scopeChars }, today),
+    });
   },
 });
 

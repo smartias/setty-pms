@@ -2031,6 +2031,39 @@ responsible trade, review comments and a dated history.
   repo-root module (`closeoutDrift.test.mjs`); the view is `closeoutView.ts`
   (`closeoutView.test.mjs`). Punch lists are not here (field report app).
 
+## Billing fields (`get_project_billing`, 2026-11-30)
+
+`get_project` returns the whole project blob, which on a job with a directory
+and a scope is larger than one tool result may carry (55,000 characters on
+SAPX236021.00). `get_project_billing` returns only the billing fields:
+
+- who is invoiced and the contract references; `feeType`, `billingMethod`,
+  `hourly`, `hourlyRates`;
+- `contractTerms`: `contractExtraction.payment` and `.reimbursable` from the
+  PMS contract review, only the keys that carry something;
+- `milestones`: billable ones, each with `fee`, `pctComplete`, and
+  `invoicedFee` / `pctInvoiced` (invoices matched by `milestoneId`, as the PMS
+  Invoices tab does);
+- `invoices` and the `invoiced` totals (balance is never negative; an invoice
+  is open while `amountPaid` is below `amount`; `hoursBilledByRole` from
+  invoices entered by the hours method);
+- `additionalServices`: `project.changeOrders`, the PMS "Change Orders" tab,
+  which is Setty's own additional services with the client and not the
+  construction change log. Each is `approved`, `sent-not-approved` (with days
+  waiting) or `not-sent`.
+
+The PMS is not the accounting record, and these fields are empty or stale on
+most projects. The result lists `emptyFields` and carries a `reliability`
+note so the model words an empty field as empty, not as "nothing invoiced".
+`openOnly`, `includeLineItems` and `scopeChars` trim or widen the result.
+
+Read-only. Every amount sits under a key the fee redactor removes (`invoices`,
+`invoiced`, `feeType`, `billingMethod`, `hourlyRates`, `fee`, `...Fee`), so a
+caller without `fees.view` still gets the contract's invoice instructions and
+the approval states. The view is `billingView.ts`; `billingView.test.mjs`
+reads the redactor's key list from `index.ts` and fails if an amount survives.
+The invoice-tracking skill calls this first.
+
 ## Deploying
 
 **A merge to `main` deploys this function.** It is declared in
