@@ -86,3 +86,36 @@ test("the estimate line tools are registered, fenced and tied to the project", (
   assert.ok(html.includes("function CostEstimateLinesTable(") && html.includes("pms_cost_estimate_lines?select="));
   assert.ok(html.includes("save_cost_estimate_lines"), "the PMS request asks for the lines to be stored");
 });
+
+// get_cost_estimates reads the same data for a design narrative or a briefing,
+// behind the same fence, and writes nothing: no "started" stamp, no record
+// update. The design-narrative skill names it.
+test("get_cost_estimates is read-only and fenced like fee data", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const a = src.indexOf('mcp.tool("get_cost_estimates"'), b = src.indexOf('mcp.tool("get_cost_estimate_packet"');
+  assert.ok(a > 0 && b > a, "registered just before the packet");
+  const tool = src.slice(a, b);
+  assert.ok(tool.includes("costReviewGate(projectNumber, false)"), "signed-in, fees permission, no edit right needed");
+  for (const w of ["markCostReviewStarted(", "updateProjectRecord(", "planCostEstimateReview(", "sbPatch(", "sbPost("]) assert.ok(!tool.includes(w), "writes nothing: " + w);
+  assert.ok(tool.includes("estimateReviewView(r)") && tool.includes("costLogOf(p)"));
+  const skill = readFileSync(new URL("../../../.claude/skills/design-narrative/SKILL.md", import.meta.url), "utf8");
+  assert.ok(skill.includes("`get_cost_estimates`"), "the design-narrative skill reads the cost estimate");
+  assert.ok(!skill.includes("`get_cost_estimate_packet`"), "and never starts a review from a narrative");
+});
+
+// Codex review on PR 615: a plain slice(0, 15) dropped high-severity findings
+// stored after 15 medium/low ones. Run the tool's own expression.
+test("get_cost_estimates keeps every high-severity reconciliation finding", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const fn = src.match(/function severityRank\(s: unknown\): number \{[\s\S]*?\n\}/)[0].replace(": unknown", "").replace("): number", ")");
+  const expr = src.match(/findings: (\[\.\.\.findings\]\.sort\([\s\S]*?i < 15\))/)[1].replace(/: any/g, "").replace(/: number/g, "");
+  const pick = new Function("findings", fn + "\nreturn " + expr + ";");
+  const f = (severity, n) => ({ severity, issue: severity + n });
+  const findings = [...Array.from({ length: 16 }, (_, i) => f(i % 2 ? "low" : "medium", i)), f("high", "A"), f("high", "B")];
+  const out = pick(findings);
+  assert.equal(out.length, 15);
+  assert.deepEqual(out.slice(0, 2).map((x) => x.issue), ["highA", "highB"]);
+  assert.deepEqual(out.slice(2, 4).map((x) => x.issue), ["medium0", "medium2"], "order kept within a severity");
+  const many = Array.from({ length: 20 }, (_, i) => f("high", i));
+  assert.equal(pick([f("low", 0), ...many]).length, 20, "more than 15 highs all come back");
+});
