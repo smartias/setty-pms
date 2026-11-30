@@ -48,7 +48,7 @@ are filled in on some projects and empty on most, so:
   export, a draft invoice. Name it as the source.
 - **When two sources disagree, show both** and ask. Do not pick one.
 
-If `get_project` returns `[redacted: requires fees.view]` in fee fields, the
+If `get_project_billing` returns `[redacted: requires fees.view]` in fee fields, the
 user's PMS role hides fees and billing. Say so, do the parts that need no
 amounts (instructions, client requests, approvals), and stop there. Do not
 work amounts out from emails to get around it.
@@ -69,38 +69,48 @@ Then place the request. Run only the parts it needs:
 | Check this invoice | Step 2, then Step 8 |
 | Unpaid, who to chase, unapproved changes | Steps 2, 6, 7 |
 
-For several projects at once, do them one at a time and no more than ten in
-a run; tell the user which ones you did not reach.
+A full sheet is about two dozen lookups. For several projects at once, do
+them one at a time and no more than three full sheets in a run; for more,
+give the unpaid and unapproved view only (Steps 2, 6, 7) and say so. Tell
+the user which projects you did not reach.
 
 ## 2. Read the project record
 
-`get_project`. Read these fields and note which are empty:
+`get_project_billing` with the project. Do not use `get_project` for this:
+its result is too large to read in one piece. If a caller's connector does
+not have `get_project_billing` yet, say so and ask them to reconnect the
+connector.
 
-- `feeType` (Lump Sum, Hourly, Hourly Not-to-Exceed, Unit Price) and
-  `billingMethod` (Milestone, Percent Complete, Hourly, Unit Price, Mixed).
-  A project is **hourly** when either says so. Empty is "not set", not lump
-  sum.
-- `hourlyRates`: the rate schedule on the project. Empty means the firm
-  default applies in the PMS; it does not mean the contract has no rates.
-- `contractExtraction.payment` (`payWhenPaid`, `invoiceReview`,
+Read `emptyFields` first: it lists the billing fields the PMS has nothing in,
+and the rule above applies to each one. Then:
+
+- `feeType` (Lump Sum, Hourly, Hourly Not-to-Exceed, Unit Price),
+  `billingMethod` and `hourly`. A null fee type is "not set", not lump sum.
+- `hourlyRates`: the rate schedule on the project. Null means the PMS applies
+  the firm default; it does not mean the contract has no rates, and the
+  default is not the contract's rates.
+- `contractTerms`: what the contract review captured, with `reviewedFrom`
+  and `reviewedAt`. `payment` holds `payWhenPaid`, `invoiceReview`,
   `conditionsPrecedent`, `interestOnLate`, `retainage`,
-  `billingRequirements`) and `contractExtraction.reimbursable`
-  (`multiplier`, `markupPolicy`, `markupExclusions`, `rules`): what the
-  contract review captured. `contractExtraction.savedAt` and `fileName` say
-  when and from which document.
-- `invoices[]`: `number`, `date`, `phaseName`, `milestoneName`, `method`
-  (`pct` or `hours`), `lineItems` (on hourly invoices: name, role, rate,
-  hours), `amount`, `amountPaid`, `datePaid`.
-- `changeOrders[]`: Setty's own additional services with the client:
-  `number`, `name`, `scope`, `fee`, `sentToClient`, `dateSent`, `approved`.
+  `billingRequirements`; `reimbursable` holds `multiplier`, `markupPolicy`,
+  `markupExclusions`, `rules`.
+- `milestones`: each billable milestone's `fee`, `dueDate`, `pctComplete`,
+  and `invoicedFee` / `pctInvoiced` (what the PMS invoices cover).
+- `invoices` and the `invoiced` totals: `number`, `date`, `method`
+  (`percent` or `hours`), `amount`, `amountPaid`, `balance`, `open`,
+  `daysSinceInvoice`. Pass `includeLineItems: true` for the hours lines.
+- `additionalServices`: Setty's own additional services with the client,
+  each `approved`, `sent-not-approved` (with `daysSinceSent`) or `not-sent`.
   This is not the construction change log (ASI, PR, COR, CO between owner
   and contractor), which never goes on Setty's invoice.
-- `prime`, `clientName`, `owner`, `contractNumber`, `primeProjectNumber`,
-  and the client contacts: who the invoice is addressed to and which
-  reference numbers it must carry.
+- `parties`: who the invoice is addressed to and which reference numbers it
+  must carry.
 
-`list_milestones` with `type: "billable"` gives each billable milestone's
-fee, due date and % complete.
+Compare what the PMS holds with what the filed emails show before you rely
+on it. On a job billed monthly by hours, the emails usually show many more
+invoices than the PMS lists, under the accounting system's own numbers; when
+they do, say that the PMS invoice list is not the register and work from the
+emails and the user's export.
 
 ## 3. Capture the billing instructions
 
@@ -113,8 +123,10 @@ than an amendment, find the agreement: `find_document` (or
 the executed agreement, task order, purchase order and amendments, then
 `read_document` on the payment, compensation and reimbursable sections.
 
-**Filed email.** `search_emails` on the project, several narrow queries, not
-one broad one: "invoice", "billing", "payment application", "pay app",
+**Filed email.** Invoice emails carry the invoice and its backup as
+attachments, and the amount is usually only there: open the attachment with
+`read_document` when an amount or a period matters. `search_emails` on the
+project, several narrow queries, not one broad one: "invoice", "billing", "payment application", "pay app",
 "backup", "timesheet", "purchase order", "PO number", "accounts payable",
 "remit", "resubmit invoice", "rejected", "W-9", "lien waiver", "certified
 payroll", "MWBE utilization". Run incoming and outgoing. `read_email` every
@@ -153,7 +165,7 @@ month just ended and say that you assumed it.
 Evidence that work was completed, in the cycle's dates:
 
 - Billable milestones whose % complete is above what the invoices cover, or
-  whose due date fell in the cycle (`list_milestones`). When `invoices[]` is
+  whose due date fell in the cycle (`milestones`). When `invoices` is
   empty you cannot tell what is already billed: list the milestones and
   their % complete and say that the comparison needs the invoice register.
 - What went out: transmittals and submissions in the Outgoing folders
@@ -178,8 +190,8 @@ quoted from the contract; any notice the contract requires before the cap
 Then the hours position. The PMS does not keep timesheets. Hours appear
 there only as line items on invoices entered with the hours method. So:
 
-- If `invoices[]` carries hours lines, total hours and amount billed by
-  role, and compare the amount with the cap.
+- If the PMS invoices carry hours, `invoiced.hoursBilledByRole` totals them
+  by role; compare the amount with the cap.
 - Ask the user for the timesheet or work-in-progress export for the cycle.
   With it, show hours by person against the rate schedule, flag anyone
   billing a role or rate the schedule does not have, and work out what is
@@ -194,7 +206,7 @@ past the contract's notice threshold with no notice email on file
 ## 6. Unpaid invoices
 
 Sources, in this order: the aging report or register the user gave you; the
-PMS `invoices[]` (unpaid is `amountPaid` less than `amount`); the user's
+PMS `invoices` (unpaid is `open: true`); the user's
 `list_followups` with `kind: "payment"`; and filed email
 (`search_emails`: "invoice" with "past due", "outstanding", "status of
 payment", "remittance", "check", "ACH").
@@ -212,7 +224,8 @@ quoted, because the fix is a corrected invoice, not a reminder.
 
 ## 7. Unapproved additional services and change orders
 
-From `changeOrders[]`: every entry where `approved` is not true. Split them:
+From `additionalServices.items`: every entry whose `state` is not
+`approved`. Split them:
 
 - **Sent, not approved**: `sentToClient` true. Give days since `dateSent`.
 - **Not sent**: drafted in the PMS only.
