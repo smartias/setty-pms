@@ -203,9 +203,11 @@ browser (PMS pages) or from the connector (app permissions).
 
 - **A merge to `main` deploys to production.** Supabase's GitHub integration
   ("Deploy to production") runs on every merge: it applies new files in
-  `supabase/migrations/`, then deploys the four functions listed in
+  `supabase/migrations/`, then deploys the functions listed in
   `supabase/config.toml` (`pms-mcp`, `proposal-draft`, `pms-user-emails`,
-  `unsubscribe`). PR previews build the same functions (the "Supabase
+  `unsubscribe`, and since 2026-12-01 `rfi-submittal-autosync` and
+  `pms-billing-feed`, which were dashboard-only until then). Three unused
+  dashboard functions are archived, undeployed, in `supabase/functions-retired/`. PR previews build the same functions (the "Supabase
   Preview" check). Working since 2026-11-20: PR #533 merged at 17:05:31 UTC
   and all four functions redeployed at 17:06:15.
 - **That path has no health check.** After merging a change to `pms-mcp`,

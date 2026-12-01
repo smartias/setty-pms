@@ -50,3 +50,20 @@ verify_jwt = false
 # arrive from an email link with no sign-in, so the JWT gate must stay off.
 [functions.unsubscribe]
 verify_jwt = false
+
+# Nightly RFI/submittal sync (pg_cron job rfi-submittal-autosync-nightly,
+# 06:00 UTC, ?apply=1): reads filed Procore / Forma / Kahua notification emails
+# of projects "In Construction Administration" and appends new RFI and
+# submittal records to the project document. Deployed from the dashboard until
+# 2026-12-01; this copy is the source deployed then (version 8). Keeps the JWT
+# gate: the cron job sends the service key.
+[functions.rfi-submittal-autosync]
+verify_jwt = true
+
+# Billing feed for the SETTYfy intranet (Endpoint A of the intranet API
+# contract): GET /pms-billing-feed/v1/pms/billable-milestones. Checks its own
+# bearer token (pms_integration_secrets 'settyfy_feed', rotated from the Admin
+# Console), so the JWT gate stays off. Deployed from the dashboard until
+# 2026-12-01; this copy is the source deployed then (version 8).
+[functions.pms-billing-feed]
+verify_jwt = false
