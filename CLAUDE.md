@@ -103,6 +103,12 @@ browser (PMS pages) or from the connector (app permissions).
   that save (email from the sign-in token, `service_role` for the connector,
   a database role for SQL; null before 2026-12-01).
   `pms-cron-log-prune` keeps 14 days of `cron.job_run_details`.
+- A filed email is one row in `pms_project_emails`; that is its only record.
+  The project document has no `emails` list since 2026-12-01: a trigger
+  (`pms_projects_slim_email_bodies`) removes the key from every save, so an
+  old Outlook pane cannot put it back. Do not add code that reads or writes
+  `project.emails`. The old lists are in
+  `backups.pms_projects_inline_emails_20261201`.
 - Supabase edge logs show the browser's PostgREST calls; the connector logs
   are under `function_edge_logs`.
 - Scheduled jobs: `pms-cron-alert` (pg_cron, every 15 min) calls
