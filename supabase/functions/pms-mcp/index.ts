@@ -1698,6 +1698,23 @@ const RESULT_ARRAY_KEYS = [
 // One record per call: an empty `files` or `sheets` list inside it is a coverage
 // gap the packet reports, not an empty result.
 const RECORD_TOOLS = new Set(["get_project", "get_ca_review_packet", "get_qa_review_packet"]);
+// Rows found on the siblings of a project, when a tool attached their answers
+// (payload.relatedProjects.results; see relatedSearch.ts). A sibling's own
+// `count` wins, then its first known array, exactly as for the named project.
+// A sibling that failed (it carries `error`) counts for nothing.
+function relatedResultCount(payload: any): number {
+  const results = payload?.relatedProjects?.results;
+  if (!Array.isArray(results)) return 0;
+  let sum = 0;
+  for (const r of results) {
+    if (!r || typeof r !== "object" || r.error) continue;
+    if (typeof r.count === "number") { sum += Math.max(r.count, 0); continue; }
+    for (const k of RESULT_ARRAY_KEYS) {
+      if (Array.isArray(r[k])) { sum += r[k].length; break; }
+    }
+  }
+  return sum;
+}
 function classifyResult(payload: any, recordTool = false): { outcome: TelemetryOutcome; resultCount: number | null; detail: string | null } {
   if (!payload || typeof payload !== "object") return { outcome: "hit", resultCount: null, detail: null };
   if (payload.error) {
@@ -1710,6 +1727,14 @@ function classifyResult(payload: any, recordTool = false): { outcome: TelemetryO
     }
   }
   if (count === 0) {
+    // Nothing on the named project, but its Related Projects siblings answered
+    // too (relatedSearch.ts attaches each sibling's own result). If any of them
+    // found something the caller was served, so this is a hit: logging it
+    // `empty` counted a document found under the sibling phase as a miss.
+    const related = relatedResultCount(payload);
+    if (related > 0) {
+      return { outcome: "hit", resultCount: related, detail: `0 on the named project; ${related} on related project(s)` };
+    }
     return { outcome: "empty", resultCount: 0, detail: payload.reason ? String(payload.reason).slice(0, 300) : null };
   }
   return { outcome: "hit", resultCount: count, detail: null };

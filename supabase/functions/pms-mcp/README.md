@@ -98,6 +98,9 @@ Limits worth knowing:
   answer.
 - `get_project` and `project_briefing` list the siblings (`relatedProjects`)
   but do not read their records.
+- Telemetry: a call that finds nothing on the named project but something on
+  a sibling is logged `hit` with the siblings' row count and the detail
+  "0 on the named project; N on related project(s)" (`relatedResultCount`).
 
 ## Maintenance
 
