@@ -198,3 +198,25 @@ for (const hint of autoHints) {
 }
 
 console.log("qaChecklist.test.mjs: all assertions passed");
+
+// Electrical RFI items from the Hunters Point bid RFIs (2026-12-01): qa-604 and
+// qa-605 in RFI Prevention, qa-625 in Bidder's Eye. Phases copy the neighbour
+// (qa-600 every phase; qa-624 not DD). Not primeOnly: details is an array.
+{
+  const h = readFileSync(join(here, "../../migrations/20261201130000_qa_electrical_rfi_items_hunters_point.sql"), "utf8");
+  assert.ok(h.includes("('qa-604','deliverable-qa','RFI Prevention',1540,"), "missing qa-604");
+  assert.ok(h.includes("('qa-605','deliverable-qa','RFI Prevention',1550,"), "missing qa-605");
+  assert.ok(h.includes("('qa-625','deliverable-qa','Bidder''s Eye',1750,"), "missing qa-625");
+  assert.equal(h.split("'rfi-lesson','qa-rfi-review-2026-12-01-hunters-point-bid'").length - 1, 3);
+  assert.equal(h.split("'[\"DD\",\"CD\",\"Permit\",\"Bid\",\"Addendum\"]'::jsonb,'rfi-lesson'").length - 1, 2);
+  assert.equal(h.split("'[\"CD\",\"Permit\",\"Bid\",\"Addendum\"]'::jsonb,'rfi-lesson'").length - 1, 1);
+  assert.ok(h.includes("on conflict (item_id) do nothing;"));
+  assert.ok(!h.includes("primeOnly\": true") && !h.includes("'{"), "these items must not be primeOnly");
+  const details = [...h.matchAll(/\n '(\[.*\])'::jsonb,\n 'assisted'/g)].map((m) => JSON.parse(m[1].replace(/''/g, "'")));
+  assert.equal(details.length, 3);
+  for (const d of details) assert.ok(Array.isArray(d) && d.length >= 4);
+  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  for (const id of ["qa-604", "qa-605", "qa-625"]) assert.ok(skill.includes(`**${id} `), `skill has no method for ${id}`);
+  assert.ok(skill.includes("the six **RFI prevention checks**"));
+  assert.ok(skill.includes("Run the six checklist items"));
+}
