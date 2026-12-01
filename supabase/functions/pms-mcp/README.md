@@ -72,6 +72,21 @@ node supabase/functions/pms-mcp/scoreMeetingDoc.test.mjs
 The function is copied into the test rather than imported, because importing `index.ts`
 would boot the server. Change the scoring in one place and you must change it in both.
 
+## Background drawing sweep covers every active project (`drawingSweepPlan.ts`, 1.39.0)
+
+`/admin/drawings-index` (pg_cron `pms-drawings-index`) indexes drawing PDFs
+ahead of `search_drawings`. It used to visit only projects queried through the
+connector in the last 30 days (168 of 524 active). It now also visits every
+other project in an active phase (In Progress, In Construction Administration,
+Top Priority, In for Review), most recently saved first, interleaved two
+queried to one other so both are reached; projects with part-read files still
+go first. A project whose drawing scope is empty is marked in
+`pms_mcp_tree_cache` as `<number>#drawings-none` and skipped for a day, so its
+folders are not crawled every run; `search_drawings` ignores the mark. The job
+runs every 5 minutes (was 15; migration `20261201170000`), each run with the
+same 6-second indexing budget, because the edge runtime's CPU limit is per
+request.
+
 ## Per-project file storage (`projectStorage.ts`, 1.37.0)
 
 A region says where its projects' files live (SharePoint, or a network-drive
