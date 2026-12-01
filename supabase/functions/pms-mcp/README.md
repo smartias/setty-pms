@@ -72,6 +72,18 @@ node supabase/functions/pms-mcp/scoreMeetingDoc.test.mjs
 The function is copied into the test rather than imported, because importing `index.ts`
 would boot the server. Change the scoring in one place and you must change it in both.
 
+## `find_document` filters and unlabelled files (1.36.0)
+
+`docType` and `discipline` used to be strict filters on the document index. The
+index reads both labels off folder and file names, and on 2026-12-01 half of
+indexed files had no type and four in ten no discipline, so a filtered search
+left those files out without saying so. Now a file labelled with a DIFFERENT
+type or discipline is still left out, but a file with no label is kept: listed
+after the labelled matches, marked `labelMissing`, and counted in `labelFilter`
+(`labelledMatches`, `unlabelledMatches`). `phase` is unchanged (it already
+reports `excludedForNoPhase`). Code: `keepUnlabelled` in `buildDocumentsQuery`
+and `unlabelledFor` (`documentSearch.ts`).
+
 ## Related Projects in searches (`relatedSearch.ts`, 1.35.0)
 
 Projects that share a Related Projects group (the PMS "Related Projects"
@@ -334,8 +346,22 @@ answer). To re-run every file after changing the rule, change
 `DRAWING_LIST_LAYOUT`. To undo, see the migration
 `20261124110000_drawing_index_sheets_rule.sql`.
 
-Not covered: books with no drawing list in the same file, and sheets the list
-does not name.
+A book with no drawing list of its own (a discipline set issued without its
+cover, a later issue of a few sheets) gets a second pass against the sheets the
+REST of the project names: other files' drawing lists and pages already
+numbered (`assignSheetsFromProjectList`). Here only number + title counts, the
+title must be two words and ten characters, and a title two sheets share is not
+used. Rows it fills carry `title_block_layout = 'project-list.1'`, and the file's
+`sheets_rule` becomes `project-list.1`. A file takes this pass once, so a sheet
+the project only learns about later is not picked up; to run every file again,
+change `PROJECT_LIST_LAYOUT` and reset the stamp
+(`update pms_drawing_index_files set sheets_rule = 'drawing-list.3' where sheets_rule = 'project-list.1'`).
+To undo its fills:
+`update pms_drawing_text set sheet_no = null, sheet_title = null, title_block_layout = null where title_block_layout = 'project-list.1'`.
+Checked against 2,105 pages with a known number, using only other files: 1,582
+answered, 1,576 right; the 6 wrong are the cases the guards above now refuse.
+
+Not covered: sheets no file of the project lists, and scanned pages with no text.
 
 ```
 node --test supabase/functions/pms-mcp/sheetFromDrawingList.test.mjs

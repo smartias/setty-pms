@@ -62,7 +62,7 @@ import { pickRecordedFolderName, matchRecordedFolder } from "./recordedFolder.ts
 // A single-sheet PDF named for its sheet, confirmed by the page text, for
 // title blocks no pattern reads. Pure; see sheetFromFilename.test.mjs.
 import { sheetFromFilename, filenameSheetNo, FILENAME_LAYOUT, FILENAME_LAYOUT_OLD } from "./sheetFromFilename.ts";
-import { assignSheetsFromList, DRAWING_LIST_LAYOUT } from "./sheetFromDrawingList.ts";
+import { assignSheetsFromList, assignSheetsFromProjectList, DRAWING_LIST_LAYOUT, PROJECT_LIST_LAYOUT } from "./sheetFromDrawingList.ts";
 import { rankByQuery, closeByQuery, CLOSE_QUERY_NOTE, pickByMeaning, BY_MEANING_NOTE } from "./knowledgeQuery.ts";
 import { lazyModule } from "./lazyModule.ts";
 import { buildLabel, deploymentIdFromEnv } from "./buildLabel.ts";
@@ -135,7 +135,7 @@ import {
 import { docsScopeDecision, isBigDocsScope, type DocsScopeHistory } from "./docsSyncPlan.ts";
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
 import {
-  type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile,
+  type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
 } from "./documentSearch.ts";
 // Outgoing follow-ups (pms_followups): kinds, cadence and due rules. Pure; see its tests.
 import {
@@ -1558,7 +1558,7 @@ function summarizeProject(p: any): Record<string, unknown> {
 // conflict on this line.
 const BUILD = buildLabel(deploymentIdFromEnv((n) => Deno.env.get(n)));
 const mcp = new McpServer({
-  name: "setty-pms", version: "1.35.0",
+  name: "setty-pms", version: "1.36.0",
   schemaAdapter: (schema) => z.toJSONSchema(schema as z.ZodType),
 });
 const asText = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -7066,7 +7066,7 @@ async function documentsFromTable(
     // carry this project's prefix once linked, so the project scope being
     // empty says nothing about them. One cheap query (45 ms measured) keeps
     // them visible; the walk is what this branch avoids, not the table.
-    const linked = await sbGet(buildDocumentsQuery({ projectPrefix: prefix, tokens, docType, discipline, offset: 0, limit: 1000 }));
+    const linked = await sbGet(buildDocumentsQuery({ projectPrefix: prefix, tokens, docType, discipline, keepUnlabelled: true, offset: 0, limit: 1000 }));
     const byId = new Map<string, any>();
     const files = (Array.isArray(linked) ? linked : []).map((r) => { byId.set(String(r.item_id), r); return rowToFile(r); });
     return {
@@ -7079,7 +7079,7 @@ async function documentsFromTable(
   const rows: any[] = [];
   let truncated = state?.complete === false;
   for (let offset = 0; offset < DOCS_TABLE_MAX_ROWS; offset += 1000) {
-    const page = await sbGet(buildDocumentsQuery({ projectPrefix: prefix, tokens, docType, discipline, offset, limit: 1000 }));
+    const page = await sbGet(buildDocumentsQuery({ projectPrefix: prefix, tokens, docType, discipline, keepUnlabelled: true, offset, limit: 1000 }));
     if (!Array.isArray(page)) break;
     rows.push(...page);
     if (page.length < 1000) break;
@@ -7113,8 +7113,8 @@ mcp.tool("find_document", {
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
     query: z.string().describe("Plain-language description of the document, e.g. 'fire protection narrative'"),
-    discipline: z.string().optional().describe("Restrict to a discipline: a code (M, E, P, FP, FA, T, EN, A, S, C, G, L) or a name such as Mechanical. A hard filter when the project is indexed."),
-    docType: z.string().optional().describe("Restrict to a type: Narrative, Calc, Spec, Comment Log, Transmittal, Minutes, Report, Drawing, Email, Email Attachment, RFI, Submittal, Proposal or Contract. A hard filter when the project is indexed."),
+    discipline: z.string().optional().describe("Restrict to a discipline: a code (M, E, P, FP, FA, T, EN, A, S, C, G, L) or a name such as Mechanical. Files labelled with another discipline are left out; files the index could not label are kept, listed after the labelled matches and marked labelMissing."),
+    docType: z.string().optional().describe("Restrict to a type: Narrative, Calc, Spec, Comment Log, Transmittal, Minutes, Report, Drawing, Email, Email Attachment, RFI, Submittal, Proposal or Contract. Files labelled as another type are left out; files the index could not label are kept, listed after the labelled matches and marked labelMissing."),
     phase: z.string().optional().describe("Restrict to a design phase: SD, DD, CD, Bid, CA, Programming or Validation. Accepts '100% CD' or 'Construction Documents' too. Derived from the set folder, so files in folders that name no phase are excluded when this is used."),
     limit: z.number().optional().describe("Max results (default 10, max 30)"),
     includeRelated: INCLUDE_RELATED,
@@ -7205,7 +7205,11 @@ mcp.tool("find_document", {
     const scored = tree.files
       .map((f: any) => ({ f, s: scoreDocument(f, q, now) }))
       .filter((r) => r.s > 0)
-      .sort((a, b) => b.s - a.s || String(b.f.modified || "").localeCompare(String(a.f.modified || "")));
+      .map((r) => ({ ...r, missing: unlabelledFor(table?.rows.get(r.f.itemId), { docType: wantDocType, discipline: wantDisc }) }))
+      // Files carrying the label asked for come first; a file the index could
+      // not label is a maybe, however well its name scores.
+      .sort((a, b) => (a.missing.length ? 1 : 0) - (b.missing.length ? 1 : 0) ||
+        b.s - a.s || String(b.f.modified || "").localeCompare(String(a.f.modified || "")));
 
     if (!scored.length) {
       return asText({
@@ -7283,6 +7287,7 @@ mcp.tool("find_document", {
         itemId: r.f.itemId,
         modified: r.f.modified,
         score: Math.round(r.s * 10) / 10,
+        ...(r.missing.length ? { labelMissing: r.missing } : {}),
       };
       if (!verdict) { counts.unknown++; return { ...base, status: "unknown" }; }
       if (verdict.status === "ambiguous") {
@@ -7350,6 +7355,16 @@ mcp.tool("find_document", {
           } : {}),
         },
       } : {}),
+      ...(table && (wantDocType || wantDisc) ? (() => {
+        const unl = phaseFiltered.filter((r) => r.missing.length).length;
+        return { labelFilter: {
+          ...(wantDocType ? { docType: wantDocType } : {}), ...(wantDisc ? { discipline: wantDisc } : {}),
+          labelledMatches: phaseFiltered.length - unl, unlabelledMatches: unl,
+          ...(unl ? { note: `${unl} matching file(s) carry no ${[wantDocType ? "type" : "", wantDisc ? "discipline" : ""].filter(Boolean).join(" / ")} ` +
+            "label in the index (labels are read off folder and file names). They are listed after the labelled matches, " +
+            "marked labelMissing: they may or may not be what was asked for, so judge them by name and folder." } : {}),
+        } };
+      })() : {}),
       results,
       statusCounts: counts,
       statusNote,
@@ -8998,18 +9013,84 @@ async function numberSheetsFromList(file: { item_id: string; pages: number }): P
   await sbPatch("pms_drawing_index_files?item_id=eq." + id + "&select=item_id", { sheets_rule: DRAWING_LIST_LAYOUT });
   return numbered;
 }
+// Second pass, for pages the book's own list could not number: the sheets the
+// REST of the project names (other files' drawing lists, and pages already
+// numbered), matched by number + title (assignSheetsFromProjectList). A file
+// goes through it once, after its own-list pass, and is then stamped
+// PROJECT_LIST_LAYOUT. A project is left for a later run while any of its
+// files still waits for the first pass, so the known sheets are complete.
+async function projectKnownSheets(prefix: string): Promise<Array<{ sheetNo: string; sheetTitle: string }>> {
+  const pp = encodeURIComponent(prefix);
+  const numbered: any[] = await sbGetAll("pms_drawing_text?select=sheet_no,sheet_title&project_prefix=eq." + pp +
+    "&sheet_no=not.is.null&sheet_title=not.is.null&order=item_id.asc,page.asc");
+  const out = numbered.map((r) => ({ sheetNo: String(r.sheet_no), sheetTitle: String(r.sheet_title) }));
+  const lists: any[] = await sbGet("pms_drawing_text?select=text&project_prefix=eq." + pp +
+    "&text=match." + encodeURIComponent(SHEET_LIST_ANCHOR) + "&limit=40");
+  for (const r of (Array.isArray(lists) ? lists : [])) {
+    const rows = parseDrawingList(String(r.text || ""));
+    if (rows.length >= 2) out.push(...rows);
+  }
+  return out;
+}
+async function numberSheetsFromProject(file: { item_id: string }, known: Array<{ sheetNo: string; sheetTitle: string }>): Promise<number> {
+  const id = encodeURIComponent(file.item_id);
+  let numbered = 0;
+  const open: any[] = known.length
+    ? await sbGetAll("pms_drawing_text?select=page,text&item_id=eq." + id + "&sheet_no=is.null&order=page.asc")
+    : [];
+  if (open.length && open.length <= SHEET_LIST_MAX_PAGES) {
+    const textOf = new Map(open.map((r) => [Number(r.page), String(r.text || "")]));
+    const found = assignSheetsFromProjectList(open.map((r) => ({ page: Number(r.page), text: String(r.text || "") })), known);
+    for (let i = 0; i < found.length; i += 8) {
+      await Promise.all(found.slice(i, i + 8).map(async (a) => {
+        const rev = parseRevisionBlock(textOf.get(a.page) || "");
+        await sbPatch("pms_drawing_text?item_id=eq." + id + "&page=eq." + a.page + "&sheet_no=is.null&select=page", {
+          sheet_no: a.sheetNo, sheet_title: a.sheetTitle || null,
+          revision: rev.revision, revision_date: rev.date, revision_description: rev.description || null,
+          title_block_layout: PROJECT_LIST_LAYOUT,
+        });
+        numbered++;
+      }));
+    }
+  }
+  await sbPatch("pms_drawing_index_files?item_id=eq." + id + "&select=item_id", { sheets_rule: PROJECT_LIST_LAYOUT });
+  return numbered;
+}
+// Files the own-list pass still has to read (never read, or read under an older rule).
+const SHEETS_FIRST_PASS_TODO = "&pages=gte.2&or=(sheets_rule.is.null,and(sheets_rule.neq." + DRAWING_LIST_LAYOUT +
+  ",sheets_rule.neq." + PROJECT_LIST_LAYOUT + "))";
 async function backfillListSheets(a: { prefix?: string; budgetMs: number; maxFiles: number }): Promise<{ files: number; pages: number }> {
   const t0 = Date.now();
   const out = { files: 0, pages: 0 };
+  const scope = a.prefix ? "&project_prefix=eq." + encodeURIComponent(a.prefix) : "";
   try {
     const todo: any[] = await sbGet(
-      "pms_drawing_index_files?select=item_id,pages&status=eq.done&pages=gte.2" +
-      "&or=(sheets_rule.is.null,sheets_rule.neq." + DRAWING_LIST_LAYOUT + ")" +
-      (a.prefix ? "&project_prefix=eq." + encodeURIComponent(a.prefix) : "") +
+      "pms_drawing_index_files?select=item_id,pages&status=eq.done" + SHEETS_FIRST_PASS_TODO + scope +
       "&order=updated_at.desc&limit=" + a.maxFiles);
     for (const f of (Array.isArray(todo) ? todo : [])) {
       if (Date.now() - t0 > a.budgetMs) break;
       out.pages += await numberSheetsFromList(f);
+      out.files++;
+    }
+    // Second pass. One-page files never take the first pass, so they come here
+    // straight from "never read".
+    const second: any[] = await sbGet(
+      "pms_drawing_index_files?select=item_id,project_prefix&status=eq.done" +
+      "&or=(sheets_rule.eq." + DRAWING_LIST_LAYOUT + ",and(pages.eq.1,sheets_rule.is.null))" + scope +
+      "&order=project_prefix.asc,updated_at.desc&limit=" + a.maxFiles);
+    const knownBy = new Map<string, Array<{ sheetNo: string; sheetTitle: string }> | null>();
+    for (const f of (Array.isArray(second) ? second : [])) {
+      if (Date.now() - t0 > a.budgetMs) break;
+      const prefix = String(f.project_prefix || "");
+      if (!prefix) continue;
+      if (!knownBy.has(prefix)) {
+        const waiting = await sbGet("pms_drawing_index_files?select=item_id&status=eq.done" + SHEETS_FIRST_PASS_TODO +
+          "&project_prefix=eq." + encodeURIComponent(prefix) + "&limit=1");
+        knownBy.set(prefix, Array.isArray(waiting) && waiting.length ? null : await projectKnownSheets(prefix));
+      }
+      const known = knownBy.get(prefix);
+      if (!known) continue;
+      out.pages += await numberSheetsFromProject(f, known);
       out.files++;
     }
   } catch (e) {

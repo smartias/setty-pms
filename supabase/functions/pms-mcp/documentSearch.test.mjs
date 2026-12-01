@@ -5,7 +5,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
-  safeTokens, buildDocumentsQuery, tableIsFresh, rowToFile, fullFolderPath,
+  safeTokens, buildDocumentsQuery, tableIsFresh, rowToFile, fullFolderPath, unlabelledFor,
   DOCS_TABLE_MAX_AGE_MS, DOCS_TABLE_MAX_ROWS,
 } from "./documentSearch.ts";
 import { norm, normaliseDocType, normaliseDiscipline, DOC_TYPES } from "./documentMeta.ts";
@@ -112,4 +112,34 @@ test("find_document reads the table first and falls back to the live walk", () =
 test("prepare_transmittal still walks the live tree untouched", () => {
   const pt = shipped.slice(shipped.indexOf('mcp.tool("prepare_transmittal"'), shipped.indexOf('mcp.tool("prepare_transmittal"') + 12000);
   assert.ok(!pt.includes("documentsFromTable"), "only find_document switched");
+});
+
+// ── Files the index could not label (2026-12-01) ─────────────────────────────
+
+test("keepUnlabelled asks for the label OR no label, and still ANDs the word filter", () => {
+  const one = buildDocumentsQuery({ projectPrefix: "p1", tokens: [], docType: "Comment Log", keepUnlabelled: true });
+  assert.ok(one.includes("&or=(doc_type.eq.%22Comment%20Log%22,doc_type.is.null)&"), one);
+  assert.ok(!one.includes("doc_type=eq."));
+
+  const all = buildDocumentsQuery({ projectPrefix: "p1", tokens: ["narrative"], docType: "Narrative", discipline: "FP", keepUnlabelled: true });
+  assert.ok(all.includes("&and=(or(doc_type.eq.%22Narrative%22,doc_type.is.null),or(discipline.eq.%22FP%22,discipline.is.null),or(name.ilike.*narrative*,"), all);
+  assert.ok(!/[?&]or=/.test(all), "several groups go out as one and=(...), never as repeated or= keys");
+
+  const words = buildDocumentsQuery({ projectPrefix: "p1", tokens: ["narrative"], keepUnlabelled: true });
+  assert.equal(words, buildDocumentsQuery({ projectPrefix: "p1", tokens: ["narrative"] }), "no label filter, nothing changes");
+});
+
+test("unlabelledFor names the label a row lacks, only among those asked for", () => {
+  assert.deepEqual(unlabelledFor({ doc_type: null, discipline: "M" }, { docType: "Spec", discipline: "M" }), ["docType"]);
+  assert.deepEqual(unlabelledFor({ doc_type: "Spec", discipline: null }, { docType: "Spec" }), []);
+  assert.deepEqual(unlabelledFor({ doc_type: null, discipline: null }, { docType: "Spec", discipline: "M" }), ["docType", "discipline"]);
+  assert.deepEqual(unlabelledFor(null, { docType: "Spec" }), [], "the live folder walk has no labels at all");
+});
+
+test("find_document keeps unlabelled files, ranks them after labelled ones and says so", () => {
+  const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.equal(shipped.split("keepUnlabelled: true").length - 1, 2, "both index reads");
+  assert.ok(shipped.includes("(a.missing.length ? 1 : 0) - (b.missing.length ? 1 : 0) ||"), "labelled first");
+  assert.ok(shipped.includes("labelMissing: r.missing"));
+  assert.ok(shipped.includes("labelledMatches: phaseFiltered.length - unl, unlabelledMatches: unl,"));
 });
