@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-11-25-pms-v226-qa-missing-backgrounds";
+    window.__appVersion = "2026-12-01-pms-v227-rename-confirm";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -22880,6 +22880,20 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
   const [relLinkMsg, setRelLinkMsg] = useState("");
   // Pending "Lost" pick from the status dropdown, awaiting the reason modal.
   const [lostConfirm, setLostConfirm] = useState(false);
+  // Renaming is a deliberate action: the title is plain text until "Rename"
+  // is pressed, and the new name is saved only after a confirmation that
+  // shows the old and new names. It used to be a live text box that saved
+  // every keystroke, and a stray key press renamed a project to "nat" for two
+  // weeks (2026-11-16). null = not renaming; a string = the draft being typed.
+  const [nameDraft, setNameDraft] = useState(null);
+  function commitRename() {
+    const next = String(nameDraft == null ? "" : nameDraft).replace(/\s+/g, " ").trim();
+    if (!next) return; // a project always has a name; Save is disabled while blank
+    if (next === project.name) { setNameDraft(null); return; }
+    if (!window.confirm("Rename this project?\n\nFrom:  " + (project.name || "(no name)") + "\nTo:      " + next + "\n\nEveryone sees the new name. SharePoint folders are not renamed.")) return;
+    updateField("name", next);
+    setNameDraft(null);
+  }
 
   // Realtime "this project was updated elsewhere" banner — see
   // subscribePmsProjectUpdates above. React already remounts ProjectDetail
@@ -23013,8 +23027,30 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
-            <input value={project.name} onChange={e => updateField("name", e.target.value)}
-              style={{ fontSize: 22, fontWeight: 700, background: "none", border: "none", color: P.text, borderBottom: `2px solid ${P.border}`, paddingBottom: 4, width: 440 }} />
+            {nameDraft == null ? (
+              <React.Fragment>
+                <h1 style={{ fontSize: 22, fontWeight: 700, color: P.text, margin: 0, paddingBottom: 4, maxWidth: 640, overflowWrap: "anywhere" }}>{project.name || "(no name)"}</h1>
+                <button type="button" onClick={() => setNameDraft(project.name || "")} title="Rename this project"
+                  style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6, color: P.textMuted, cursor: "pointer", fontSize: 12, padding: "3px 8px" }}>
+                  Rename
+                </button>
+              </React.Fragment>
+            ) : (
+              <React.Fragment>
+                <input value={nameDraft} autoFocus aria-label="New project name"
+                  onChange={e => setNameDraft(e.target.value)}
+                  onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commitRename(); } else if (e.key === "Escape") { setNameDraft(null); } }}
+                  style={{ fontSize: 22, fontWeight: 700, background: "none", border: "none", color: P.text, borderBottom: `2px solid ${P.accent}`, paddingBottom: 4, width: 440 }} />
+                <button type="button" onClick={commitRename} disabled={!String(nameDraft).trim()}
+                  style={{ background: P.accent, border: "none", borderRadius: 6, color: "#fff", cursor: String(nameDraft).trim() ? "pointer" : "not-allowed", opacity: String(nameDraft).trim() ? 1 : 0.5, fontSize: 12, fontWeight: 600, padding: "4px 10px" }}>
+                  Save name
+                </button>
+                <button type="button" onClick={() => setNameDraft(null)}
+                  style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6, color: P.textMuted, cursor: "pointer", fontSize: 12, padding: "3px 8px" }}>
+                  Cancel
+                </button>
+              </React.Fragment>
+            )}
             <Badge color={statusColor} text={project.status} />
           </div>
           <div style={{ color: P.textMuted, fontSize: 13 }}>

@@ -99,6 +99,9 @@ browser (PMS pages) or from the connector (app permissions).
   nightly `pms-history-thin` job keeps one copy per project per day (the first
   of the day, plus every DELETE row), so save-by-save detail is gone after a
   month. `select public.pms_projects_history_thin(30, true)` is a dry run.
+  A row holds the project as it was BEFORE a save; `changed_by` is who made
+  that save (email from the sign-in token, `service_role` for the connector,
+  a database role for SQL; null before 2026-12-01).
   `pms-cron-log-prune` keeps 14 days of `cron.job_run_details`.
 - Supabase edge logs show the browser's PostgREST calls; the connector logs
   are under `function_edge_logs`.
