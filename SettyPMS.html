@@ -1788,7 +1788,7 @@ async function loadStateV2() {
 
 // Two ACTIVE projects cannot share a project number: the database refuses the
 // save (unique index pms_projects_project_number_live_uniq, migration
-// 20261201130000). The Project Number field and the New Project dialog check
+// 20261201140000). The Project Number field and the New Project dialog check
 // first, so this is the backstop for every other path (un-archiving a merged
 // duplicate, an import). Say what happened instead of showing a raw 409.
 async function saveProjectV2(project, expectedVersion) {
