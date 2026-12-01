@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-01-pms-v227-rename-confirm";
+    window.__appVersion = "2026-12-01-pms-v228-project-number-guard";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -1786,7 +1786,23 @@ async function loadStateV2() {
 // ── V2 SAVE — single-row writes ──────────────────────────────────────────────
 // All four below throw ConflictError on version mismatch.
 
+// Two ACTIVE projects cannot share a project number: the database refuses the
+// save (unique index pms_projects_project_number_live_uniq, migration
+// 20261201130000). The Project Number field and the New Project dialog check
+// first, so this is the backstop for every other path (un-archiving a merged
+// duplicate, an import). Say what happened instead of showing a raw 409.
 async function saveProjectV2(project, expectedVersion) {
+  try {
+    return await _saveProjectV2Unchecked(project, expectedVersion);
+  } catch (e) {
+    if (e && /pms_projects_project_number_live_uniq/.test(String(e.message || ""))) {
+      throw new Error("\"" + (project.name || "This project") + "\" was not saved: project number " +
+        (project.projectNumber || "") + " already belongs to another active project. Change the number, or archive the other project, and it will save.");
+    }
+    throw e;
+  }
+}
+async function _saveProjectV2Unchecked(project, expectedVersion) {
   if (!project?.id) throw new Error("saveProjectV2: project.id required");
   // Save-time backstop: normalize projectNumber even if onBlur didn't fire
   // (e.g., user pasted with whitespace and closed the tab before tabbing away).
@@ -22886,6 +22902,32 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
   // every keystroke, and a stray key press renamed a project to "nat" for two
   // weeks (2026-11-16). null = not renaming; a string = the draft being typed.
   const [nameDraft, setNameDraft] = useState(null);
+  // The project number is what documents, drawings, RFIs and the connector
+  // find a project by, so it is saved when the field is left (not on every
+  // keystroke), a change to an existing number is confirmed, and a number
+  // another active project already has is refused (the database refuses it
+  // too). Returning without updating makes CommitInput show the old value again.
+  const [numberMsg, setNumberMsg] = useState("");
+  function commitProjectNumber(typed) {
+    const next = normalizeProjectNumber(String(typed == null ? "" : typed));
+    const prev = project.projectNumber || "";
+    if (next === prev) { setNumberMsg(""); return; }
+    if (next && !project.archived) {
+      const clash = (projects || []).find(p => p.id !== project.id && !p.archived &&
+        String(p.projectNumber || "").trim().toLowerCase() === next.toLowerCase());
+      if (clash) {
+        setNumberMsg("Not changed: " + next + " is already the number of \"" + (clash.name || "another project") + "\". Two active projects cannot share a number.");
+        return;
+      }
+    }
+    if (prev && !window.confirm("Change the project number?\n\nFrom:  " + prev + "\nTo:      " + (next || "(none)") +
+        "\n\nDocuments, drawings and RFIs are matched to this project by its number. SharePoint folders are not renamed.")) {
+      setNumberMsg("");
+      return;
+    }
+    setNumberMsg("");
+    updateField("projectNumber", next);
+  }
   function commitRename() {
     const next = String(nameDraft == null ? "" : nameDraft).replace(/\s+/g, " ").trim();
     if (!next) return; // a project always has a name; Save is disabled while blank
@@ -23306,9 +23348,10 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                         <div style={hintSt}>Renaming here renames the group on every member.</div>
                       </div>
                       <div>
-                        <div style={lblSt}>This project's role in the group</div>
+                        <div style={lblSt}>What THIS project is within the group ({project.projectNumber || project.name || "this record"})</div>
                         <CommitInput value={project.relatedRole || ""} onCommit={v => updateField("relatedRole", v)}
                           inputProps={{ placeholder: 'e.g. "Fire Alarm scope" or "Phase 2 – Additions"', style: { width: "100%" } }} />
+                        <div style={hintSt}>Describe this record, not the one it is linked to. Claude reads this to tell the linked projects apart.</div>
                       </div>
                       <div style={{ gridColumn: "1/-1" }}>
                         <button onClick={removeFromGroup}
@@ -23654,15 +23697,11 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
       <Card>
         {tab === "Overview" && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-            <Field label="Project Number"><input value={project.projectNumber || ""}
-              onChange={e => updateField("projectNumber", e.target.value)}
-              onBlur={e => {
-                // Trim on blur (not onChange) so the user can type spaces freely
-                // mid-edit; cleanup happens when they leave the field.
-                const cleaned = normalizeProjectNumber(e.target.value);
-                if (cleaned !== e.target.value) updateField("projectNumber", cleaned);
-              }}
-              style={{ width: "100%" }} /></Field>
+            <Field label="Project Number">
+              <CommitInput value={project.projectNumber || ""} onCommit={commitProjectNumber}
+                inputProps={{ style: { width: "100%" } }} />
+              {numberMsg && <div style={{ fontSize: 11, marginTop: 4, color: P.yellow }}>{numberMsg}</div>}
+            </Field>
             <Field label="Prime (top of contracting chain)">
               <CompanyTypeahead
                 value={project.prime || ""}
