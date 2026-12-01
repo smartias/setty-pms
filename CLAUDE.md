@@ -95,6 +95,11 @@ browser (PMS pages) or from the connector (app permissions).
   data: `pms_projects.project` (jsonb) and `pms_projects_history` show what
   the client really saved. No new field written after a deploy usually means
   the client is still running the old cached build (rule 1 above).
+- `pms_projects_history` keeps every save for 30 days. Older than that the
+  nightly `pms-history-thin` job keeps one copy per project per day (the first
+  of the day, plus every DELETE row), so save-by-save detail is gone after a
+  month. `select public.pms_projects_history_thin(30, true)` is a dry run.
+  `pms-cron-log-prune` keeps 14 days of `cron.job_run_details`.
 - Supabase edge logs show the browser's PostgREST calls; the connector logs
   are under `function_edge_logs`.
 - Scheduled jobs: `pms-cron-alert` (pg_cron, every 15 min) calls
