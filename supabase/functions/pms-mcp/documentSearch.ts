@@ -44,6 +44,9 @@ export type DocQuery = {
   tokens: string[];
   docType?: string | null;       // canonical, already normalised
   discipline?: string | null;    // canonical code, already normalised
+  // Also return rows the index has NOT labelled with the type / discipline
+  // asked for (label is null). See unlabelledFor.
+  keepUnlabelled?: boolean;
   offset?: number;
   limit?: number;
 };
@@ -57,23 +60,47 @@ export function buildDocumentsQuery(q: DocQuery): string {
     `select=${SELECT}`,
     `project_prefix=eq.${encodeURIComponent(q.projectPrefix.toLowerCase().trim())}`,
   ];
-  if (q.docType) parts.push(`doc_type=eq.${encodeURIComponent(q.docType)}`);
-  if (q.discipline) parts.push(`discipline=eq.${encodeURIComponent(q.discipline)}`);
+  // Each entry is one OR-group; the groups are ANDed. One group can go out as
+  // a plain `or=`, several need `and=(or(..),or(..))`.
+  const groups: string[] = [];
+  const label = (col: string, v: string) => {
+    if (q.keepUnlabelled) groups.push(`${col}.eq.${encodeURIComponent('"' + v.replace(/["\\]/g, "") + '"')},${col}.is.null`);
+    else parts.push(`${col}=eq.${encodeURIComponent(v)}`);
+  };
+  if (q.docType) label("doc_type", q.docType);
+  if (q.discipline) label("discipline", q.discipline);
   const toks = safeTokens(q.tokens);
   if (toks.length) {
     // `scope` only carries searchable words for library rows (the client or project
     // folder name). On a project row it is the project number, and matching it
     // would pull in the whole project for a query that merely names it.
-    const cond = toks.flatMap((t) => [
+    groups.push(toks.flatMap((t) => [
       `name.ilike.*${t}*`, `folder_path.ilike.*${t}*`, `and(scope.like.lib:*,scope.ilike.*${t}*)`,
-    ]);
-    parts.push(`or=(${cond.join(",")})`);
+    ]).join(","));
   }
+  if (groups.length === 1) parts.push(`or=(${groups[0]})`);
+  else if (groups.length > 1) parts.push(`and=(${groups.map((g) => `or(${g})`).join(",")})`);
   // Deterministic paging: item_id is unique, so offset pages never overlap.
   parts.push("order=item_id");
   parts.push(`limit=${q.limit ?? 1000}`);
   parts.push(`offset=${q.offset ?? 0}`);
   return "pms_documents_v?" + parts.join("&");
+}
+
+// Which of the labels a caller filtered on this row does NOT carry. About half
+// of indexed files have no doc_type and four in ten no discipline (2026-12-01),
+// because both are read off folder and file names. As a strict filter that hid
+// those files without a word; find_document now keeps them, after the labelled
+// matches, and says which label is missing.
+export function unlabelledFor(
+  row: { doc_type?: string | null; discipline?: string | null } | null | undefined,
+  want: { docType?: string | null; discipline?: string | null },
+): string[] {
+  if (!row) return [];
+  const out: string[] = [];
+  if (want.docType && !row.doc_type) out.push("docType");
+  if (want.discipline && !row.discipline) out.push("discipline");
+  return out;
 }
 
 // A library row's folder_path is relative to its TOP folder, which is named for
