@@ -100,7 +100,7 @@ has("const AZURE_LIMITED_NOTE =", "single shared azure-limitation note");
 // prepare_transmittal and file_qa_report (writes), and the listing notes.
 check((shipped.match(/AZURE_LIMITED_NOTE/g) || []).length >= 4 && (shipped.match(/AZURE_LIMITED_NOTE/g) || []).length <= 7,
   "the azure gate guards transmittal staging and filing only (not the drawing tools, not find_document since 1.17.2)");
-check(/Drive-based project \(1\.17\.2\): the tree is a breadth-first walk/.test(shipped),
+check(/Network drive \(1\.17\.2; per project since 1\.37\.0\): a breadth-first walk/.test(shipped) && shipped.includes("if (plan.drive && team) {"),
   "projectTree walks the project folder on a drive, so find_document ranks drive files");
 has("async function loadPdfBytes(itemId: string, maxBytes: number", "one PDF loader for both storages");
 has("const gate = await azurePathProject(dec.team, dec.relPath);\n    if (!gate.ok) throw new Error(", "the PDF loader runs the visibility gate on az ids");

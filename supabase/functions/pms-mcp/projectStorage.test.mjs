@@ -1,0 +1,59 @@
+// Tests for projectStorage.ts: the per-project "where are the files" setting.
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { normaliseFileStorage, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
+
+test("an empty or unknown value means the region's rule", () => {
+  for (const v of [undefined, null, "", "auto", "Automatic", "onedrive", 3]) assert.equal(normaliseFileStorage(v), "auto");
+  assert.equal(normaliseFileStorage(" Drive "), "drive");
+  assert.equal(normaliseFileStorage("BOTH"), "both");
+  assert.equal(normaliseFileStorage("sharepoint"), "sharepoint");
+});
+
+test("with no setting, a region walks exactly what it walked before", () => {
+  assert.deepEqual(storageWalkPlan("auto", "sharepoint", true), { sharepoint: true, drive: false });
+  assert.deepEqual(storageWalkPlan("auto", "sharepoint", false), { sharepoint: true, drive: false });
+  assert.deepEqual(storageWalkPlan("auto", "azure_files", true), { sharepoint: false, drive: true });
+});
+
+test("the project's setting wins over the region's rule", () => {
+  assert.deepEqual(storageWalkPlan("drive", "sharepoint", true), { sharepoint: false, drive: true });
+  assert.deepEqual(storageWalkPlan("both", "sharepoint", true), { sharepoint: true, drive: true });
+  assert.deepEqual(storageWalkPlan("sharepoint", "azure_files", true), { sharepoint: true, drive: false });
+  assert.deepEqual(storageWalkPlan("both", "azure_files", true), { sharepoint: true, drive: true });
+});
+
+test("asking for a drive the region does not have falls back to SharePoint, and says so", () => {
+  for (const mode of ["drive", "both"]) {
+    const plan = storageWalkPlan(mode, "sharepoint", false);
+    assert.equal(plan.sharepoint, true);
+    assert.equal(plan.drive, false);
+    assert.match(plan.note, /no drive share registered/);
+  }
+});
+
+test("the setting is read off the same project the region is: exact number, then prefix", () => {
+  const rows = [
+    { projectNumber: "SAPX266026.01", fileStorage: "both" },
+    { projectNumber: "SAPX266026.00", fileStorage: "drive" },
+    { projectNumber: "SAPX111111.00" },
+  ];
+  assert.equal(pickFileStorage(rows, "sapx266026.00"), "drive");
+  assert.equal(pickFileStorage(rows, "SAPX266026"), "both", "a bare number takes the first that starts with it");
+  assert.equal(pickFileStorage(rows, "sapx111111.00"), "auto");
+  assert.equal(pickFileStorage(rows, "nope"), "auto");
+  assert.equal(pickFileStorage(null, "x"), "auto");
+});
+
+test("projectTree plans its walk from the setting, and the PMS page writes the same values", () => {
+  const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.ok(shipped.includes("storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0)"));
+  assert.ok(shipped.includes("fileStorage:project->>fileStorage"));
+  assert.ok(shipped.includes("if (plan.drive && team) {"));
+  const page = readFileSync(new URL("../../../SettyPMS.html", import.meta.url), "utf8");
+  for (const v of ["sharepoint", "drive", "both"]) {
+    assert.ok(page.includes(`<option value="${v}">`), "the Overview tab offers " + v);
+  }
+  assert.ok(page.includes('onUpdate("fileStorage", e.target.value)'));
+});

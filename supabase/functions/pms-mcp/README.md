@@ -72,6 +72,21 @@ node supabase/functions/pms-mcp/scoreMeetingDoc.test.mjs
 The function is copied into the test rather than imported, because importing `index.ts`
 would boot the server. Change the scoring in one place and you must change it in both.
 
+## Per-project file storage (`projectStorage.ts`, 1.37.0)
+
+A region says where its projects' files live (SharePoint, or a network-drive
+share). `project.fileStorage` overrides that for one project: `sharepoint`,
+`drive` or `both`; empty means the region's rule, as before. The PMS Overview
+tab sets it ("Claude searches documents in"). `projectTree` reads it, so it
+changes what `find_document` and the nightly document index (`pms_documents`)
+cover: a NY project kept on the N: drive is searchable once it is set to
+`drive` or `both`. Drive files come back with `az:` ids and open with
+`read_document`, like a drive region's.
+
+Not covered yet: the drawing tools (`search_drawings`, `view_drawing`, the
+drawing index) still follow the region's rule. A change reaches the 5-minute
+tree cache first and the document index at its next daily sync of that project.
+
 ## `find_document` filters and unlabelled files (1.36.0)
 
 `docType` and `discipline` used to be strict filters on the document index. The
