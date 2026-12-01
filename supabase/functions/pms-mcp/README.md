@@ -83,9 +83,20 @@ cover: a NY project kept on the N: drive is searchable once it is set to
 `drive` or `both`. Drive files come back with `az:` ids and open with
 `read_document`, like a drive region's.
 
-Not covered yet: the drawing tools (`search_drawings`, `view_drawing`, the
-drawing index) still follow the region's rule. A change reaches the 5-minute
-tree cache first and the document index at its next daily sync of that project.
+Since 1.38.0 "empty" means BOTH for a SharePoint region that has a drive
+registered (NY and N:), because most NY projects keep files in both places.
+The drawing tools follow the setting too, with one difference: when a project
+is read from both, drawings come from SharePoint and the drive's Outgoing is
+used only when SharePoint holds none, so a set saved in both places is not
+indexed twice. A named subfolder (`subtreeFiles`) stays on SharePoint for a
+"both" project. A change reaches the 5-minute tree cache first and the document
+index at its next daily sync of that project.
+
+Cost, measured 2026-12-01 before the change: a drive scope takes about 30 s to
+sync against 6 s for a NY SharePoint scope; the whole rotation was about 196
+minutes of walking a day. NY's 179 scopes walking N: as well adds an estimated
+90 minutes, so a full rotation takes longer than a day. `pms_documents_sync`
+shows the real figure (`last_completed_at - last_started_at`).
 
 ## `find_document` filters and unlabelled files (1.36.0)
 

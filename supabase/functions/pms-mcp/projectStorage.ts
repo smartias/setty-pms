@@ -10,7 +10,8 @@
 // `project.fileStorage` is the per-project answer. The PMS Overview tab sets
 // it ("Claude searches documents in"):
 //
-//   ""  / "auto"   the region's rule, exactly as before this field existed
+//   ""  / "auto"   the region's rule: SharePoint, plus the drive when the
+//                  region has one registered (NY); a drive region, its drive
 //   "sharepoint"   the SharePoint folder only
 //   "drive"        the network-drive folder only
 //   "both"         both, SharePoint first
@@ -46,15 +47,19 @@ export type StorageWalkPlan = { sharepoint: boolean; drive: boolean; note?: stri
 // What to walk. `regionKind` is the region's own storage; `hasShares` is
 // whether the region has any drive share registered (Admin, Regions).
 export function storageWalkPlan(mode: FileStorageMode, regionKind: "sharepoint" | "azure_files", hasShares: boolean): StorageWalkPlan {
+  // A SharePoint region that also has a drive registered (NY and its N: drive)
+  // is read from BOTH unless the project says otherwise (1.38.0): most NY
+  // projects keep files in both places, and 60 only on the drive. A SharePoint
+  // region with no drive, and a drive region, keep their single source.
   const regionDefault: StorageWalkPlan = regionKind === "sharepoint"
-    ? { sharepoint: true, drive: false }
+    ? { sharepoint: true, drive: hasShares }
     : { sharepoint: false, drive: true };
   if (mode === "auto") return regionDefault;
   if (mode === "sharepoint") return { sharepoint: true, drive: false };
   // A drive can only be walked when the region has one registered. Asking for
   // it without one must not turn "SharePoint" into "nothing".
   if (!hasShares) {
-    return { ...regionDefault, sharepoint: true, drive: false,
+    return { sharepoint: true, drive: false,
       note: "This project is set to the network drive, but its region has no drive share registered (Admin, Regions), so SharePoint was searched." };
   }
   return mode === "drive" ? { sharepoint: false, drive: true } : { sharepoint: true, drive: true };

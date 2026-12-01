@@ -11,8 +11,8 @@ test("an empty or unknown value means the region's rule", () => {
   assert.equal(normaliseFileStorage("sharepoint"), "sharepoint");
 });
 
-test("with no setting, a region walks exactly what it walked before", () => {
-  assert.deepEqual(storageWalkPlan("auto", "sharepoint", true), { sharepoint: true, drive: false });
+test("with no setting: SharePoint, plus the drive when the region has one; a drive region, its drive", () => {
+  assert.deepEqual(storageWalkPlan("auto", "sharepoint", true), { sharepoint: true, drive: true }, "NY: SharePoint and N:");
   assert.deepEqual(storageWalkPlan("auto", "sharepoint", false), { sharepoint: true, drive: false });
   assert.deepEqual(storageWalkPlan("auto", "azure_files", true), { sharepoint: false, drive: true });
 });
@@ -51,6 +51,9 @@ test("projectTree plans its walk from the setting, and the PMS page writes the s
   assert.ok(shipped.includes("storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0)"));
   assert.ok(shipped.includes("fileStorage:project->>fileStorage"));
   assert.ok(shipped.includes("if (plan.drive && team) {"));
+  // Drawings: the drive is the fallback, never a second copy of the same set.
+  assert.ok(shipped.includes("if (plan.drive && !plan.sharepoint && team) return azureDrawingScope("));
+  assert.ok(shipped.includes("if (!resolved && plan.drive && team) {"));
   const page = readFileSync(new URL("../../../SettyPMS.html", import.meta.url), "utf8");
   for (const v of ["sharepoint", "drive", "both"]) {
     assert.ok(page.includes(`<option value="${v}">`), "the Overview tab offers " + v);
