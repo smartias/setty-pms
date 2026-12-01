@@ -103,6 +103,13 @@ browser (PMS pages) or from the connector (app permissions).
   that save (email from the sign-in token, `service_role` for the connector,
   a database role for SQL; null before 2026-12-01).
   `pms-cron-log-prune` keeps 14 days of `cron.job_run_details`.
+- `pms_projects.project_number` is a generated column (the trimmed
+  `project->>'projectNumber'`, null when blank): use it in SQL and joins, never
+  write it. Two ACTIVE projects cannot share a number, compared without case
+  (unique index `pms_projects_project_number_live_uniq`; archived records are
+  exempt, which is how a merged duplicate keeps its number). The Project
+  Number field and the New Project dialog check first; `saveProjectV2` turns
+  the database's refusal into a readable message.
 - A filed email is one row in `pms_project_emails`; that is its only record.
   The project document has no `emails` list since 2026-12-01: a trigger
   (`pms_projects_slim_email_bodies`) removes the key from every save, so an
