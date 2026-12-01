@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-01-pms-v229-file-storage-setting";
+    window.__appVersion = "2026-12-01-pms-v230-keep-projects-with-emails";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -2118,6 +2118,14 @@ async function deleteProjectV2(projectId) {
   await sbFetchV2("DELETE", "/rest/v1/pms_projects?id=eq." + encodeURIComponent(projectId));
 }
 
+// The database refuses to delete a project that other rows still point at
+// (Postgres 23503): its filed emails (pms_project_emails, since 2026-12-01),
+// or old Newforma RFI/submittal rows. The save loop keeps such a project
+// instead of failing every later save on the same refused delete.
+function isProjectDeleteRefused(e) {
+  return /\b23503\b|violates foreign key constraint/.test(String(e?.message || e || ""));
+}
+
 async function deleteClientV2(clientId) {
   if (!clientId) return;
   await sbFetchV2("DELETE", "/rest/v1/pms_clients?id=eq." + encodeURIComponent(clientId));
@@ -2248,10 +2256,22 @@ async function performSaveV2(state, lastSavedRef, versions) {
       else throw e;
     }
   }
-  // Detect deletions: any id in last.projects but not in current → delete
-  for (const id of last.projects.keys()) {
+  // Detect deletions: any id in last.projects but not in current → delete.
+  // A delete the database refuses (filed emails still point at the project)
+  // keeps the project: it goes back to the caller, which restores it in state
+  // and says why. It stays in `last`, so it is not written again.
+  const keptProjects = [];
+  for (const id of [...last.projects.keys()]) {
     if (!currentProjectIds.has(id)) {
-      await deleteProjectV2(id);
+      try {
+        await deleteProjectV2(id);
+      } catch (e) {
+        if (!isProjectDeleteRefused(e)) throw e;
+        let kept = null;
+        try { kept = JSON.parse(last.projects.get(id) || "null"); } catch {}
+        if (kept && kept.id) keptProjects.push(kept);
+        continue;
+      }
       last.projects.delete(id);
       versions.projects.delete(id);
     }
@@ -2296,7 +2316,7 @@ async function performSaveV2(state, lastSavedRef, versions) {
   }
 
   lastSavedRef.current = last;
-  return { projectsSaved, clientsSaved, metaSaved, conflicts, restoredProjects };
+  return { projectsSaved, clientsSaved, metaSaved, conflicts, restoredProjects, keptProjects };
 }
 
 // ── Eager save for a single project (bypass debounce, used by Phase 1.4) ─────
@@ -38139,6 +38159,22 @@ function App() {
           const restored = result.restoredProjects.find(r => r.id === p.id);
           return restored || p;
         }));
+      }
+
+      // Projects the database would not delete (they still have filed emails):
+      // put them back, as they were, and say which.
+      if (result.keptProjects?.length) {
+        setProjects(prev => {
+          const have = new Set(prev.map(p => p.id));
+          return [...prev, ...result.keptProjects.filter(p => !have.has(p.id))];
+        });
+        const names = result.keptProjects.map(p => "\u2022 " + [p.projectNumber, p.name].filter(Boolean).join(" \u2013 ")).join("\n");
+        setTimeout(() => window.alert(
+          result.keptProjects.length + " project" + (result.keptProjects.length === 1 ? " was" : "s were") +
+          " not deleted because filed emails still belong to " + (result.keptProjects.length === 1 ? "it" : "them") + ":\n\n" + names +
+          "\n\n" + (result.keptProjects.length === 1 ? "It stays" : "They stay") + " archived. Move or delete " +
+          (result.keptProjects.length === 1 ? "its" : "their") + " emails first if " +
+          (result.keptProjects.length === 1 ? "it really needs" : "they really need") + " to go."), 0);
       }
 
       // Phase 5 — handle ConflictErrors via 3-way merge. The vast majority of

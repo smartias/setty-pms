@@ -122,6 +122,10 @@ browser (PMS pages) or from the connector (app permissions).
   old Outlook pane cannot put it back. Do not add code that reads or writes
   `project.emails`. The old lists are in
   `backups.pms_projects_inline_emails_20261201`.
+  A project with filed emails cannot be deleted (foreign key
+  `pms_project_emails_project_id_fkey`, ON DELETE RESTRICT, NOT VALID because
+  three April emails already point at deleted projects). The PMS save loop
+  keeps a refused project and tells the user (`isProjectDeleteRefused`).
 - Supabase edge logs show the browser's PostgREST calls; the connector logs
   are under `function_edge_logs`.
 - Scheduled jobs: `pms-cron-alert` (pg_cron, every 15 min) calls
