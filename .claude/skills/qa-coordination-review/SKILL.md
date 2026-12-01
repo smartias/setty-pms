@@ -476,7 +476,7 @@ budget goes where the risk is, and let whatever is left land honestly in
 `not attempted` — never in silence:
 
 1. **All `auto` items.** Each carries a `how` hint naming the tools; follow
-   it. Then the four **RFI prevention checks** (qa-600 series, method
+   it. Then the six **RFI prevention checks** (qa-600 series, method
    below).
    - Sheet-set integrity (qa-003/004/151): `extract_sheet_index` for the
      register view; compare against distinct sheet numbers actually indexed.
@@ -520,8 +520,9 @@ Label every assisted result as needing human confirmation.
 
 ### RFI prevention checks (qa-600 series) — run these on every CD, permit and bid set
 
-These four items were written from a real RFI log (Tabler Quad, 276 RFIs,
-reviewed 2026-11-16): each is a way the documents disagreed with themselves
+These items were written from real RFI logs (qa-600 to qa-603 from Tabler
+Quad, 276 RFIs, reviewed 2026-11-16; qa-604 and qa-605 from the Hunters
+Point Ferry Landing bid RFIs): each is a way the documents disagreed with themselves
 that bidders and the contractor then had to ask about, several of them
 twice, once at bid and again in construction. They are mechanical
 comparisons, they are cheap, and a general read of the set does not find
@@ -578,8 +579,34 @@ them. Do them right after the `auto` items, before anything else assisted.
   the others, on the same side (supply or return), and that every damper or
   device on a control schematic has a line in the sequence of operation and
   is drawn on the plans.
+- **qa-604 Upsized conductors still fit what they connect to.** From the
+  feeder schedule (`read_drawing_schedule`), list every feeder whose
+  conductors are larger than the overcurrent device needs (voltage drop or
+  derating). For each, check the lug range at both ends: an upsized
+  conductor with no reducing splice, tap box or oversized-lug note is a
+  finding. Where a feeder changes to flexible cable or a plug and connector
+  (gangways, pedestals, portable equipment), the cable type, size and
+  transition must be shown; a missing transition is a finding. Hunters
+  Point E06: feeder 1 is 4#500 kcmil, the gangway uses a 200A 4P5W flexible
+  cable with pin and sleeve, and the set shows neither the cable size nor
+  the connector. qa-600 compares sizes between notes and the schedule; this
+  compares a size with what it connects to.
+- **qa-605 Fixture schedule against the lighting spec.** Read the fixture
+  schedule (`read_drawing_schedule`) and the Division 26 luminaire and
+  lighting control sections (`find_document`, `read_document`). For each
+  fixture type compare CCT, integral or remote driver (and where a remote
+  driver goes), dimming protocol and range, photocontrol on the fixture or
+  central, and any plan keynote that sets a control mode. A spec value no
+  scheduled fixture meets is a finding, and so is a keynote that sets a
+  different dimming or control scheme from the spec; say which document
+  governs. Hunters Point E14 to E17: spec 4100K against Type A 3500K and
+  Type B 4000K; Type A with a button photocell where the plans use a
+  central time clock; a keynote with 30% dusk-to-dawn dimming against a
+  spec 100-0%; internal drivers required where Type B uses remote ones.
+  qa-602 covers major equipment only and qa-220 only matches plan tags to
+  the schedule.
 
-Each of the four gets a disposition like any other item. When one is
+Each of the six gets a disposition like any other item. When one is
 `not attempted`, give the reason in the coverage table, because these are
 the checks most likely to have prevented an RFI.
 
@@ -592,7 +619,7 @@ section governs, where does the work stop. A design review reads the set as
 its author. This pass reads it as an estimator with a week to put a number
 on it, and writes down every place that person would have to ask.
 
-Run the five checklist items, each with a disposition:
+Run the six checklist items, each with a disposition:
 
 - **qa-620 Who provides it.** Collect every "by others", "by owner", "by
   G.C.", "N.I.C.", "furnished by" and "installed by" note on our sheets and
@@ -628,6 +655,18 @@ Run the five checklist items, each with a disposition:
   civil plan; utility company work against contractor work; the fire
   department connection shown by one discipline only; temporary power,
   water and heat assigned in Division 01.
+- **qa-625 Floating and waterfront structures.** Where electrical work sits
+  on a barge, float, pier or gangway: (1) if the spec requires a ground
+  electrode (for example at each pole) and the item is on a steel barge or
+  float, the drawings say what replaces it: hull bonding, and the
+  conductor type and size; (2) poles have height, shape, wall thickness,
+  base and bolt circle given, and if the design is delegated the criteria
+  are named (wind, barge motion and vibration, who stamps the calcs);
+  (3) every crossing between a fixed and a floating structure shows its
+  flexible cable and strain relief (qa-604 checks the size). Hunters Point
+  E19 (pole spec and barge vibration calcs) and E23 (ground rods at poles
+  on a steel barge hull). qa-642 covers exposure ratings at the waterfront
+  and qa-144 only checks that delegated design is named.
 
 Findings from this pass are `rfi-bait`, or `cost` where the unassigned work
 is large. Write the action as the sentence that would have answered the
