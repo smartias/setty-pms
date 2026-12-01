@@ -1584,7 +1584,7 @@ function summarizeProject(p: any): Record<string, unknown> {
 // conflict on this line.
 const BUILD = buildLabel(deploymentIdFromEnv((n) => Deno.env.get(n)));
 const mcp = new McpServer({
-  name: "setty-pms", version: "1.37.0",
+  name: "setty-pms", version: "1.38.0",
   schemaAdapter: (schema) => z.toJSONSchema(schema as z.ZodType),
 });
 const asText = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -6884,7 +6884,10 @@ async function subtreeFiles(numPrefix: string, rel: string): Promise<{
   {
     const team = await teamForProject(numPrefix);
     const region = await effectiveRegionForTeam(team);
-    if (region.kind !== "sharepoint" && team) {
+    const plan = storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0);
+    // A project read from both keeps SharePoint for a named subfolder: the
+    // callers name Project Document Library paths.
+    if (plan.drive && !plan.sharepoint && team) {
       const { hits } = await azureProjectHits(String(team).toUpperCase().trim(), numPrefix);
       const want = cleanRelPath(relClean) ?? "";
       const out: any[] = []; const resolved: string[] = []; let trunc = false; let scanned = 0;
@@ -8906,16 +8909,14 @@ async function azureDrawingScope(team: string, numPrefix: string, subfolder?: st
 
 async function drawingScopeWalk(numPrefix: string, subfolder?: string): Promise<DrawingScope> {
   // Drive-based projects (1.16.0): the scope comes off the region's shares.
-  {
-    const team = await teamForProject(numPrefix);
-    const region = await effectiveRegionForTeam(team);
-    if (region.kind !== "sharepoint" && team) return azureDrawingScope(String(team).toUpperCase().trim(), numPrefix, subfolder);
-  }
+  // Which storage is the project's own answer when it has one (1.37.0).
+  const team = await teamForProject(numPrefix);
+  const region = await effectiveRegionForTeam(team);
+  const plan = storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0);
+  if (plan.drive && !plan.sharepoint && team) return azureDrawingScope(String(team).toUpperCase().trim(), numPrefix, subfolder);
   let rel = String(subfolder || "").replace(/^\/+|\/+$/g, "");
   const explicitSubfolder = !!rel;
   if (!rel) {
-    const team = await teamForProject(numPrefix);
-    const region = await siteForTeam(team);
     const drives = await siteDrives(team);
     const docLib = drives.find((d) => d.name === region.docLibrary) || drives[0];
     const root = docLib ? await findProjectFolderInDrive(docLib.id, numPrefix) : null;
@@ -8950,6 +8951,17 @@ async function drawingScopeWalk(numPrefix: string, subfolder?: string): Promise<
     } else if (cross.error && !resolved) {
       // Surface the failure where an empty answer would otherwise lie.
       scopePath = (rel || "Outgoing") + " (NYSharesite shortcut found but not crawlable: " + cross.error + ")";
+    }
+  }
+  // SharePoint holds no drawings for this project and it also has a drive
+  // folder: read the drive's Outgoing. Only as a fallback: a set saved in both
+  // places must not be indexed, and answered, twice.
+  if (!resolved && plan.drive && team) {
+    try {
+      const onDrive = await azureDrawingScope(String(team).toUpperCase().trim(), numPrefix, subfolder);
+      if (onDrive.resolved) return onDrive;
+    } catch (e) {
+      console.warn("[drawings] drive scope not read for", numPrefix, String((e as any)?.message ?? e));
     }
   }
   if (!resolved) return { files: [], scopePath, truncated: false, resolved: false };

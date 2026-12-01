@@ -74,7 +74,8 @@ browser (PMS pages) or from the connector (app permissions).
   slash stripped) is the drive-root-relative path.
 - Where the connector looks for one project's files is `project.fileStorage`
   ("", `sharepoint`, `drive`, `both`; Overview tab, "Claude searches documents
-  in"). Empty means the region's rule (`pms_regions`). It only steers the
+  in"). Empty means the region's rule (`pms_regions`): SharePoint, plus the
+  drive when the region has one registered (NY and N:). It only steers the
   connector's folder walk (`projectStorage.ts`); PMS pages still save to
   SharePoint.
 - Encode Graph paths per segment with `encodeSpPath`, not one
