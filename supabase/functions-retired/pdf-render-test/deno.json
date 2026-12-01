@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "@hyzyla/pdfium": "npm:@hyzyla/pdfium",
+    "imagescript": "https://deno.land/x/imagescript@1.2.17/mod.ts"
+  }
+}
