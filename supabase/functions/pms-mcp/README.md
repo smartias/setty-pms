@@ -72,6 +72,33 @@ node supabase/functions/pms-mcp/scoreMeetingDoc.test.mjs
 The function is copied into the test rather than imported, because importing `index.ts`
 would boot the server. Change the scoring in one place and you must change it in both.
 
+## Related Projects in searches (`relatedSearch.ts`, 1.35.0)
+
+Projects that share a Related Projects group (the PMS "Related Projects"
+editor; `relatedGroup` in the project document, matched after trim and
+case-fold) are one job kept as several records. A project-scoped search reads
+the whole group unless `includeRelated: false`, and always says which siblings
+it read, or that it left them out.
+
+| How | Tools | Shape of the answer |
+| --- | --- | --- |
+| Merged into one list | `search_emails`, `search_rfis_submittals`, `search_notes`, `list_action_items`, `summarize_project_emails`, `search_field_photos` | Each row names its project; `relatedProjects` is a sentence. |
+| Attached per sibling (`withRelated`) | `list_milestones`, `find_document`, `search_drawings`, `find_equipment` (tag mode) | The named project's answer is unchanged; each sibling's own answer is under `relatedProjects.results`. |
+| Not followed, on purpose | construction changes, closeout, billing, QA findings, cost estimates, follow-ups, current set | Per-project ledgers: totals and statuses would be wrong added together. |
+
+Limits worth knowing:
+- `search_drawings` never indexes a sibling's drawings: the sibling is searched
+  with `maxFilesToIndex: 0`, and its `coverage` says what is pending. Ask about
+  the sibling by its own number to index it. No siblings with `subfolder` or
+  `indexOnly`.
+- `find_document` returns at most 5 matches per sibling; `find_equipment`
+  follows siblings only with a `tag`.
+- At most 6 siblings are read per call, in parallel. A sibling that fails is a
+  row with `error`; it never fails the call or changes the named project's
+  answer.
+- `get_project` and `project_briefing` list the siblings (`relatedProjects`)
+  but do not read their records.
+
 ## Maintenance
 
 Everything in `project_briefing` fails **silently**. A filename that does not match scores

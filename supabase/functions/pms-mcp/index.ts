@@ -156,6 +156,7 @@ import {
   resolveBackupRoot, createBackupUploadSession, listBackupFolder, BackupRequestError,
   type BackupGraph, type BackupRoot,
 } from "./backupExport.ts";
+import { makeWithRelated, mergedRelatedNote } from "./relatedSearch.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -1557,7 +1558,7 @@ function summarizeProject(p: any): Record<string, unknown> {
 // conflict on this line.
 const BUILD = buildLabel(deploymentIdFromEnv((n) => Deno.env.get(n)));
 const mcp = new McpServer({
-  name: "setty-pms", version: "1.34.0",
+  name: "setty-pms", version: "1.35.0",
   schemaAdapter: (schema) => z.toJSONSchema(schema as z.ZodType),
 });
 const asText = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -2386,6 +2387,19 @@ function relatedSearchNoteText(group: any, siblings: any[], included: boolean): 
     : "This project is in the Related Projects group \"" + group + "\" with sibling record(s) " + sibs +
       ". Their records are NOT included (includeRelated: false).";
 }
+
+// Related Projects in the other project-scoped searches (1.35.0). Tools whose
+// rows are a flat list fold the siblings in (search_notes, list_action_items,
+// summarize_project_emails, search_field_photos); tools whose answer belongs to
+// one project attach each sibling's own answer instead (withRelated:
+// list_milestones, find_document, search_drawings, find_equipment). Rules and
+// tests: relatedSearch.ts. Per-project LEDGERS are deliberately left alone:
+// construction changes, closeout, billing, QA findings and cost estimates carry
+// totals and statuses that would be wrong if two records were added together.
+const withRelated = makeWithRelated({ resolveProjectId, getProjectById, siblingProjectsOf, asText });
+const INCLUDE_RELATED = z.boolean().optional()
+  .describe("With a project in a Related Projects group: also read its sibling records (default true)");
+const RELATED_DESC = " A project in a Related Projects group (phases, sister buildings, task orders) is read together with its siblings by default: ";
 
 // Sibling logs can hold the same item twice (logged on both projects, often
 // with different statuses). Number alone is not enough: each project has its
@@ -3473,18 +3487,35 @@ mcp.tool("project_briefing", {
 mcp.tool("list_action_items", {
   description:
     "Action items across all projects (or one). Action items are notes flagged actionItem. " +
-    "Defaults to OPEN; pass status 'done' or 'all' to include closed ones.",
+    "Defaults to OPEN; pass status 'done' or 'all' to include closed ones." +
+    RELATED_DESC + "each item's project says which record it is on.",
   inputSchema: z.object({
     owner: z.string().optional().describe("Filter by action owner name"),
     projectNumber: z.string().optional(),
     status: z.enum(["open", "done", "all"]).optional().describe("open (default), done/closed, or all"),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ owner, projectNumber, status }) => {
+  handler: async ({ owner, projectNumber, status, includeRelated }) => {
     const want = status || "open";
     const projects = await getProjects();
     const out: any[] = [];
+    // A number, id or name resolves to one record, plus its Related Projects
+    // siblings. Anything that does not resolve keeps the old exact-number match.
+    let wanted: Set<string> | null = null;
+    let relatedNote: string | null = null;
+    if (projectNumber) {
+      const pid = await resolveProjectId(projectNumber);
+      const proj = pid ? await getProjectById(pid) : null;
+      if (proj) {
+        wanted = new Set([String(proj.id)]);
+        const siblings = await siblingProjectsOf(proj);
+        const withSiblings = includeRelated !== false && siblings.length > 0;
+        relatedNote = mergedRelatedNote(proj.relatedGroup, siblings, withSiblings, "action items");
+        if (withSiblings) for (const sb of siblings) wanted.add(String(sb.id));
+      }
+    }
     for (const p of projects) {
-      if (projectNumber && p.projectNumber !== projectNumber) continue;
+      if (projectNumber && !(wanted ? wanted.has(String(p.id)) : p.projectNumber === projectNumber)) continue;
       for (const n of (p.notes ?? [])) {
         if (!(n.actionItem || n.category === "Action Item")) continue;
         const done = (n.actionStatus ?? "open") === "done";
@@ -3494,7 +3525,7 @@ mcp.tool("list_action_items", {
         out.push({ project: p.projectNumber, owner: n.actionOwner, due: n.actionDueDate, status: done ? "done" : "open", item: n.body });
       }
     }
-    return asText({ count: out.length, items: out });
+    return asText({ count: out.length, items: out, ...(relatedNote ? { relatedProjects: relatedNote } : {}) });
   },
 });
 
@@ -3862,27 +3893,46 @@ mcp.tool("read_email", {
 mcp.tool("summarize_project_emails", {
   description:
     "Pull the most recent filed emails for a project WITH full bodies, to summarize the " +
-    "correspondence. Defaults to the 12 newest.",
+    "correspondence. Defaults to the 12 newest." +
+    RELATED_DESC + "the newest emails across the group are returned, each with the projectNumber it is filed under.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
     limit: z.number().optional().describe("How many recent emails to pull (default 12, max 30)"),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ projectNumber, limit }) => {
+  handler: async ({ projectNumber, limit, includeRelated }) => {
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching \"${projectNumber}\"` });
     const lim = Math.min(Math.max(limit ?? 12, 1), 30);
+    // Row id -> project number, for labelling rows once siblings are in.
+    const numberOf = new Map<string, string>();
+    const pids = [String(pid)];
+    let relatedNote: string | null = null;
+    const proj = await getProjectById(pid);
+    if (proj) {
+      numberOf.set(String(proj.id), proj.projectNumber || proj.name || String(proj.id));
+      const siblings = await siblingProjectsOf(proj);
+      const withSiblings = includeRelated !== false && siblings.length > 0;
+      relatedNote = mergedRelatedNote(proj.relatedGroup, siblings, withSiblings, "emails");
+      if (withSiblings) for (const sb of siblings) {
+        pids.push(String(sb.id));
+        numberOf.set(String(sb.id), sb.projectNumber || sb.name || String(sb.id));
+      }
+    }
     const rows = await sbGet(
-      "pms_project_emails?project_id=eq." + pid +
-      "&select=record_id,subject,from_name,from_address,to_addresses,direction,email_date,has_attachments,attachment_names,body_text,body_html_compressed" +
+      "pms_project_emails?project_id=" + (pids.length > 1 ? "in.(" + pids.map(encodeURIComponent).join(",") + ")" : "eq." + pid) +
+      "&select=record_id,project_id,subject,from_name,from_address,to_addresses,direction,email_date,has_attachments,attachment_names,body_text,body_html_compressed" +
       "&order=email_date.desc.nullslast&limit=" + lim,
     );
     return asText({
       project: projectNumber, returned: rows.length,
+      ...(relatedNote ? { relatedProjects: relatedNote } : {}),
       ...(!rows.length ? {
         note: "No emails are filed for this project. The log only holds emails filed with the Setty PMS Outlook add-in; emails left in a mailbox or saved to the office drive never reach it.",
         reminder: SHAREPOINT_NUDGE,
       } : {}),
       emails: rows.map((r: any) => ({
+        ...(pids.length > 1 ? { projectNumber: numberOf.get(String(r.project_id)) ?? r.project_id } : {}),
         date: r.email_date, direction: r.direction, from: r.from_name || r.from_address, to: r.to_addresses,
         subject: r.subject, hasAttachments: r.has_attachments, attachments: r.attachment_names, body: emailBody(r),
       })),
@@ -3897,20 +3947,30 @@ mcp.tool("search_notes", {
     "use read_note for the full text. These are the notes saved through the PMS Notes tab. Pages written " +
     "directly in the project's OneNote notebook (pasted emails, letters, printouts) are NOT in this search: " +
     "with a projectNumber the result also lists the notebook's sections as oneNoteSections, and " +
-    "read_document on a section's itemId returns its pages (find:'keyword' searches inside one section).",
+    "read_document on a section's itemId returns its pages (find:'keyword' searches inside one section)." +
+    RELATED_DESC + "each note's project says which record it is on.",
   inputSchema: z.object({
     query: z.string().optional().describe("Keywords in the note text (also matches category and author). Omit to list recent notes."),
     projectNumber: z.string().optional().describe("Scope to one project (number, id, or name)"),
     limit: z.number().optional().describe("Max results (default 25, max 100)"),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ query, projectNumber, limit }) => {
+  handler: async ({ query, projectNumber, includeRelated, limit }) => {
     const lim = Math.min(Math.max(limit ?? 25, 1), 100);
     let pid: string | null = null;
     if (projectNumber) {
       pid = await resolveProjectId(projectNumber);
       if (!pid) return asText({ error: `No project matching \"${projectNumber}\"` });
     }
-    const projects = pid ? [await getProjectById(pid)].filter(Boolean) : await getProjects();
+    let projects = pid ? [await getProjectById(pid)].filter(Boolean) : await getProjects();
+    // The named project stays first: the OneNote lookup below reads projects[0].
+    let relatedNote: string | null = null;
+    if (pid && projects[0]) {
+      const siblings = await siblingProjectsOf(projects[0]);
+      const withSiblings = includeRelated !== false && siblings.length > 0;
+      relatedNote = mergedRelatedNote(projects[0].relatedGroup, siblings, withSiblings, "notes");
+      if (withSiblings) projects = [...projects, ...siblings];
+    }
     const q = (query ?? "").toLowerCase().trim();
     const out: any[] = [];
     for (const p of projects) {
@@ -3945,7 +4005,10 @@ mcp.tool("search_notes", {
         notebook = { oneNoteSectionsError: "Could not look for this project's OneNote notebook: " + String((e as any)?.message ?? e).slice(0, 200) };
       }
     }
-    return asText({ count: out.length, returned: Math.min(out.length, lim), notes: out.slice(0, lim), ...notebook });
+    return asText({
+      count: out.length, returned: Math.min(out.length, lim), notes: out.slice(0, lim), ...notebook,
+      ...(relatedNote ? { relatedProjects: relatedNote } : {}),
+    });
   },
 });
 
@@ -3976,13 +4039,15 @@ mcp.tool("list_milestones", {
   description:
     "List a project's milestones — both billable (phase deliverables, with fee and % complete) " +
     "and non-billable. Shows phase, start/due dates, status, % complete, and whether a due date " +
-    "is pinned (hand-set). Use for schedule and deadline questions.",
+    "is pinned (hand-set). Use for schedule and deadline questions." +
+    RELATED_DESC + "each sibling's own milestones come back under relatedProjects.results.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
     type: z.enum(["billable", "non-billable"]).optional().describe("Filter by milestone type"),
     includeCompleted: z.boolean().optional().describe("Include 100%-complete milestones (default true)"),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ projectNumber, type, includeCompleted }) => {
+  handler: withRelated(async ({ projectNumber, type, includeCompleted }) => {
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching \"${projectNumber}\"` });
     const p = await getProjectById(pid);
@@ -4004,7 +4069,7 @@ mcp.tool("list_milestones", {
         ...((m.links ?? []).length ? { links: outgoingLinks(p, m) } : {}),
       })),
     });
-  },
+  }, { what: "milestones" }),
 });
 
 // ── CA items filed on a drive (1.18.0) ───────────────────────────────────────
@@ -7018,7 +7083,8 @@ mcp.tool("find_document", {
     "reissued that sheet), 'superseded' (one has, with the set that replaced it), 'ambiguous' (the " +
     "filename maps to more than one sheet) or 'unknown' (the register has never seen this file, so " +
     "the hit means 'this document exists here' and nothing more). Results are NOT filtered by status; " +
-    "call get_current_set for the authoritative full issued set.",
+    "call get_current_set for the authoritative full issued set." +
+    RELATED_DESC + "each sibling's own matches (up to 5) come back under relatedProjects.results, so a document filed under the other phase is still found.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
     query: z.string().describe("Plain-language description of the document, e.g. 'fire protection narrative'"),
@@ -7026,8 +7092,9 @@ mcp.tool("find_document", {
     docType: z.string().optional().describe("Restrict to a type: Narrative, Calc, Spec, Comment Log, Transmittal, Minutes, Report, Drawing, Email, Email Attachment, RFI, Submittal, Proposal or Contract. A hard filter when the project is indexed."),
     phase: z.string().optional().describe("Restrict to a design phase: SD, DD, CD, Bid, CA, Programming or Validation. Accepts '100% CD' or 'Construction Documents' too. Derived from the set folder, so files in folders that name no phase are excluded when this is used."),
     limit: z.number().optional().describe("Max results (default 10, max 30)"),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ projectNumber, query, discipline, docType, phase, limit }) => {
+  handler: withRelated(async ({ projectNumber, query, discipline, docType, phase, limit }) => {
     const lim = Math.min(Math.max(limit ?? 10, 1), 30);
     const pid = await resolveProjectId(projectNumber);
     if (!pid) {
@@ -7266,7 +7333,7 @@ mcp.tool("find_document", {
         : `The folder walk hit its cap after ${tree.files.length} files, so results may be incomplete.` } : {}),
       ...(onDrive ? { reminder: SHAREPOINT_NUDGE } : {}),
     });
-  },
+  }, { what: "document matches", siblingArgs: (a: any) => ({ ...a, limit: Math.min(a?.limit ?? 5, 5) }) }),
 });
 
 // ─── SHEET INDEX: TITLE-BLOCK EXTRACTION ────────────────────────────────────
@@ -9155,15 +9222,17 @@ mcp.tool("search_drawings", {
     "'Setty Deliverables (NYSharesite)' shortcut in the project folder) are crawled there automatically — " +
     "coverage.scope names the site when that happens. Projects whose files live on an office network drive " +
     "(DC) are indexed the same way from the drive's Outgoing folder; their file ids start 'az:' and open with " +
-    "view_drawing / read_drawing_schedule / read_document. Nothing here writes to the transmittal register.",
+    "view_drawing / read_drawing_schedule / read_document. Nothing here writes to the transmittal register." +
+    RELATED_DESC + "each sibling's own hits come back under relatedProjects.results, from what is ALREADY indexed for it (a sibling is never indexed by this call; its coverage says what is pending, and asking about it by its own number indexes it). Not with subfolder or indexOnly.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name."),
     query: z.string().optional().describe("What to look for on the sheets, e.g. 'perchloric fume hood', 'FCU-11', '\"emergency generator\" 208V'. Required unless indexOnly is true."),
     subfolder: z.string().optional().describe("Restrict to one folder, exactly as list_project_documents prints it (e.g. 'Outgoing/2026-04-17_Bulletin #13'). Default is the whole Outgoing folder."),
     maxFilesToIndex: z.number().optional().describe("How many not-yet-indexed PDFs to read this call (default 10, max 20; a ~28s time box applies regardless). Pass 0 to search only what is already indexed."),
     indexOnly: z.boolean().optional().describe("Only fill the index, do not search. Use it to pre-load a project before a run of questions."),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
+  handler: withRelated(async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
     const t0 = Date.now();
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -9408,7 +9477,11 @@ mcp.tool("search_drawings", {
         ? "No indexed sheet carries this text. The index covers every PDF in scope, so this is a real miss on the text layer (graphics-only content, or a scanned sheet, would not be found)."
         : "No hit YET — the index is incomplete, see coverage.nextStep.",
     });
-  },
+  }, {
+    what: "drawing hits",
+    siblingArgs: (a: any) => (a?.subfolder || a?.indexOnly ? null : { ...a, maxFilesToIndex: 0 }),
+    skipReason: (a: any) => (a?.indexOnly ? "indexOnly fills the index of the named project only" : "subfolder names a folder of the named project"),
+  }),
 });
 
 // A drive-only (or drive-fallback) region — DC, BT — has no Supabase index
@@ -9495,15 +9568,17 @@ mcp.tool("search_field_photos", {
     "For a region whose files live on the office network drive (DC, BT — no Sites.Selected grant, or " +
     "declared azure_files), passing `project` ALSO walks that project's drive Photos folder directly and " +
     "returns a row per dated subfolder with photos in it (`source: \"drive\"`, no phase/system/tags — " +
-    "that metadata is never on the drive); those carry `folderId` for view_photos instead of `folderUrl`.",
+    "that metadata is never on the drive); those carry `folderId` for view_photos instead of `folderUrl`." +
+    RELATED_DESC + "when `project` names one record, its siblings' sessions are listed too; each session says its project.",
   inputSchema: z.object({
     project: z.string().optional().describe("Project number, id, or part of the project name. Required to see a drive region's photos (there is no bare-browse index for those)."),
     query: z.string().optional().describe("Free text across phase, system, location, address, tags, notes, and photographer"),
     phase: z.string().optional().describe("Phase filter (substring match), e.g. 'Punch List' or 'Existing'"),
     dateFrom: z.string().optional().describe("Only sessions with photos taken on/after this date (YYYY-MM-DD)"),
     dateTo: z.string().optional().describe("Only sessions with photos taken on/before this date (YYYY-MM-DD)"),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ project, query, phase, dateFrom, dateTo }) => {
+  handler: async ({ project, query, phase, dateFrom, dateTo, includeRelated }) => {
     const rows = await sbGetAll(
       "pms_field_photo_sessions?select=project_number,project_name,photo_date,phase,system," +
       "location,address,photographer,notes,tags,photo_count,folder_url,source,created_by,uploaded_at" +
@@ -9511,6 +9586,27 @@ mcp.tool("search_field_photos", {
     );
     let driveRows: any[] = [];
     if (project) { try { driveRows = await driveFieldPhotoRows(project); } catch { /* SharePoint results still stand */ } }
+    // Related Projects: only when `project` names ONE record (a loose word that
+    // matches several is a search, not a project). The siblings are matched by
+    // their own project numbers.
+    const siblingNumbers: string[] = [];
+    let relatedNote: string | null = null;
+    if (project) {
+      try {
+        const pid = await resolveProjectId(project);
+        const proj = pid ? await getProjectById(pid) : null;
+        if (proj) {
+          const siblings = (await siblingProjectsOf(proj)).filter((sb: any) => String(sb.projectNumber || "").trim());
+          const withSiblings = includeRelated !== false && siblings.length > 0;
+          relatedNote = mergedRelatedNote(proj.relatedGroup, siblings, withSiblings, "photo sessions");
+          if (withSiblings) for (const sb of siblings) {
+            const num = String(sb.projectNumber).toLowerCase().trim();
+            siblingNumbers.push(num);
+            try { driveRows.push(...(await driveFieldPhotoRows(num))); } catch { /* the rest still stand */ }
+          }
+        }
+      } catch { /* the named project's sessions still stand */ }
+    }
     const has = (v: unknown, needle: string) => String(v ?? "").toLowerCase().includes(needle);
     let out = [...rows, ...driveRows];
     if (project) {
@@ -9521,7 +9617,10 @@ mcp.tool("search_field_photos", {
       // number — same mismatch numberPrefixMatches guards against for
       // SharePoint folder names, so reuse it here rather than a raw substring
       // check (which would also pull in an unrelated "SAPX266021.01").
-      out = out.filter((r: any) =>
+      // The named project, by the tolerant matcher; a sibling by its own number.
+      const ofSibling = (r: any) =>
+        siblingNumbers.some((n) => has(r.project_number, n) || numberPrefixMatches(r.project_number, n));
+      out = out.filter((r: any) => ofSibling(r) ||
         has(r.project_number, pq) || has(r.project_name, pq) || numberPrefixMatches(r.project_number, pq));
     }
     if (phase) { const ph = phase.toLowerCase().trim(); out = out.filter((r: any) => has(r.phase, ph)); }
@@ -9537,6 +9636,7 @@ mcp.tool("search_field_photos", {
     return asText({
       count: out.length,
       truncated: out.length > CAP,
+      ...(relatedNote ? { relatedProjects: relatedNote } : {}),
       sessions: out.slice(0, CAP).map((r: any) => ({
         project: r.project_number ? `${r.project_number} — ${r.project_name}` : r.project_name,
         date: r.photo_date, phase: r.phase, system: r.system, location: r.location,
@@ -10728,14 +10828,16 @@ mcp.tool("find_equipment", {
     "nothing are interchangeable there). Title-block boilerplate and sheet-number lookalikes (M-501) are " +
     "filtered from enumeration. By default both modes read the ISSUED drawings only: pre-issuance QA copies " +
     "(the QAQC folder) are left out so a sheet is not counted twice. To work a pre-issuance QA set — or any " +
-    "one set — pass its folder as subfolder. Read-only.",
+    "one set — pass its folder as subfolder. Read-only." +
+    RELATED_DESC + "with a tag, each sibling's own answer for that tag comes back under relatedProjects.results. Not when enumerating every tag, and not with subfolder.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name."),
     tag: z.string().optional().describe("One equipment tag, e.g. 'FCU-11'. Omit to enumerate all tags on the project."),
     minHits: z.number().optional().describe("Enumeration mode: only tags with at least this many text hits (default 3)."),
     subfolder: z.string().optional().describe("Limit to ONE set folder, spelled as list_project_documents reports it, e.g. '09 ✅ QAQC/2026-11-10_100% CD QAQC' or 'Outgoing/2026-04-17_Bulletin #13'. Required to see a pre-issuance QA set; omit for the issued drawings."),
+    includeRelated: INCLUDE_RELATED,
   }),
-  handler: async ({ projectNumber, tag, minHits, subfolder }) => {
+  handler: withRelated(async ({ projectNumber, tag, minHits, subfolder }) => {
     const folder = subfolder?.trim() ? subfolder.trim().replace(/^\/+|\/+$/g, "") : null;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -10858,7 +10960,11 @@ mcp.tool("find_equipment", {
       } : {}),
       note: "Schedule-flagged sheets first: read_drawing_schedule reads the scheduled capacities there; view_drawing shows the unit in place; read_rfi_submittal opens a CA item in full.",
     });
-  },
+  }, {
+    what: "answer for the tag",
+    siblingArgs: (a: any) => (a?.tag && !a?.subfolder ? a : null),
+    skipReason: (a: any) => (a?.subfolder ? "subfolder names a folder of the named project" : "enumerating every tag is done one project at a time"),
+  }),
 });
 
 // ── find_related: everything recorded about one sheet, tag or spec section ───
