@@ -451,8 +451,8 @@ polish**).
     caught it? It defaults from the cause; set it when the default is wrong
     (a coordination RFI caused by the contractor's own routing is not).
   - `qaItem`: the checklist item that would have caught it
-    (`get_qa_checklist` lists them; `qa-600` to `qa-603` are RFI
-    prevention, `qa-610` to `qa-616` cross-discipline, `qa-620` to `qa-624`
+    (`get_qa_checklist` lists them; `qa-600` to `qa-605` are RFI
+    prevention, `qa-610` to `qa-616` cross-discipline, `qa-620` to `qa-625`
     bidder's eye). Leave it out when no item covers it: on a preventable RFI
     that gap is the signal a check is missing, and it is more useful than a
     forced match.
