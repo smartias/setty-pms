@@ -137,6 +137,7 @@ import { docsScopeDecision, isBigDocsScope, type DocsScopeHistory } from "./docs
 import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
 } from "./documentSearch.ts";
+import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
 // Outgoing follow-ups (pms_followups): kinds, cadence and due rules. Pure; see its tests.
 import {
   FOLLOWUP_KINDS, FOLLOWUP_SOURCES, FOLLOWUP_CADENCE_DAYS, type FollowupKind,
@@ -1383,6 +1384,31 @@ function recordedFolderName(numPrefix: string): Promise<string | null> {
   return name;
 }
 
+// The project's own "where are the files" setting (project.fileStorage), read
+// the way recordedFolderName reads the folder URL: one row, cached 300 s. Any
+// failure answers "auto", the region's rule.
+const _fileStorage = new Map<string, { at: number; mode: Promise<FileStorageMode> }>();
+function fileStorageFor(numPrefix: string): Promise<FileStorageMode> {
+  const num = String(numPrefix || "").toLowerCase().trim();
+  if (!num) return Promise.resolve("auto");
+  const hit = _fileStorage.get(num);
+  if (hit && (Date.now() - hit.at) < 300000) return hit.mode;
+  const mode = (async (): Promise<FileStorageMode> => {
+    try {
+      const pat = encodeURIComponent(num.replace(/[%_*]/g, "") + "*");
+      const rows = await sbGet(
+        "pms_projects?select=projectNumber:project->>projectNumber,fileStorage:project->>fileStorage" +
+        "&project->>projectNumber=ilike." + pat + "&order=id.asc&limit=25");
+      return pickFileStorage(Array.isArray(rows) ? rows : [], num);
+    } catch (e) {
+      console.warn("[storage] project setting not read:", String((e as any)?.message ?? e));
+      return "auto";
+    }
+  })();
+  _fileStorage.set(num, { at: Date.now(), mode });
+  return mode;
+}
+
 // All document libraries (drives) on a region's site, cached per site.
 // Proposals/Contracts live in their own libraries alongside the main
 // Project Document Library.
@@ -1558,7 +1584,7 @@ function summarizeProject(p: any): Record<string, unknown> {
 // conflict on this line.
 const BUILD = buildLabel(deploymentIdFromEnv((n) => Deno.env.get(n)));
 const mcp = new McpServer({
-  name: "setty-pms", version: "1.36.0",
+  name: "setty-pms", version: "1.37.0",
   schemaAdapter: (schema) => z.toJSONSchema(schema as z.ZodType),
 });
 const asText = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -6720,36 +6746,27 @@ async function projectTree(
     if (shared) { _treeCache.set(numPrefix, shared); return shared; }
   }
 
-  // Drive-based project (1.17.2): the tree is a breadth-first walk of the
-  // project folder on each share that holds it, bounded like the SharePoint
-  // walk (AZ_WALK_MAX_LISTINGS listings, TREE_MAX_FILES files) and cached the
-  // same way, so find_document ranks the same TreeFile rows on either storage.
-  {
-    const team = await teamForProject(numPrefix);
-    const region = await effectiveRegionForTeam(team);
-    if (region.kind !== "sharepoint" && team) {
-      const { hits } = await azureProjectHits(String(team).toUpperCase().trim(), numPrefix);
-      const files: TreeFile[] = []; const libraries: string[] = []; let truncated = false;
-      for (const h of hits) {
-        // The sync's bigger caps reach the drive walk too (it has its own listing
-        // cap, 120, which cut Tivoly's first sync short).
-        const r = await azureWalkFiles(h.ctx, h.folder, h.folder, opts?.maxRequests ?? AZ_WALK_MAX_LISTINGS, maxFiles);
-        if (!r.started) continue;
-        libraries.push(h.ctx.label + ":");
-        for (const f of r.files) { if (files.length >= maxFiles) { truncated = true; break; } files.push(f); }
-        truncated = truncated || r.truncated;
-      }
-      const out = { at: Date.now(), files, libraries, truncated };
-      if (!opts) { _treeCache.set(numPrefix, out); await treeToDb(numPrefix, out); }
-      return out;
-    }
-  }
-
-  const drives = await siteDrives(await teamForProject(numPrefix));
+  // Which storage holds this project's files: the region's rule, unless the
+  // project carries its own (project.fileStorage; see projectStorage.ts).
+  const team = await teamForProject(numPrefix);
+  const region = await effectiveRegionForTeam(team);
+  const plan = storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0);
   const files: any[] = [];
   const libraries: string[] = [];
   let requests = 0;
   let truncated = false;
+
+  // SharePoint first when both are walked, so the file cap is spent there
+  // before the drive. A site that cannot be read is fatal only when SharePoint
+  // is all that was asked for.
+  let drives: Array<{ id: string; name: string }> = [];
+  if (plan.sharepoint) {
+    try { drives = await siteDrives(team); }
+    catch (e) {
+      if (!plan.drive) throw e;
+      console.warn("[tree] SharePoint not read for", numPrefix, String((e as any)?.message ?? e));
+    }
+  }
 
   for (const dr of drives) {
     let root: any = null;
@@ -6808,6 +6825,22 @@ async function projectTree(
       level = nextLevel;
     }
     if (level.length && (requests >= maxRequests || files.length >= maxFiles)) truncated = true;
+  }
+
+  // Network drive (1.17.2; per project since 1.37.0): a breadth-first walk of
+  // the project folder on each share that holds it, bounded like the
+  // SharePoint walk and returning the same TreeFile rows, so find_document
+  // ranks them alike. The sync's bigger caps reach this walk too (its own
+  // listing cap, 120, cut Tivoly's first sync short).
+  if (plan.drive && team) {
+    const { hits } = await azureProjectHits(String(team).toUpperCase().trim(), numPrefix);
+    for (const h of hits) {
+      const r = await azureWalkFiles(h.ctx, h.folder, h.folder, opts?.maxRequests ?? AZ_WALK_MAX_LISTINGS, maxFiles);
+      if (!r.started) continue;
+      libraries.push(h.ctx.label + ":");
+      for (const f of r.files) { if (files.length >= maxFiles) { truncated = true; break; } files.push(f); }
+      truncated = truncated || r.truncated;
+    }
   }
   const out = { at: Date.now(), files, libraries, truncated };
   if (opts) return out;

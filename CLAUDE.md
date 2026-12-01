@@ -72,6 +72,11 @@ browser (PMS pages) or from the connector (app permissions).
   `SP_DRIVE_ID_HARDCODED` drive, named `<projectNumber> - <name>`; the last
   segment of `project.projectFolderUrl` (via `safeDecodeFolderUrl`, trailing
   slash stripped) is the drive-root-relative path.
+- Where the connector looks for one project's files is `project.fileStorage`
+  ("", `sharepoint`, `drive`, `both`; Overview tab, "Claude searches documents
+  in"). Empty means the region's rule (`pms_regions`). It only steers the
+  connector's folder walk (`projectStorage.ts`); PMS pages still save to
+  SharePoint.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-01-pms-v228-project-number-guard";
+    window.__appVersion = "2026-12-01-pms-v229-file-storage-setting";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -23740,6 +23740,12 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
               </Field>
             )}
 
+            {!isPipeline(project) && (
+              <Field label="Claude searches documents in" style={{ gridColumn: "1 / -1" }}>
+                <FileStorageField project={project} onUpdate={updateField} />
+              </Field>
+            )}
+
             <Field label="External Sites & Links" style={{ gridColumn: "1 / -1" }}>
               <ExternalLinksField project={project} onChange={onUpdate} />
             </Field>
@@ -33348,6 +33354,33 @@ function TermContractFolderField({ termContract, onUpdate }) {
           named <strong>{previewName}</strong>
         </div>
       )}
+    </div>
+  );
+}
+
+// Where the Claude connector looks for THIS project's documents. Stored as
+// project.fileStorage: "" (the region's rule), "sharepoint", "drive" or
+// "both". The connector reads it in projectTree (pms-mcp projectStorage.ts);
+// it changes what "find a document" and the nightly document index cover, and
+// nothing else: no file moves, and the PMS keeps saving where it always did.
+// The index is rebuilt about once a day, so a change shows in searches by the
+// next day.
+function FileStorageField({ project, onUpdate }) {
+  const value = ["sharepoint", "drive", "both"].includes(project.fileStorage) ? project.fileStorage : "";
+  const team = (project.team || "").trim().toUpperCase();
+  return (
+    <div>
+      <select value={value} onChange={e => onUpdate("fileStorage", e.target.value)}
+        aria-label="Where Claude searches this project's documents" style={{ fontSize: 13, minWidth: 260 }}>
+        <option value="">Automatic (the {team || "office"} default)</option>
+        <option value="sharepoint">SharePoint folder only</option>
+        <option value="drive">Network drive only</option>
+        <option value="both">SharePoint and network drive</option>
+      </select>
+      <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
+        Pick where this project's files really are. It only changes what Claude's document search covers; no file is moved.
+        A change shows up in searches within about a day.
+      </div>
     </div>
   );
 }
