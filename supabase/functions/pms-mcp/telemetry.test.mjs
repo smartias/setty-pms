@@ -28,6 +28,19 @@ const RESULT_ARRAY_KEYS = [
   "results", "items", "emails", "notes", "projects", "documents", "files", "sheets",
   "findings", "entries", "matches", "milestones", "contacts", "companies", "photos",
 ];
+function relatedResultCount(payload) {
+  const results = payload?.relatedProjects?.results;
+  if (!Array.isArray(results)) return 0;
+  let sum = 0;
+  for (const r of results) {
+    if (!r || typeof r !== "object" || r.error) continue;
+    if (typeof r.count === "number") { sum += Math.max(r.count, 0); continue; }
+    for (const k of RESULT_ARRAY_KEYS) {
+      if (Array.isArray(r[k])) { sum += r[k].length; break; }
+    }
+  }
+  return sum;
+}
 function classifyResult(payload, recordTool = false) {
   if (!payload || typeof payload !== "object") return { outcome: "hit", resultCount: null, detail: null };
   if (payload.error) {
@@ -40,6 +53,14 @@ function classifyResult(payload, recordTool = false) {
     }
   }
   if (count === 0) {
+    // Nothing on the named project, but its Related Projects siblings answered
+    // too (relatedSearch.ts attaches each sibling's own result). If any of them
+    // found something the caller was served, so this is a hit: logging it
+    // `empty` counted a document found under the sibling phase as a miss.
+    const related = relatedResultCount(payload);
+    if (related > 0) {
+      return { outcome: "hit", resultCount: related, detail: `0 on the named project; ${related} on related project(s)` };
+    }
     return { outcome: "empty", resultCount: 0, detail: payload.reason ? String(payload.reason).slice(0, 300) : null };
   }
   return { outcome: "hit", resultCount: count, detail: null };
@@ -67,6 +88,26 @@ check(classifyResult({ project: {} }).outcome === "hit" && classifyResult({ proj
 check(classifyResult("plain text").outcome === "hit" && classifyResult(null).outcome === "hit",
   "non-object payloads are hits");
 check(classifyResult({ count: 2, results: [] }).resultCount === 2, "resultCount is the count, not the array length");
+// Related Projects: a miss on the named project that a sibling answered is a hit.
+{
+  const sib = (extra) => ({ count: 0, sheets: [], relatedProjects: { group: "G", included: true, results: extra } });
+  const found = classifyResult(sib([{ project: "A.01", count: 3, sheets: [{}, {}, {}] }, { project: "A.02", count: 0, sheets: [] }]));
+  check(found.outcome === "hit" && found.resultCount === 3, "0 on the named project and 3 on a sibling is a hit of 3");
+  check(/0 on the named project; 3 on related/.test(found.detail), "the detail says the rows came from related projects");
+  check(classifyResult(sib([{ project: "A.01", milestones: [{}, {}] }, { project: "A.02", count: 1 }])).resultCount === 3,
+    "a sibling with no count is read by its array; siblings are summed");
+  check(classifyResult(sib([{ project: "A.01", count: 0 }, { project: "A.02", error: "drive unreachable" }])).outcome === "empty",
+    "nothing on any sibling, or a sibling that failed, is still empty");
+  check(classifyResult(sib([{ project: "A.01", error: "x", count: 5 }])).outcome === "empty", "a failed sibling counts for nothing");
+  check(classifyResult({ count: 0, relatedProjects: "Includes notes from sibling project(s) ..." }).outcome === "empty",
+    "the merged-list tools' sentence is not a result list (their count already includes siblings)");
+  check(classifyResult({ count: 0, relatedProjects: { included: false, note: "left out" } }).outcome === "empty",
+    "siblings left out (includeRelated: false) leaves an empty result empty");
+  check(classifyResult({ count: 2, relatedProjects: { results: [{ count: 9 }] } }).resultCount === 2,
+    "a hit on the named project keeps its own count");
+  check(classifyResult({ count: 0, reason: "no folder", relatedProjects: { results: [{ count: 0 }] } }).detail === "no folder",
+    "an empty result keeps its reason");
+}
 
 // ── 2. projectArgName ───────────────────────────────────────────────────────
 check(projectArgName({ projectNumber: "SAPX196006.00" }) === "projectNumber", "projectNumber recorded");
@@ -97,7 +138,7 @@ const normalise = (body) => body
   .split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n")
   .replace(/: number \| null/g, "").replace(/: any/g, "").replace(/: string/g, "")
   .replace(/\s+/g, " ").trim();
-for (const fn of ["classifyResult", "projectArgName"]) {
+for (const fn of ["classifyResult", "relatedResultCount", "projectArgName"]) {
   const a = extractBody(shipped, fn);
   const b = extractBody(here, fn);
   check(a !== null, `could not find ${fn} in index.ts — extractor needs updating`);
