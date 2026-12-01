@@ -5,6 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   sheetTokenRe, pageCandidates, resolveSheetAssignments, assignSheetsFromList, DRAWING_LIST_LAYOUT,
+  assignSheetsFromProjectList, projectSheetIndex, PROJECT_LIST_LAYOUT,
 } from "./sheetFromDrawingList.ts";
 
 const LIST = [
@@ -195,4 +196,70 @@ test("the connector runs this rule and only fills empty rows", () => {
   assert.ok(shipped.includes('{ sheets_rule: DRAWING_LIST_LAYOUT }'), "a file is marked done under the rule's name");
   const mig = readFileSync(new URL("../../migrations/20261124110000_drawing_index_sheets_rule.sql", import.meta.url), "utf8");
   assert.ok(mig.includes("add column if not exists sheets_rule text"));
+});
+
+// ── Sheets the rest of the project names ─────────────────────────────────────
+
+const KNOWN = [
+  { sheetNo: "M-101", sheetTitle: "FIRST FLOOR HVAC PLAN" },
+  { sheetNo: "M-102", sheetTitle: "SECOND FLOOR HVAC PLAN" },
+  { sheetNo: "M101", sheetTitle: "First Floor HVAC Plan" },          // the same sheet, from another file
+  { sheetNo: "P-501", sheetTitle: "PLUMBING DETAILS" },
+  { sheetNo: "P-502", sheetTitle: "PLUMBING DETAILS" },                // a title two sheets share
+  { sheetNo: "E-001", sheetTitle: "ELECTRICAL NOTES" },
+  { sheetNo: "E-002", sheetTitle: "ELECTRICAL NOTES AND SYMBOLS" },    // ...or that begins a longer one
+  { sheetNo: "FA1.1", sheetTitle: "BASEMENT FLOOR PLAN FIRE ALARM" },
+  { sheetNo: "G-001", sheetTitle: "NOTES" },                           // one word
+];
+const TB = " SETTY PROJECT NUMBER 1234 ";
+
+test("a book with no list of its own is numbered from the project's sheets, by number and title", () => {
+  const out = assignSheetsFromProjectList([
+    page(1, "SUPPLY DUCT UP TO ROOF" + TB + "FIRST FLOOR HVAC PLAN M-101"),
+    page(2, "RETURN DUCT" + TB + "SECOND FLOOR HVAC PLAN M 102 SEE M-101 FOR CONTINUATION"),
+    page(3, "A PLAN NOBODY LISTED" + TB + "THIRD FLOOR HVAC PLAN M-103"),
+  ], KNOWN);
+  assert.deepEqual(out.map((a) => [a.page, a.sheetNo]), [[1, "M-101"], [2, "M-102"]]);
+  assert.equal(out[0].sheetTitle, "FIRST FLOOR HVAC PLAN");
+});
+
+test("the number alone, or the title alone, numbers nothing", () => {
+  assert.deepEqual(assignSheetsFromProjectList([page(1, "SEE M-101 FOR DUCT SIZES" + TB + "ROOF PLAN")], KNOWN), []);
+  assert.deepEqual(assignSheetsFromProjectList([page(1, "FIRST FLOOR HVAC PLAN" + TB + "M-201")], KNOWN), []);
+});
+
+test("a title two sheets share, a title that begins a longer one, and a one-word title are not used", () => {
+  const titles = projectSheetIndex(KNOWN).map((r) => r.sheetNo + " " + r.title);
+  assert.ok(!titles.some((t) => t.includes("PLUMBING DETAILS")));
+  assert.ok(!titles.includes("E-001 ELECTRICAL NOTES"));
+  assert.ok(titles.includes("E-002 ELECTRICAL NOTES AND SYMBOLS"), "the longer title still tells its sheet apart");
+  assert.ok(!titles.some((t) => t.startsWith("G-001")));
+  assert.deepEqual(assignSheetsFromProjectList([page(1, "PLUMBING DETAILS P-502 SEE P-501")], KNOWN), []);
+});
+
+test("a sheet with a part suffix is not taken for the sheet without one", () => {
+  assert.deepEqual(assignSheetsFromProjectList([page(1, "BASEMENT FLOOR PLAN - FIRE ALARM FA1.1-IS")], KNOWN), []);
+  assert.equal(assignSheetsFromProjectList([page(1, "BASEMENT FLOOR PLAN - FIRE ALARM FA1.1")], KNOWN)[0].sheetNo, "FA1.1");
+});
+
+test("a page that fits two sheets, and a sheet that fits two pages, settle nothing", () => {
+  const cover = "DRAWING LIST M-101 FIRST FLOOR HVAC PLAN M-102 SECOND FLOOR HVAC PLAN";
+  assert.deepEqual(assignSheetsFromProjectList([page(1, cover)], KNOWN), []);
+  assert.deepEqual(assignSheetsFromProjectList([
+    page(1, "FIRST FLOOR HVAC PLAN M-101"), page(2, "FIRST FLOOR HVAC PLAN M-101"),
+  ], KNOWN), []);
+});
+
+test("nothing known, nothing numbered", () => {
+  assert.deepEqual(assignSheetsFromProjectList([page(1, "FIRST FLOOR HVAC PLAN M-101")], []), []);
+});
+
+test("the connector runs the project pass after the book's own list, and only fills empty rows", () => {
+  const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.equal(PROJECT_LIST_LAYOUT, "project-list.1");
+  assert.ok(shipped.includes("title_block_layout: PROJECT_LIST_LAYOUT,"), "rows it fills are stamped, so they can be found and undone");
+  assert.ok(shipped.includes("{ sheets_rule: PROJECT_LIST_LAYOUT }"), "a file is marked done");
+  assert.ok(shipped.includes('"pms_drawing_text?select=page,text&item_id=eq." + id + "&sheet_no=is.null&order=page.asc"'), "only unnumbered pages are read");
+  assert.ok(shipped.includes("knownBy.set(prefix, Array.isArray(waiting) && waiting.length ? null : await projectKnownSheets(prefix))"),
+    "a project waits until every file has had its own-list pass");
 });

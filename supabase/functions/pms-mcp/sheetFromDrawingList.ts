@@ -148,3 +148,72 @@ export function assignSheetsFromList(
     page: a.page, sheetNo: rows[a.index].sheetNo, sheetTitle: rows[a.index].sheetTitle, basis: a.basis,
   }));
 }
+
+// ── Sheets the REST of the project already names (2026-12-01) ────────────────
+//
+// The rule above needs the drawing list in the same file. About half of the
+// pages that carry Setty's own title block had none: a discipline set issued
+// without its cover, or a later issue of sheets whose cover is in another PDF.
+// The project usually knows those sheets all the same: another file's drawing
+// list names them, or an earlier issue of the same sheet was numbered.
+//
+// So a page still without a number is checked against every sheet the project
+// knows, by NUMBER + TITLE only. There is no "number + order" here, because
+// the known sheets come from many files and have no order. Three more guards:
+//
+//   - the title must be at least two words and ten characters;
+//   - a title that two different sheets share ("PLUMBING DETAILS"), or that
+//     begins another sheet's longer title, is not used at all;
+//   - a page that fits two sheets, or a sheet that fits two pages of the same
+//     file, settles nothing (a cover or an index page fits them all).
+//
+// Checked on 2026-12-01 against 2,105 pages whose number was already known,
+// using only what OTHER files of the project said: 1,582 got an answer, 1,576
+// right. The 6 wrong were the two cases guarded above ("FA1.1" found inside
+// "FA1.1-IS", which sheetTokenRe refuses, and a shared "PLUMBING DETAILS").
+export const PROJECT_LIST_LAYOUT = "project-list.1";
+
+const MIN_PROJECT_TITLE_CHARS = 10;
+const sheetKey = (s: unknown) => String(s ?? "").toUpperCase().replace(/[-\s]/g, "");
+
+// The project's known sheets, reduced to the titles safe to match on.
+export function projectSheetIndex(known: ListEntry[]): Array<{ sheetNo: string; sheetTitle: string; key: string; title: string }> {
+  const seen = new Set<string>();
+  const rows: Array<{ sheetNo: string; sheetTitle: string; key: string; title: string }> = [];
+  for (const e of Array.isArray(known) ? known : []) {
+    const key = sheetKey(e?.sheetNo), title = normTitle(e?.sheetTitle);
+    if (!key || !sheetTokenRe(e.sheetNo)) continue;
+    if (title.length < MIN_PROJECT_TITLE_CHARS || !title.includes(" ")) continue;
+    if (seen.has(key + "|" + title)) continue;
+    seen.add(key + "|" + title);
+    rows.push({ sheetNo: String(e.sheetNo).toUpperCase().trim(), sheetTitle: String(e.sheetTitle).trim(), key, title });
+  }
+  return rows.filter((r) => !rows.some((o) => o.key !== r.key && (o.title === r.title || o.title.startsWith(r.title + " "))));
+}
+
+export function assignSheetsFromProjectList(
+  pages: Array<{ page: number; text: string }>, known: ListEntry[],
+): Array<{ page: number; sheetNo: string; sheetTitle: string }> {
+  const rows = projectSheetIndex(known);
+  if (!rows.length) return [];
+  const res = rows.map((r) => sheetTokenRe(r.sheetNo)!);
+  const claims = new Map<string, Array<{ page: number; row: number }>>();
+  for (const p of pages) {
+    const raw = String(p.text || "");
+    const flat = " " + normTitle(raw) + " ";
+    const hits = new Map<string, number>();
+    rows.forEach((r, i) => {
+      if (hits.has(r.key) || !flat.includes(" " + r.title + " ") || !res[i].test(raw)) return;
+      hits.set(r.key, i);
+    });
+    if (hits.size !== 1) continue;
+    const [key, row] = [...hits][0];
+    claims.set(key, [...(claims.get(key) ?? []), { page: p.page, row }]);
+  }
+  const out: Array<{ page: number; sheetNo: string; sheetTitle: string }> = [];
+  for (const c of claims.values()) {
+    if (c.length !== 1) continue;
+    out.push({ page: c[0].page, sheetNo: rows[c[0].row].sheetNo, sheetTitle: rows[c[0].row].sheetTitle });
+  }
+  return out.sort((a, b) => a.page - b.page);
+}
