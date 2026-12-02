@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX, cleanUnreadSheets, cleanKnowledgeResults } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries } from "./qaChecklistResults.ts";
 
 const here = new URL(".", import.meta.url);
 const read = (p) => readFileSync(new URL(p, here), "utf8");
@@ -120,4 +120,28 @@ test("knowledge results: the same entry twice keeps the last", () => {
   assert.equal(results.length, 1);
   assert.equal(results[0].disposition, "finding");
   assert.deepEqual(cleanKnowledgeResults(null).results, []);
+});
+
+// ── finding and flag entries must cite a punch-list row ──────────────────────
+test("uncited findings: finding and flag entries need a #id that exists on the project", () => {
+  const known = new Set([695, 712]);
+  const got = uncitedFindingEntries(
+    [
+      { itemId: "qa-126", disposition: "finding", note: "No temporary power note; see #712." },
+      { itemId: "qa-140", disposition: "finding", note: "Plan vs schedule disagree." },
+      { itemId: "qa-062", disposition: "flag", note: "see #9999" },
+      { itemId: "qa-003", disposition: "clean", note: "all six sheets present" },
+      { itemId: "qa-020", disposition: "not attempted" },
+      { itemId: "qa-600", disposition: "finding", note: "see #695 and #9998" },
+    ],
+    [
+      { ref: "practice:5b86257d", disposition: "finding", note: "#712" },
+      { ref: "email:2026-11-06", disposition: "flag", note: "still open" },
+    ],
+    known,
+  );
+  assert.deepEqual(got.map((g) => [g.where, g.ref]), [["checklist", "qa-140"], ["checklist", "qa-062"], ["knowledge", "email:2026-11-06"]]);
+  assert.match(got[0].problem, /cites no punch-list row/);
+  assert.match(got[1].problem, /#9999, not a finding on this project/);
+  assert.deepEqual(uncitedFindingEntries(null, null, known), []);
 });

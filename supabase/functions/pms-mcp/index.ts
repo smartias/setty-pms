@@ -76,7 +76,7 @@ import { buildLedgerMatcher, sheetKey, normalizeTag, scheduleRowsForTag } from "
 import { issuedSets, backcheckStatus } from "./backcheckCandidates.ts";
 // The floor under the QA action standard: flags "Coordinate." and the like. Pure; see its tests.
 import { actionProblem, ACTION_STANDARD } from "./qaAction.ts";
-import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKnowledgeResults, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX, QA_KNOWLEDGE_RESULTS_MAX, QA_KNOWLEDGE_KINDS } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX, QA_KNOWLEDGE_RESULTS_MAX, QA_KNOWLEDGE_KINDS } from "./qaChecklistResults.ts";
 // Other disciplines' drawings in the index, kept apart from what Setty issued. Pure; see its tests.
 import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 // Reading a large PDF in byte ranges instead of downloading it whole. See its tests.
@@ -11892,6 +11892,18 @@ mcp.tool("record_qa_findings", {
         failed.push({ title: f.title, reason: String((e as any)?.message ?? e).slice(0, 150) });
       }
     }
+    // A checklist or knowledge entry marked finding or flag must point at a
+    // punch-list row; one that cites nothing (or an id that is not this
+    // project's) is a finding nobody will work. Advisory: a failed read of the
+    // ledger skips the check, never the recording.
+    let uncited: ReturnType<typeof uncitedFindingEntries> = [];
+    if ((cleaned && cleaned.results.length && !extrasNotStored) || (knowledge && knowledge.results.length && !knowledgeNotStored)) {
+      try {
+        const rows: any[] = await sbGetAll("pms_qa_findings?select=id&project=eq." + encodeURIComponent(project));
+        const known = new Set<number>(rows.map((r) => Number(r.id)));
+        uncited = uncitedFindingEntries(cleaned && !extrasNotStored ? cleaned.results : null, knowledge && !knowledgeNotStored ? knowledge.results : null, known);
+      } catch { /* the check is a guard, not a gate */ }
+    }
     // The line the person who ran the review sees first. A review takes an
     // hour or more and people step away; "did it finish?" must be answered at
     // the top of the chat, not inferred from a summary (Skyport, 2026-12-02).
@@ -11909,6 +11921,10 @@ mcp.tool("record_qa_findings", {
       project, reviewId: review.id, recorded: recorded.length, findingIds: recorded,
       ...(failed.length ? { failed } : {}),
       ...(unread && !unreadNotStored ? { unreadSheetsStored: unread.length } : {}),
+      ...(uncited.length ? {
+        uncitedFindings: uncited.slice(0, 60),
+        uncitedFindingsNote: `${uncited.length} checklist or knowledge entr${uncited.length === 1 ? "y is" : "ies are"} marked finding or flag but point at no punch-list row on this project. For each: record the finding (findings) if it is not on the punch list, or correct the note to cite its #id, then send the corrected entries again with reviewId: ${review.id}. A finding with no punch-list row is never worked or back-checked.`,
+      } : {}),
       ...(knowledge && !knowledgeNotStored ? {
         knowledgeResultsStored: knowledge.results.length,
         knowledgeCounts: checklistCountsLine(knowledge.counts),
