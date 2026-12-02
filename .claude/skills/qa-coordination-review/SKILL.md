@@ -173,6 +173,29 @@ does not read drawings. Everything below still applies: use the packet's
 answers where it has them, and do the step by hand where it reports a gap
 (`coverage.gaps`), an empty set, or a background as not found.
 
+**Then call `find_latest_drawing_sets`** for the project. It returns, for each
+discipline, the newest drawing PDFs on file wherever they were put: the dated
+folders under each discipline's `04-PDF-CHECK SETS` on the office drive (read
+live), the QA-QC folder, Outgoing and SharePoint. Use it to choose what to
+review when the user did not name a set, and to check the set they named is
+the newest one:
+
+- Review each discipline's `latest` set. When `latestIssued` is older, that is
+  what the client holds; say which one you reviewed.
+- `newerPartials` (demo sheets, single sheets) are newer than the full set:
+  read them too and say they are partial.
+- `qcMarkups` are marked-up copies of the set from an earlier internal check:
+  read them in Step 1 as prior reviewer comments and back-check them.
+- A discipline marked `stale` lags the newest one by more than 30 days. Before
+  reviewing it against the others, ask the person running QA whether a newer
+  plot exists. If they are not there to answer, review it, and say in the
+  coverage note and the header which date each discipline was reviewed at;
+  do not record a finding whose only cause is that one set is older.
+- `notFound` disciplines may simply not be in Setty's scope; check the project
+  before calling a set missing.
+- Show the summary lines (discipline, date, folder) in the report header.
+- If the tool is missing or fails, browse the folders by hand as below.
+
 ### Where in the lifecycle — say it, and let it shape the review
 
 QA is not one event. Identify which moment this review serves and state it
