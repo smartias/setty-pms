@@ -173,6 +173,7 @@ test("a full review accounts for lessons, preferences, action items, minutes, em
   const src = read("index.ts");
   assert.match(src, /missingRequiredSources\(/);
   assert.match(src, /recordSourcesMissing/);
+  assert.match(src, /Not checked: \$\{sourcesMissing/, "the person running QA sees the gap in doneMessage, not only Claude");
   const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
   assert.match(skill, /recordSourcesMissing/);
 });

@@ -12042,7 +12042,8 @@ mcp.tool("record_qa_findings", {
         (cleaned && !extrasNotStored ? `, ${cleaned.results.length} checklist results` : "") +
         (unread && unread.length ? `. ${unread.length} sheet${unread.length === 1 ? "" : "s"} or schedule${unread.length === 1 ? "" : "s"} could NOT be read (${unread.map((u) => u.sheet).join(", ")}): a person must check ${unread.length === 1 ? "it" : "them"}` : "") +
         (failed.length ? `. ${failed.length} finding${failed.length === 1 ? "" : "s"} did NOT save (see failed)` : "") +
-        ". It is in the project's QA Reviews tab.";
+        ". It is in the project's QA Reviews tab." +
+        (sourcesMissing.length ? ` \u26a0\ufe0f Not checked: ${sourcesMissing.map((m) => m.label.replace(/\s*\(.*\)$/, "")).join(", ")}. Ask Claude to run ${sourcesMissing.length === 1 ? "it" : "them"} before relying on this review.` : "");
     return asText({
       doneMessage,
       doneMessageNote: "Open your final reply to the user with doneMessage, word for word, as its first line, before the punch list summary.",
