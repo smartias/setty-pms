@@ -275,6 +275,28 @@ EVERYTHING and for coordinating everyone, so:
      the report that the set is not in the transmittal register and that
      issuing through the transmittal tool is what enables revision tracking
      and back-check benchmarking on this project.
+   - **A set on the office drive** (its file ids start `az:`, e.g. a
+     `04-PDF-CHECK SETS` folder on N:) is NOT in the drawing index:
+     `search_drawings`, `extract_sheet_index`, `find_equipment` and the tag
+     tools answer empty for it, and that is not a reason to mark their
+     items `not attempted`. Work the set file by file instead: find the PDF
+     with `list_project_documents` (browse the `driveAnnex` folder), read
+     each page's text with `read_document`, read every schedule with
+     `read_drawing_schedule` **itemId + page** (direct mode, no index
+     needed), and look at plans and fine print with `view_drawing` **itemId
+     + page + region**. Build the sheet list and the equipment and tag list
+     yourself from that text, and do the tag-to-schedule and
+     plan-to-schedule checks by hand from it. Say in `coverage` that the
+     set is on the office drive and was read file by file. Look in the
+     drive's `40-..._SPECS` folder for the spec book before calling it
+     missing.
+   - **Zoom before you give up on a value.** A full-sheet render shows
+     layout only. Panel schedules, voltage-drop tables, key notes and
+     clearances need `region` (top-left / top-right / bottom-left /
+     bottom-right / center); try the region that holds the table, and the
+     next one over if the table sits on a seam. A sheet goes in
+     `unreadSheets` only after a zoomed render failed or still was not
+     legible, never because the full-sheet render was too small.
 2. **Derive the phase from the deliverable/set name** — `100% CD` → CD,
    `DD Progress` → DD, `Permit Set` → Permit, `Bid Set` / `Addendum` → Bid.
    Say which phase you derived and from what. A name that says Bulletin, RFI

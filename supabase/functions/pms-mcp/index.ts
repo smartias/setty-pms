@@ -10123,6 +10123,44 @@ async function renderDrawingPage(pdfBytes: Uint8Array, pageInFile: number, regio
   }
 }
 
+// Draw one region of a page into a bitmap the size of that region, through the
+// PDFium calls @hyzyla/pdfium wraps (its render() always draws the whole page).
+// FPDF_RenderPageBitmap takes the page's on-bitmap origin and full size, so a
+// negative origin shifts the region into the frame and PDFium clips the rest.
+// Returns RGBA bytes, or null when the library's internals are not as
+// expected (the caller then renders the whole page and crops). Closes the
+// page, as render() does.
+const PDFIUM_BGRA = 4;                      // FPDFBitmap_BGRA
+const PDFIUM_RENDER_FLAGS = 0x10 | 0x01 | 0x02; // REVERSE_BYTE_ORDER (gives RGBA) | ANNOT | LCD_TEXT, as render() uses
+function renderRegionDirect(pg: any, wPt: number, hPt: number, box: { fx: number; fy: number; fw: number; fh: number }): { width: number; height: number; data: Uint8Array } | null {
+  const m = pg?.module;
+  const pageIdx = pg?.pageIdx;
+  if (!m || typeof pageIdx !== "number" || typeof m._FPDF_RenderPageBitmap !== "function" ||
+      typeof m._FPDFBitmap_CreateEx !== "function" || typeof m.wasmExports?.malloc !== "function") return null;
+  const scale = drawingRenderScale(wPt, hPt, box);
+  const fullW = Math.floor(wPt * scale), fullH = Math.floor(hPt * scale);
+  const x = Math.max(0, Math.round(box.fx * fullW)), y = Math.max(0, Math.round(box.fy * fullH));
+  const w = Math.min(fullW - x, Math.round(box.fw * fullW)), h = Math.min(fullH - y, Math.round(box.fh * fullH));
+  if (w <= 8 || h <= 8) return null;
+  const size = w * h * 4;
+  const ptr = m.wasmExports.malloc(size);
+  if (!ptr) return null;
+  try {
+    const bmp = m._FPDFBitmap_CreateEx(w, h, PDFIUM_BGRA, ptr, w * 4);
+    if (!bmp) return null; // page still open: the caller's fallback can render it
+    try {
+      m._FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
+      m._FPDF_RenderPageBitmap(bmp, pageIdx, -x, -y, fullW, fullH, 0, PDFIUM_RENDER_FLAGS);
+    } finally {
+      m._FPDFBitmap_Destroy(bmp);
+      try { m._FPDF_ClosePage(pageIdx); } catch { /* render() closes it the same way */ }
+    }
+    return { width: w, height: h, data: m.HEAPU8.slice(ptr, ptr + size) };
+  } finally {
+    m.wasmExports.free(ptr);
+  }
+}
+
 async function renderDrawingPageOnce(pdfBytes: Uint8Array, pageInFile: number, region: ViewDrawingRegion, Image: any): Promise<{ b64: string; mimeType: string; width: number; height: number; pageCount: number | null }> {
   const library = await pdfiumLibrary();
   let doc: any = null;
@@ -10138,6 +10176,25 @@ async function renderDrawingPageOnce(pdfBytes: Uint8Array, pageInFile: number, r
     // ONE render on this page object.
     const pg = doc.getPage(pageInFile - 1);
     const { wPt, hPt } = drawingPageSize(pg);
+    // A zoomed region is drawn straight into a bitmap the size of the REGION.
+    // Rendering the whole page at zoom scale and cropping afterwards held a
+    // ~22MB page bitmap three times over (wasm heap, the copy out, imagescript)
+    // on a 36x24 sheet, and the isolate was killed before it answered: Claude
+    // shows "upstream closed the stream" (Skyport EM-601, 2026-12-02, five
+    // failures, no telemetry row because the finally never ran). Same pixels,
+    // about 60MB less at peak. Falls back to render-and-crop when the library
+    // does not expose what this needs.
+    if (region !== "full" && wPt > 0 && hPt > 0) {
+      const direct = renderRegionDirect(pg, wPt, hPt, box);
+      if (direct) {
+        const img = new Image(direct.width, direct.height);
+        img.bitmap.set(direct.data);
+        let bytes: Uint8Array = await img.encode();
+        let mimeType = "image/png";
+        if (bytes.length > VIEW_DRAWING_MAX_IMG_BYTES) { bytes = await img.encodeJPEG(80); mimeType = "image/jpeg"; }
+        return { b64: b64FromBuffer(bytes), mimeType, width: img.width, height: img.height, pageCount };
+      }
+    }
     let rendered: any;
     if (wPt > 0 && hPt > 0) {
       rendered = await pg.render({ scale: drawingRenderScale(wPt, hPt, box), render: "bitmap" });
