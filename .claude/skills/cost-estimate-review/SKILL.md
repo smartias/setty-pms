@@ -52,8 +52,9 @@ estimate that came by email is under the project's Emails folder
 `read_document` with the `itemId`. A workbook comes back sheet by sheet: read
 the summary sheet and every MEP trade sheet. For a long PDF use `find` for
 "SUMMARY", "DIVISION 23", "MECHANICAL", "ELECTRICAL", "PLUMBING" and `pages`
-for the ranges. Pages marked `[OCR]` were read from an image: treat their
-numbers as needing a second look, and say so in `unknowns` if you rely on one.
+for the ranges. A scanned page comes back as a "No text layer" marker with
+the page image attached: read its numbers from the image, treat them as
+needing a second look, and say so in `unknowns` if you rely on one.
 
 Note, from the document itself: who prepared it, its date, the design phase
 and drawing set it prices, the gross area if given, and the stated assumptions
