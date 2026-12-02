@@ -152,6 +152,13 @@ stopped and what was not done.
    never marks checklist items complete, never closes an EXTERNAL comment
    (those stop at `ready_to_backcheck` for a human), never writes to
    Outgoing or the transmittal register, and never issues or sends anything.
+   **Everything goes through those tools, never around them.** Do not write
+   to the database directly (SQL, the Supabase tools or any other route),
+   not even to save time on a long checklist: the connector checks what it
+   saves (every finding or flag entry cites a punch-list row, the six
+   project-record sources are covered, results are cleaned and counted) and
+   a direct write skips all of it. A list too long for one call is sent in
+   several calls with the same `reviewId`.
 4. **Findings stay with the project.** What this review finds belongs in
    THIS project's QA ledger (the QA Reviews tab) and nowhere else. The
    knowledge layer is READ in Pass 2 and never written: do not call
@@ -1790,6 +1797,25 @@ Do this when the request asked for it (the QA tab's "Run Coordination
 Review" prompt does), or once the user has seen the punch list and says to
 go ahead. If neither, end by offering to record. Recording is separate
 from sign-off: it marks nothing resolved.
+
+**When the files have not changed since an earlier review.** If a set's
+PDF is the same file an earlier review of this project read (same name and
+size and the same modified date, or the same text throughout), its sheets
+were not reissued. You may then carry that review's checklist result
+forward for an item instead of examining it again, on these terms:
+
+- Carry forward only from a review of the same file, and only where
+  nothing new bears on the item (another discipline's drawings read this
+  time, a reviewer comment, a decision in the record). Where something new
+  does, examine the item again.
+- Start the note with `Carried forward from #<review id> (file unchanged):`
+  and keep the earlier note's evidence and `#id` citations after it, so
+  the tab shows which results were examined in this run and which were not.
+- Say in `coverage` how many items were carried forward and from which
+  review.
+- Send them through `record_qa_findings` like any other result. Carrying
+  a result forward is never a reason to write to the database directly
+  (rule 3).
 
 One `record_qa_findings` call carries three things, and a full review
 sends all three. Pass the `reviewId` that `set_qa_review_progress` returned
