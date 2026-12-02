@@ -2,13 +2,15 @@
 -- (2026-12-02).
 --
 -- Outlook attaches signature pictures as ordinary files, and the Outlook pane
--- recorded them as attachments: on 2026-12-02 they were 40,759 of the 50,776
--- names in pms_project_emails.attachment_names (80%), on 9,936 emails, and
+-- recorded them as attachments: on 2026-12-02 they were 40,768 of the 50,776
+-- names in pms_project_emails.attachment_names (80%), on about 9,940 emails, and
 -- 6,727 emails were marked has_attachments only because of them. The pane
 -- stops recording them in setty-pms-addin PR 93 (SIGNATURE_IMAGE_NAME_RE);
 -- this removes the ones already stored, with the same pattern:
 --   image.png, image001.png, image12.jpg ... (png, jpg, jpeg, gif, bmp)
 --   Outlook-<6 to 12 letters/digits>.png (Outlook's own signature files)
+--   either one with " (2)", " (3)" ... before the extension (the pane's
+--   rename of a second picture with the same name)
 --
 -- Only names change. has_attachments becomes false only where EVERY stored
 -- name was a signature picture. The files themselves are untouched (an email
@@ -26,7 +28,7 @@
 
 do $$
 declare
-  v_re constant text := '^(image\d{0,4}|outlook-[a-z0-9]{6,12})\.(png|jpe?g|gif|bmp)$';
+  v_re constant text := '^(image\d{0,4}|outlook-[a-z0-9]{6,12})( \(\d+\))?\.(png|jpe?g|gif|bmp)$';
   n_rows bigint;
 begin
   if to_regclass('public.pms_project_emails') is null then
