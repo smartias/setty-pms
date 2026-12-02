@@ -134,6 +134,8 @@ import {
   normaliseDiscipline, normaliseDocType, DOC_TYPES,
 } from "./documentMeta.ts";
 import { docsScopeDecision, isBigDocsScope, type DocsScopeHistory } from "./docsSyncPlan.ts";
+// The newest drawing set per discipline (file index + a live read of the check-set folders). Pure; see its tests.
+import { type SetCandidate, pickLatestSets, newestDatedFolders, SET_DISCIPLINES } from "./latestDrawingSets.ts";
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
 import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
@@ -11464,6 +11466,125 @@ mcp.tool("get_qa_review_packet", {
       },
     }, { projectNumber: project, projectName: p.name, owner: p.owner, prime: p.prime, status: p.status, set: folder });
     return asText(packet);
+  },
+});
+
+// Where each discipline's newest drawings are. Drive-era jobs keep them in a
+// dated folder under "<NN>-<number>_<disc>/04-PDF-CHECK SETS", in QA-QC, or in
+// Outgoing, and the file index (pms_documents) is refreshed about daily, so the
+// check-set and QA-QC folders are read live and the index fills in the rest
+// (Outgoing, SharePoint). See latestDrawingSets.ts.
+const CHECK_SET_FOLDER_RE = /pdf[\s_-]*check[\s_-]*sets?/i;
+const LIVE_CHECK_SET_FOLDERS = 3;   // newest dated subfolders opened per discipline
+const LIVE_QAQC_SUBFOLDERS = 8;
+async function liveSetCandidates(team: string, num: string): Promise<{ cands: SetCandidate[]; read: string[]; problems: string[] }> {
+  const cands: SetCandidate[] = []; const read: string[] = []; const problems: string[] = [];
+  const { hits, problems: shareProblems } = await azureProjectHits(team, num);
+  problems.push(...shareProblems);
+  for (const { ctx, folder } of hits) {
+    const pdfsIn = async (relInProject: string) => {
+      const r = await listDirectory(ctx.share, joinRel(folder, relInProject), ctx.sas);
+      read.push(ctx.label + ":" + relInProject);
+      for (const e of r.entries) {
+        if (e.type === "file" && /\.pdf$/i.test(e.name)) {
+          cands.push({ itemId: encodeAzId(ctx.team, joinRel(joinRel(folder, relInProject), e.name), ctx.label), name: e.name,
+            folderPath: relInProject, storage: "drive", modified: e.modified ?? null });
+        }
+      }
+      return r.entries.filter((e) => e.type === "folder").map((e) => e.name);
+    };
+    let top: AzEntry[];
+    try { top = (await listDirectory(ctx.share, folder, ctx.sas)).entries; }
+    catch (e) { problems.push(`${ctx.label}: ${String((e as any)?.message ?? e)}`); continue; }
+    for (const d of top.filter((e) => e.type === "folder")) {
+      const code = normaliseDiscipline(standardFolderName(d.name));
+      if (!code || !(SET_DISCIPLINES as readonly string[]).includes(code) || standardFolderName(d.name).length > 2) continue;
+      try {
+        const kids = (await listDirectory(ctx.share, joinRel(folder, d.name), ctx.sas)).entries;
+        const cs = kids.find((k) => k.type === "folder" && CHECK_SET_FOLDER_RE.test(k.name));
+        if (!cs) continue;
+        const csRel = joinRel(d.name, cs.name);
+        const subs = await pdfsIn(csRel);
+        for (const sub of newestDatedFolders(subs, LIVE_CHECK_SET_FOLDERS)) await pdfsIn(joinRel(csRel, sub));
+      } catch (e) { problems.push(`${ctx.label}:${d.name}: ${String((e as any)?.message ?? e)}`); }
+    }
+    const qa = resolveChildFolder(top, "qa-qc");
+    if (qa) {
+      try {
+        const subs = await pdfsIn(qa);
+        for (const sub of subs.slice(0, LIVE_QAQC_SUBFOLDERS)) if (!/^x{4}-/i.test(sub)) await pdfsIn(joinRel(qa, sub));
+      } catch (e) { problems.push(`${ctx.label}:${qa}: ${String((e as any)?.message ?? e)}`); }
+    }
+  }
+  return { cands, read, problems };
+}
+function setOut(s: any) {
+  if (!s) return null;
+  return { date: s.date, dateFrom: s.dateBasis, kind: s.kind, storage: s.storage, folder: s.folderPath,
+    files: s.files.map((f: any) => ({ name: f.name, itemId: f.itemId, ...(f.partial ? { partial: true } : {}), ...(f.webUrl ? { webUrl: f.webUrl } : {}) })) };
+}
+
+mcp.tool("find_latest_drawing_sets", {
+  description:
+    "Find the NEWEST drawing PDFs on file for each discipline of a project (E, P, M, FP, FA, T), wherever the team " +
+    "put them: a dated folder under each discipline's '04-PDF-CHECK SETS' on the office drive, the QA-QC folder, " +
+    "Outgoing, or SharePoint. Per discipline it returns the newest full set (date, where, the files with itemIds to " +
+    "read), the newest ISSUED set when that is older, newer partial sets (demo sheets, single sheets), marked-up QC " +
+    "copies to back-check, and how many days the discipline lags the newest one (stale when over 30). Call it in " +
+    "Step 0 of a QA review, before choosing what to review, and show the result to the person running QA. The " +
+    "check-set and QA-QC folders are read live; Outgoing and SharePoint come from the file index (about daily). " +
+    "Read-only. It finds files by folder and name; it does not open them, so confirm a set's sheets with read_document.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR name."),
+  }),
+  handler: async ({ projectNumber }) => {
+    const pid = await resolveProjectId(projectNumber);
+    if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const p = await getProjectById(pid);
+    if (!p) return asText({ error: `No project matching "${projectNumber}".` });
+    const project = String(p.projectNumber || "");
+    if (!project) return asText({ error: "This project has no project number yet, so it has no drawing folders.", nextStep: "A pursuit gets its number when the job is won." });
+    const num = project.toLowerCase().trim();
+    const enc = encodeURIComponent;
+    const team = String((await teamForProject(project)) || p.team || "").toUpperCase().trim();
+    const [live, indexRows, sync] = await Promise.all([
+      team ? liveSetCandidates(team, project).catch((e) => ({ cands: [] as SetCandidate[], read: [] as string[], problems: [String((e as any)?.message ?? e)] }))
+        : Promise.resolve({ cands: [] as SetCandidate[], read: [] as string[], problems: [] as string[] }),
+      sbGetAll("pms_documents?select=item_id,name,folder_path,area,discipline,set_date,modified_at,web_url&project_prefix=eq." + enc(num) +
+        "&ext=eq.pdf&area=in.(Design,QAQC,Outgoing)").catch(() => [] as any[]),
+      sbGet("pms_documents_sync?select=last_completed_at&scope=eq." + enc(num) + "&limit=1").catch(() => null),
+    ]);
+    const fromIndex: SetCandidate[] = (Array.isArray(indexRows) ? indexRows : []).map((r: any) => ({
+      itemId: String(r.item_id), name: String(r.name || ""), folderPath: String(r.folder_path || ""),
+      storage: isAzId(String(r.item_id || "")) ? "drive" : "sharepoint",
+      modified: r.modified_at ?? null, setDate: r.set_date ?? null, area: r.area ?? null, discipline: r.discipline ?? null, webUrl: r.web_url ?? null,
+    }));
+    // Live rows first, so a file the index also holds keeps its live stamp.
+    const r = pickLatestSets([...live.cands, ...fromIndex]);
+    const indexedAt = Array.isArray(sync) && sync[0]?.last_completed_at ? String(sync[0].last_completed_at) : null;
+    const lines = r.disciplines.filter((d) => d.latest).map((d) =>
+      `${d.discipline}: ${d.latest!.date ?? "undated"} (${d.latest!.kind}, ${d.latest!.folderPath})${d.stale ? ` — ${d.daysBehindNewest} days behind the newest discipline` : ""}`);
+    return asText({
+      project, projectName: p.name ?? null, count: lines.length,
+      summary: lines.length ? lines.join("\n") : "No drawing sets found in the check-set, QA-QC or Outgoing folders.",
+      newestDate: r.newestDate,
+      disciplines: r.disciplines.map((d) => ({
+        discipline: d.discipline, latest: setOut(d.latest),
+        ...(d.latestIssued && d.latestIssued !== d.latest ? { latestIssued: setOut(d.latestIssued) } : {}),
+        ...(d.newerPartials.length ? { newerPartials: d.newerPartials.map(setOut) } : {}),
+        ...(d.qcMarkups.length ? { qcMarkups: d.qcMarkups.map(setOut) } : {}),
+        ...(d.earlier.length ? { earlier: d.earlier } : {}),
+        daysBehindNewest: d.daysBehindNewest, stale: d.stale,
+      })),
+      ...(r.staleDisciplines.length ? { staleDisciplines: r.staleDisciplines,
+        staleNote: `These disciplines' newest PDFs are more than 30 days older than the newest discipline's (${r.newestDate}). Ask the person running QA whether a newer plot exists before reviewing them together; say in the review's coverage note which date each discipline was reviewed at.` } : {}),
+      ...(r.notFound.length ? { notFound: r.notFound, notFoundNote: "No set found for these. They may not be in Setty's scope on this job; check the project's disciplines before calling a set missing." } : {}),
+      sources: {
+        liveFolders: live.read.length, indexRows: fromIndex.length, indexedAt,
+        note: "Check-set and QA-QC folders on the office drive were read live. Outgoing and SharePoint come from the file index" + (indexedAt ? ` (last refreshed ${indexedAt})` : "") + ": a set saved there since may not show yet; list_project_documents reads live.",
+      },
+      ...(live.problems.length ? { problems: live.problems } : {}),
+    });
   },
 });
 

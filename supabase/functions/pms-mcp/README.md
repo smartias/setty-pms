@@ -2321,3 +2321,29 @@ budget before the cross-discipline pass finished.
 `project_briefing` carries `designWatchlist` on a project that has not reached
 construction: the checks behind the most preventable RFIs on other jobs,
 weighted toward the same owner and kind of work (`rfiRootCause.ts`).
+
+## The newest drawing set per discipline (`find_latest_drawing_sets`)
+
+Where each discipline's newest drawings are, before a QA review picks what to
+read. Drive-era jobs keep them wherever the team last plotted: a dated folder
+under each discipline's `04-PDF-CHECK SETS` on the office drive, the QA-QC
+folder, Outgoing, or SharePoint. On Skyport (2026-12-02) electrical was in
+`26-..._E/04-PDF-CHECK SETS/2026-12-01`, the plumbing check-set folder was
+empty, and the newest plumbing was a 07-21 set in `60-..._QA-QC/Plumbing`
+with a marked-up copy beside it.
+
+- **Sources.** The check-set folders (the three newest dated subfolders of
+  each discipline's) and the QA-QC folder are read live on every call. Outgoing
+  and SharePoint come from the file index (`pms_documents`, refreshed about
+  daily); `sources.indexedAt` says when.
+- **Per discipline:** the newest full set (date, where, the files with
+  itemIds), the newest issued set when older, newer partial sets (demo
+  sheets, single exported sheets), marked-up QC copies dated on or after the
+  set, and `daysBehindNewest`. A discipline more than 30 days behind the newest
+  one is `stale`: the review asks whether a newer plot exists and says in its
+  coverage note which date each discipline was reviewed at.
+- **Dates** come from the file name, then the deepest dated folder, then the
+  index's set date, then the file stamp (drive folders were re-stamped when
+  the share was copied, so folder stamps are not used).
+- It finds files by folder and name and does not open them. The rules are in
+  `latestDrawingSets.ts` (`latestDrawingSets.test.mjs`).
