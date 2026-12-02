@@ -185,3 +185,34 @@ export function uncitedFindingEntries(
   for (const r of knowledge ?? []) check("knowledge", r.ref, r.disposition, r.note);
   return out;
 }
+
+// The record a full review must account for besides the checklist. Each
+// source needs at least one knowledgeResults entry: what applied and how the
+// set compared, or, when nothing was on file or the check could not be run,
+// an entry saying so (disposition n/a or not attempted, with the reason in
+// note: "no minutes on file in PM or the drive's 02-PM folder"). Added after
+// a plumbing review on Skyport (2026-12-02, review #121) skipped minutes,
+// action items, lessons and agency preferences and only said so in its
+// coverage note. Pure (qaChecklistResults.test.mjs).
+export const QA_REQUIRED_SOURCES: Array<{ source: string; label: string; test: (r: QaKnowledgeResult) => boolean }> = [
+  { source: "lessons", label: "lessons learned (search_knowledge)", test: (r) => r.kind === "lesson" },
+  { source: "preferences", label: "agency preferences (search_agency_preferences)", test: (r) => r.kind === "preference" },
+  { source: "actions", label: "open action items (list_action_items)", test: (r) => r.kind === "action" },
+  { source: "minutes", label: "meeting minutes", test: (r) => r.kind === "decision" && /minutes|meeting|\boac\b|mtg/i.test(r.ref + " " + (r.source ?? "")) },
+  { source: "emails", label: "project emails (search_emails / summarize_project_emails)", test: (r) => r.kind === "decision" && /e-?mail/i.test(r.ref + " " + (r.source ?? "")) },
+  { source: "scope", label: "scope of work", test: (r) => r.kind === "scope" },
+];
+export interface MissingSource { source: string; label: string; problem: string }
+
+export function missingRequiredSources(knowledge: QaKnowledgeResult[] | null): MissingSource[] {
+  const list = knowledge ?? [];
+  const out: MissingSource[] = [];
+  for (const s of QA_REQUIRED_SOURCES) {
+    const hits = list.filter(s.test);
+    if (!hits.length) { out.push({ source: s.source, label: s.label, problem: "no entry" }); continue; }
+    // A "did not check" entry counts only when it says why.
+    const accounted = hits.some((r) => !(r.disposition === "n/a" || r.disposition === "not attempted") || String(r.note ?? "").trim().length >= 8);
+    if (!accounted) out.push({ source: s.source, label: s.label, problem: `marked ${hits[0].disposition} with no reason in note` });
+  }
+  return out;
+}

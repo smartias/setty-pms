@@ -145,3 +145,34 @@ test("uncited findings: finding and flag entries need a #id that exists on the p
   assert.match(got[1].problem, /#9999, not a finding on this project/);
   assert.deepEqual(uncitedFindingEntries(null, null, known), []);
 });
+
+test("a full review accounts for lessons, preferences, action items, minutes, emails and scope", async () => {
+  const { missingRequiredSources, cleanKnowledgeResults } = await import("./qaChecklistResults.ts");
+  // Review #121 on Skyport as first recorded: none of the record sources.
+  const first = cleanKnowledgeResults([
+    { kind: "standard", ref: "standard:heat-trace", title: "Heat trace", disposition: "finding", note: "#725" },
+  ]).results;
+  assert.deepEqual(missingRequiredSources(first).map((m) => m.source), ["lessons", "preferences", "actions", "minutes", "emails", "scope"]);
+  assert.equal(missingRequiredSources(null).length, 6);
+  const full = cleanKnowledgeResults([
+    { kind: "lesson", ref: "lesson:71f41bdd", title: "Pedestal water", disposition: "clean", note: "P-110 shows it" },
+    { kind: "preference", ref: "preference:none", title: "No NYCEDC plumbing preferences on file", disposition: "n/a", note: "search_agency_preferences NYCEDC returned none" },
+    { kind: "action", ref: "action:12", title: "Confirm meter", disposition: "flag", note: "#733" },
+    { kind: "minutes", ref: "minutes:2026-10-14 OAC", title: "Backflow at hydrant", disposition: "finding", note: "#735" },
+    { kind: "email", ref: "email:2026-11-06 Dirscherl", title: "Pedestal make", disposition: "finding", note: "#734" },
+    { kind: "scope", ref: "scope:ASR 2", title: "Marina utilities", disposition: "clean", note: "in set" },
+  ]).results;
+  assert.deepEqual(missingRequiredSources(full), []);
+  // "Not attempted" with no reason does not count.
+  const lazy = full.map((r) => r.kind === "lesson" ? { ...r, disposition: "not attempted", note: "" } : r);
+  const m = missingRequiredSources(lazy);
+  assert.equal(m.length, 1);
+  assert.equal(m[0].source, "lessons");
+  assert.match(m[0].problem, /no reason/);
+  // The tool reports it.
+  const src = read("index.ts");
+  assert.match(src, /missingRequiredSources\(/);
+  assert.match(src, /recordSourcesMissing/);
+  const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
+  assert.match(skill, /recordSourcesMissing/);
+});
