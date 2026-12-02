@@ -126,6 +126,11 @@ browser (PMS pages) or from the connector (app permissions).
   `pms_project_emails_project_id_fkey`, ON DELETE RESTRICT, NOT VALID because
   three April emails already point at deleted projects). The PMS save loop
   keeps a refused project and tells the user (`isProjectDeleteRefused`).
+  `attachment_names` leaves out email-signature pictures (`image001.png`,
+  `image.png`, `Outlook-xxxxxxxx.png`): the Outlook pane skips them
+  (`SIGNATURE_IMAGE_NAME_RE`) and migration 20261202100000 removed the ones
+  stored before (old values in
+  `backups.pms_project_emails_attachment_names_20261202`).
 - Supabase edge logs show the browser's PostgREST calls; the connector logs
   are under `function_edge_logs`.
 - Scheduled jobs: `pms-cron-alert` (pg_cron, every 15 min) calls
