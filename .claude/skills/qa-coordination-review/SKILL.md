@@ -193,6 +193,12 @@ the newest one:
   read them too and say they are partial.
 - `qcMarkups` are marked-up copies of the set from an earlier internal check:
   read them in Step 1 as prior reviewer comments and back-check them.
+- `markupsSinceIssue` are internal markups made since the set was last
+  issued to the client, on plots older than the newest one. Read each in
+  Step 1 and check, comment by comment, that the newest set picked it up.
+  One that was not: a finding (title notes "raised in the <date> <initials>
+  markups"), or a note on the open finding that already covers it. Say in
+  the coverage note which markups were back-checked.
 - A discipline marked `stale` lags the newest one by more than 30 days. Before
   reviewing it against the others, ask the person running QA whether a newer
   plot exists. If they are not there to answer, review it, and say in the

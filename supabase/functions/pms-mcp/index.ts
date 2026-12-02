@@ -11472,9 +11472,10 @@ mcp.tool("get_qa_review_packet", {
 // Where each discipline's newest drawings are. Drive-era jobs keep them in a
 // dated folder under "<NN>-<number>_<disc>/04-PDF-CHECK SETS", in QA-QC, or in
 // Outgoing, and the file index (pms_documents) is refreshed about daily, so the
-// check-set and QA-QC folders are read live and the index fills in the rest
+// check-set, markups and QA-QC folders are read live and the index fills in the rest
 // (Outgoing, SharePoint). See latestDrawingSets.ts.
 const CHECK_SET_FOLDER_RE = /pdf[\s_-]*check[\s_-]*sets?/i;
+const MARKUP_FOLDER_RE = /(^|[\s_-])(mark[\s_-]*ups?|redlines?)\s*$/i;
 const LIVE_CHECK_SET_FOLDERS = 3;   // newest dated subfolders opened per discipline
 const LIVE_QAQC_SUBFOLDERS = 8;
 async function liveSetCandidates(team: string, num: string): Promise<{ cands: SetCandidate[]; read: string[]; problems: string[] }> {
@@ -11501,11 +11502,15 @@ async function liveSetCandidates(team: string, num: string): Promise<{ cands: Se
       if (!code || !(SET_DISCIPLINES as readonly string[]).includes(code) || standardFolderName(d.name).length > 2) continue;
       try {
         const kids = (await listDirectory(ctx.share, joinRel(folder, d.name), ctx.sas)).entries;
-        const cs = kids.find((k) => k.type === "folder" && CHECK_SET_FOLDER_RE.test(k.name));
-        if (!cs) continue;
-        const csRel = joinRel(d.name, cs.name);
-        const subs = await pdfsIn(csRel);
-        for (const sub of newestDatedFolders(subs, LIVE_CHECK_SET_FOLDERS)) await pdfsIn(joinRel(csRel, sub));
+        // The check sets, and the discipline's markups folder (03-MARKUPS):
+        // a QC markup saved today must not wait for the nightly file index.
+        for (const want of [CHECK_SET_FOLDER_RE, MARKUP_FOLDER_RE]) {
+          const sub = kids.find((k) => k.type === "folder" && want.test(k.name));
+          if (!sub) continue;
+          const subRel = joinRel(d.name, sub.name);
+          const inner = await pdfsIn(subRel);
+          for (const x of newestDatedFolders(inner, LIVE_CHECK_SET_FOLDERS)) await pdfsIn(joinRel(subRel, x));
+        }
       } catch (e) { problems.push(`${ctx.label}:${d.name}: ${String((e as any)?.message ?? e)}`); }
     }
     const qa = resolveChildFolder(top, "qa-qc");
@@ -11530,9 +11535,10 @@ mcp.tool("find_latest_drawing_sets", {
     "put them: a dated folder under each discipline's '04-PDF-CHECK SETS' on the office drive, the QA-QC folder, " +
     "Outgoing, or SharePoint. Per discipline it returns the newest full set (date, where, the files with itemIds to " +
     "read), the newest ISSUED set when that is older, newer partial sets (demo sheets, single sheets), marked-up QC " +
-    "copies to back-check, and how many days the discipline lags the newest one (stale when over 30). Call it in " +
+    "copies of it, the internal markups made since the last issued set (markupsSinceIssue: check the newest set " +
+    "picked each one up), and how many days the discipline lags the newest one (stale when over 30). Call it in " +
     "Step 0 of a QA review, before choosing what to review, and show the result to the person running QA. The " +
-    "check-set and QA-QC folders are read live; Outgoing and SharePoint come from the file index (about daily). " +
+    "check-set, markups and QA-QC folders are read live; Outgoing and SharePoint come from the file index (about daily). " +
     "Read-only. It finds files by folder and name; it does not open them, so confirm a set's sheets with read_document.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR name."),
@@ -11573,6 +11579,7 @@ mcp.tool("find_latest_drawing_sets", {
         ...(d.latestIssued && d.latestIssued !== d.latest ? { latestIssued: setOut(d.latestIssued) } : {}),
         ...(d.newerPartials.length ? { newerPartials: d.newerPartials.map(setOut) } : {}),
         ...(d.qcMarkups.length ? { qcMarkups: d.qcMarkups.map(setOut) } : {}),
+        ...(d.markupsSinceIssue.length ? { markupsSinceIssue: d.markupsSinceIssue.map(setOut) } : {}),
         ...(d.earlier.length ? { earlier: d.earlier } : {}),
         daysBehindNewest: d.daysBehindNewest, stale: d.stale,
       })),
@@ -11581,7 +11588,7 @@ mcp.tool("find_latest_drawing_sets", {
       ...(r.notFound.length ? { notFound: r.notFound, notFoundNote: "No set found for these. They may not be in Setty's scope on this job; check the project's disciplines before calling a set missing." } : {}),
       sources: {
         liveFolders: live.read.length, indexRows: fromIndex.length, indexedAt,
-        note: "Check-set and QA-QC folders on the office drive were read live. Outgoing and SharePoint come from the file index" + (indexedAt ? ` (last refreshed ${indexedAt})` : "") + ": a set saved there since may not show yet; list_project_documents reads live.",
+        note: "Check-set, markups and QA-QC folders on the office drive were read live. Outgoing and SharePoint come from the file index" + (indexedAt ? ` (last refreshed ${indexedAt})` : "") + ": a set saved there since may not show yet; list_project_documents reads live.",
       },
       ...(live.problems.length ? { problems: live.problems } : {}),
     });

@@ -18,6 +18,7 @@ const SKYPORT = [
   az("26-SAPX236010.00_E/04-PDF-CHECK SETS/2026-11-18", "SAPX236010.00_E_MARINA (1).pdf", { modified: "2026-12-01T21:35:01Z" }),
   az("26-SAPX236010.00_E/04-PDF-CHECK SETS/2026-11-17_Marina", "SAPX236010.00_E_Marina.pdf"),
   az("26-SAPX236010.00_E/03-MARKUPS", "SAPX236010.00_E_MARINA_DM Markups.pdf", { modified: "2026-11-17T00:23:58Z" }),
+  az("26-SAPX236010.00_E/03-MARKUPS/2026-07-19_LJ Markups", "SAPX236010.00_E_MARINA.pdf", { modified: "2026-07-22T13:53:51Z" }),
   az("60-SAPX236010.00_QA-QC/Plumbing", "2026-07-21_PLUMBING_SKYPORT MARINA_FULL SET.pdf", { area: "QAQC", discipline: "P", modified: "2026-07-21T15:09:09Z" }),
   az("60-SAPX236010.00_QA-QC/Plumbing", "2026-07-21_PLUMBING_SKYPORT MARINA_FULL SET-DTQC.pdf", { area: "QAQC", discipline: "P", modified: "2026-07-22T19:12:15Z" }),
   az("99-SAPX236010.00_OUTGOING/2026-07-10_75% CD Submission", "SAPX236010.00_P.pdf", { area: "Outgoing", setDate: "2026-07-10" }),
@@ -56,9 +57,28 @@ test("Skyport: electrical from the 12/01 check set, plumbing from the 07-21 QA-Q
   assert.deepEqual(r.notFound, ["M", "FP", "FA"]);
 });
 
-test("a markup older than the latest set is not offered", () => {
-  const e = pickLatestSets(SKYPORT).disciplines.find((d) => d.discipline === "E");
+test("markups since the last issued set are offered to back-check, not as markups of the newest set", () => {
+  const r = pickLatestSets(SKYPORT);
+  const e = r.disciplines.find((d) => d.discipline === "E");
   assert.equal(e.qcMarkups.length, 0);
+  // Electrical was last issued 07-10; DM (11-17) and LJ (07-19) marked up
+  // plots made since, and the 12-01 set should have picked them up.
+  assert.deepEqual(e.markupsSinceIssue.map((m) => m.date), ["2026-11-17", "2026-07-19"]);
+  assert.match(e.markupsSinceIssue[0].files[0].name, /DM Markups/);
+  assert.match(e.markupsSinceIssue[1].folderPath, /LJ Markups$/);
+  // Plumbing's DTQC copy marks up the newest set itself.
+  const p = r.disciplines.find((d) => d.discipline === "P");
+  assert.equal(p.qcMarkups.length, 1);
+  assert.equal(p.markupsSinceIssue.length, 0);
+});
+
+test("a markup from before the last issue is not offered", () => {
+  const r = pickLatestSets([
+    az("26-X_E/04-PDF-CHECK SETS/2026-12-01", "X_E.pdf"),
+    az("99-X_OUTGOING/2026-07-10_75% CD", "X_E.pdf", { area: "Outgoing" }),
+    az("26-X_E/03-MARKUPS/2026-05-01_AB Markups", "X_E.pdf"),
+  ]);
+  assert.equal(r.disciplines[0].markupsSinceIssue.length, 0);
 });
 
 test("two buildings in one dated folder are one set", () => {
@@ -116,6 +136,9 @@ test("the tool reads the check-set folders live and the skill calls it in Step 0
   const src = read("index.ts");
   assert.match(src, /mcp\.tool\("find_latest_drawing_sets"/);
   assert.match(src, /newestDatedFolders\(/);
+  assert.match(src, /for \(const want of \[CHECK_SET_FOLDER_RE, MARKUP_FOLDER_RE\]\)/, "03-MARKUPS is read live too");
+  assert.match(src, /markupsSinceIssue: d\.markupsSinceIssue\.map\(setOut\)/);
   const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
   assert.match(skill, /find_latest_drawing_sets/);
+  assert.match(skill, /`markupsSinceIssue`/);
 });
