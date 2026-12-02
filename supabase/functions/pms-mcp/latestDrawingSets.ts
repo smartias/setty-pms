@@ -119,6 +119,7 @@ export type DisciplineSets = {
   latestIssued: DrawingSet | null;    // newest full set in Outgoing
   newerPartials: DrawingSet[];        // demo/single-sheet sets dated after `latest`
   qcMarkups: DrawingSet[];            // marked-up copies dated on or after `latest`
+  markupsSinceIssue: DrawingSet[];    // internal markups since the last issued set, before `latest`: were they picked up?
   earlier: Array<{ date: string | null; kind: SetKind; folderPath: string; storage: string }>;
   daysBehindNewest: number | null;
   stale: boolean;
@@ -143,6 +144,13 @@ export function pickLatestSets(cands: SetCandidate[], opts: { staleDays?: number
       discipline: d, latest, latestIssued,
       newerPartials: list.filter((s) => s.kind !== "markup" && s.partialOnly && after(s, false)).slice(0, 5),
       qcMarkups: list.filter((s) => s.kind === "markup" && after(s, true)).slice(0, 5),
+      // The internal QC cycle since the client last received drawings: every
+      // markup made after the newest issued set and before the newest plot.
+      // The newest plot should have picked each one up; a back-check confirms
+      // it. "Since the previous plot" is too narrow: Skyport's DM markups
+      // (11-17) predate the 11-18 plot but were never checked against 12-01.
+      markupsSinceIssue: list.filter((s) => s.kind === "markup" && !after(s, true) &&
+        (!latestIssued || (s.date || "") > (latestIssued.date || ""))).slice(0, 5),
       earlier: full.slice(1, 4).map((s) => ({ date: s.date, kind: s.kind, folderPath: s.folderPath, storage: s.storage })),
       daysBehindNewest: null, stale: false,
     });
