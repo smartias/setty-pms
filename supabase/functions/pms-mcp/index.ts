@@ -137,6 +137,7 @@ import { docsScopeDecision, isBigDocsScope, type DocsScopeHistory } from "./docs
 import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
 } from "./documentSearch.ts";
+import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
 import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
 // Outgoing follow-ups (pms_followups): kinds, cadence and due rules. Pure; see its tests.
 import {
@@ -1584,7 +1585,7 @@ function summarizeProject(p: any): Record<string, unknown> {
 // conflict on this line.
 const BUILD = buildLabel(deploymentIdFromEnv((n) => Deno.env.get(n)));
 const mcp = new McpServer({
-  name: "setty-pms", version: "1.38.0",
+  name: "setty-pms", version: "1.39.0",
   schemaAdapter: (schema) => z.toJSONSchema(schema as z.ZodType),
 });
 const asText = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
@@ -17625,8 +17626,10 @@ app.post("/pms-mcp/admin/portal-ca-intake", async (c) => {
 // search_drawings indexes LAZILY: each call first reads a few not-yet-indexed
 // PDFs, which is why its latency sat at 7-14 s. This sweep does that reading in
 // the background for the projects people are actually working in (any tool
-// call in the last 30 days), so the next search_drawings on them finds the
-// current sets indexed and only searches. Same auth and run shape as
+// call in the last 30 days) and, since 2026-12-01, every other project in an
+// active phase (drawingSweepPlan.ts), so the next search_drawings finds the
+// current sets indexed and only searches. Runs every 5 minutes (it was 15;
+// migration 20261201170000). Same auth and run shape as
 // documents-sync; the cron job carries the same x-pms-cron secret (README →
 // Deploying → drawings index sweep). Candidates rotate by run so one project
 // with a long backlog cannot hog every run.
@@ -17682,33 +17685,49 @@ app.post("/pms-mcp/admin/drawings-index", async (c) => {
     const rows = await sbGetAll(
       "pms_mcp_telemetry?select=project_number&project_number=not.is.null&created_at=gt." + encodeURIComponent(since) +
       "&order=created_at.desc");
-    const seen = new Set<string>();
+    const queried: string[] = [];
     for (const r of rows) {
       const n = resolve(String(r.project_number || "").toLowerCase().trim());
-      if (n && !seen.has(n)) { seen.add(n); cands.push(n); }
+      if (n && !queried.includes(n)) queried.push(n);
     }
-    // Rotate the start point with the quarter-hour so successive runs begin on
-    // different projects; a fully indexed project costs one cache read to skip.
-    if (cands.length) {
-      const off = Math.floor(Date.now() / 900000) % cands.length;
-      cands = cands.slice(off).concat(cands.slice(0, off));
+    // Every other active project, most recently saved first (drawingSweepPlan.ts).
+    let active: Array<{ number: string; status?: string | null }> = [];
+    try {
+      const ar = await sbGetAll(
+        "pms_projects?select=project_number,status:project->>status,archived:project->>archived" +
+        "&project_number=not.is.null&order=updated_at.desc");
+      active = ar.filter((r: any) => String(r.archived) !== "true")
+        .map((r: any) => ({ number: String(r.project_number).toLowerCase().trim(), status: r.status }));
+    } catch (e) {
+      console.warn("[drawings-sweep] active projects not read:", String((e as any)?.message ?? e));
+    }
+    // Projects found to have no drawings in the last day: skipped, so their
+    // empty folders are not crawled again every run.
+    const noDrawings = new Set<string>();
+    try {
+      const nd = await sbGetAll(
+        "pms_mcp_tree_cache?select=project_prefix&project_prefix=like.*" + encodeURIComponent(NO_DRAWINGS_KEY_SUFFIX) +
+        "&cached_at=gt." + encodeURIComponent(new Date(Date.now() - SWEEP_NO_DRAWINGS_TTL_MS).toISOString()));
+      for (const r of nd) noDrawings.add(String(r.project_prefix).slice(0, -NO_DRAWINGS_KEY_SUFFIX.length));
+    } catch (e) {
+      console.warn("[drawings-sweep] no-drawings marks not read:", String((e as any)?.message ?? e));
     }
     // Projects with unfinished files go FIRST (resumable books and files not
     // yet given up), oldest touch first. Without this, 6 files across 5
     // projects had to be found among ~125 candidates by rotation alone.
+    const pendingFirst: string[] = [];
     try {
       const pend = await sbGet(
         "pms_drawing_index_files?select=project_prefix,updated_at&status=eq.pending&attempts=lt." + DRAWING_INDEX_MAX_ATTEMPTS +
         "&order=updated_at.asc&limit=300");
-      const first: string[] = [];
       for (const r of (Array.isArray(pend) ? pend : [])) {
         const pp = String(r.project_prefix || "").toLowerCase().trim();
-        if (pp && !first.includes(pp)) first.push(pp);
+        if (pp && !pendingFirst.includes(pp)) pendingFirst.push(pp);
       }
-      cands = [...first, ...cands.filter((n) => !first.includes(n))];
     } catch (e) {
       console.warn("[drawings-sweep] pending-first ordering failed:", String((e as any)?.message ?? e));
     }
+    cands = planSweepCandidates({ pendingFirst, queried, active, noDrawings, slot: Math.floor(Date.now() / 900000) });
   }
 
   const results: any[] = [];
@@ -17719,7 +17738,12 @@ app.post("/pms-mcp/admin/drawings-index", async (c) => {
     if (left < 1500) break;
     try {
       const scope = await drawingScopeFiles(prefix, undefined, DRAWINGS_SWEEP_SCOPE_MAX_AGE_MS);
-      if (!scope.resolved) { noWork++; continue; }
+      if (!scope.resolved || !scope.files.length) {
+        noWork++;
+        // Remembered for a day (sweep only; search_drawings never reads it).
+        if (!onlyProject) await treeToDb(prefix + NO_DRAWINGS_KEY_SUFFIX, { files: [], libraries: [], truncated: false });
+        continue;
+      }
       const known: any[] = await sbGetAll(
         "pms_drawing_index_files?select=item_id,status,attempts,pages,pages_done,text_pages,file_name,folder_path,error,updated_at" +
         "&project_prefix=eq." + encodeURIComponent(prefix) + "&order=item_id");
