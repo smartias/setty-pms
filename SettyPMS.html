@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-02-pms-v232-qa-knowledge-record";
+    window.__appVersion = "2026-12-02-pms-v233-qa-email-narrative";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,6 +72,7 @@
        against, read from its checklist notes. The QA Reviews tab shows them
        at the top of each review. Tests: qaBackgroundGaps.test.mjs. -->
   <script src="qaBackgroundGaps.js"></script>
+  <script src="qaNarrativeBullets.js"></script>
 <!-- Browser .docx pipeline: zip + Word section drops + {{TOKEN}} fill.
      Loaded as a module and hung on window because the app's own code is
      compiled by Babel from text/x-pms-jsx blocks, which cannot use import. -->
@@ -17169,6 +17170,23 @@ function qaPunchListEmailHtml(opts) {
     + '<p style="margin:0 0 12px;">Items are grouped by the discipline that fixes them, worst first. '
     + (tabUrl ? 'Assign, answer and close them in the <a href="' + esc(tabUrl) + '" style="color:#2F5496;">QA Reviews tab</a>.' : "Assign, answer and close them in the project's QA Reviews tab.")
     + (reportUrl ? ' The full report is <a href="' + esc(reportUrl) + '" style="color:#2F5496;">filed here</a>.' : "") + "</p>";
+  // The design as the review read it, in a few bullets, ahead of the list
+  // (opts.narratives: [{ setName, date, text }], newest first, from the set
+  // reviews' design_narrative). The team reads the items faster once it sees
+  // what the reviewer understood the design to be; the full text is in the tab.
+  const narr = (Array.isArray(opts.narratives) ? opts.narratives : [])
+    .map(n => ({ ...n, bullets: typeof qaNarrativeBullets === "function" ? qaNarrativeBullets(n && n.text, { maxBullets: 7, maxChars: 260 }) : [] }))
+    .filter(n => n.bullets.length);
+  if (narr.length) {
+    html += '<p style="margin:0 0 4px;font-weight:600;">Design as read</p>'
+      + '<p style="margin:0 0 6px;color:#667085;font-size:9pt;">What the review understood the design to be, from the drawings only: a draft for the engineer to correct. The full narrative is in the QA Reviews tab.</p>';
+    narr.forEach(n => {
+      if (narr.length > 1 || n.setName) html += '<p style="margin:6px 0 2px;font-size:9.5pt;color:#44546A;"><b>' + esc(n.setName || "Set reviewed") + "</b>" + (n.date ? " (" + esc(n.date) + ")" : "") + "</p>";
+      html += '<ul style="margin:0 0 8px 18px;padding:0;">'
+        + n.bullets.map(x => '<li style="margin:0 0 3px;">' + (x.label ? "<b>" + esc(x.label) + ":</b> " : "") + esc(x.text) + "</li>").join("")
+        + "</ul>";
+    });
+  }
   // What the review could not check because another discipline's drawings
   // were missing or out of date (opts.backgroundGaps, from qaBackgroundGaps()):
   // the same red warning the tab shows at the top of the review, so the team
@@ -17633,6 +17651,21 @@ function ProjectQAReviewsView({ project, onChange }) {
         tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id,
         reportUrl: withReport ? withReport.report_url : "",
         backgroundGaps: latest && typeof qaBackgroundGaps === "function" ? qaBackgroundGaps(latest.checklist_results, latest.coverage) : [],
+        // One narrative per set reviewed, newest first, at most three: a
+        // project reviewed discipline by discipline (Skyport: electrical #120,
+        // plumbing #121) gets each discipline's design ahead of the list.
+        narratives: (() => {
+          const seen = new Set(), out = [];
+          (reviews || []).filter(r => qaIsSetReview(r) && String(r.design_narrative || "").trim())
+            .slice().sort((a, b) => String(b.run_at || "").localeCompare(String(a.run_at || "")))
+            .forEach(r => {
+              const key = String(r.set_name || r.id).trim().toLowerCase();
+              if (seen.has(key) || out.length >= 3) return;
+              seen.add(key);
+              out.push({ setName: r.set_name || "", date: String(r.run_at || "").slice(0, 10), text: r.design_narrative });
+            });
+          return out;
+        })(),
       });
       const msg = await createOutlookDraft({ subject: "QA punch list - " + label + (latest && latest.set_name ? " - " + latest.set_name : ""), bodyHtml });
       let opened = false;
