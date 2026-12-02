@@ -1892,6 +1892,11 @@ and quietly dies.
   Multi-discipline items, name each discipline that has to act in
   `action`. Never name a person: the PM assigns people in the tab.
 - Check the result's `failed` list and report any row that did not save.
+- If the result has `uncitedFindings`, those checklist or knowledge
+  entries are marked `finding` or `flag` but cite no punch-list row on the
+  project (or a `#id` that is not one). Every such entry must point at a
+  row: record the missing finding, or fix the note to cite its `#id`, and
+  send the corrected entries again with the `reviewId` before you report.
 - If the result has `actionNeedsRewrite`, those rows are saved but their
   action is too vague to work from. Rewrite each one with
   `revise_qa_finding_action` before you report the punch list; do not

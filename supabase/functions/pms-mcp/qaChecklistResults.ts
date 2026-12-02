@@ -159,3 +159,29 @@ export function cleanKnowledgeResults(input: unknown): {
   for (const r of results) counts[r.disposition] = (counts[r.disposition] ?? 0) + 1;
   return { results, dropped, counts };
 }
+
+// Every checklist or knowledge entry a review marks `finding` or `flag` must
+// point at a punch-list row (a pms_qa_findings id, written "#712" in its
+// note): the tables are cross-references, and an entry marked finding with no
+// row behind it is a finding nobody will work or back-check. Pure; the caller
+// passes the ids of the project's findings (qaChecklistResults.test.mjs).
+export interface UncitedEntry { where: "checklist" | "knowledge"; ref: string; disposition: string; problem: string }
+const CITE_RE = /#(\d{1,7})\b/g;
+
+export function uncitedFindingEntries(
+  checklist: Array<{ itemId: string; disposition: string; note?: string }> | null,
+  knowledge: Array<{ ref: string; disposition: string; note?: string }> | null,
+  knownIds: Set<number>,
+): UncitedEntry[] {
+  const out: UncitedEntry[] = [];
+  const check = (where: UncitedEntry["where"], ref: string, disposition: string, note?: string) => {
+    if (disposition !== "finding" && disposition !== "flag") return;
+    const cited = [...String(note ?? "").matchAll(CITE_RE)].map((m) => Number(m[1]));
+    if (!cited.length) { out.push({ where, ref, disposition, problem: "cites no punch-list row (#id)" }); return; }
+    const missing = cited.filter((id) => !knownIds.has(id));
+    if (missing.length === cited.length) out.push({ where, ref, disposition, problem: `cites ${missing.map((i) => "#" + i).join(", ")}, not a finding on this project` });
+  };
+  for (const r of checklist ?? []) check("checklist", r.itemId, r.disposition, r.note);
+  for (const r of knowledge ?? []) check("knowledge", r.ref, r.disposition, r.note);
+  return out;
+}
