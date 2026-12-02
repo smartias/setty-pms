@@ -76,7 +76,7 @@ import { buildLedgerMatcher, sheetKey, normalizeTag, scheduleRowsForTag } from "
 import { issuedSets, backcheckStatus } from "./backcheckCandidates.ts";
 // The floor under the QA action standard: flags "Coordinate." and the like. Pure; see its tests.
 import { actionProblem, ACTION_STANDARD } from "./qaAction.ts";
-import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKnowledgeResults, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX, QA_KNOWLEDGE_RESULTS_MAX, QA_KNOWLEDGE_KINDS } from "./qaChecklistResults.ts";
 // Other disciplines' drawings in the index, kept apart from what Setty issued. Pure; see its tests.
 import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 // Reading a large PDF in byte ranges instead of downloading it whole. See its tests.
@@ -11695,7 +11695,10 @@ mcp.tool("record_qa_findings", {
     "set_qa_review_progress MUST be recorded with that reviewId, so the tab shows one review that went from " +
     "running to complete and not two. Pass unreadSheets for every sheet or schedule of the set that could not " +
     "be read (render failed, not zoomed, textless, not opened): the tab shows them in a red box at the top of " +
-    "the review. The result carries doneMessage: open your final reply to the user with it.",
+    "the review. Pass knowledgeResults for what the set was checked against besides the checklist: the " +
+    "knowledge layer entries judged applicable (lessons, best practices, agency preferences, engineering " +
+    "standards, action items) and the project's own record (decisions in emails and meeting minutes, and the " +
+    "scope of work), each with a disposition. The result carries doneMessage: open your final reply to the user with it.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR name."),
     setName: z.string().optional().describe("The deliverable/set reviewed, e.g. '2024-10-24_Revised 100% CD Submission + bulletins through 8/19'."),
@@ -11729,9 +11732,17 @@ mcp.tool("record_qa_findings", {
       what: z.string().optional().describe("The part not read when only part was missed, e.g. 'Panel, voltage drop and fixture schedules'. Omit when the whole sheet was not read."),
       reason: z.string().optional().describe("Why, in a few words: 'zoomed render failed 5 times', 'read at full page only, small text not legible', 'no text layer', 'not opened'."),
     })).max(QA_UNREAD_SHEETS_MAX), z.string()]).optional().describe("Every sheet or schedule of the set under review that the review could NOT read, or read only at a size where the values were not legible. Shown in a red box at the top of the review in the QA Reviews tab. Send an empty list when every sheet was read. Other disciplines' missing drawings do NOT go here (they go in checklist notes as 'Missing background: ...')."),
+    knowledgeResults: z.union([z.array(z.object({
+      kind: z.enum(QA_KNOWLEDGE_KINDS).describe("lesson, practice (best practice), preference (agency preference), standard (engineering standard), action (open action item), decision (a decision or commitment in an email or meeting minutes), scope (the scope of work: PMS scope, contract, additional service request)."),
+      ref: z.string().describe("A stable reference a reader can follow: 'practice:5b86257d', 'lesson:71f41bdd', 'standard:fault-current', 'email:2026-11-06 Dirscherl', 'minutes:2026-10-14 OAC', 'scope:PMS scope', 'scope:ASR 2'."),
+      title: z.string().describe("The entry in one line: what the lesson, practice, decision or scope item says."),
+      disposition: z.string().describe("clean (the set agrees), finding, flag, partial, not attempted, or n/a."),
+      note: z.string().optional().describe("What was compared and on which sheets, the finding id it produced, or why not checked."),
+      source: z.string().optional().describe("Where it came from when ref does not say: file name, sender and date."),
+    })).max(QA_KNOWLEDGE_RESULTS_MAX), z.string()]).optional().describe("What the set was checked against besides the checklist, one entry each: applicable knowledge-layer entries (Pass 2) and the project record (decisions in emails and meeting minutes, and the scope of work). Shown in the QA Reviews tab under Knowledge & project record."),
     reviewId: z.union([z.number(), z.string()]).optional().describe("Add to an EXISTING review row of this project instead of opening a new one: more findings (a punch list over 50 items), or the checklistResults / designNarrative of a review recorded earlier. Fields given replace what the row holds; fields omitted are left alone."),
   }),
-  handler: async ({ projectNumber, setName, phase, kind, sourceDoc, coverage, findings, allowDuplicates, checklistResults, designNarrative, unreadSheets, reviewId }) => {
+  handler: async ({ projectNumber, setName, phase, kind, sourceDoc, coverage, findings, allowDuplicates, checklistResults, designNarrative, unreadSheets, knowledgeResults, reviewId }) => {
     const who = qaLedgerCaller();
     if (!who.ok) return who.response;
     // Every reviewer comment must trace to the log it was pulled from —
@@ -11763,6 +11774,13 @@ mcp.tool("record_qa_findings", {
     // in its own request after the row is written, so a database that has not
     // run 20261202110000 still records everything else.
     const unread = unreadIn ? cleanUnreadSheets(unreadIn) : null;
+    const knowledgeIn = qaLooseList(knowledgeResults);
+    if (knowledgeResults !== undefined && !Array.isArray(knowledgeIn)) {
+      return asText({ error: "knowledgeResults must be a list of { kind, ref, title, disposition, note } entries (or that list as JSON text)." });
+    }
+    // Same posture as unreadSheets: its own request after the row is written,
+    // so a database without 20261202120000 still records everything else.
+    const knowledge = knowledgeIn ? cleanKnowledgeResults(knowledgeIn) : null;
     const extraCols: Record<string, unknown> = {
       ...(cleaned && cleaned.results.length ? { checklist_results: cleaned.results } : {}),
       ...(narrative ? { design_narrative: narrative } : {}),
@@ -11830,6 +11848,12 @@ mcp.tool("record_qa_findings", {
       try {
         await sbPatch(`pms_qa_reviews?id=eq.${review.id}`, { unread_sheets: unread });
       } catch { unreadNotStored = true; }
+    }
+    let knowledgeNotStored = false;
+    if (knowledge && knowledge.results.length) {
+      try {
+        await sbPatch(`pms_qa_reviews?id=eq.${review.id}`, { knowledge_results: knowledge.results });
+      } catch { knowledgeNotStored = true; }
     }
     // Open rows already on the project, keyed by title: a re-run must not
     // put the same item on the punch list twice. Advisory read — if it
@@ -11911,6 +11935,18 @@ mcp.tool("record_qa_findings", {
       project, reviewId: review.id, recorded: recorded.length, findingIds: recorded,
       ...(failed.length ? { failed } : {}),
       ...(unread && !unreadNotStored ? { unreadSheetsStored: unread.length } : {}),
+      ...(knowledge && !knowledgeNotStored ? {
+        knowledgeResultsStored: knowledge.results.length,
+        knowledgeCounts: checklistCountsLine(knowledge.counts),
+        ...(knowledge.dropped.length ? { knowledgeDropped: knowledge.dropped, knowledgeDroppedNote: "These entries were NOT stored (no ref or title, or an unknown kind or disposition). Send them again with reviewId: " + review.id + "." } : {}),
+      } : {}),
+      ...(knowledgeNotStored ? {
+        knowledgeResultsNotStored: true,
+        knowledgeResultsNote: "The review is recorded, but the knowledge and project-record results were NOT: the database has not run migration 20261202120000. Tell the user; send them again with reviewId: " + review.id + " once it has run.",
+      } : {}),
+      ...(reviewIdNum === undefined && kind !== "comment-log" && kind !== "backcheck" && knowledge === null ? {
+        knowledgeResultsMissing: "No knowledgeResults were sent. A full review records what it checked the set against besides the checklist (applicable lessons, best practices, agency preferences, standards, and the decisions in emails, meeting minutes and the scope of work): send them with reviewId: " + review.id + ".",
+      } : {}),
       ...(unreadNotStored ? {
         unreadSheetsNotStored: true,
         unreadSheetsNote: "The review is recorded, but the list of unread sheets was NOT: the database has not run migration 20261202110000. Tell the user, and name the unread sheets in your reply.",

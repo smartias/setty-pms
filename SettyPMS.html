@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-02-pms-v231-qa-unread-sheets-and-done";
+    window.__appVersion = "2026-12-02-pms-v232-qa-knowledge-record";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17347,6 +17347,15 @@ function ProjectQAReviewsView({ project, onChange }) {
   const [itemInfo, setItemInfo] = React.useState(null);    // { itemId: { text, section, sort } } for the checklist table, loaded on first open
   const [clOnlyOpen, setClOnlyOpen] = React.useState(false); // checklist table: hide clean and n/a rows
   const [justDone, setJustDone] = React.useState([]);       // reviews seen to go from running to complete while this tab was open
+  // Which review cards are open, and whose coverage note is shown in full.
+  // Only the newest review (or one still running) is open by default: every
+  // review keeps its coverage paragraph, banners and buttons, and a project
+  // with a few re-runs became a wall of text (Skyport, 2026-12-02). Per
+  // viewer and per project, in browser storage: a convenience, never required.
+  const cardKey = "pms.qaCardOpen." + projNum;
+  const [cardOpen, setCardOpen] = React.useState(() => { try { return JSON.parse(localStorage.getItem(cardKey) || "{}") || {}; } catch (e) { return {}; } });
+  const [covOpen, setCovOpen] = React.useState({});
+  const saveCardOpen = next => { setCardOpen(next); try { localStorage.setItem(cardKey, JSON.stringify(next)); } catch (e) { /* storage blocked: still works for this visit */ } };
 
   // While a review is running, re-read the review rows every minute so its
   // step moves without a page reload. A review that has gone quiet ("stale")
@@ -18034,11 +18043,57 @@ function ProjectQAReviewsView({ project, onChange }) {
         </div>
       )}
 
-      {reviews !== null && reviews.length > 0 && (
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-          {reviews.filter(r => r.kind !== "ca-review").map(r => (
+      {reviews !== null && reviews.length > 0 && (() => {
+        const cards = reviews.filter(r => r.kind !== "ca-review");
+        const newestId = cards.length ? cards[0].id : null;
+        const isOpen = r => cardOpen[r.id] !== undefined ? !!cardOpen[r.id]
+          : (r.id === newestId || (qaReviewStatus(r) || {}).kind === "running");
+        const allOpen = cards.length > 0 && cards.every(isOpen);
+        return (
+        <div style={{ marginBottom: 16 }}>
+          {cards.length > 1 && (
+            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 4 }}>
+              <Btn small variant="ghost" onClick={() => { const next = {}; cards.forEach(c => { next[c.id] = !allOpen; }); saveCardOpen(next); }}>
+                {allOpen ? "Collapse all reviews" : "Expand all reviews"}
+              </Btn>
+            </div>
+          )}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {cards.map(r => {
+            const open = isOpen(r);
+            const toggle = () => saveCardOpen({ ...cardOpen, [r.id]: !open });
+            const counts = countsByReview[r.id] || { open: 0, total: 0 };
+            const st = qaReviewStatus(r);
+            const unreadN = Array.isArray(r.unread_sheets) ? r.unread_sheets.length : 0;
+            const gapN = typeof qaBackgroundGaps === "function" ? qaBackgroundGaps(r.checklist_results, r.coverage).length : 0;
+            const titleLine = (QA_REVIEW_KIND_LABEL[r.kind] || "Review") + " #" + r.id + (r.phase ? " \u00b7 " + r.phase : "");
+            if (!open) {
+              // Collapsed: one line, with anything red kept as a count so a
+              // folded card never hides that something was not checked.
+              return (
+                <button key={r.id} type="button" onClick={toggle} aria-expanded="false"
+                  title={(r.set_name || r.source_doc || "") + " \u2014 click to show this review"}
+                  style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", textAlign: "left", cursor: "pointer", border: "1px solid " + P.border, borderRadius: 8, padding: "6px 10px", fontSize: 11.5, background: P.card, color: P.text, width: "100%" }}>
+                  <span style={{ color: P.textMuted }}>{"\u25b8"}</span>
+                  <span style={{ fontWeight: 600 }}>{titleLine}</span>
+                  <span style={{ color: P.textMuted }}>{String(r.run_at || "").slice(0, 10)} \u00b7 {r.run_by}</span>
+                  {r.status === "complete" && <span style={{ color: "var(--c-34d399)", fontWeight: 700 }}>{"\u2713"} Complete</span>}
+                  {st && <span style={{ fontWeight: 700, color: st.kind === "running" ? "var(--c-34d399)" : st.kind === "stale" ? P.yellow : "var(--c-e5534b)" }}>{st.label}</span>}
+                  <span style={{ color: P.textMuted }}>{counts.open} open / {counts.total} findings</span>
+                  {(unreadN > 0 || gapN > 0) && (
+                    <span style={{ color: "var(--c-e5534b)", fontWeight: 700 }}>
+                      {"\u26a0"} {[unreadN ? unreadN + " sheet" + (unreadN === 1 ? "" : "s") + " not read" : "", gapN ? gapN + " background" + (gapN === 1 ? "" : "s") + " missing or stale" : ""].filter(Boolean).join(" \u00b7 ")}
+                    </span>
+                  )}
+                </button>
+              );
+            }
+            return (
             <div key={r.id} style={{ border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", fontSize: 11.5, minWidth: 220, background: P.card }}>
-              <div style={{ fontWeight: 600, marginBottom: 2 }}>{QA_REVIEW_KIND_LABEL[r.kind] || "Review"} #{r.id}{r.phase ? " · " + r.phase : ""}</div>
+              <button type="button" onClick={toggle} aria-expanded="true" title="Collapse this review"
+                style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", padding: 0, marginBottom: 2, cursor: "pointer", color: P.text, fontSize: 11.5, fontWeight: 600, textAlign: "left" }}>
+                <span style={{ color: P.textMuted, fontWeight: 400 }}>{"\u25be"}</span>{titleLine}
+              </button>
               {(r.set_name || r.source_doc) && <div style={{ color: P.textDim, marginBottom: 2 }}>{r.set_name || r.source_doc}</div>}
               <QaUnreadSheetsBanner review={r} />
               <QaBackgroundGapBanner review={r}
@@ -18065,17 +18120,38 @@ function ProjectQAReviewsView({ project, onChange }) {
                 );
               })()}
               <div style={{ color: P.textMuted }}>{(countsByReview[r.id] || { open: 0, total: 0 }).open} open / {(countsByReview[r.id] || { total: 0 }).total} findings</div>
-              {r.coverage && <div style={{ color: P.textMuted, marginTop: 2, fontSize: 10.5 }}>{r.coverage}</div>}
+              {r.coverage && (() => {
+                const long = String(r.coverage).length > 220;
+                const full = !long || covOpen[r.id];
+                return (
+                  <div style={{ color: P.textMuted, marginTop: 2, fontSize: 10.5, maxWidth: 760 }}>
+                    <div style={full ? {} : { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{r.coverage}</div>
+                    {long && (
+                      <button type="button" onClick={() => setCovOpen({ ...covOpen, [r.id]: !covOpen[r.id] })}
+                        style={{ background: "none", border: "none", padding: 0, color: P.accentLight, fontSize: 10.5, cursor: "pointer" }}>
+                        {full ? "Show less" : "Show more"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
               {r.report_url && /^https:\/\//i.test(String(r.report_url)) && (
                 <a href={r.report_url} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 4, fontSize: 11, color: P.accentLight }}
                   title="Opens the folder in SharePoint where this review's report was filed">Open the filed report</a>
               )}
-              {(Array.isArray(r.checklist_results) && r.checklist_results.length > 0 || r.design_narrative) && (
+              {(Array.isArray(r.checklist_results) && r.checklist_results.length > 0 || r.design_narrative || (Array.isArray(r.knowledge_results) && r.knowledge_results.length > 0)) && (
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
                   {Array.isArray(r.checklist_results) && r.checklist_results.length > 0 && (
                     <Btn small variant={openReview && openReview.id === r.id && openReview.view === "checklist" ? "primary" : "ghost"}
                       onClick={() => setOpenReview(openReview && openReview.id === r.id && openReview.view === "checklist" ? null : { id: r.id, view: "checklist" })}>
                       Checklist ({r.checklist_results.length})
+                    </Btn>
+                  )}
+                  {Array.isArray(r.knowledge_results) && r.knowledge_results.length > 0 && (
+                    <Btn small variant={openReview && openReview.id === r.id && openReview.view === "knowledge" ? "primary" : "ghost"}
+                      onClick={() => setOpenReview(openReview && openReview.id === r.id && openReview.view === "knowledge" ? null : { id: r.id, view: "knowledge" })}
+                      title="What the review checked the set against besides the checklist: lessons, best practices, agency preferences, standards, emails, meeting minutes and the scope of work">
+                      Knowledge &amp; project record ({r.knowledge_results.length})
                     </Btn>
                   )}
                   {r.design_narrative && (
@@ -18087,9 +18163,12 @@ function ProjectQAReviewsView({ project, onChange }) {
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
-      )}
+        </div>
+        );
+      })()}
 
       {openReview && (() => {
         const r = (reviews || []).find(x => x.id === openReview.id);
@@ -18109,6 +18188,64 @@ function ProjectQAReviewsView({ project, onChange }) {
                 Draft, read from the drawings by the QA review. It is not the engineer&rsquo;s Basis of Design and is not for issue.
               </div>
               <div style={{ fontSize: 12.5, lineHeight: 1.6, whiteSpace: "pre-wrap", maxWidth: 860 }}>{String(r.design_narrative || "")}</div>
+            </div>
+          );
+        }
+        if (openReview.view === "knowledge") {
+          // What the set was checked against besides the checklist
+          // (pms_qa_reviews.knowledge_results, record_qa_findings
+          // knowledgeResults). Grouped by where the entry came from: the
+          // project's own record first, because that is what this job decided.
+          const kr = (Array.isArray(r.knowledge_results) ? r.knowledge_results : []).filter(x => x && (x.ref || x.title));
+          const groups = [
+            ["scope", "Scope of work"], ["decision", "Decisions in emails and meeting minutes"],
+            ["lesson", "Lessons learned"], ["practice", "Best practices"], ["preference", "Agency preferences"],
+            ["standard", "Engineering standards"], ["action", "Open action items"],
+          ].map(([k, label]) => ({ k, label, rows: kr.filter(x => x.kind === k) })).filter(g => g.rows.length);
+          const other = kr.filter(x => !groups.some(g => g.k === x.kind));
+          if (other.length) groups.push({ k: "other", label: "Other", rows: other });
+          const kcount = d => kr.filter(x => x.disposition === d).length;
+          const ktone = d => d === "finding" || d === "flag" ? { color: "var(--c-e5534b)", fontWeight: 700 }
+            : d === "not attempted" || d === "partial" ? { color: P.text, fontWeight: 600 }
+            : { color: P.textMuted, fontWeight: 400 };
+          const kth = { textAlign: "left", padding: "4px 8px", fontSize: 10.5, color: P.textMuted, fontWeight: 600, borderBottom: "1px solid " + P.border };
+          const ktd = { padding: "5px 8px", fontSize: 11.5, verticalAlign: "top", borderBottom: "1px solid " + P.border };
+          return (
+            <div style={box}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                <div style={{ fontWeight: 700, fontSize: 13 }}>Knowledge &amp; project record</div>
+                <span style={{ color: P.textMuted, fontSize: 11 }}>{head}</span>
+                <span style={{ flex: 1 }} />
+                <Btn small variant="ghost" onClick={() => setOpenReview(null)}>Close</Btn>
+              </div>
+              <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 4 }}>
+                {kcount("clean")} clean &middot; {kcount("finding") + kcount("flag")} finding / flag &middot; {kcount("partial")} partial &middot; {kcount("not attempted")} not attempted &middot; {kcount("n/a")} n/a (of {kr.length})
+              </div>
+              <div style={{ fontSize: 11, fontStyle: "italic", color: P.textMuted, marginBottom: 10 }}>
+                What the set was checked against besides the checklist: this project&rsquo;s scope and the decisions in its emails and meeting minutes, and the firm&rsquo;s lessons, practices, agency preferences and standards that apply. &ldquo;Clean&rdquo; means the set agrees with it as far as the review read; it is not a sign-off.
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr><th style={kth}>Entry</th><th style={kth}>Result</th><th style={kth}>What was compared</th><th style={kth}>Source</th></tr>
+                  </thead>
+                  <tbody>
+                    {groups.map(g => (
+                      <React.Fragment key={g.k}>
+                        <tr><td colSpan={4} style={{ padding: "8px 8px 3px", fontSize: 11, fontWeight: 700, color: P.textDim }}>{g.label}</td></tr>
+                        {g.rows.map((x, i) => (
+                          <tr key={g.k + i}>
+                            <td style={{ ...ktd, minWidth: 240 }}>{x.title || x.ref}</td>
+                            <td style={{ ...ktd, whiteSpace: "nowrap", ...ktone(x.disposition) }}>{x.disposition}</td>
+                            <td style={{ ...ktd, minWidth: 240 }}>{x.note || ""}</td>
+                            <td style={{ ...ktd, color: P.textDim, minWidth: 120 }}>{[x.ref, x.source].filter(Boolean).join(" \u00b7 ")}</td>
+                          </tr>
+                        ))}
+                      </React.Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           );
         }

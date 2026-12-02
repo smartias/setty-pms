@@ -220,3 +220,23 @@ console.log("qaChecklist.test.mjs: all assertions passed");
   assert.ok(skill.includes("the six **RFI prevention checks**"));
   assert.ok(skill.includes("Run the six checklist items"));
 }
+
+// ── Codes & Local Laws (NYC), drafted switched off (2026-12-02) ──────────────
+// Eight items a QA admin verifies against the current code text and switches
+// on. They must arrive disabled, in their own section, and never carry an
+// edition or threshold of their own (those come from the code reference
+// entries).
+{
+  const nyc = readFileSync(join(here, "../../migrations/20261202130000_qa_nyc_codes_local_laws_draft.sql"), "utf8");
+  const ids = ["qa-660", "qa-661", "qa-662", "qa-663", "qa-664", "qa-665", "qa-666", "qa-667"];
+  for (const id of ids) {
+    const row = new RegExp(`\\('${id}','deliverable-qa','Codes & Local Laws \\(NYC\\)',\\d+,[\\s\\S]*?'code-draft','nyc-codes-draft-2026-12-02',false\\)`);
+    assert.ok(row.test(nyc), `${id} missing, not in the NYC section, or not switched off`);
+  }
+  assert.equal((nyc.match(/,false\)/g) || []).length, ids.length, "every NYC item is inserted with enabled = false");
+  assert.ok(nyc.includes("on conflict (item_id) do nothing"), "re-running the migration never overwrites an admin's edit");
+  assert.ok(!/in force (?:since|from) \d{4}/i.test(nyc), "items do not hardcode which edition is in force");
+  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  assert.ok(skill.includes("Codes & Local Laws (NYC)"), "the skill explains how the NYC section is applied");
+}
+console.log("qaChecklist.test.mjs: NYC codes draft assertions passed");

@@ -103,3 +103,59 @@ export function cleanUnreadSheets(input: unknown): QaUnreadSheet[] {
   }
   return [...bySheet.values()].slice(0, QA_UNREAD_SHEETS_MAX);
 }
+
+// What a review checked the set against BESIDES the checklist
+// (pms_qa_reviews.knowledge_results): the firm's knowledge layer (lessons,
+// best practices, agency preferences, engineering standards, open action
+// items) and the project's own record (decisions in emails and meeting
+// minutes, and the scope of work). Each entry gets the same dispositions as a
+// checklist item, so the QA Reviews tab can show which were looked at and
+// what came of it. Shown in the tab as "Knowledge & project record".
+//
+// ref: a stable id the reader can follow: 'practice:5b86257d',
+//   'lesson:71f41bdd', 'standard:fault-current', 'email:2026-11-06 Dirscherl',
+//   'minutes:2026-10-14 OAC', 'scope:PMS scope', 'scope:ASR 2'.
+// title: the entry itself in one line (what the lesson/decision/scope says).
+// source: where it came from, when ref does not say (file, sender, date).
+export const QA_KNOWLEDGE_KINDS = ["lesson", "practice", "preference", "standard", "action", "decision", "scope"] as const;
+export type QaKnowledgeKind = typeof QA_KNOWLEDGE_KINDS[number];
+export const QA_KNOWLEDGE_RESULTS_MAX = 200;
+export interface QaKnowledgeResult { kind: QaKnowledgeKind; ref: string; title: string; disposition: QaDisposition; note?: string; source?: string }
+
+const KIND_ALIASES: Record<string, QaKnowledgeKind> = {
+  lesson: "lesson", lessons: "lesson",
+  practice: "practice", "best practice": "practice", bestpractice: "practice",
+  preference: "preference", "agency preference": "preference", agency: "preference",
+  standard: "standard", "engineering standard": "standard",
+  action: "action", "action item": "action",
+  decision: "decision", email: "decision", minutes: "decision", meeting: "decision", "meeting minutes": "decision",
+  scope: "scope", "scope of work": "scope", contract: "scope", asr: "scope",
+};
+
+export function cleanKnowledgeResults(input: unknown): {
+  results: QaKnowledgeResult[]; dropped: Array<{ ref: string; reason: string }>; counts: Record<string, number>;
+} {
+  const clip = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const byRef = new Map<string, QaKnowledgeResult>();
+  const dropped: Array<{ ref: string; reason: string }> = [];
+  for (const r of Array.isArray(input) ? input : []) {
+    const ref = clip((r as any)?.ref, 80);
+    const title = clip((r as any)?.title, 300);
+    if (!ref && !title) { dropped.push({ ref: "", reason: "no ref or title" }); continue; }
+    const kind = KIND_ALIASES[clip((r as any)?.kind, 30).toLowerCase()];
+    if (!kind) { dropped.push({ ref: ref || title.slice(0, 40), reason: `unknown kind "${clip((r as any)?.kind, 30)}"` }); continue; }
+    const disposition = normalizeDisposition((r as any)?.disposition);
+    if (!disposition) { dropped.push({ ref: ref || title.slice(0, 40), reason: `unknown disposition "${clip((r as any)?.disposition, 40)}"` }); continue; }
+    const note = clip((r as any)?.note, QA_RESULT_NOTE_MAX);
+    const source = clip((r as any)?.source, 200);
+    const key = kind + "|" + (ref || title).toLowerCase();
+    byRef.set(key, {
+      kind, ref: ref || title.slice(0, 80), title: title || ref, disposition,
+      ...(note ? { note } : {}), ...(source ? { source } : {}),
+    });
+  }
+  const results = [...byRef.values()].slice(0, QA_KNOWLEDGE_RESULTS_MAX);
+  const counts: Record<string, number> = {};
+  for (const r of results) counts[r.disposition] = (counts[r.disposition] ?? 0) + 1;
+  return { results, dropped, counts };
+}

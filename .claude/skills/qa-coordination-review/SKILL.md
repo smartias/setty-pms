@@ -88,6 +88,7 @@ below with the detail.
 |---|---|---|
 | 0 | **Setup**: lifecycle moment, prime vs sub, the set, the phase, index coverage | Report header |
 | 1 | **Carry-over**: prior reviewer comments and open ledger findings, back-checked against this set | Carry-over section |
+| 1b | **Project record**: the scope of work, and the decisions in the project's emails and meeting minutes, checked against this set | Decision list, knowledgeResults |
 | 2 | **Backgrounds inventory**: what other disciplines' drawings we hold, and how current | Backgrounds section |
 | 3 | **Pass 1 — Checklist**: every checklist item gets a disposition | Checklist coverage table |
 | 3b | **Cross-discipline pass**: MEPFP against architecture, structure, the life safety plan and the non-MEP specs, area by area | Coverage plan and cross-discipline table |
@@ -438,6 +439,54 @@ returned and no more than the run's stated limit:
    again tomorrow.
 4. Do not ingest comment logs, draft responses, file a report or run
    Passes 1 to 3 in an automatic run. Report what moved, per project.
+
+## Step 1b — The project record: scope of work, emails and meeting minutes
+
+A set can agree with itself and with the checklist and still not be what
+was agreed. What the client, the prime and the team decided lives mostly
+outside the drawings: in the scope of work, the meeting minutes and the
+emails. Check the set against them in every full review. On the Skyport
+marina re-run (review #120) two of the best catches came from here: an email
+saying the design assumes no upgrade to the 400A marina sub-panel (against a
+riser labelled 600A), and the prime's pedestal quote (against three
+different receptacle schemes on the sheets).
+
+1. **Scope of work.** `get_project`: `scopeContent` is the authoritative PMS
+   scope (it is long: read the scope, not the whole record). Then look for
+   what changed it: additional service requests (`find_document` for "ASR",
+   "additional service", "scope"; the packet's hand-off notes often surface
+   them) and the proposal or contract scope (`list_project_documents` with
+   folderMatch in the Proposals or Contract library). List the systems and
+   deliverables in scope for the disciplines in this set, and the stated
+   exclusions.
+2. **Meeting minutes.** `project_briefing` returns the minutes ranked in
+   `readNext`. Read the most recent three to five, and any older ones whose
+   subject touches this set's systems.
+3. **Emails.** `search_emails` with the systems and equipment in the set
+   (from Step 0: "panel", "service", "receptacle", "pedestal", the equipment
+   tags) and `summarize_project_emails` for the newest threads. `read_email`
+   the ones that state a decision. Say in `coverage` how far back you read.
+4. **Write the decision list.** One line per decision, commitment or open
+   question: what was decided, by whom, the date, and the source. Only what
+   a message or the minutes actually state; never infer a decision from
+   silence. A question asked and not answered is listed as **open**.
+   Typically 10 to 25 lines; newest first when budget is short.
+5. **Check the set against each line.**
+   - The set shows it: `clean`, naming the sheet.
+   - The set contradicts or omits it: a punch-list finding, quoting the
+     source with its date (an email is evidence like a sheet is).
+   - Still open at issue (the receptacle type nobody answered): a `flag`,
+     severity `rfi-bait`, action naming who has to answer.
+   - Scope: work drawn that the scope does not include is a **PM / Project**
+     finding (fee exposure, not a contractor cost); in-scope work the set
+     does not show is a finding for the discipline.
+6. **Record each line** in `knowledgeResults` (Step 7) with `kind` `scope`
+   or `decision`, `ref` like `scope:PMS scope`, `scope:ASR 2`,
+   `email:2026-11-06 Dirscherl`, `minutes:2026-10-14 OAC`, and `source`
+   naming the file or sender.
+7. **Read, never write.** The decision list stays on this review. Do not
+   save decisions to the knowledge layer (rule 4), and do not use them in
+   the Step 5b narrative, which is read from the drawings only.
 
 ## Step 2 — Backgrounds inventory: ALWAYS run, ALWAYS report
 
@@ -1318,6 +1367,29 @@ qa-110 roof equipment vs roof plan) become screenable:
 - Record hits to the ledger with `source:'ripple'` or `'qa'`, both sheets
   cited (ours and the background's file/date).
 
+### Codes & Local Laws (NYC) — what the documents must state for the kind of work
+
+The checklist section **Codes & Local Laws (NYC)** (qa-660 onward) checks
+that the set states what the codes and the city's local laws require for
+the kind of work in it: code editions, flood elevation, the combustion ban,
+lighting and submetering, gas and backflow filings, marina shore power and
+exterior lighting controls. Items in it come back from `get_qa_checklist`
+only once a QA admin has switched them on.
+
+- **Each item says when it applies** (its first detail, "Applies when:").
+  Outside that, the item is `n/a` with the reason. Items whose condition is
+  New York City are `n/a` on projects elsewhere.
+- **Check what the documents state, never whether the design complies.**
+  "The general notes cite the energy code edition in force" is a check;
+  "the lighting complies with the energy code" is the engineer of record's
+  call.
+- **Never take an edition, effective date, threshold or section number from
+  memory.** Read them from the firm's code reference entries
+  (`search_engineering_standards`, basis `code`). A value the entries do not
+  hold is a `flag` naming what a person has to confirm, not a finding. Codes
+  and local laws change every year, and a confident wrong edition costs
+  more trust than a question.
+
 ### External data dependencies — flag what the log cannot show
 
 Some design inputs live OUTSIDE the drawing set: the utility's available
@@ -1432,6 +1504,13 @@ into knowledge.
   engineer (the departure may be deliberate) — handled in Pass 3.
 - Cite the entry in the finding: lesson id, practice id, or the standard's
   source reference, so the reviewer can see where the rule came from.
+
+**Record it.** Every entry you judged applicable goes in `knowledgeResults`
+(Step 7) with its `kind` (`lesson`, `practice`, `preference`, `standard`,
+`action`), a `ref` with its id (`practice:5b86257d`, `lesson:71f41bdd`,
+`standard:fault-current`), one line of `title`, the disposition and a note.
+The QA Reviews tab shows these as "Knowledge & project record"; an entry
+you checked but did not record looks the same there as one nobody read.
 
 **Report it in its own section** (see the report structure): every
 applicable entry with its disposition, and the count of entries returned
@@ -1718,6 +1797,12 @@ does not show two:
   missing sets in `coverage` too ("No structural or architectural
   backgrounds found").
 - `designNarrative`: the Step 5b text.
+- `knowledgeResults`: **everything the set was checked against besides the
+  checklist**: the applicable knowledge-layer entries from Pass 2 and the
+  scope and decision lines from Step 1b, one entry each with `kind`, `ref`,
+  `title`, `disposition` and `note` (the sheets compared, or the finding id
+  it produced, or why it was not checked). Send them after the findings are
+  recorded (with `reviewId`) when the note needs a finding id.
 - `unreadSheets`: **every sheet or schedule of the set under review that
   you could not read**, or read only at a size where the values were not
   legible: `sheet` (the sheet number), `what` (the part missed, when only
