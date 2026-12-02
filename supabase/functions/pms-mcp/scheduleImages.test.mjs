@@ -3,7 +3,7 @@
 //   node --test supabase/functions/pms-mcp/scheduleImages.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { imageTableRegions, parseImageTables, IMAGE_TABLE_MAX_REGIONS } from "./scheduleImages.ts";
+import { imageTableRegions, IMAGE_TABLE_MAX_REGIONS } from "./scheduleImages.ts";
 
 // Skyport EM-601 (36x24 sheet, 2592x1728 pt): three pasted pictures (fixture
 // schedule, panel schedule, voltage drop table) and the riser text beside them.
@@ -39,29 +39,4 @@ test("a picture placed twice is read once, and the count is capped", () => {
   const many = Array.from({ length: 8 }, (_, i) => ({ l: 100, b: 100 + i * 200, r: 600, t: 280 + i * 200 }));
   assert.equal(imageTableRegions(many, [], W, H).length, IMAGE_TABLE_MAX_REGIONS);
   assert.deepEqual(imageTableRegions([panel], [], 0, 0), []);
-});
-
-test("the transcription parses into tables marked as read from a picture", () => {
-  const answer = "```json\n" + JSON.stringify({ tables: [{
-    title: "PANEL: PIER DISTRIBUTION PANEL (N)",
-    details: ["PANEL VOLTAGE: 120/208V", "BUS/MAIN (AMPS): 400A MCB", ""],
-    rows: [["CKT", "A", "P", "DESCRIPTION"], ["1", "200", "3", "EXISTING LOAD"], ["", "", "", ""], ["7", 100, "2", "SLIP - 1"]],
-    notes: ["X= 1ST 10KVA @ 100%"],
-  }, { title: "EMPTY", rows: [] }] }) + "\n```";
-  const [t, ...rest] = parseImageTables(answer);
-  assert.equal(rest.length, 0, "a table with no rows is dropped");
-  assert.equal(t.title, "PANEL: PIER DISTRIBUTION PANEL (N)");
-  assert.equal(t.source, "image-ocr");
-  assert.equal(t.columns, 4);
-  assert.deepEqual(t.rows, [["CKT", "A", "P", "DESCRIPTION"], ["1", "200", "3", "EXISTING LOAD"], ["7", "100", "2", "SLIP - 1"]]);
-  assert.deepEqual(t.details, ["PANEL VOLTAGE: 120/208V", "BUS/MAIN (AMPS): 400A MCB"]);
-  assert.deepEqual(t.notes, ["X= 1ST 10KVA @ 100%"]);
-});
-
-test("an answer that is not tables gives no tables", () => {
-  assert.deepEqual(parseImageTables("I could not read this."), []);
-  assert.deepEqual(parseImageTables('{"tables": "none"}'), []);
-  assert.deepEqual(parseImageTables("{not json}"), []);
-  assert.deepEqual(parseImageTables(""), []);
-  assert.equal(parseImageTables(JSON.stringify({ tables: [{ rows: [["a"]] }] }))[0].title, "Untitled table (picture)");
 });

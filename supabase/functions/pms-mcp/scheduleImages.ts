@@ -8,12 +8,11 @@
 // reader returned only the one small schedule that was text.
 //
 // This finds the large images on a page that have (almost) no text over them,
-// so the caller can render just that area and have Claude transcribe it, and
-// parses the transcription back into the same table shape the text reader
-// returns. Pure: the caller does the rendering and the model call
-// (scheduleImages.test.mjs).
+// so read_drawing_schedule can render just those areas and attach them to its
+// answer for the calling Claude to read (no model call from the connector).
+// Pure: the caller does the rendering (scheduleImages.test.mjs).
 
-import type { SheetTextItem, SheetTable } from "./scheduleExtract.ts";
+import type { SheetTextItem } from "./scheduleExtract.ts";
 
 /** An image's bounds in PDF points, origin bottom-left (FPDFPageObj_GetBounds). */
 export type PdfBox = { l: number; b: number; r: number; t: number };
@@ -57,56 +56,4 @@ export function imageTableRegions(images: PdfBox[], items: SheetTextItem[], page
   }
   out.sort((a, b) => (b.pt.t - a.pt.t) || (a.pt.l - b.pt.l));
   return out.slice(0, IMAGE_TABLE_MAX_REGIONS);
-}
-
-export const IMAGE_TABLE_OCR_PROMPT =
-  "You transcribe tables from one picture cut out of a construction drawing: a panel schedule, an equipment " +
-  "or fixture schedule, a calculation table. Output ONLY JSON, no prose and no code fence, in this shape: " +
-  '{"tables":[{"title":"...","details":["..."],"rows":[["...","..."]],"notes":["..."]}]}. ' +
-  "One entry per table in the picture. title: the table's title as printed; for a panel schedule, the panel " +
-  "name as printed (e.g. \"PANEL: PIER DISTRIBUTION PANEL (N)\"). details: the lines printed above the table " +
-  "(project, voltage, phase and wire, mains, AIC, mounting, location), one string each. rows: every row " +
-  "top to bottom, every cell left to right, header rows first exactly as printed; keep a blank cell as \"\" " +
-  "so the columns stay aligned; a panel schedule keeps its left circuit, its loads and its right circuit on " +
-  "one row. Include the totals rows (connected load, demand factor, total demand) as rows. notes: notes and " +
-  "legends printed under the table. Copy every number exactly as printed, with its units. Never compute, " +
-  "correct or fill in a value. Write [illegible] for a cell you cannot read. If the picture holds no table, " +
-  'output {"tables":[]}.';
-
-const OCR_MAX_ROWS = 400;
-const OCR_MAX_CELL = 200;
-
-/**
- * The model's answer as tables, in the shape the text reader returns, each
- * marked `source: "image-ocr"`. Tolerates a code fence or prose around the
- * JSON. Returns [] for anything it cannot read as tables.
- */
-export function parseImageTables(text: string): SheetTable[] {
-  const s = String(text ?? "");
-  const a = s.indexOf("{"), z = s.lastIndexOf("}");
-  if (a < 0 || z <= a) return [];
-  let data: any;
-  try { data = JSON.parse(s.slice(a, z + 1)); } catch { return []; }
-  const list = Array.isArray(data?.tables) ? data.tables : [];
-  const cell = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, OCR_MAX_CELL);
-  const strings = (v: unknown) => (Array.isArray(v) ? v : []).map(cell).filter(Boolean);
-  const out: SheetTable[] = [];
-  for (const tb of list) {
-    const rowsIn = Array.isArray(tb?.rows) ? tb.rows : [];
-    const rows: string[][] = rowsIn.filter((r: unknown) => Array.isArray(r)).map((r: unknown[]) => r.map(cell))
-      .filter((r: string[]) => r.some((c) => c));
-    if (!rows.length) continue;
-    const kept = rows.slice(0, OCR_MAX_ROWS);
-    const details = strings(tb?.details), notes = strings(tb?.notes);
-    out.push({
-      title: cell(tb?.title) || "Untitled table (picture)",
-      columns: Math.max(...kept.map((r) => r.length)),
-      rows: kept,
-      truncatedRows: rows.length - kept.length,
-      ...(details.length ? { details } : {}),
-      ...(notes.length ? { notes } : {}),
-      source: "image-ocr",
-    });
-  }
-  return out;
 }

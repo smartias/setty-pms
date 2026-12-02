@@ -408,6 +408,8 @@ for (const anchor of [
   // Schedules pasted as pictures are found and transcribed (scheduleImages.ts).
   'from "./scheduleImages.ts"',
   "await readPictureTables(pageBytes, pageInBytes, items)",
+  // Pictures go back to the caller as images; the connector makes no model call.
+  "...pictureImages.map((im) => ({ type: \"image\" as const, data: im.b64, mimeType: im.mimeType }))",
   // Shared resolver serves both drawing tools.
   "async function resolveIndexedSheet",
 ] ) {
