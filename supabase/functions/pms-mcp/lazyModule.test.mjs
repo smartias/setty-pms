@@ -52,5 +52,5 @@ test("index.ts loads imagescript only through the shared loader", () => {
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.equal(src.split('import("imagescript")').length - 1, 1, "one import site");
   assert.ok(src.includes('const imageClass = lazyModule(() => import("imagescript"), (m) => m.Image);'));
-  assert.equal(src.split("await imageClass()").length - 1, 2, "view_drawing and view_photos both use it");
+  assert.equal(src.split("await imageClass()").length - 1, 3, "view_drawing, view_photos and the picture-schedule reader all use it");
 });

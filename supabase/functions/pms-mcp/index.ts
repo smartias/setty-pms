@@ -70,6 +70,7 @@ import { buildQaReviewPacket } from "./qaReviewPacket.ts";
 // set_project_fee: what may be written into the Fee Calculator and what is
 // refused. Pure; see feeCalculator.test.mjs.
 import { extractSheetTables, orientSheetItems, type SheetTextItem, type SheetTable } from "./scheduleExtract.ts";
+import { imageTableRegions, parseImageTables, IMAGE_TABLE_OCR_PROMPT, type PdfBox, type ImageRegion } from "./scheduleImages.ts";
 import { buildLedgerMatcher, sheetKey, normalizeTag, scheduleRowsForTag } from "./qaLedgerMatch.ts";
 // Which projects have ledger rows due a back-check against a newer set. Pure; see its tests.
 import { issuedSets, backcheckStatus } from "./backcheckCandidates.ts";
@@ -10850,7 +10851,7 @@ const SCHED_MAX_CHARS = 60_000; // whole response guard
 // extractor version matches and the file is the size it was when parsed, so a
 // PDF replaced in place is re-read. Reads and writes are best-effort: any
 // failure (the table not created yet included) falls back to the live parse.
-const SCHED_PARSER = "sched-v6"; // bump when extractSheetTables changes what it returns (v2: rotated pages, panels, side-by-side tables; v3: panels side by side at uneven heights, load summary; v4: a panel's two loads per phase in two columns; v5: panels whose title is centred over them, two-line panel headings; v6: switchgear distribution tables, one-word heading lines)
+const SCHED_PARSER = "sched-v7"; // bump when extractSheetTables changes what it returns (v2: rotated pages, panels, side-by-side tables; v3: panels side by side at uneven heights, load summary; v4: a panel's two loads per phase in two columns; v5: panels whose title is centred over them, two-line panel headings; v6: switchgear distribution tables, one-word heading lines; v7: schedules pasted as pictures, read by OCR)
 type SchedTable = SheetTable;
 async function schedCacheGet(fileId: string, page: number): Promise<{ tables: SchedTable[]; hasText: boolean; cachedAt: string } | null> {
   try {
@@ -10876,6 +10877,83 @@ async function schedCachePut(fileId: string, page: number, sizeBytes: number, ha
   }
 }
 
+// Schedules pasted on the sheet as PICTURES (scheduleImages.ts): the large
+// images with no text over them are rendered region by region (the same
+// region-only render view_drawing uses) and Claude transcribes each one into
+// rows. Only unrotated pages: PDFium reports image bounds unrotated. Never
+// throws; `error` says why nothing could be read.
+async function readPictureTables(pdfBytes: Uint8Array, pageInFile: number, items: SheetTextItem[]): Promise<{ tables: SchedTable[]; regions: number; error: string | null }> {
+  const shots: Array<{ b64: string; mimeType: string }> = [];
+  let regions: ImageRegion[] = [];
+  let doc: any = null;
+  try {
+    const library = await pdfiumLibrary();
+    doc = await library.loadDocument(pdfBytes);
+    const pg = doc.getPage(pageInFile - 1);
+    const m = pg?.module;
+    const { wPt, hPt } = drawingPageSize(pg);
+    const boxes: PdfBox[] = [];
+    if (m && typeof m._FPDFPageObj_GetBounds === "function" && typeof pg.pageIdx === "number" && wPt > 0 && hPt > 0) {
+      let rot = 0;
+      try { rot = Number(m._FPDFPage_GetRotation(pg.pageIdx)) || 0; } catch { /* treat as upright */ }
+      if (rot === 0) {
+        const fp = m.wasmExports.malloc(16);
+        try {
+          const n = Number(m._FPDFPage_CountObjects(pg.pageIdx)) || 0;
+          for (let i = 0; i < n; i++) {
+            const o = m._FPDFPage_GetObject(pg.pageIdx, i);
+            if (m._FPDFPageObj_GetType(o) !== 3) continue; // FPDF_PAGEOBJ_IMAGE
+            if (!m._FPDFPageObj_GetBounds(o, fp, fp + 4, fp + 8, fp + 12)) continue;
+            const f = new Float32Array(m.HEAPU8.buffer, fp, 4);
+            boxes.push({ l: f[0], b: f[1], r: f[2], t: f[3] });
+          }
+        } finally {
+          m.wasmExports.free(fp);
+        }
+      }
+    }
+    try { m?._FPDF_ClosePage?.(pg.pageIdx); } catch { /* best effort */ }
+    regions = imageTableRegions(boxes, items, wPt, hPt);
+    if (!regions.length) return { tables: [], regions: 0, error: null };
+    const Image = await imageClass();
+    for (const rg of regions) {
+      const r = renderRegionDirect(doc.getPage(pageInFile - 1), wPt, hPt, rg.box);
+      if (!r) continue;
+      const img = new Image(r.width, r.height);
+      img.bitmap.set(r.data);
+      let bytes: Uint8Array = await img.encode();
+      let mimeType = "image/png";
+      if (bytes.length > VIEW_DRAWING_MAX_IMG_BYTES) { bytes = await img.encodeJPEG(85); mimeType = "image/jpeg"; }
+      shots.push({ b64: b64FromBuffer(bytes), mimeType });
+    }
+  } catch (e) {
+    return { tables: [], regions: regions.length, error: "could not render the pictures: " + String((e as any)?.message ?? e).slice(0, 160) };
+  } finally {
+    try { doc?.destroy?.(); } catch { /* best-effort teardown */ }
+  }
+  if (!shots.length) return { tables: [], regions: regions.length, error: regions.length ? "could not render the pictures" : null };
+  const apiKey = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+  if (!apiKey) return { tables: [], regions: regions.length, error: "ANTHROPIC_API_KEY not configured" };
+  const anthropic = new Anthropic({ apiKey });
+  const answers = await Promise.allSettled(shots.map((im) => (anthropic as any).messages.create({
+    model: OCR_MODEL,
+    max_tokens: 8000,
+    system: IMAGE_TABLE_OCR_PROMPT,
+    messages: [{ role: "user", content: [
+      { type: "image", source: { type: "base64", media_type: im.mimeType, data: im.b64 } },
+      { type: "text", text: "Transcribe the tables in this picture as JSON." },
+    ] }],
+  })));
+  const tables: SchedTable[] = [];
+  let failed = 0;
+  for (const a of answers) {
+    if (a.status !== "fulfilled") { failed++; continue; }
+    const text = ((a.value as any)?.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+    tables.push(...parseImageTables(text));
+  }
+  return { tables, regions: regions.length, error: failed ? `${failed} of ${shots.length} picture(s) could not be transcribed` : null };
+}
+
 mcp.tool("read_drawing_schedule", {
   description:
     "READ the SCHEDULES on a drawing sheet as structured rows — equipment schedules, fixture schedules, fan/" +
@@ -10893,8 +10971,10 @@ mcp.tool("read_drawing_schedule", {
     "(multi-row headers arrive as separate rows), and a cell the extractor could not place lands in the " +
     "column to its left — sanity-check surprising values with view_drawing (region zoom) before quoting them. " +
     "match filters to schedules whose title contains the text (e.g. match:'FAN'). Direct mode: itemId + page " +
-    "reads any PDF page's tables without the index. Scanned/image-only sheets have no text to rebuild — use " +
-    "view_drawing there. A page parsed once is kept: later reads of the same file answer from that copy " +
+    "reads any PDF page's tables without the index. Schedules PASTED ON THE SHEET AS PICTURES (an Excel range " +
+    "pasted as an image, or a scanned sheet) have no text to rebuild: the reader finds those pictures and " +
+    "Claude transcribes them, and those tables come back marked source:'image-ocr' (verify values that matter " +
+    "with view_drawing before quoting them). A page parsed once is kept: later reads of the same file answer from that copy " +
     "(`fromCache`) without downloading the PDF, and re-parse on their own if the file changed; refresh:true " +
     "forces a fresh parse. Read-only.",
   inputSchema: z.object({
@@ -10906,8 +10986,9 @@ mcp.tool("read_drawing_schedule", {
     itemId: z.string().optional().describe("Direct mode: 'driveId|itemId' of a PDF from list_project_documents."),
     page: z.number().optional().describe("Direct mode: 1-based page (default 1). Ignored in sheet mode."),
     refresh: z.boolean().optional().describe("Parse the PDF again even if this page's schedules are already saved. Use when a value looks wrong and the sheet may have been re-plotted."),
+    readPictures: z.boolean().optional().describe("Default true: schedules pasted on the sheet as pictures are transcribed by OCR. false reads the text layer only."),
   }),
-  handler: async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh }) => {
+  handler: async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
     let fileId = "", pageInFile = 1;
     let source: Record<string, unknown> = {};
     let indexRow: any | null = null; // the drawing-index row in sheet mode: what the cache row is labelled with
@@ -10946,10 +11027,12 @@ mcp.tool("read_drawing_schedule", {
     } else {
       let items: SheetTextItem[];
       let sizeBytes = 0;
+      let pageBytes: Uint8Array | null = null, pageInBytes = pageInFile;
       try {
         // A file over the whole-file cap arrives as the one page asked for.
         const got = await drawingPagePdf(fileId, pageInFile);
         sizeBytes = got.fileBytes || got.bytes.byteLength;
+        pageBytes = got.bytes; pageInBytes = got.page;
         const { getDocumentProxy } = await import("unpdf");
         // pdf.js may take ownership of the buffer it is handed — feed it a copy
         // so the cached bytes stay intact for the next call.
@@ -10968,14 +11051,21 @@ mcp.tool("read_drawing_schedule", {
       } catch (e) {
         return asText({ ...source, error: `Could not read the page: ${String((e as any)?.message ?? e).slice(0, 200)}` });
       }
-      if (!items.length) {
-        await schedCachePut(fileId, pageInFile, sizeBytes, false, [], indexRow);
-        return asText({ ...source, tables: [], error: "The page has no text layer (scanned or image-only).", nextStep: "view_drawing renders it as an image instead." });
+      // Schedules pasted as pictures, transcribed (readPictureTables). A failed
+      // transcription is NOT saved, so the next read tries again instead of
+      // answering from a copy that is missing those tables.
+      const pics = readPictures === false || !pageBytes
+        ? { tables: [] as SchedTable[], regions: 0, error: null as string | null }
+        : await readPictureTables(pageBytes, pageInBytes, items);
+      if (pics.regions) source = { ...source, picturesOnSheet: pics.regions, ...(pics.error ? { picturesNotRead: pics.error } : {}) };
+      if (!items.length && !pics.tables.length) {
+        if (!pics.error) await schedCachePut(fileId, pageInFile, sizeBytes, false, [], indexRow);
+        return asText({ ...source, tables: [], error: "The page has no text layer (scanned or image-only)" + (pics.error ? ", and its pictures could not be transcribed: " + pics.error : "") + ".", nextStep: "view_drawing renders it as an image instead." });
       }
       // Every schedule on the page is parsed and kept; `match` is a filter on
       // titles, applied below, so one saved parse serves any later match.
-      allTables = extractSheetTables(items);
-      await schedCachePut(fileId, pageInFile, sizeBytes, true, allTables, indexRow);
+      allTables = [...(items.length ? extractSheetTables(items) : []), ...pics.tables];
+      if (!pics.error && readPictures !== false) await schedCachePut(fileId, pageInFile, sizeBytes, true, allTables, indexRow);
     }
 
     const ml = match?.trim().toLowerCase();
@@ -10994,9 +11084,11 @@ mcp.tool("read_drawing_schedule", {
     // truncating rows mid-table, and say so.
     let dropped = 0;
     while (tables.length > 1 && JSON.stringify(tables).length > SCHED_MAX_CHARS) { tables = tables.slice(0, -1); dropped++; }
+    const fromPictures = tables.filter((tb) => tb.source === "image-ocr").length;
     return asText({
       ...source,
       tables,
+      ...(fromPictures ? { picturesNote: `${fromPictures} table(s) marked source:'image-ocr' were pasted on the sheet as pictures and were transcribed by OCR, not read from text. Check the values that matter against view_drawing (region zoom) before quoting them.` } : {}),
       ...(dropped ? { tablesDropped: dropped, note2: `Response size cap: ${dropped} schedule(s) omitted — call again with match to target one.` } : {}),
       note: "Rows are rebuilt from text geometry: header rows arrive as printed (possibly multiple), and a cell " +
         "the extractor could not place lands in the column to its left. Verify surprising values visually with " +

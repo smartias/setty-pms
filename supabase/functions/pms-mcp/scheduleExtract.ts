@@ -52,7 +52,9 @@ const PANEL_SAME_COLUMN = 100; // pt: a title this close in x is the same column
 // see where a table's text actually sits; without them (older callers, simple
 // fixtures) it falls back to start positions alone.
 export type SheetTextItem = { str: string; x: number; y: number; w?: number };
-export type SheetTable = { title: string; columns: number; rows: string[][]; truncatedRows: number; details?: string[]; notes?: string[]; loadSummary?: string[] };
+// source: absent = rebuilt from the text layer; "image-ocr" = transcribed from a
+// picture pasted on the sheet (scheduleImages.ts).
+export type SheetTable = { title: string; columns: number; rows: string[][]; truncatedRows: number; details?: string[]; notes?: string[]; loadSummary?: string[]; source?: "image-ocr" };
 
 /**
  * Turn a page's text runs upright. `runs` are pdf.js text items: a string and

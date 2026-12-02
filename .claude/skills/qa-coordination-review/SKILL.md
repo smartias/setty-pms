@@ -283,7 +283,9 @@ EVERYTHING and for coordinating everyone, so:
      with `list_project_documents` (browse the `driveAnnex` folder), read
      each page's text with `read_document`, read every schedule with
      `read_drawing_schedule` **itemId + page** (direct mode, no index
-     needed), and look at plans and fine print with `view_drawing` **itemId
+     needed; it also transcribes schedules pasted on the sheet as
+     pictures, returned with `source:'image-ocr'`, so check the values a
+     finding rests on against a zoomed `view_drawing`), and look at plans and fine print with `view_drawing` **itemId
      + page + region**. Build the sheet list and the equipment and tag list
      yourself from that text, and do the tag-to-schedule and
      plan-to-schedule checks by hand from it. Say in `coverage` that the
