@@ -177,3 +177,12 @@ test("a full review accounts for lessons, preferences, action items, minutes, em
   const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
   assert.match(skill, /recordSourcesMissing/);
 });
+
+test("the skill forbids direct database writes and says how to carry results forward", () => {
+  // Review #122 (Skyport, 2026-12-02) wrote its checklist by SQL, skipping the
+  // connector's citation and record-source checks.
+  const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
+  assert.match(skill, /Everything goes through those tools, never around them\./);
+  assert.match(skill, /Carried forward from #<review id> \(file unchanged\):/);
+  assert.match(skill, /never a reason to write to the database directly/);
+});
