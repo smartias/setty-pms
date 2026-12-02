@@ -1920,6 +1920,16 @@ and quietly dies.
   project (or a `#id` that is not one). Every such entry must point at a
   row: record the missing finding, or fix the note to cite its `#id`, and
   send the corrected entries again with the `reviewId` before you report.
+- If the result has `recordSourcesMissing`, the review has not accounted
+  for one or more of: lessons learned, agency preferences, open action
+  items, meeting minutes, project emails, the scope of work. Run each named
+  check now (do not leave it for "next time" or for an earlier review of
+  another discipline to cover), then send the FULL `knowledgeResults` list
+  again with the `reviewId`. When a check finds nothing on file or cannot be
+  run, record one entry for it with disposition `n/a` or `not attempted`
+  and the reason in `note` (for example ref `minutes:none`, note "no minutes
+  in 01 Project Management or the drive's 02-PM folder"). Do not report the
+  review finished while the list is not empty.
 - If the result has `actionNeedsRewrite`, those rows are saved but their
   action is too vague to work from. Rewrite each one with
   `revise_qa_finding_action` before you report the punch list; do not
