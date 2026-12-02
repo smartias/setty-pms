@@ -61,3 +61,45 @@ export function checklistCountsLine(counts: Record<string, number>): string {
   return `${n("clean")} clean, ${n("finding") + n("flag")} finding/flag, ${n("partial")} partial, ` +
     `${n("not attempted")} not attempted, ${n("n/a")} n/a (of ${total})`;
 }
+
+// Sheets and schedules of the set under review that the review could NOT
+// read (pms_qa_reviews.unread_sheets). The QA Reviews tab shows them in a red
+// box at the top of the review, because a checklist that reads "clean" says
+// nothing about a sheet nobody looked at, and the coverage line that used to
+// carry this was a paragraph few people read to the end.
+//
+// One entry per sheet: `sheet` is the sheet number ("EM-601"); `what` is the
+// part not read when only part was missed ("Panel, voltage drop and fixture
+// schedules"; empty = the whole sheet); `reason` says why ("zoomed render
+// failed 5 times"). Same sheet twice: the entries merge, so "EM-601 panel
+// schedule" and "EM-601 fixture schedule" become one row naming both.
+export const QA_UNREAD_SHEETS_MAX = 100;
+export interface QaUnreadSheet { sheet: string; what?: string; reason?: string }
+
+export function cleanUnreadSheets(input: unknown): QaUnreadSheet[] {
+  const bySheet = new Map<string, QaUnreadSheet>();
+  const clip = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const join = (a?: string, b?: string) => {
+    if (!a) return b || undefined;
+    if (!b || a.toLowerCase().includes(b.toLowerCase())) return a;
+    return (a + "; " + b).slice(0, 300);
+  };
+  for (const r of Array.isArray(input) ? input : []) {
+    const raw = typeof r === "string" ? { sheet: r } : (r as any);
+    const sheet = clip(raw?.sheet, 40);
+    if (!sheet) continue;
+    const what = clip(raw?.what, 200) || undefined;
+    const reason = clip(raw?.reason, 200) || undefined;
+    const key = sheet.toUpperCase().replace(/\s+/g, "");
+    const prev = bySheet.get(key);
+    if (!prev) {
+      bySheet.set(key, { sheet, ...(what ? { what } : {}), ...(reason ? { reason } : {}) });
+      continue;
+    }
+    // A whole-sheet entry (no `what`) covers any partial one.
+    const mergedWhat = !prev.what || !what ? undefined : join(prev.what, what);
+    const mergedReason = join(prev.reason, reason);
+    bySheet.set(key, { sheet: prev.sheet, ...(mergedWhat ? { what: mergedWhat } : {}), ...(mergedReason ? { reason: mergedReason } : {}) });
+  }
+  return [...bySheet.values()].slice(0, QA_UNREAD_SHEETS_MAX);
+}
