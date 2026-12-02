@@ -75,7 +75,7 @@ import { buildLedgerMatcher, sheetKey, normalizeTag, scheduleRowsForTag } from "
 import { issuedSets, backcheckStatus } from "./backcheckCandidates.ts";
 // The floor under the QA action standard: flags "Coordinate." and the like. Pure; see its tests.
 import { actionProblem, ACTION_STANDARD } from "./qaAction.ts";
-import { cleanChecklistResults, checklistCountsLine, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX } from "./qaChecklistResults.ts";
 // Other disciplines' drawings in the index, kept apart from what Setty issued. Pure; see its tests.
 import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 // Reading a large PDF in byte ranges instead of downloading it whole. See its tests.
@@ -11544,7 +11544,9 @@ mcp.tool("record_qa_findings", {
     "in the tab, which is where the team reads them. No report file is needed for either. To add them, or more " +
     "findings, to a review that already exists, pass its reviewId. A review opened at its start with " +
     "set_qa_review_progress MUST be recorded with that reviewId, so the tab shows one review that went from " +
-    "running to complete and not two.",
+    "running to complete and not two. Pass unreadSheets for every sheet or schedule of the set that could not " +
+    "be read (render failed, not zoomed, textless, not opened): the tab shows them in a red box at the top of " +
+    "the review. The result carries doneMessage: open your final reply to the user with it.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR name."),
     setName: z.string().optional().describe("The deliverable/set reviewed, e.g. '2024-10-24_Revised 100% CD Submission + bulletins through 8/19'."),
@@ -11573,9 +11575,14 @@ mcp.tool("record_qa_findings", {
       note: z.string().optional().describe("One or two sentences: what was examined (sheets, schedules, search terms), the finding it produced, or why it was not attempted."),
     })).max(QA_CHECKLIST_RESULTS_MAX), z.string()]).optional().describe("The item-by-item result of the checklist pass: one entry for EVERY item get_qa_checklist returned for this phase and role. Shown as a table in the QA Reviews tab."),
     designNarrative: z.string().max(QA_NARRATIVE_MAX).optional().describe("The 'Design as read' narrative (qa-coordination-review Step 5b): about one page, plain text with blank lines between paragraphs, written only from the drawings of the set reviewed. Shown in the QA Reviews tab under a draft label."),
+    unreadSheets: z.union([z.array(z.object({
+      sheet: z.string().describe("Sheet number of the set under review, e.g. 'EM-601'."),
+      what: z.string().optional().describe("The part not read when only part was missed, e.g. 'Panel, voltage drop and fixture schedules'. Omit when the whole sheet was not read."),
+      reason: z.string().optional().describe("Why, in a few words: 'zoomed render failed 5 times', 'read at full page only, small text not legible', 'no text layer', 'not opened'."),
+    })).max(QA_UNREAD_SHEETS_MAX), z.string()]).optional().describe("Every sheet or schedule of the set under review that the review could NOT read, or read only at a size where the values were not legible. Shown in a red box at the top of the review in the QA Reviews tab. Send an empty list when every sheet was read. Other disciplines' missing drawings do NOT go here (they go in checklist notes as 'Missing background: ...')."),
     reviewId: z.union([z.number(), z.string()]).optional().describe("Add to an EXISTING review row of this project instead of opening a new one: more findings (a punch list over 50 items), or the checklistResults / designNarrative of a review recorded earlier. Fields given replace what the row holds; fields omitted are left alone."),
   }),
-  handler: async ({ projectNumber, setName, phase, kind, sourceDoc, coverage, findings, allowDuplicates, checklistResults, designNarrative, reviewId }) => {
+  handler: async ({ projectNumber, setName, phase, kind, sourceDoc, coverage, findings, allowDuplicates, checklistResults, designNarrative, unreadSheets, reviewId }) => {
     const who = qaLedgerCaller();
     if (!who.ok) return who.response;
     // Every reviewer comment must trace to the log it was pulled from —
@@ -11599,6 +11606,14 @@ mcp.tool("record_qa_findings", {
     }
     const cleaned = checklistIn ? cleanChecklistResults(checklistIn) : null;
     const narrative = designNarrative?.trim() ? designNarrative.trim() : null;
+    const unreadIn = qaLooseList(unreadSheets);
+    if (unreadSheets !== undefined && !Array.isArray(unreadIn)) {
+      return asText({ error: "unreadSheets must be a list of { sheet, what, reason } entries (or that list as JSON text)." });
+    }
+    // Sent only when given (an empty list is given: "every sheet was read"),
+    // in its own request after the row is written, so a database that has not
+    // run 20261202110000 still records everything else.
+    const unread = unreadIn ? cleanUnreadSheets(unreadIn) : null;
     const extraCols: Record<string, unknown> = {
       ...(cleaned && cleaned.results.length ? { checklist_results: cleaned.results } : {}),
       ...(narrative ? { design_narrative: narrative } : {}),
@@ -11660,6 +11675,12 @@ mcp.tool("record_qa_findings", {
       } catch (e) {
         return asText({ error: `Could not open the review record: ${String((e as any)?.message ?? e)}` });
       }
+    }
+    let unreadNotStored = false;
+    if (unread) {
+      try {
+        await sbPatch(`pms_qa_reviews?id=eq.${review.id}`, { unread_sheets: unread });
+      } catch { unreadNotStored = true; }
     }
     // Open rows already on the project, keyed by title: a re-run must not
     // put the same item on the punch list twice. Advisory read — if it
@@ -11724,9 +11745,30 @@ mcp.tool("record_qa_findings", {
         failed.push({ title: f.title, reason: String((e as any)?.message ?? e).slice(0, 150) });
       }
     }
+    // The line the person who ran the review sees first. A review takes an
+    // hour or more and people step away; "did it finish?" must be answered at
+    // the top of the chat, not inferred from a summary (Skyport, 2026-12-02).
+    const doneMessage = kind === "comment-log"
+      ? `\u2705 Comment log recorded on ${project}: review #${review.id}, ${recorded.length} comment${recorded.length === 1 ? "" : "s"} added. It is in the project's QA Reviews tab.`
+      : `\u2705 QA ${kind === "backcheck" ? "back-check" : "review"} COMPLETE and recorded on ${project}: review #${review.id}, ` +
+        `${recorded.length} finding${recorded.length === 1 ? "" : "s"} added` +
+        (cleaned && !extrasNotStored ? `, ${cleaned.results.length} checklist results` : "") +
+        (unread && unread.length ? `. ${unread.length} sheet${unread.length === 1 ? "" : "s"} or schedule${unread.length === 1 ? "" : "s"} could NOT be read (${unread.map((u) => u.sheet).join(", ")}): a person must check ${unread.length === 1 ? "it" : "them"}` : "") +
+        (failed.length ? `. ${failed.length} finding${failed.length === 1 ? "" : "s"} did NOT save (see failed)` : "") +
+        ". It is in the project's QA Reviews tab.";
     return asText({
+      doneMessage,
+      doneMessageNote: "Open your final reply to the user with doneMessage, word for word, as its first line, before the punch list summary.",
       project, reviewId: review.id, recorded: recorded.length, findingIds: recorded,
       ...(failed.length ? { failed } : {}),
+      ...(unread && !unreadNotStored ? { unreadSheetsStored: unread.length } : {}),
+      ...(unreadNotStored ? {
+        unreadSheetsNotStored: true,
+        unreadSheetsNote: "The review is recorded, but the list of unread sheets was NOT: the database has not run migration 20261202110000. Tell the user, and name the unread sheets in your reply.",
+      } : {}),
+      ...(reviewIdNum === undefined && kind !== "comment-log" && kind !== "backcheck" && unread === null ? {
+        unreadSheetsMissing: "No unreadSheets were sent. If any sheet or schedule of the set could not be read, send them now with reviewId: " + review.id + " (or an empty list if every sheet was read).",
+      } : {}),
       ...(actionNeedsRewrite.length ? {
         actionNeedsRewrite,
         actionNote: "These rows ARE recorded, but their action is not something a person can act on or back-check. Rewrite each one now with revise_qa_finding_action (findingId + the new action) before reporting the punch list. " + ACTION_STANDARD,

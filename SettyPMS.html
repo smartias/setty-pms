@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-01-pms-v230-keep-projects-with-emails";
+    window.__appVersion = "2026-12-02-pms-v231-qa-unread-sheets-and-done";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17078,7 +17078,7 @@ function qaReviewStatus(r, now) {
     kind: stale ? "stale" : "running",
     label: stale ? "No update for a while" : "Running",
     step: r.progress_step || "", ago,
-    note: stale ? "This review last reported " + ago + ". Its Claude session has probably ended without recording. Check that chat, or run the review again." : (r.progress_note || ""),
+    note: stale ? "This review last reported " + ago + ". It may still be working on a long step, or its Claude session may have ended without recording. This card updates by itself if it finishes; otherwise check that chat." : (r.progress_note || ""),
   };
 }
 // QA is a DESIGN-phase activity: it exists to catch things before the set goes
@@ -17281,6 +17281,44 @@ function QaBackgroundGapBanner(props) {
   );
 }
 
+// The sheets and schedules of the set under review that the review could NOT
+// read (render failed, read only at a size where values were not legible, no
+// text layer, never opened). Red, at the top of the card and of the checklist,
+// for the same reason as the background banner above: nothing in the review
+// says anything about a sheet nobody read. Written by record_qa_findings
+// (unreadSheets) into pms_qa_reviews.unread_sheets; rows from before
+// 2026-12-02 have none and show nothing.
+function QaUnreadSheetsBanner(props) {
+  const review = props.review;
+  const full = !!props.full;
+  const list = review && Array.isArray(review.unread_sheets)
+    ? review.unread_sheets.filter(u => u && String(u.sheet || "").trim()) : [];
+  if (!list.length) return null;
+  const red = "var(--c-e5534b)";
+  const box = { border: "2px solid " + red, borderRadius: 8, background: "rgba(229,83,75,0.10)", padding: full ? "10px 12px" : "7px 9px", margin: full ? "0 0 12px" : "6px 0", maxWidth: full ? "none" : 340 };
+  const head = { color: red, fontWeight: 800, fontSize: full ? 13.5 : 12, letterSpacing: 0.2 };
+  const label = u => String(u.sheet).trim() + (u.what ? " (" + String(u.what).trim() + ")" : "");
+  return (
+    <div style={box} role="alert">
+      <div style={head}>{"\u26a0"} NOT READ: {list.map(label).join(", ")}</div>
+      <div style={{ fontSize: full ? 12 : 11, color: P.text, marginTop: 3, lineHeight: 1.45 }}>
+        The review could not read {list.length === 1 ? "this sheet" : "these " + list.length + " sheets"}, so nothing in it says {list.length === 1 ? "it is" : "they are"} clean. A person needs to check {list.length === 1 ? "it" : "them"} before the set goes out.
+      </div>
+      {full && (
+        <div style={{ marginTop: 6 }}>
+          {list.map((u, i) => (
+            <div key={i} style={{ fontSize: 11.5, marginBottom: 4, lineHeight: 1.45 }}>
+              <span style={{ fontWeight: 700 }}>{String(u.sheet).trim()}</span>
+              <span>{u.what ? " \u2014 " + String(u.what).trim() : " \u2014 whole sheet"}</span>
+              {u.reason && <span style={{ color: P.textDim }}> &middot; {String(u.reason).trim()}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ProjectQAReviewsView({ project, onChange }) {
   const projNum = String(project.projectNumber || "").trim();
   const label = [project.projectNumber, project.name].filter(Boolean).join(" - ");
@@ -17308,10 +17346,14 @@ function ProjectQAReviewsView({ project, onChange }) {
   const [openReview, setOpenReview] = React.useState(null); // { id, view: "checklist" | "narrative" } - the review whose record is shown
   const [itemInfo, setItemInfo] = React.useState(null);    // { itemId: { text, section, sort } } for the checklist table, loaded on first open
   const [clOnlyOpen, setClOnlyOpen] = React.useState(false); // checklist table: hide clean and n/a rows
+  const [justDone, setJustDone] = React.useState([]);       // reviews seen to go from running to complete while this tab was open
 
   // While a review is running, re-read the review rows every minute so its
-  // step moves without a page reload. Stops once nothing is running.
-  const anyRunning = (reviews || []).some(r => { const s = qaReviewStatus(r); return !!s && s.kind === "running"; });
+  // step moves without a page reload. A review that has gone quiet ("stale")
+  // is still polled: a long step can be silent for over an hour and the review
+  // then finishes (Skyport, 2026-12-02: 93 minutes between its last progress
+  // report and its recording). Stops once nothing is running.
+  const anyRunning = (reviews || []).some(r => { const s = qaReviewStatus(r); return !!s && (s.kind === "running" || s.kind === "stale"); });
   const [, setStatusTick] = React.useState(0);
   React.useEffect(() => {
     if (!anyRunning || !projNum) return;
@@ -17322,7 +17364,16 @@ function ProjectQAReviewsView({ project, onChange }) {
         sbFetch("GET", "/rest/v1/pms_qa_findings?project=eq." + encodeURIComponent(projNum) + "&select=*&order=created_at.desc"),
       ]).then(res => {
         if (dead) return;
-        if (res[0]) setReviews(res[0]);
+        if (res[0]) {
+          // Tell whoever has the tab open that a review they were watching has
+          // finished, instead of leaving them to notice a status line vanish.
+          setReviews(prev => {
+            const wasRunning = new Set((prev || []).filter(r => r.status === "running").map(r => r.id));
+            const done = res[0].filter(r => wasRunning.has(r.id) && r.status === "complete");
+            if (done.length) setJustDone(cur => cur.concat(done.map(r => r.id).filter(id => cur.indexOf(id) < 0)));
+            return res[0];
+          });
+        }
         if (res[1]) setFindings(res[1]);
         setStatusTick(n => n + 1);
       }).catch(() => { /* the next tick tries again */ });
@@ -17964,6 +18015,16 @@ function ProjectQAReviewsView({ project, onChange }) {
         );
       })()}
 
+      {justDone.length > 0 && (reviews || []).filter(r => justDone.indexOf(r.id) >= 0).map(r => (
+        <div key={"done-" + r.id} role="status" style={{ border: "2px solid var(--c-34d399)", borderRadius: 8, background: "rgba(52,211,153,0.10)", padding: "9px 12px", marginBottom: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div style={{ flex: 1, minWidth: 220, fontSize: 12.5 }}>
+            <span style={{ fontWeight: 800, color: "var(--c-34d399)" }}>{"\u2713"} {QA_REVIEW_KIND_LABEL[r.kind] || "Review"} #{r.id} finished and was recorded.</span>
+            <span style={{ color: P.text }}> {(countsByReview[r.id] || { total: 0 }).total} finding{(countsByReview[r.id] || { total: 0 }).total === 1 ? "" : "s"} on the punch list below{Array.isArray(r.unread_sheets) && r.unread_sheets.length ? "; " + r.unread_sheets.length + " sheet" + (r.unread_sheets.length === 1 ? "" : "s") + " could not be read (red box on the card)" : ""}.</span>
+          </div>
+          <Btn small variant="ghost" onClick={() => setJustDone(cur => cur.filter(id => id !== r.id))}>Dismiss</Btn>
+        </div>
+      ))}
+
       {error && <div style={{ color: "var(--c-e5534b)", fontSize: 12, marginBottom: 10 }}>Could not load the ledger: {error}</div>}
       {reviews === null && <div style={{ color: P.textDim, fontSize: 12 }}>Loading the ledger&hellip;</div>}
 
@@ -17979,9 +18040,16 @@ function ProjectQAReviewsView({ project, onChange }) {
             <div key={r.id} style={{ border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", fontSize: 11.5, minWidth: 220, background: P.card }}>
               <div style={{ fontWeight: 600, marginBottom: 2 }}>{QA_REVIEW_KIND_LABEL[r.kind] || "Review"} #{r.id}{r.phase ? " · " + r.phase : ""}</div>
               {(r.set_name || r.source_doc) && <div style={{ color: P.textDim, marginBottom: 2 }}>{r.set_name || r.source_doc}</div>}
+              <QaUnreadSheetsBanner review={r} />
               <QaBackgroundGapBanner review={r}
                 onOpen={Array.isArray(r.checklist_results) && r.checklist_results.length > 0 ? () => setOpenReview({ id: r.id, view: "checklist" }) : null} />
               <div style={{ color: P.textMuted }}>{String(r.run_at || "").slice(0, 10)} · {r.run_by}</div>
+              {r.status === "complete" && (
+                <div style={{ fontWeight: 700, color: "var(--c-34d399)", margin: "2px 0" }}
+                  title="The review recorded its results. Complete means it finished, not that the set is signed off.">
+                  {"\u2713"} Complete{r.progress_at ? " \u00b7 recorded " + new Date(r.progress_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""}
+                </div>
+              )}
               {(() => {
                 const st = qaReviewStatus(r);
                 if (!st) return null;
@@ -18074,6 +18142,7 @@ function ProjectQAReviewsView({ project, onChange }) {
               </label>
               <Btn small variant="ghost" onClick={() => setOpenReview(null)}>Close</Btn>
             </div>
+            <QaUnreadSheetsBanner review={r} full />
             <QaBackgroundGapBanner review={r} full />
             <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 4 }}>
               {count("clean")} clean &middot; {count("finding") + count("flag")} finding / flag &middot; {count("partial")} partial &middot; {count("not attempted")} not attempted &middot; {count("n/a")} n/a (of {all.length})

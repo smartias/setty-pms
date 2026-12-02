@@ -122,6 +122,16 @@ stopped and what was not done.
 
 ## Rules that govern everything
 
+- **A refused tool call is a question for the user, not a skipped check.**
+  When a connector tool is refused because it was not approved (the person
+  did not click Allow, or the tool is set to ask first), stop and ask the
+  user to allow it, then call it again. Do not move on and record the check
+  as skipped: an hour later nobody remembers why it was. If the user is not
+  there to answer, carry on, and list every refused tool by name in the
+  coverage note and in the first lines of your final reply, with the fix:
+  in Claude's connector settings for the Setty PMS connector, set that
+  tool to always allowed, then re-run the check.
+
 1. **Evidence, not verdicts.** Every finding cites sheets, revisions, and the
    text or image that supports it. Every clean check states what was actually
    examined. You never mark a checklist item "passed" on the team's behalf —
@@ -1684,8 +1694,21 @@ does not show two:
   missing sets in `coverage` too ("No structural or architectural
   backgrounds found").
 - `designNarrative`: the Step 5b text.
+- `unreadSheets`: **every sheet or schedule of the set under review that
+  you could not read**, or read only at a size where the values were not
+  legible: `sheet` (the sheet number), `what` (the part missed, when only
+  part was: "Panel, voltage drop and fixture schedules"; leave it out for
+  the whole sheet) and `reason` ("zoomed render failed 5 times", "read at
+  full page only", "no text layer", "not opened"). The tab shows these in a
+  red NOT READ box at the top of the review, so a sheet nobody read is the
+  first thing the team sees, not a clause in the coverage note. Send an
+  empty list when every sheet was read. Other disciplines' missing drawings
+  do not go here; they go in checklist notes as `Missing background:`.
+  Keep track of these as you go: each failed render, each sheet you only
+  saw at full page, each textless file.
 
-The result reports `checklistStored` and `designNarrativeStored`. If it
+The result reports `checklistStored`, `designNarrativeStored` and
+`unreadSheetsStored`. If it
 says `checklistAndNarrativeNotStored`, the database is missing a migration:
 tell the user, and send both again with `reviewId` once it has run. To add
 either to a review recorded earlier, pass that review's `reviewId`.
@@ -1796,7 +1819,17 @@ like a narrative in that folder would be picked up by the next
 `design-narrative` run as the engineer's prior narrative, which it is not.
 Filing never touches Outgoing and never issues anything.
 
-End by telling the user, in a few lines: how many punch-list items by
+**Say it is finished, first.** The result carries `doneMessage` (for
+example "✅ QA review COMPLETE and recorded on SAPX236010.00: review #119,
+22 findings added, ..."). Make it the **first line of your final reply,
+word for word**. A review runs for an hour or more and the person who
+started it has usually stepped away: when they come back, the top of the
+chat must say whether it finished. If `record_qa_findings` failed, open
+instead with "❌ QA review NOT recorded" and the reason.
+
+Then tell the user, in a few lines: how many punch-list items by
 discipline and severity, what was recorded (the review id, how many
 findings, how many checklist results, the narrative), that all of it is in
-the project's QA Reviews tab, and what the review did NOT cover.
+the project's QA Reviews tab, and what the review did NOT cover (the
+unread sheets by name, and how many checklist items were not attempted
+and why).

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX, cleanUnreadSheets } from "./qaChecklistResults.ts";
 
 const here = new URL(".", import.meta.url);
 const read = (p) => readFileSync(new URL(p, here), "utf8");
@@ -63,4 +63,34 @@ test("the tool, the migration, the tab and the skill all carry both fields", () 
   const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
   assert.match(skill, /checklistResults/);
   assert.match(skill, /designNarrative/);
+});
+
+// ── unread sheets (the red "not read" box) ───────────────────────────────────
+
+test("unread sheets: entries are trimmed, blanks dropped, plain strings accepted", () => {
+  assert.deepEqual(cleanUnreadSheets([
+    { sheet: " EM-100 ", reason: "  not zoomed " },
+    { sheet: "", what: "x" },
+    "EM-701",
+    null,
+  ]), [
+    { sheet: "EM-100", reason: "not zoomed" },
+    { sheet: "EM-701" },
+  ]);
+  assert.deepEqual(cleanUnreadSheets(null), []);
+  assert.deepEqual(cleanUnreadSheets("EM-100"), []);
+});
+
+test("unread sheets: the same sheet twice merges into one row", () => {
+  assert.deepEqual(cleanUnreadSheets([
+    { sheet: "EM-601", what: "Panel schedule", reason: "zoomed render failed" },
+    { sheet: "em-601", what: "Fixture schedule", reason: "zoomed render failed" },
+  ]), [{ sheet: "EM-601", what: "Panel schedule; Fixture schedule", reason: "zoomed render failed" }]);
+});
+
+test("unread sheets: a whole-sheet entry covers a partial one", () => {
+  assert.deepEqual(cleanUnreadSheets([
+    { sheet: "EM-110", what: "Key notes" },
+    { sheet: "EM-110", reason: "not rendered" },
+  ]), [{ sheet: "EM-110", reason: "not rendered" }]);
 });
