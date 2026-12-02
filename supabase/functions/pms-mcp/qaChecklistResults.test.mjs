@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX, cleanUnreadSheets } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX, cleanUnreadSheets, cleanKnowledgeResults } from "./qaChecklistResults.ts";
 
 const here = new URL(".", import.meta.url);
 const read = (p) => readFileSync(new URL(p, here), "utf8");
@@ -93,4 +93,31 @@ test("unread sheets: a whole-sheet entry covers a partial one", () => {
     { sheet: "EM-110", what: "Key notes" },
     { sheet: "EM-110", reason: "not rendered" },
   ]), [{ sheet: "EM-110", reason: "not rendered" }]);
+});
+
+// ── knowledge layer and project record results ───────────────────────────────
+test("knowledge results: kinds and dispositions normalize, unknown ones are dropped", () => {
+  const { results, dropped, counts } = cleanKnowledgeResults([
+    { kind: "best practice", ref: "practice:5b86257d", title: "Plan marina service continuity", disposition: "Finding", note: " see #712 " },
+    { kind: "email", ref: "email:2026-11-06 Dirscherl", title: "No upgrade to the 400A marina sub-panel", disposition: "clean", source: "S. Dirscherl (KCI)" },
+    { kind: "Scope of work", ref: "scope:PMS", title: "One pedestal per floating dock", disposition: "flag" },
+    { kind: "rumour", ref: "x", title: "y", disposition: "clean" },
+    { kind: "lesson", ref: "lesson:1", title: "z", disposition: "maybe" },
+    { kind: "lesson" },
+  ]);
+  assert.deepEqual(results.map((r) => [r.kind, r.disposition]), [["practice", "finding"], ["decision", "clean"], ["scope", "flag"]]);
+  assert.equal(results[0].note, "see #712");
+  assert.equal(results[1].source, "S. Dirscherl (KCI)");
+  assert.equal(dropped.length, 3);
+  assert.deepEqual(counts, { finding: 1, clean: 1, flag: 1 });
+});
+
+test("knowledge results: the same entry twice keeps the last", () => {
+  const { results } = cleanKnowledgeResults([
+    { kind: "standard", ref: "standard:fault-current", title: "State available fault current", disposition: "not attempted" },
+    { kind: "standard", ref: "STANDARD:FAULT-CURRENT", title: "State available fault current", disposition: "finding", note: "#715" },
+  ]);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].disposition, "finding");
+  assert.deepEqual(cleanKnowledgeResults(null).results, []);
 });
