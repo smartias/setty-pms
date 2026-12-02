@@ -872,7 +872,7 @@ Rules worth knowing before changing it:
   line in `coverage.gaps`. A packet that silently lacked the governing spec
   would be worse than no packet.
 - **No OCR and no rendering.** Image-only pages are named so the reviewer looks
-  at them with `view_drawing`; `read_document` still OCRs on request.
+  at them with `view_drawing`; `read_document` attaches their page images.
 - **Same gates as the piecemeal tools.** The item folder goes through
   `sharePointItemVisible` before it is listed, drive files through
   `azurePathProject`, the spec file through `sharePointItemVisible`, and the
@@ -1535,7 +1535,7 @@ unchanged: they see page 1 of a small file.
   `view_drawing` (both modes) and `read_drawing_schedule`. A result that came
   this way carries `readInPieces`.
 - `read_document` on a PDF over 64MB goes through `readPdfPagewise`: each page
-  cut out, its text extracted, OCR as usual. It is bounded by CPU, not page
+  cut out, its text extracted, a textless page attached as an image as usual. It is bounded by CPU, not page
   count: the platform kills a request past 2 s of CPU, and on the live
   connector a `find` over 25 pages of Tabler's 70MB volume died that way
   while 4 pages answered. Estimated CPU (elapsed time less time waiting on

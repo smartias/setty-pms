@@ -88,7 +88,7 @@ import { readOneNoteSection, oneNoteReadResult, oneNoteNotebookFolder, type OneN
 // Why an RFI was asked and which QA check would have caught it. Pure; see its tests.
 import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, rfiKey, designWatchlist } from "./rfiRootCause.ts";
 import { isIssuedSetRow, notASetReason } from "./issuedSet.ts";
-import { needsOcr, ocrPage, ocrNote, OCR_SYSTEM_PROMPT, OCR_MAX_PAGES_PER_CALL } from "./ocrPages.ts";
+import { needsOcr, pageImageMarker, pageImagesNote, PAGE_IMAGES_MAX_PER_CALL } from "./ocrPages.ts";
 import { planFeeWrite, BUILDING_CATEGORIES, PROJECT_TYPES, type FeeWritePlan } from "./feeCalculator.ts";
 // record_construction_cost and the per-$1M RFI measure: the dated construction
 // cost history kept beside the Fee Calculator. A byte-identical copy of the
@@ -4495,7 +4495,7 @@ const PACKET_FOLDER_LISTINGS = 14;                // item folder, IN, OUT and th
 // Text of PDF pages without OCR. `find` narrows to the pages matching it (spec
 // books); otherwise the first `maxPages`. Pages with no text layer are named
 // in imageOnlyPages for view_drawing, and left out of the memo so a later
-// read_document can still OCR them.
+// read_document can attach their images.
 async function packetPdfText(key: string, bytes: Uint8Array, o: { maxPages: number; find?: RegExp; scanCap?: number }): Promise<FileText> {
   const { getDocumentProxy } = await import("unpdf");
   const pdf: any = await getDocumentProxy(bytes.byteLength > PDF_CACHE_MAX_BYTES ? bytes : bytes.slice());
@@ -6101,8 +6101,9 @@ mcp.tool("read_document", {
     "comments' means AGENCY review comments. These are often Excel comment logs / registers or DrChecks " +
     "exports — read them in full and note the specific comments and their responses. Large files and other " +
     "binaries (drawings, images, .doc/.ppt) return metadata + a webUrl. PDF pages with NO text layer (scans, " +
-    "image-only sheets) are read by OCR, up to 6 pages per call, and marked [OCR]; treat OCR'd values as " +
-    "needing a check against the sheet (view_drawing). This is a TEXT extraction: to get the " +
+    "image-only sheets) come back as a marker in the text, with an IMAGE of the page attached after the text " +
+    "(up to 4 per call; more are named so you can ask for them by pages): read those pages from the images, and " +
+    "zoom with view_drawing where the print is small. A find: search cannot see inside them. This is a TEXT extraction: to get the " +
     "actual file (edit an .xlsx and keep its formulas/dropdowns/formatting, forward a PDF), use download_document; " +
     "to write an edited file back into the project record, upload_document.",
   inputSchema: z.object({
@@ -6181,7 +6182,12 @@ mcp.tool("read_document", {
       let text = "";
       if (ext === "pdf" && pagewise) {
         try {
-          return asText({ ...base, ext, ...(await readPdfPagewise(itemId, pdfCacheKey, { find, pages })) });
+          // Page images for textless pages ride after the text (ocrPages.ts).
+          const { pageImages, ...pw } = await readPdfPagewise(itemId, pdfCacheKey, { find, pages }) as Record<string, unknown> & { pageImages?: Array<{ b64: string; mimeType: string }> };
+          const ans = asText({ ...base, ext, ...pw });
+          return pageImages && pageImages.length
+            ? { content: [...ans.content, ...pageImages.map((im) => ({ type: "image" as const, data: im.b64, mimeType: im.mimeType }))] }
+            : ans;
         } catch (e) {
           return asText({ ...base, error: "PDF text extraction failed: " + String((e as any)?.message ?? e), ...(e instanceof PdfExtractError ? { nextStep: PAGEWISE_NEXT_STEP } : {}) });
         }
@@ -6197,43 +6203,60 @@ mcp.tool("read_document", {
           const total: number = pdf.numPages;
           const MAX_PAGES = 50;
           const textEntry = pdfPageTexts(pdfCacheKey);
-          // Pages with no text layer (scans, image exports) are OCR'd, a few per call.
-          const ocrDone: number[] = []; let ocrSkipped = 0; let ocrFailed: string | null = null;
+          // Pages with no text layer (scans, image exports): their image is
+          // attached to the answer for the caller to read, a few per call
+          // (ocrPages.ts). No model call from the connector.
+          const imgAttached: number[] = [], imgNotAttached: number[] = [], notSearched: number[] = [];
+          const images: Array<{ b64: string; mimeType: string }> = [];
           const pageText = async (i: number): Promise<string> => {
             const memo = textEntry.pages.get(i);
-            if (memo !== undefined) { if (memo.startsWith("[OCR] ") && !ocrDone.includes(i)) ocrDone.push(i); return memo; }
+            if (memo !== undefined) return memo;
             const pg = await pdf.getPage(i);
             const tc = await pg.getTextContent();
-            let t = (tc.items as any[]).map((it) => (it && it.str) || "").join(" ").replace(/ +/g, " ").trim();
-            if (needsOcr(t)) {
-              if (ocrFailed || ocrDone.length >= OCR_MAX_PAGES_PER_CALL) { ocrSkipped++; return t; }
-              try {
-                const o = await ocrPdfPage(pdfBytes!, i);
-                if (o) { t = "[OCR] " + o; ocrDone.push(i); }
-              } catch (e) { ocrFailed = String((e as any)?.message ?? e).slice(0, 160); ocrSkipped++; return t; }
-            }
+            const t = (tc.items as any[]).map((it) => (it && it.str) || "").join(" ").replace(/ +/g, " ").trim();
             pdfPageTextPut(textEntry, i, t);
             return t;
           };
-          const withOcrNote = (n: string) => { const o = ocrNote(ocrDone, ocrSkipped, ocrFailed); return o ? `${n} ${o}` : n; };
+          // The text shown for page i: its text, or for a textless page a
+          // marker and (within the per-call limit) its image.
+          const pageShown = async (i: number): Promise<string> => {
+            const t = await pageText(i);
+            if (!needsOcr(t)) return t;
+            if (images.length < PAGE_IMAGES_MAX_PER_CALL) {
+              try {
+                const r = await renderDrawingPage(pdfBytes!, i, "full");
+                images.push({ b64: r.b64, mimeType: r.mimeType });
+                imgAttached.push(i);
+                return (t ? t + "\n" : "") + pageImageMarker(i, images.length);
+              } catch { /* fall through to the marker without an image */ }
+            }
+            imgNotAttached.push(i);
+            return (t ? t + "\n" : "") + pageImageMarker(i, null);
+          };
+          const withOcrNote = (n: string) => { const o = pageImagesNote(imgAttached, imgNotAttached, notSearched); return o ? `${n} ${o}` : n; };
+          const withImages = (ans: { content: Array<{ type: "text"; text: string }> }) => images.length
+            ? { content: [...ans.content, ...images.map((im) => ({ type: "image" as const, data: im.b64, mimeType: im.mimeType }))] }
+            : ans;
           const capPdf = (t: string) => t.length > MAX_DOC_CHARS ? t.slice(0, MAX_DOC_CHARS) + "\n…[truncated]" : t;
           if (find && String(find).trim()) {
             const term = String(find).trim().toLowerCase();
             const scanCap = Math.min(total, 800);
             const hits: number[] = [];
             for (let i = 1; i <= scanCap && hits.length < MAX_PAGES; i++) {
-              if ((await pageText(i)).toLowerCase().includes(term)) hits.push(i);
+              const t = await pageText(i);
+              if (needsOcr(t)) { notSearched.push(i); continue; }
+              if (t.toLowerCase().includes(term)) hits.push(i);
             }
             if (!hits.length) {
               return asText({ ...base, ext, totalPages: total,
                 note: withOcrNote(`\"${find}\" not found in the extractable text of the first ${scanCap} of ${total} page(s). It may be a scanned/image-only section — open via webUrl, or try pages:\"X-Y\".`) });
             }
             const parts: string[] = [];
-            for (const i of hits) parts.push(`[p.${i}]\n` + (await pageText(i)));
+            for (const i of hits) parts.push(`[p.${i}]\n` + (await pageShown(i)));
             const body = parts.join("\n\n");
-            return asText({ ...base, ext, totalPages: total, matchedPages: hits,
+            return withImages(asText({ ...base, ext, totalPages: total, matchedPages: hits,
               note: withOcrNote(`Found \"${find}\" on page(s) ${hits.join(", ")}${total > scanCap ? ` (scanned first ${scanCap})` : ""}. Use pages:\"X-Y\" to read around them.`),
-              chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body) });
+              chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body) }));
           }
           let startP = 1, endP = total;
           if (pages && String(pages).trim()) {
@@ -6244,12 +6267,12 @@ mcp.tool("read_document", {
           if (endP - startP + 1 > MAX_PAGES) endP = startP + MAX_PAGES - 1;
           endP = Math.min(endP, total);
           const parts: string[] = [];
-          for (let i = startP; i <= endP; i++) parts.push(`[p.${i}]\n` + (await pageText(i)));
+          for (let i = startP; i <= endP; i++) parts.push(`[p.${i}]\n` + (await pageShown(i)));
           const body = parts.join("\n\n");
           const partial = startP > 1 || endP < total;
-          return asText({ ...base, ext, totalPages: total, pagesShown: `${startP}-${endP}`,
+          return withImages(asText({ ...base, ext, totalPages: total, pagesShown: `${startP}-${endP}`,
             note: withOcrNote(partial ? `Showing pages ${startP}-${endP} of ${total}. Use find:\"keyword\" to jump to a section, or pages:\"X-Y\" for another range.` : `${total} page(s).`),
-            chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body) });
+            chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body) }));
         } catch (e) {
           return asText({ ...base, error: "PDF text extraction failed: " + String((e as any)?.message ?? e) });
         }
@@ -8148,9 +8171,9 @@ mcp.tool("extract_sheet_index", {
       });
     }
 
-    // OCR budget for image-only pages in this call (each costs a model call).
-    let ocrLeft = 3, ocrOff = false, ocrError: string | null = null, ocrSkippedBlank = 0;
-    const ocrPageList: { file: string; page: number }[] = [];
+    // Pages with no text layer: their title blocks cannot be read here. Listed
+    // so the caller can read each one with view_drawing (ocrPages.ts).
+    const imageOnlyPages: { file: string; page: number; itemId: string }[] = [];
     const sheets: any[] = [];
     // Sheets named by a cover sheet's drawing list. Kept separate from parsed
     // title blocks because a listed sheet is EVIDENCE THE SET CONTAINS IT, not a
@@ -8245,17 +8268,9 @@ mcp.tool("extract_sheet_index", {
           // converted to text", 22P05), leaving the file permanently
           // unindexable. Strip them before anything downstream sees the text.
           let text = (tc.items as any[]).map((it) => (it && it.str) || "").join(" ").replace(/\u0000/g, " ").replace(/ +/g, " ").trim();
-          // An image-only sheet has no text layer: OCR it (a few per call) so
-          // its title block can still be read. See ocrPages.ts.
-          if (needsOcr(text) && !ocrOff) {
-            if (ocrLeft > 0) {
-              ocrLeft--;
-              try {
-                const o = await ocrPdfPage(buf, i);
-                if (o) { text = o.replace(/\u0000/g, " ").replace(/ +/g, " ").trim(); ocrPageList.push({ file: f.name, page: i }); }
-              } catch (e) { ocrOff = true; ocrError = String((e as any)?.message ?? e).slice(0, 160); }
-            } else ocrSkippedBlank++;
-          }
+          // An image-only sheet has no text layer, so its title block cannot be
+          // parsed here: list it for the caller to read with view_drawing.
+          if (needsOcr(text) && imageOnlyPages.length < 200) imageOnlyPages.push({ file: f.name, page: i, itemId: f.itemId });
           // A cover sheet names the whole set in one table, whatever the
           // architect. Harvest it even when this page's own title block parses.
           for (const row of parseDrawingList(text)) {
@@ -8329,12 +8344,9 @@ mcp.tool("extract_sheet_index", {
       byDiscipline,
       isPartialIssue,
       ...(partialDisciplines.length ? { partialDisciplines } : {}),
-      ...(ocrPageList.length || ocrSkippedBlank || ocrError ? {
-        ocr: {
-          pagesRead: ocrPageList,
-          ...(ocrSkippedBlank ? { blankPagesNotRead: ocrSkippedBlank, note: "Image-only pages beyond the per-call OCR limit (3) were not read; they appear under unparsed. Call again with a later offset or fewer files to read more." } : {}),
-          ...(ocrError ? { unavailable: ocrError } : {}),
-        },
+      ...(imageOnlyPages.length ? {
+        imageOnlyPages,
+        imageOnlyNote: `${imageOnlyPages.length} page(s) have no text layer (scanned or image-only), so their title blocks were not read and their sheets may be missing above. Read each title block with view_drawing (itemId, page, region:'bottom-right').`,
       } : {}),
       scanned: {
         pdfs: pdfs.length, filesOpened, pagesParsed, duplicatesCollapsed: duplicates,
@@ -8438,7 +8450,6 @@ const DRAWING_INDEX_RANGED_PAGE_WINDOW = 400;             // upper bound; bytes 
 // read 1.0s where the process had used 1.75s (other threads, GC), and the
 // rest of the request spends CPU too. Hence 600, not 2000.
 const DRAWING_INDEX_CPU_BUDGET_MS = 600;
-const DRAWING_INDEX_OCR_PAGES = 2; // image-only pages OCR'd per indexing call
 const RANGED_RETRY_NOTE = "reading in ranges after a whole-file read died";
 const DRAWING_INDEX_RANGED_FLUSH_EVERY = 5;               // pages per progress write for a ranged file
 const DRAWING_INDEX_RANGED_BYTE_BUDGET = 64 * 1024 * 1024; // stop the window once this much has been fetched
@@ -9159,9 +9170,6 @@ async function indexDrawingFiles(a: {
   const { numPrefix, pending, knownById, fileBudget, t0, deadlineMs } = a;
   // Estimated CPU spent parsing in THIS call, across files (see DRAWING_INDEX_CPU_BUDGET_MS).
   let cpuMs = 0;
-  // OCR for image-only pages (ocrPages.ts). Per call, because the call has a
-  // 28s deadline and each OCR is a render plus a model call.
-  let ocrLeft = DRAWING_INDEX_OCR_PAGES, ocrOff = false, ocrError: string | null = null, ocrIndexed = 0;
   const timed = async <T>(work: () => Promise<T>, rp: RangedPdf | null): Promise<T> => {
     const w0 = Date.now(), n0 = rp ? rp.fetchBusyMs() : 0;
     try { return await work(); }
@@ -9289,21 +9297,10 @@ async function indexDrawingFiles(a: {
         // unindexable. Strip them before anything downstream sees the text.
         let text = (tc.items as any[]).map((it) => (it && it.str) || "").join(" ").replace(/\u0000/g, " ").replace(/ +/g, " ").trim();
         if (typeof pg.cleanup === "function") pg.cleanup();
-        // Image-only page in a file we hold whole: OCR it so it is searchable.
-        // Over the per-call budget, stop here (the page is retried next call)
-        // rather than index it blank for good. The first page of a window
-        // always proceeds so a call can never stall.
-        if (needsOcr(text) && buf && !ocrOff) {
-          if (ocrLeft <= 0) {
-            if (i > startPage) break;
-          } else {
-            ocrLeft--;
-            try {
-              const o = await ocrPdfPage(buf, i);
-              if (o) { text = o.replace(/\u0000/g, " ").replace(/ +/g, " ").trim(); ocrIndexed++; }
-            } catch (e) { ocrOff = true; ocrError = String((e as any)?.message ?? e).slice(0, 160); }
-          }
-        }
+        // An image-only page has no text to index. It is indexed as it is
+        // (textless): view_drawing and read_document (which attaches the page
+        // image) still read it. The connector makes no OCR model call
+        // (ocrPages.ts, 2026-12-02).
         if (text.length >= 50) textPages++;
         const tb = text.length >= 50 ? titleBlockFor(text, f.name, total) : null;
         if (tb?.sheetNo) sheetsSeen.add(tb.sheetNo);
@@ -9346,7 +9343,7 @@ async function indexDrawingFiles(a: {
         { ...base, status: "failed", attempts, error: msg }, "resolution=merge-duplicates,return=minimal").catch(() => {});
     }
   }
-  return { indexedNow, skippedNow, failedNow, opened, ocr: { pagesIndexed: ocrIndexed, error: ocrError } };
+  return { indexedNow, skippedNow, failedNow, opened };
 }
 
 mcp.tool("search_drawings", {
@@ -9369,9 +9366,8 @@ mcp.tool("search_drawings", {
     "revision block's own description (BULLETIN #13). " +
     "Query semantics: all words must appear on the same page (AND); quote a phrase to keep it together; " +
     "hyphens and spaces inside a tag are interchangeable (FCU-11 finds 'FCU 11' and 'FCU11'). Case-insensitive. " +
-    "This reads text layers, and OCRs image-only sheets (a few pages per call, marked [OCR]; a file with more " +
-    "image-only pages than that finishes over several calls). If OCR is unavailable they index as empty and are reported under " +
-    "coverage.textlessFiles. Projects whose issued sets live on the NYSharesite site (reached through a " +
+    "This reads text layers only: image-only (scanned) sheets index as empty and are reported under " +
+    "coverage.textlessFiles; read them with view_drawing or read_document (which attaches the page image). Projects whose issued sets live on the NYSharesite site (reached through a " +
     "'Setty Deliverables (NYSharesite)' shortcut in the project folder) are crawled there automatically — " +
     "coverage.scope names the site when that happens. Projects whose files live on an office network drive " +
     "(DC) are indexed the same way from the drive's Outgoing folder; their file ids start 'az:' and open with " +
@@ -9454,7 +9450,7 @@ mcp.tool("search_drawings", {
     } catch (e) {
       return asText({ project, error: String((e as any)?.message ?? e) });
     }
-    const { indexedNow, skippedNow, failedNow, ocr: ocrRun } = run;
+    const { indexedNow, skippedNow, failedNow } = run;
 
     // ── 4. Coverage, from the scope list and the (now updated) file table ────
     const doneIds = new Set(known.filter((k) => k.status === "done").map((k) => k.item_id));
@@ -9499,7 +9495,6 @@ mcp.tool("search_drawings", {
       ...(givenUp.length ? { filesGivenUp: givenUp.map((f) => ({ file: f.name, folderPath: f.folderPath, lastError: knownById.get(f.itemId)?.error })) } : {}),
       ...(textless.length ? { textlessFiles: textless } : {}),
       indexedThisCall: indexedNow,
-      ...(ocrRun.pagesIndexed || ocrRun.error ? { ocr: { pagesRead: ocrRun.pagesIndexed, ...(ocrRun.error ? { unavailable: ocrRun.error } : {}) } } : {}),
       // Pages already in the index that gained a sheet number from their file
       // name on this call (sheetFromFilename.ts). Reported so the change is visible.
       ...(sheetNumbersBackfilled ? { sheetNumbersBackfilled } : {}),
@@ -10456,11 +10451,13 @@ async function readPdfPagewise(itemId: string, cacheKey: string, o: { find?: str
   const total = pdfPages.pageCount;
   const { getDocumentProxy } = await import("unpdf");
   const textEntry = pdfPageTexts(cacheKey);
-  const ocrDone: number[] = []; let ocrSkipped = 0; let ocrFailed: string | null = null;
+  // Textless pages: an image of the page rides on the answer (ocrPages.ts).
+  const imgAttached: number[] = [], imgNotAttached: number[] = [], notSearched: number[] = [];
+  const images: Array<{ b64: string; mimeType: string }> = [];
   const unread: string[] = [];
   const pageText = async (i: number): Promise<string> => {
     const memo = textEntry.pages.get(i);
-    if (memo !== undefined) { if (memo.startsWith("[OCR] ") && !ocrDone.includes(i)) ocrDone.push(i); return memo; }
+    if (memo !== undefined) return memo;
     let one: Uint8Array;
     try {
       one = (await pdfPages.page(i)).bytes;
@@ -10479,21 +10476,28 @@ async function readPdfPagewise(itemId: string, cacheKey: string, o: { find?: str
     } finally {
       try { await pdf.destroy?.(); } catch { /* best-effort */ }
     }
-    if (needsOcr(t)) {
-      if (ocrFailed || ocrDone.length >= OCR_MAX_PAGES_PER_CALL) { ocrSkipped++; return t; }
-      try {
-        const ocr = await ocrPdfPage(one, 1);
-        if (ocr) { t = "[OCR] " + ocr; ocrDone.push(i); }
-      } catch (e) { ocrFailed = String((e as any)?.message ?? e).slice(0, 160); ocrSkipped++; return t; }
-    }
     pdfPageTextPut(textEntry, i, t);
     return t;
+  };
+  const pageShown = async (i: number): Promise<string> => {
+    const t = await pageText(i);
+    if (!needsOcr(t) || unread.some((u) => u.startsWith(`p.${i}:`))) return t;
+    if (images.length < PAGE_IMAGES_MAX_PER_CALL) {
+      try {
+        const r = await renderDrawingPage((await pdfPages.page(i)).bytes, 1, "full");
+        images.push({ b64: r.b64, mimeType: r.mimeType });
+        imgAttached.push(i);
+        return (t ? t + "\n" : "") + pageImageMarker(i, images.length);
+      } catch { /* the marker below still says the page has no text */ }
+    }
+    imgNotAttached.push(i);
+    return (t ? t + "\n" : "") + pageImageMarker(i, null);
   };
   // Estimated CPU so far: time not spent waiting on the file.
   const cpuMs = () => Math.max(0, Date.now() - tCpu0 - pdfPages.fetchBusyMs());
   const outOfTime = () => Date.now() - t0 > READ_PAGEWISE_BUDGET_MS || cpuMs() > READ_PAGEWISE_CPU_BUDGET_MS;
   const tail = (n: string) => {
-    const ocr = ocrNote(ocrDone, ocrSkipped, ocrFailed);
+    const ocr = pageImagesNote(imgAttached, imgNotAttached, notSearched);
     return `${n} The file is ${Math.round(src.size / 1048576)}MB and was read a page at a time.` + (ocr ? ` ${ocr}` : "") + (unread.length ? ` Not read: ${unread.join("; ")}.` : "");
   };
   const capPdf = (t: string) => t.length > MAX_DOC_CHARS ? t.slice(0, MAX_DOC_CHARS) + "\n…[truncated]" : t;
@@ -10516,15 +10520,17 @@ async function readPdfPagewise(itemId: string, cacheKey: string, o: { find?: str
     let reached = startP - 1;
     for (let i = startP; i <= endP && hits.length < READ_PAGEWISE_MAX_PAGES; i++) {
       if (i > startP && outOfTime()) break;
-      if ((await pageText(i)).toLowerCase().includes(term)) hits.push(i);
+      const t = await pageText(i);
+      if (needsOcr(t)) notSearched.push(i);
+      else if (t.toLowerCase().includes(term)) hits.push(i);
       reached = i;
     }
     const more = reached < endP ? ` Searched pages ${startP}-${reached} of ${total}; pass pages:"${reached + 1}-" with the same find to continue.` : ` Searched pages ${startP}-${reached} of ${total}.`;
     if (!hits.length) return { totalPages: total, searchedPages: `${startP}-${reached}`, note: tail(`"${o.find}" not found.${more}`) };
-    const body = (await Promise.all(hits.map(async (i) => `[p.${i}]\n` + (await pageText(i))))).join("\n\n");
+    const body = (await Promise.all(hits.map(async (i) => `[p.${i}]\n` + (await pageShown(i))))).join("\n\n");
     return { totalPages: total, matchedPages: hits, searchedPages: `${startP}-${reached}`,
       note: tail(`Found "${o.find}" on page(s) ${hits.join(", ")}.${more}`),
-      chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body) };
+      chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body), ...(images.length ? { pageImages: images } : {}) };
   }
 
   if (!ranged) endP = Math.min(total, startP + READ_PAGEWISE_MAX_PAGES - 1);
@@ -10533,13 +10539,13 @@ async function readPdfPagewise(itemId: string, cacheKey: string, o: { find?: str
   let reached = startP - 1;
   for (let i = startP; i <= endP; i++) {
     if (i > startP && outOfTime()) break;
-    parts.push(`[p.${i}]\n` + (await pageText(i)));
+    parts.push(`[p.${i}]\n` + (await pageShown(i)));
     reached = i;
   }
   const body = parts.join("\n\n");
   return { totalPages: total, pagesShown: `${startP}-${reached}`,
     note: tail(reached < total ? `Showing pages ${startP}-${reached} of ${total}. Use pages:"${reached + 1}-${Math.min(total, reached + 10)}" for the next ones, or find:"keyword".` : `${total} page(s).`),
-    chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body) };
+    chars: body.length, truncated: body.length > MAX_DOC_CHARS, text: capPdf(body), ...(images.length ? { pageImages: images } : {}) };
 }
 
 async function drawingPagePdf(itemId: string, pageInFile: number, sizeHint?: number): Promise<DrawingPagePdf> {
@@ -10600,30 +10606,6 @@ async function drawingItemMeta(itemId: string): Promise<{ name: string; size: nu
   if (bar <= 0) throw new Error("itemId must be the 'driveId|itemId' composite exactly as list_project_documents prints it, or an 'az:' drive id.");
   const meta = await graphGet(`/drives/${itemId.slice(0, bar)}/items/${encodeURIComponent(itemId.slice(bar + 1))}?$select=id,name,size,webUrl,file`);
   return { name: String(meta?.name || ""), size: Number(meta?.size || 0), webUrl: meta?.webUrl ?? null };
-}
-
-// OCR for a page with no text layer (see ocrPages.ts). Declared with the render
-// helpers it uses; read_document calls it at request time.
-const OCR_MODEL = "claude-sonnet-5-5";
-async function ocrPdfPage(pdfBytes: Uint8Array, page: number): Promise<string> {
-  const apiKey = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
-  if (!apiKey) throw new Error("ANTHROPIC_API_KEY not configured");
-  const anthropic = new Anthropic({ apiKey });
-  return await ocrPage(
-    async (region) => { const r = await renderDrawingPage(pdfBytes, page, region); return { b64: r.b64, mimeType: r.mimeType }; },
-    async (images) => {
-      const response: any = await (anthropic as any).messages.create({
-        model: OCR_MODEL,
-        max_tokens: 8000,
-        system: OCR_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: [
-          ...images.map((im) => ({ type: "image", source: { type: "base64", media_type: im.mimeType, data: im.b64 } })),
-          { type: "text", text: "Transcribe the text on this page." },
-        ] }],
-      });
-      return (response.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
-    },
-  );
 }
 
 mcp.tool("view_drawing", {
@@ -10851,7 +10833,7 @@ const SCHED_MAX_CHARS = 60_000; // whole response guard
 // extractor version matches and the file is the size it was when parsed, so a
 // PDF replaced in place is re-read. Reads and writes are best-effort: any
 // failure (the table not created yet included) falls back to the live parse.
-const SCHED_PARSER = "sched-v7"; // bump when extractSheetTables changes what it returns (v2: rotated pages, panels, side-by-side tables; v3: panels side by side at uneven heights, load summary; v4: a panel's two loads per phase in two columns; v5: panels whose title is centred over them, two-line panel headings; v6: switchgear distribution tables, one-word heading lines; v7: schedules pasted as pictures, read by OCR)
+const SCHED_PARSER = "sched-v7"; // bump when extractSheetTables changes what it returns (v2: rotated pages, panels, side-by-side tables; v3: panels side by side at uneven heights, load summary; v4: a panel's two loads per phase in two columns; v5: panels whose title is centred over them, two-line panel headings; v6: switchgear distribution tables, one-word heading lines; v7: schedules pasted as pictures found and attached as images)
 type SchedTable = SheetTable;
 async function schedCacheGet(fileId: string, page: number): Promise<{ tables: SchedTable[]; hasText: boolean; cachedAt: string } | null> {
   try {
@@ -14830,7 +14812,7 @@ mcp.tool("check_tag_schedule_coverage", {
     "set shows to be equipment (a prefix with a member both scheduled and on a plan), which is what keeps code " +
     "sections, sheet references and model numbers out. LIMITS, say them in the coverage: it sees HYPHENATED tags " +
     "only (FCU-11; not FCU11, a lighting type letter, or an untagged device); it reads text, so a tag on a scanned " +
-    "sheet is missed unless OCR indexed it; a scheduled tag that is drawn only on a typical plan under another name " +
+    "sheet is missed (scanned sheets have no text to index); a scheduled tag that is drawn only on a typical plan under another name " +
     "is reported as not on plans; and it only knows INDEXED sheets (check `coverage`; fill with search_drawings " +
     "indexOnly:true). By default it reads the issued drawings; pass subfolder for a pre-issuance QA set. Every " +
     "result is a question: before recording one under qa-622, open the plan (view_drawing) or the schedule " +
@@ -14906,7 +14888,7 @@ mcp.tool("check_deferred_decisions", {
     "the answer is stated elsewhere in the set, in search_agency_preferences and in search_knowledge; record it " +
     "under qa-637 only when it is stated nowhere, quoting the phrase and writing the question a bidder would ask. " +
     "'If applicable' on a controls item belongs to qa-633. It does not search for bare 'as required' (too common " +
-    "to be useful) and it reads text only: a scanned sheet is covered only where OCR indexed it. Read-only.",
+    "to be useful) and it reads text only: a scanned sheet is not covered. Read-only.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name."),
     subfolder: z.string().optional().describe("Limit the drawings to ONE set folder, spelled as list_project_documents reports it. Required for a pre-issuance QA set."),
@@ -15071,8 +15053,8 @@ mcp.tool("check_revision_carried", {
     "set's folder name (2025-01-21_...), so a folder with no date in its name cannot be compared. LIMITS, say " +
     "them in the coverage: it sees HYPHENATED TAGS only; a change to a note, a size, a quantity, a grid or room " +
     "name, a detail or a specification section is NOT found here and is still checked by hand; a tag moved from " +
-    "one sheet of the set to another is not reported; it reads text, so scanned sheets count only where OCR " +
-    "indexed them; and both the set and the earlier sets must be INDEXED (search_drawings indexOnly:true). A " +
+    "one sheet of the set to another is not reported; it reads text, so scanned sheets do not " +
+    "count; and both the set and the earlier sets must be INDEXED (search_drawings indexOnly:true). A " +
     "result with no tag changes does not mean the revision is clean: most bulletins change things that are not " +
     "tags. Every result is two sheets to open (view_drawing) before recording it under qa-634. Read-only.",
   inputSchema: z.object({
