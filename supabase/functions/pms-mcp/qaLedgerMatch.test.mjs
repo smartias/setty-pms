@@ -103,12 +103,15 @@ test("the schedule cache, the saved links and find_related keep their guard rail
   for (const anchor of [
     'mcp.tool("find_related"',
     // A cached parse is used only for the same extractor version and file size.
-    'const SCHED_PARSER = "sched-v6";',
+    'const SCHED_PARSER = "sched-v7";',
     '"&page=eq." + page + "&parser=eq." + SCHED_PARSER',
     "if (!meta.size || Number(row.size_bytes) !== Number(meta.size)) return null;",
     "const cached = refresh ? null : await schedCacheGet(fileId, pageInFile);",
-    // The whole page is parsed and kept; match only filters titles.
-    "allTables = extractSheetTables(items);",
+    // The whole page is parsed and kept (text tables plus picture tables);
+    // match only filters titles.
+    "allTables = [...(items.length ? extractSheetTables(items) : []), ...pics.tables];",
+    // A failed picture transcription is never saved as the page's answer.
+    "if (!pics.error && readPictures !== false) await schedCachePut(",
     // Cache failures never break a read.
     "} catch { return null; }",
     // A full CA review replaces the item's earlier review links; merge only adds.

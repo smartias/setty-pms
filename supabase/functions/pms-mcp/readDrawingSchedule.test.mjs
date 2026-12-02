@@ -404,7 +404,10 @@ for (const anchor of [
   'from "./scheduleExtract.ts"',
   "items = orientSheetItems(tc.items as any[]);",
   // A changed extractor must not be served from an older saved parse.
-  'const SCHED_PARSER = "sched-v6";',
+  'const SCHED_PARSER = "sched-v7";',
+  // Schedules pasted as pictures are found and transcribed (scheduleImages.ts).
+  'from "./scheduleImages.ts"',
+  "await readPictureTables(pageBytes, pageInBytes, items)",
   // Shared resolver serves both drawing tools.
   "async function resolveIndexedSheet",
 ] ) {
