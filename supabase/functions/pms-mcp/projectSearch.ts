@@ -44,6 +44,8 @@ export const AGENCY_ALIASES: Record<string, string> = {
   dot: "department of transportation",
   nycha: "housing authority",
   hpd: "housing preservation development",
+  bpl: "brooklyn public library",
+  qpl: "queens public library",
 };
 
 export function searchTerms(raw: unknown): string[] {
