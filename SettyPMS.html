@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v247-regions-empty-is-unread";
+    window.__appVersion = "2026-12-03-pms-v248-setty-prime-contacts";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -322,6 +322,19 @@ function uid() { return Math.random().toString(36).slice(2,10); }
 // in the Global Directory.
 function isSettyFirm(name) {
   return !!(name && name.toLowerCase().includes("setty"));
+}
+
+// The outside company whose people fill the PM / Proposal / Contract /
+// Accounting contacts and whose name goes on letters and signature lines.
+// Normally the Prime, else the Client. When Setty is the prime, the Prime
+// is us, so it is the Client (typically the owner), else the Owner.
+function contactCompanyName(project) {
+  const p = project || {};
+  const prime = String(p.prime || "").trim();
+  if (prime && !isSettyFirm(prime)) return prime;
+  const client = String(p.clientName || "").trim();
+  if (client || !prime) return client;
+  return String(p.owner || "").trim();
 }
 
 function addWorkDays(startDate, days) {
@@ -4101,7 +4114,7 @@ function buildPmsMetadata(project, docType, extra = {}) {
     ...extra,                                             // caller-supplied fields first (system, location, photographer, notes, photoCount, etc.)
     projectNumber: project.projectNumber || "",           // core fields always win
     projectName:   project.name          || "",
-    client:        project.prime || project.clientName || "",
+    client:        contactCompanyName(project) || "",
     docType,
     date:          extra.date   || new Date().toISOString().slice(0, 10),
     createdBy:     getCurrentUser(),
@@ -5115,7 +5128,7 @@ async function createTemplateOneNotePage(project, title, htmlBody, sectionName) 
 
 function buildKickoffHtml(project) {
   const e      = escapeOneNoteText;
-  const client = e(project.prime || project.clientName || "(Not set)");
+  const client = e(contactCompanyName(project) || "(Not set)");
   const pm     = e((project.projectContacts?.pm || [])[0]?.displayName || project.projectManager || "(Not assigned)");
   const today  = new Date().toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "numeric" });
 
@@ -5205,7 +5218,7 @@ function buildKickoffHtml(project) {
 function buildChecklistHtml(templateName, project) {
   const e      = escapeOneNoteText;
   const title  = templateName.replace(/\.[^.]+$/, "");
-  const client = e(project.prime || project.clientName || "(Not set)");
+  const client = e(contactCompanyName(project) || "(Not set)");
   const today  = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
   const meta   = buildOneNoteMetadataHtml({ projectNumber: project.projectNumber || "", client, createdBy: "PMS Templates", date: today });
   const boxes  = Array(10).fill(null).map(() =>
@@ -7038,7 +7051,7 @@ function classicHeaderBlock(project, docTitle) {
   return `
     <table class="to-grid">
       <tr>
-        <td class="lbl">To:</td><td>${e(poc.name) || e(project.prime || project.clientName) || "&mdash;"}</td>
+        <td class="lbl">To:</td><td>${e(poc.name) || e(contactCompanyName(project)) || "&mdash;"}</td>
         <td class="lbl2">Date:</td><td>${dateStr}</td>
       </tr>
       <tr>
@@ -7046,7 +7059,7 @@ function classicHeaderBlock(project, docTitle) {
         <td class="lbl2">Project:</td><td>${e(project.name) || "&mdash;"}</td>
       </tr>
       <tr>
-        <td class="lbl"></td><td>${e(project.prime || project.clientName || "")}</td>
+        <td class="lbl"></td><td>${e(contactCompanyName(project) || "")}</td>
         <td class="lbl2">Location:</td><td>${e(loc)}</td>
       </tr>
       <tr>
@@ -7060,7 +7073,7 @@ function classicHeaderBlock(project, docTitle) {
 // Dual Presented By / Accepted By signature block (contract boilerplate).
 function classicSignatureBlock(project) {
   const ent = proposalEntity(project);
-  const clientCaps = String(project.prime || project.clientName || "CLIENT").toUpperCase();
+  const clientCaps = String(contactCompanyName(project) || "CLIENT").toUpperCase();
   return `
     <table class="sig-tbl">
       <tr><td><strong>Presented By:</strong></td><td><strong>Accepted By:</strong></td></tr>
@@ -7271,7 +7284,7 @@ function printFeeProposal(project) {
       </div>
       <div class="meta-block">
         <div class="meta-label">Client / Prime</div>
-        <div class="meta-value">${project.prime || project.clientName || "—"}</div>
+        <div class="meta-value">${contactCompanyName(project) || "—"}</div>
         ${(() => {
           const proposalPocs = ((project.projectContacts || {}).proposal || []).filter(p => p && p.name);
           return proposalPocs.map(poc => {
@@ -7318,7 +7331,7 @@ function printFeeProposal(project) {
         <div class="sig-date">Date: _______________________</div>
       </div>
       <div class="sig-block">
-        <div class="sig-name">${project.prime || project.clientName || "Client / Prime"}</div>
+        <div class="sig-name">${contactCompanyName(project) || "Client / Prime"}</div>
         <div class="sig-role">Accepted Signature</div>
         <div class="sig-date">Date: _______________________</div>
       </div>
@@ -10913,7 +10926,7 @@ function FinancialsView({ project, onChange, clients, onUpdateClient }) {
           pocList={(project.projectContacts || {}).accounting || []}
           onChange={val => onChange({ ...project, projectContacts: { ...(project.projectContacts || {}), accounting: val } })}
           clients={clients}
-          companyName={project.prime || project.clientName || ""}
+          companyName={contactCompanyName(project) || ""}
           onUpdateClient={onUpdateClient}
         />
       </div>
@@ -12662,7 +12675,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
 
   const staffList = project.teamMembers || [];
   const subList = (project.subconsultants || []);
-  const companyName = project.prime || project.clientName || "";
+  const companyName = contactCompanyName(project) || "";
   const company = (clients || []).find(c => c.name && c.name.toLowerCase() === companyName.toLowerCase());
   const clientContacts = company ? (company.contacts || []) : [];
 
@@ -15339,7 +15352,7 @@ Setty
     </div>
     <div style="padding:12px 16px;">
       <div style="font-size:10px;color:#44546A;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;">Client / Prime</div>
-      <div style="font-size:13px;font-weight:600;color:#1F3864;">${project.prime || project.clientName || "—"}</div>
+      <div style="font-size:13px;font-weight:600;color:#1F3864;">${contactCompanyName(project) || "—"}</div>
       ${project.primeProjectNumber ? '<div style="font-size:11px;color:#44546A;">Prime #: ' + project.primeProjectNumber + '</div>' : ""}
     </div>
   </div>
@@ -16072,7 +16085,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
           pocList={(project.projectContacts || {}).contract || []}
           onChange={val => onChange({ ...project, projectContacts: { ...(project.projectContacts || {}), contract: val } })}
           clients={clients}
-          companyName={project.prime || project.clientName || ""}
+          companyName={contactCompanyName(project) || ""}
           onUpdateClient={onUpdateClient}
         />
       </Field>
@@ -16252,8 +16265,8 @@ function buildMergedDirectory(project) {
         return;
       }
       // Default the company to prime/client; user can override by promoting to manual.
-      const defaultCompany = project.prime || project.clientName || "";
-      const defaultType = project.prime ? "Prime" : "Client";
+      const defaultCompany = contactCompanyName(project) || "";
+      const defaultType = (project.prime && !isSettyFirm(project.prime)) ? "Prime" : "Client";
       map.set(k, {
         id: "derived-poc-" + key + "-" + poc.id,
         name: poc.name || "",
@@ -24166,7 +24179,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 pocList={(project.projectContacts || {}).pm || []}
                 onChange={val => updateField("projectContacts", { ...(project.projectContacts || {}), pm: val })}
                 clients={clients}
-                companyName={project.prime || project.clientName || ""}
+                companyName={contactCompanyName(project) || ""}
                 onUpdateClient={onUpdateClient}
               />
             </Field>
@@ -24175,7 +24188,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 pocList={(project.projectContacts || {}).proposal || []}
                 onChange={val => updateField("projectContacts", { ...(project.projectContacts || {}), proposal: val })}
                 clients={clients}
-                companyName={project.prime || project.clientName || ""}
+                companyName={contactCompanyName(project) || ""}
                 onUpdateClient={onUpdateClient}
               />
             </Field>
@@ -24677,7 +24690,7 @@ function EmailsView({ project, onChange }) {
       const terms = userQuery ? [userQuery] : [project.name, project.projectNumber].filter(Boolean);
       const clientDomain = (() => {
         // Try to extract domain from project prime/client name — crude but useful
-        const c = project.prime || project.clientName || "";
+        const c = contactCompanyName(project) || "";
         // Check if any saved contact has an email domain
         return null; // extend later if client directory has emails
       })();
@@ -26761,7 +26774,7 @@ function InvoicePromptModal({ milestone, project, newPct, invoiceAmount, onLogIn
           + "<div style='font-size:13px;font-weight:600;color:#1F3864'>" + (project.name || "—") + "</div>" + projNum + "</div>"
         + "<div style='padding:12px 16px'>"
           + "<div style='font-size:10px;color:#44546A;text-transform:uppercase;margin-bottom:4px'>Client / Prime</div>"
-          + "<div style='font-size:13px;font-weight:600;color:#1F3864'>" + (project.prime || project.clientName || "—") + "</div>" + primeNum + "</div></div>"
+          + "<div style='font-size:13px;font-weight:600;color:#1F3864'>" + (contactCompanyName(project) || "—") + "</div>" + primeNum + "</div></div>"
       // Highlighted amount cleared to invoice
       + "<div style='background:#FEF3C7;border:1px solid var(--c-f59e0b);border-radius:6px;padding:14px 18px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center'>"
         + "<div><div style='font-size:11px;color:#92400E;text-transform:uppercase;letter-spacing:.05em;font-weight:700'>Cleared to Invoice Now</div>"
@@ -27794,7 +27807,7 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
                               + "<div style='font-size:11px;color:#44546A'>" + fmtDate(today) + "</div></div></div>"
                             + "<table style='border-collapse:collapse;width:100%;font-size:13px;margin-bottom:8px'>"
                               + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700;width:160px'>Project</td><td style='padding:8px 12px'>" + (p.name || "—") + (p.projectNumber ? " (" + p.projectNumber + ")" : "") + "</td></tr>"
-                              + "<tr><td style='padding:8px 12px;font-weight:700'>Client / Prime</td><td style='padding:8px 12px'>" + (p.prime || p.clientName || "—") + "</td></tr>"
+                              + "<tr><td style='padding:8px 12px;font-weight:700'>Client / Prime</td><td style='padding:8px 12px'>" + (contactCompanyName(p) || "—") + "</td></tr>"
                             + "</table>"
                             + "<table style='border-collapse:collapse;width:100%;font-size:13px;margin-bottom:20px'>"
                               + "<thead><tr style='background:#F1F5F9'><th style='padding:8px 12px;text-align:left'>Description</th><th style='padding:8px 12px;text-align:right'>Amount</th></tr></thead>"
@@ -28236,7 +28249,7 @@ function printProposalBundle(project) {
       </div>
       <div class="meta-block">
         <div class="meta-label">Client / Prime</div>
-        <div class="meta-value">${project.prime || project.clientName || "—"}</div>
+        <div class="meta-value">${contactCompanyName(project) || "—"}</div>
         ${attnLines}
         <div class="meta-sub" style="font-style:italic;color:#8a9bb0;margin-top:6px;">Sent via email</div>
       </div>
@@ -28389,7 +28402,7 @@ function printProposalBundle(project) {
         <div class="sig-date">Date: _______________________</div>
       </div>
       <div class="sig-block">
-        <div class="sig-name">${project.prime || project.clientName || "Client / Prime"}</div>
+        <div class="sig-name">${contactCompanyName(project) || "Client / Prime"}</div>
         <div class="sig-role">Accepted Signature</div>
         <div class="sig-date">Date: _______________________</div>
       </div>
@@ -28467,7 +28480,7 @@ async function sendProposalForReview(project) {
   // Project context box — quick visual anchor + the deep link
   const ctxLines = [];
   if (project.projectNumber) ctxLines.push("<strong>Project #:</strong> " + project.projectNumber);
-  if (project.prime || project.clientName) ctxLines.push("<strong>Client / Prime:</strong> " + (project.prime || project.clientName));
+  if (contactCompanyName(project)) ctxLines.push("<strong>Client / Prime:</strong> " + (contactCompanyName(project)));
   if (project.projectAddress) ctxLines.push("<strong>Address:</strong> " + project.projectAddress + (project.projectCity ? ", " + project.projectCity : "") + (project.projectState ? ", " + project.projectState : ""));
 
   const subject = `[Internal Review] ${projName} — Scope & Fee`;
@@ -29170,7 +29183,7 @@ function printScopeOfServices(project) {
       </div>
       <div class="meta-block">
         <div class="meta-label">Client / Prime</div>
-        <div class="meta-value">${project.prime || project.clientName || "—"}</div>
+        <div class="meta-value">${contactCompanyName(project) || "—"}</div>
         ${(() => {
           // Surface the proposal contact (name + email) below Client/Prime —
           // that's the person the SOW is being addressed to. Multiple proposal
@@ -30358,7 +30371,7 @@ function ScopeView({ project, onChange, clients = [] }) {
     if (scopeLocked) return;
     const cl = findClientWithRates();
     if (!cl) {
-      window.alert("No stored rate schedule found for “" + (project.owner || project.prime || project.clientName || "this project") + "”.\n\nRate schedules are usually agency-specific: they are stored on the agency's company record in the Admin Console (Proposal Library) and matched against this project's Owner/Agency, Client, and Prime. Until one is stored there, this project uses the firm-standard rates.");
+      window.alert("No stored rate schedule found for “" + (project.owner || contactCompanyName(project) || "this project") + "”.\n\nRate schedules are usually agency-specific: they are stored on the agency's company record in the Admin Console (Proposal Library) and matched against this project's Owner/Agency, Client, and Prime. Until one is stored there, this project uses the firm-standard rates.");
       return;
     }
     if (!window.confirm("Load the stored rate schedule for " + cl.name + "?\n\nThis replaces the current project rates" + (cl.rateScheduleNote ? "\n\nNote: " + cl.rateScheduleNote : "") + ".")) return;
