@@ -2275,7 +2275,8 @@ above, for comments (`commentLessons.ts`, `commentLessons.test.mjs`):
   `source_type "comment"`. Rules (owner's call, 2026-12-03): every id must be
   an external row on a visible project; the summary must paraphrase (a run of
   8+ words copied from a comment's title or evidence is refused,
-  `verbatimRun`); a firm-wide lesson (no agency, no project) needs comments
+  `verbatimRun`; a section number such as "DR 6.3.1A" counts as one word, so
+  citing the same code section is not copying); a firm-wide lesson (no agency, no project) needs comments
   from 2+ projects, one comment is enough for a client lesson; and the save
   always queues as `suggested`, project-scoped or not.
 - Covered = an approved or suggested lesson links the row, or an archived one
