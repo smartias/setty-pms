@@ -275,8 +275,9 @@ test("reviewer comments have one button that takes logs in and drafts responses;
   assert.match(m[0], /office drive/);
   assert.match(m[0], /save_comment_responses/);
   assert.match(m[0], /do not stop to ask/);
-  assert.match(m[0], /Comments & Responses register/, "the button asks for the register that goes back");
-  assert.match(m[0], /file_qa_report/);
+  // Drafting stops at the drafts: the register is built once, from accepted responses (step 3).
+  assert.match(m[0], /do NOT build or file a Comments & Responses register now/);
+  assert.ok(!/file it with file_qa_report/.test(m[0]), "the Respond prompt files a register again");
 });
 
 test("reviewer comments are offered batch by batch: each log, the rest, and logs not taken in", () => {
@@ -331,7 +332,7 @@ test("the register button appears once every comment of a log has an accepted re
   assert.match(m[0], /never Claude's draft/);
   assert.match(m[0], /no DRAFT marking/);
   assert.match(view, /Build response register/);
-  assert.match(view, /Respond to reviewer comments<\/b> drafts an answer on each comment/, "the tab says what to do, step by step");
+  assert.match(view, /Respond to reviewer comments<\/b> puts a draft answer on each comment \(no register yet\)/, "the tab says what to do, step by step");
 });
 
 test("the punch list filters by source: reviewer comments, unanswered ones, internal findings, or one comment log", () => {
