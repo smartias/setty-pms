@@ -275,6 +275,8 @@ test("reviewer comments have one button that takes logs in and drafts responses;
   assert.match(m[0], /office drive/);
   assert.match(m[0], /save_comment_responses/);
   assert.match(m[0], /do not stop to ask/);
+  assert.match(m[0], /Comments & Responses register/, "the button asks for the register that goes back");
+  assert.match(m[0], /file_qa_report/);
 });
 
 test("reviewer comments are offered batch by batch: each log, the rest, and logs not taken in", () => {
