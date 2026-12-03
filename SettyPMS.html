@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v237-qa-response-register";
+    window.__appVersion = "2026-12-03-pms-v238-qa-source-filter";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17394,6 +17394,7 @@ function ProjectQAReviewsView({ project, onChange }) {
   const [fDisc, setFDisc] = React.useState("");            // punch list filters ("" = all)
   const [fSev, setFSev] = React.useState("");
   const [fWho, setFWho] = React.useState("");
+  const [fSrc, setFSrc] = React.useState("");              // "" | "__internal__" | "__external__" | "__unanswered__" | "log:<review id>"
   const [keyErr, setKeyErr] = React.useState(null);        // { id, msg } when marking a key item failed
   const [openReview, setOpenReview] = React.useState(null); // { id, view: "checklist" | "narrative" } - the review whose record is shown
   const [itemInfo, setItemInfo] = React.useState(null);    // { itemId: { text, section, sort } } for the checklist table, loaded on first open
@@ -17628,7 +17629,9 @@ function ProjectQAReviewsView({ project, onChange }) {
   const openSeverities = Object.keys(QA_SEV_RANK).filter(sv => openRows.some(f => f.severity === sv));
   const shownOpen = openRows.filter(f =>
     (!fDisc || discOf(f) === fDisc) && (!fSev || (fSev === "__key__" ? !!f.key_item : fSev === "__high__" ? !!QA_HIGH_SEV[f.severity] : f.severity === fSev)) &&
-    (!fWho || (fWho === "__none__" ? !f.assignee : f.assignee === fWho)))
+    (!fWho || (fWho === "__none__" ? !f.assignee : f.assignee === fWho)) &&
+    (!fSrc || (fSrc === "__internal__" ? !QA_EXTERNAL_SRC[f.source] : fSrc === "__external__" ? !!QA_EXTERNAL_SRC[f.source]
+      : fSrc === "__unanswered__" ? !!QA_EXTERNAL_SRC[f.source] && !f.response : fSrc.startsWith("log:") ? String(f.review_id) === fSrc.slice(4) : true)))
     .sort(qaKeyFirst);
   const openGroups = qaGroupByDiscipline(shownOpen);
   // On screen the items that appear fixed come first, in their own section,
@@ -17636,7 +17639,15 @@ function ProjectQAReviewsView({ project, onChange }) {
   // export keep them in their discipline (openGroups).
   const toConfirm = shownOpen.filter(f => f.status === "ready_to_backcheck");
   const stillOpenGroups = qaGroupByDiscipline(shownOpen.filter(f => f.status !== "ready_to_backcheck"));
-  const filtersOn = !!(fDisc || fSev || fWho);
+  const filtersOn = !!(fDisc || fSev || fWho || fSrc);
+  // Reviewer comments vs internal findings: the comment logs that still have
+  // open rows, for the "Source" filter, newest first.
+  const srcLogs = (reviews || []).filter(r => r && r.kind === "comment-log")
+    .map(r => ({ id: r.id, label: (r.source_doc || r.set_name || "Comment log #" + r.id) + (r.run_at ? " (" + String(r.run_at).slice(0, 10) + ")" : ""), n: openRows.filter(f => f.review_id === r.id).length }))
+    .filter(l => l.n > 0);
+  const srcLabel = !fSrc ? "" : fSrc === "__internal__" ? "internal findings only" : fSrc === "__external__" ? "reviewer comments only"
+    : fSrc === "__unanswered__" ? "reviewer comments awaiting a response" : "comments from " + ((srcLogs.find(l => "log:" + l.id === fSrc) || {}).label || "one comment log");
+  const filterParts = [fDisc, fSev === "__key__" ? "key items only" : fSev === "__high__" ? "life-safety / agency / cost" : fSev, fWho === "__none__" ? "unassigned" : fWho, srcLabel].filter(Boolean);
   const disciplineChoices = [...new Set([...QA_DISCIPLINES, ...findings.map(f => qaNormalizeDiscipline(f.discipline)).filter(Boolean)])];
   const teamNames = [...new Set((project.teamMembers || []).map(m => String((m && m.name) || "").trim()).filter(Boolean))];
 
@@ -17661,7 +17672,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       const bodyHtml = qaPunchListEmailHtml({
         projectLabel: label, groups: openGroups,
         setName: latest && latest.set_name, reviewDate: latest ? String(latest.run_at || "").slice(0, 10) : "",
-        filterNote: filtersOn ? "This list is filtered: " + [fDisc, fSev === "__key__" ? "key items only" : fSev === "__high__" ? "life-safety / agency / cost" : fSev, fWho === "__none__" ? "unassigned" : fWho].filter(Boolean).join(", ") + "." : "",
+        filterNote: filtersOn ? "This list is filtered: " + filterParts.join(", ") + "." : "",
         tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id,
         reportUrl: withReport ? withReport.report_url : "",
         backgroundGaps: latest && typeof qaBackgroundGaps === "function" ? qaBackgroundGaps(latest.checklist_results, latest.coverage) : [],
@@ -17704,7 +17715,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       f.key_item ? (f.key_reason || "yes") : "",
     ])));
     const summary = rows.length + " open item" + (rows.length === 1 ? "" : "s")
-      + (filtersOn ? " (filtered: " + [fDisc, fSev === "__key__" ? "key items only" : fSev === "__high__" ? "life-safety / agency / cost" : fSev, fWho === "__none__" ? "unassigned" : fWho].filter(Boolean).join(", ") + ")" : "")
+      + (filtersOn ? " (filtered: " + filterParts.join(", ") + ")" : "")
       + " - grouped by discipline, worst first";
     pmsExportTable({ project, title: "QA Punch List", fileTag: "QA_Punch_List", headers, rows, fmtKind, summary });
   }
@@ -18051,7 +18062,7 @@ function ProjectQAReviewsView({ project, onChange }) {
             {extras.length > 0 && <div style={{ color: P.textMuted, marginTop: 4, fontSize: 11 }}>{extras.join("  \u00b7  ")}</div>}
             {r.open.high > 0 && fSev !== "__high__" && (
               <div style={{ marginTop: 6 }}>
-                <Btn small variant="ghost" onClick={() => { setFSev("__high__"); setFDisc(""); setFWho(""); }}>Show the {r.open.high} life-safety / agency / cost item{r.open.high === 1 ? "" : "s"}</Btn>
+                <Btn small variant="ghost" onClick={() => { setFSev("__high__"); setFDisc(""); setFWho(""); setFSrc(""); }}>Show the {r.open.high} life-safety / agency / cost item{r.open.high === 1 ? "" : "s"}</Btn>
               </div>
             )}
           </div>
@@ -18373,7 +18384,21 @@ function ProjectQAReviewsView({ project, onChange }) {
                     <option value="__none__">Unassigned</option>
                     {[...new Set([...openAssignees, fWho === "__none__" ? "" : fWho].filter(Boolean))].map(w => <option key={w} value={w}>{w}</option>)}
                   </select>
-                  {filtersOn && <Btn small variant="ghost" onClick={() => { setFDisc(""); setFSev(""); setFWho(""); }}>Clear</Btn>}
+                  {openRows.some(f => QA_EXTERNAL_SRC[f.source]) && (
+                    <select value={fSrc} onChange={e => setFSrc(e.target.value)} style={{ ...sel, borderColor: fSrc && fSrc !== "__internal__" ? "var(--c-8957e5)" : P.border }} aria-label="Filter by source: reviewer comments or internal findings">
+                      <option value="">All sources</option>
+                      <option value="__external__">Reviewer comments only</option>
+                      <option value="__unanswered__">Reviewer comments awaiting a response</option>
+                      <option value="__internal__">Internal findings only</option>
+                      {srcLogs.length > 0 && (
+                        <optgroup label="One comment log">
+                          {srcLogs.map(l => <option key={l.id} value={"log:" + l.id}>{l.label} ({l.n} open)</option>)}
+                        </optgroup>
+                      )}
+                      {fSrc.startsWith("log:") && !srcLogs.some(l => "log:" + l.id === fSrc) && <option value={fSrc}>{srcLabel}</option>}
+                    </select>
+                  )}
+                  {filtersOn && <Btn small variant="ghost" onClick={() => { setFDisc(""); setFSev(""); setFWho(""); setFSrc(""); }}>Clear</Btn>}
                   <Btn small variant="ghost" disabled={!shownOpen.length} onClick={() => exportPunchList("csv")} title="Download the punch list as shown (filters applied) as a spreadsheet that opens in Excel">{"\u2b07"} Excel</Btn>
                   <Btn small variant="ghost" disabled={!shownOpen.length} onClick={() => exportPunchList("pdf")} title="Open a print-ready copy of the punch list as shown (choose Save as PDF)">{"\ud83d\udda8"} PDF</Btn>
                   <Btn small variant="primary" disabled={!shownOpen.length || sendState.status === "sending"} onClick={sendPunchListToTeam}

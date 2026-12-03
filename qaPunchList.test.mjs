@@ -333,3 +333,15 @@ test("the register button appears once every comment of a log has an accepted re
   assert.match(view, /Build response register/);
   assert.match(view, /Respond to reviewer comments<\/b> drafts an answer on each comment/, "the tab says what to do, step by step");
 });
+
+test("the punch list filters by source: reviewer comments, unanswered ones, internal findings, or one comment log", () => {
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /aria-label="Filter by source: reviewer comments or internal findings"/);
+  for (const v of ["__external__", "__unanswered__", "__internal__"]) assert.ok(view.includes('value="' + v + '"'), v + " option missing");
+  assert.match(view, /fSrc\.startsWith\("log:"\) \? String\(f\.review_id\) === fSrc\.slice\(4\)/);
+  // The filter is named in the email and the export, and Clear resets it.
+  assert.match(view, /const filterParts = \[[^\]]*srcLabel\]/);
+  assert.match(view, /"This list is filtered: " \+ filterParts\.join/);
+  assert.match(view, /setFWho\(""\); setFSrc\(""\); \}\}>Clear/);
+});
