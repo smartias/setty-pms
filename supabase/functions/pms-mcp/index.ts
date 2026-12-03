@@ -12266,10 +12266,11 @@ mcp.tool("update_qa_finding", {
   description:
     "Move one QA ledger finding's status, stamping who and why. Statuses: 'ready_to_backcheck' (evidence of " +
     "pickup found — THE result of a back-check for any item the drawings now answer, internal findings and " +
-    "reviewer comments alike; the note is stored as 'Auto-backcheck: ...' and the QA tab shows the item as " +
-    "'appears fixed' for a person to confirm with one click), 'closed' (resolved — a person's decision: an " +
-    "automated pass does not close items; for external-source rows a note naming the human decision is REQUIRED), " +
-    "'dismissed' (deliberate override — note required), 'open' (reopen, or 'not fixed'). Always pass the " +
+    "reviewer comments alike, including items a person marked resolved; the note is stored as 'Auto-backcheck: " +
+    "...' and the QA tab shows the item as 'back-checked, picked up' with a Close button), 'closed' (a person's " +
+    "decision: an automated pass does not close items; for external-source rows a note naming the human decision " +
+    "is REQUIRED), 'dismissed' (not a valid comment — note required), 'open' (a back-check found an item a person " +
+    "marked resolved NOT picked up: put it back with the evidence as note). Always pass the " +
     "evidence or reasoning as note; the ledger is the project's defensibility record.",
   inputSchema: z.object({
     findingId: z.number().describe("The ledger row id (from record_qa_findings or list_qa_findings)."),
@@ -12490,7 +12491,7 @@ mcp.tool("list_backcheck_candidates", {
     }
     let rows: any[], reviews: any[];
     try {
-      rows = await sbGetAll("pms_qa_findings?select=id,project,review_id,source,created_at&status=eq.open" +
+      rows = await sbGetAll("pms_qa_findings?select=id,project,review_id,source,created_at,status,status_note,status_at&status=in.(open,ready_to_backcheck)" +
         (only ? "&project=eq." + encodeURIComponent(only) : "") + "&order=id");
       reviews = await sbGetAll("pms_qa_reviews?select=id,project,set_name,kind,run_at" +
         (only ? "&project=eq." + encodeURIComponent(only) : "") + "&order=id");

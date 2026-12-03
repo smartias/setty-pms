@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v239-qa-drafts-then-register";
+    window.__appVersion = "2026-12-03-pms-v240-qa-resolve-backcheck-close";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17511,11 +17511,11 @@ function ProjectQAReviewsView({ project, onChange }) {
     // 2026-09-08.)
     const confirmClose = status === "closed" && f.status === "ready_to_backcheck";
     const required = status === "dismissed" || (status === "closed" && !confirmClose);
-    const label = confirmClose ? "Confirm it is fixed and close. Optional note - the evidence already on the row is kept:"
+    const label = confirmClose ? "Close it out. Optional note - the back-check evidence already on the row is kept:"
       : status === "closed"
       ? (external ? "Closing an EXTERNAL reviewer comment - record the human decision (required):" : "Close with the evidence or resolution (required):")
-      : status === "dismissed" ? "Dismiss with the reasoning (required):"
-      : status === "ready_to_backcheck" ? "What shows it is fixed? (optional - someone confirms it and closes it):"
+      : status === "dismissed" ? (external ? "Dismiss: why is this comment not valid? (required - it is kept on the record):" : "Dismiss: why is this not a valid finding? (required):")
+      : status === "ready_to_backcheck" ? "What was changed, and on which sheets? (optional - helps the back-check find it):"
       : f.status === "ready_to_backcheck" ? "Not fixed - what is still wrong? (optional):" : "Reopen - note (optional):";
     setEditor({ id: f.id, kind: "status", status, text: "", required, label, err: "" });
   }
@@ -17637,7 +17637,9 @@ function ProjectQAReviewsView({ project, onChange }) {
   // On screen the items that appear fixed come first, in their own section,
   // so a back-check's results are what the reader sees; the email and the
   // export keep them in their discipline (openGroups).
-  const toConfirm = shownOpen.filter(f => f.status === "ready_to_backcheck");
+  const isAutoChecked = f => !!(f.status_note && /^auto[- ]backcheck/i.test(f.status_note));
+  const toClose = shownOpen.filter(f => f.status === "ready_to_backcheck" && isAutoChecked(f));
+  const toBackcheck = shownOpen.filter(f => f.status === "ready_to_backcheck" && !isAutoChecked(f));
   const stillOpenGroups = qaGroupByDiscipline(shownOpen.filter(f => f.status !== "ready_to_backcheck"));
   const filtersOn = !!(fDisc || fSev || fWho || fSrc);
   // Reviewer comments vs internal findings: the comment logs that still have
@@ -17743,7 +17745,7 @@ function ProjectQAReviewsView({ project, onChange }) {
     "",
     "Use the Setty PMS connector and the qa-coordination-review skill, in its run order. Open the review in the PMS first with set_qa_review_progress and update it at each step, so this tab shows where the review stands; record with the reviewId it returns.",
     "Step 0: call find_latest_drawing_sets to find the newest drawings of every discipline (check-set folders, QAQC, Outgoing, SharePoint) and show me what it found before you go on. Review each discipline's newest set; if a discipline is far behind the others or the set is not clear, ask me before reviewing it.",
-    "Step 1, always: back-check every open item on this project against those sets - internal findings, owner, architect, agency and DrChecks comments, and the QC markups the tool lists. An item the drawings now answer goes to ready_to_backcheck with the evidence (sheet, revision, what shows the fix) so it shows here as 'appears fixed' for me to confirm; never close one yourself. An item still not fixed stays open with a note.",
+    "Step 1, always: back-check against those sets every open item on this project and every item the team marked 'Resolved - ready for back-check' (status ready_to_backcheck without an Auto-backcheck note) - internal findings, owner, architect, agency and DrChecks comments, and the QC markups the tool lists. An item the drawings now answer goes to ready_to_backcheck with the evidence as note (sheet, revision, what shows the fix): it then shows here as 'back-checked: picked up' for me to close. Never close one yourself. An item the team marked resolved that the drawings do NOT show goes back to open with a note saying what is missing. An open item still not fixed stays open.",
     "Then the passes - the checklist item by item (get_qa_checklist with the phase derived from the set), the cross-discipline check, the knowledge layer and the project record, and the engineering review - and give me the punch list grouped by discipline. Record everything with record_qa_findings so it shows here for my sign-off: the new findings (each with its discipline), checklistResults (one entry for every checklist item: its result, and what was examined or why it was not; when another discipline's drawings were missing or out of date, start that note with 'Missing background: <discipline>' or 'Stale background: <discipline>'), knowledgeResults, and designNarrative (the skill's brief 'Design as read', Step 5b). Do not write or file a separate report document: the QA Reviews tab is where we read the results.",
   ].join("\n"));
 
@@ -17845,10 +17847,13 @@ function ProjectQAReviewsView({ project, onChange }) {
     // source_doc); auto-generated findings name the review run.
     const rev = reviewById[f.review_id];
     const autoNote = !!(f.status_note && /^auto[- ]backcheck/i.test(f.status_note));
-    // A back-check found the fix (or a person marked it fixed): the row waits
-    // for someone to confirm. It is drawn in green with its own buttons so it
-    // does not read like any other open item.
-    const appearsFixed = f.status === "ready_to_backcheck";
+    // Three states a person sees (per Sara, 2026-12-03): open -> "Resolved -
+    // ready for back-check" (a person says it is fixed) -> the next QA
+    // review's back-check confirms it on the drawings ("Auto-backcheck:"
+    // note) -> Close. A back-check can also find an open item fixed on its
+    // own. Until a back-check confirms it there is no Close button.
+    const backchecked = f.status === "ready_to_backcheck" && autoNote;
+    const awaitingBackcheck = f.status === "ready_to_backcheck" && !autoNote;
     const forRef = /^for reference\b/i.test(String(f.title || ""));
     const ai = f.ai_response && typeof f.ai_response === "object" ? f.ai_response : null;
     const provenance = external
@@ -17857,13 +17862,14 @@ function ProjectQAReviewsView({ project, onChange }) {
       : (f.source === "ripple" ? "Ripple check" : (QA_CA_SRC[f.source] || "Coordination review")) + (QA_CA_SRC[f.source] ? "" : (f.review_id ? " #" + f.review_id : ""))
         + (rev && (rev.source_doc || rev.set_name) ? " - " + (rev.source_doc || rev.set_name) : "");
     return (
-      <div key={f.id} style={{ border: appearsFixed ? "2px solid var(--c-3fb950)" : "1px solid " + (external && isOpen ? "var(--c-8957e5)" : P.border), borderRadius: 8, padding: "10px 12px", marginBottom: 8, background: P.card }}>
+      <div key={f.id} style={{ border: backchecked ? "2px solid var(--c-3fb950)" : awaitingBackcheck ? "1px dashed var(--c-d4a72c)" : "1px solid " + (external && isOpen ? "var(--c-8957e5)" : P.border), borderRadius: 8, padding: "10px 12px", marginBottom: 8, background: P.card }}>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 4 }}>
           {f.key_item && <QAChip text={"\u2605 key item" + (f.key_reason ? ": " + f.key_reason : "")} color="var(--c-d4a72c)" solid />}
           {f.severity && <QAChip text={f.severity} color={sevColor} solid={f.severity === "life-safety"} />}
           <QAChip text={external ? (QA_EXTERNAL_SRC[f.source] + (f.external_ref ? " #" + f.external_ref : "")) : (f.source === "ripple" ? "ripple" : (QA_CA_SRC[f.source] ? QA_CA_SRC[f.source] + (f.external_ref ? " " + f.external_ref : "") : "internal QA"))} color={external ? "var(--c-8957e5)" : undefined} />
           {f.item_id && <QAChip text={f.item_id} />}
-          <QAChip text={appearsFixed ? "\u2713 appears fixed" : String(f.status).replace(/_/g, " ")} color={f.status === "open" ? "var(--c-e5534b)" : "var(--c-3fb950)"} solid={appearsFixed} />
+          <QAChip text={backchecked ? "\u2713 back-checked: picked up" : awaitingBackcheck ? "resolved: waiting for back-check" : String(f.status).replace(/_/g, " ")}
+            color={f.status === "open" ? "var(--c-e5534b)" : awaitingBackcheck ? "var(--c-d4a72c)" : "var(--c-3fb950)"} solid={backchecked} />
           {forRef && <QAChip text="for reference" color="#8b949e" />}
           {external && isOpen && !f.response && <QAChip text={ai ? "draft response" : "awaiting response"} color={ai ? P.accentLight : "var(--c-8957e5)"} />}
           {external && f.response && <QAChip text="responded" color="var(--c-3fb950)" />}
@@ -17881,15 +17887,26 @@ function ProjectQAReviewsView({ project, onChange }) {
         )}
         {ex && f.evidence && <div style={{ fontSize: 11.5, color: P.textDim, background: P.bg, borderRadius: 6, padding: "6px 8px", marginBottom: 4, whiteSpace: "pre-wrap" }}>{f.evidence}</div>}
         {f.action && <div style={{ fontSize: 12, color: P.text, marginBottom: 4 }}><b style={{ color: P.textDim, fontWeight: 600 }}>Action:</b> {f.action}</div>}
-        {appearsFixed && (
+        {backchecked && (
           <div style={{ fontSize: 11.5, border: "1px solid var(--c-3fb950)", borderRadius: 6, padding: "6px 8px", marginBottom: 6, background: P.bg }}>
             <div style={{ fontSize: 10, fontWeight: 700, color: "var(--c-3fb950)", textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>
-              {"\u2713"} Appears fixed - please confirm{"  \u00b7  "}{autoNote ? "found by Claude's back-check" : "marked by " + (f.status_by || "?")}{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""}
+              {"\u2713"} Back-check found it picked up{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""} - close it out
             </div>
-            <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, color: P.text }}>{f.status_note ? String(f.status_note).replace(/^auto[- ]backcheck:\s*/i, "") : "No evidence noted: check the sheets before confirming."}</div>
+            <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, color: P.text }}>{String(f.status_note).replace(/^auto[- ]backcheck:\s*/i, "")}</div>
           </div>
         )}
-        {f.status_note && !appearsFixed && (
+        {awaitingBackcheck && (
+          <div style={{ fontSize: 11.5, border: "1px dashed var(--c-d4a72c)", borderRadius: 6, padding: "6px 8px", marginBottom: 6, background: P.bg }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: "var(--c-d4a72c)", textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>
+              Resolved by {f.status_by || "?"}{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""} - waiting for back-check
+            </div>
+            <div style={{ lineHeight: 1.5, color: P.textDim }}>
+              {f.status_note ? <span style={{ color: P.text, whiteSpace: "pre-wrap" }}>{f.status_note}<br /></span> : null}
+              The next QA review checks the drawings: if the change is there it shows here as picked up, ready to close; if not, it goes back on the punch list.
+            </div>
+          </div>
+        )}
+        {f.status_note && f.status !== "ready_to_backcheck" && (
           <div style={{ fontSize: 11, color: P.textMuted, marginBottom: 4 }}>
             {(f.status === "dismissed" ? "Dismissed" : f.status === "closed" ? "Closed" : "Note")} by {f.status_by || "?"}{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""}: {f.status_note}
           </div>
@@ -17926,10 +17943,8 @@ function ProjectQAReviewsView({ project, onChange }) {
           {external && ai && !f.response && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openResponseEditor(f, ai.responseText, ai.disposition)}>Edit &amp; accept</Btn>}
           {external && !ai && !f.response && <Btn variant="ghost" small disabled={busyId === f.id} title="Record the response that goes back to the reviewer" onClick={() => openResponseEditor(f, "", null)}>Write response</Btn>}
           {external && f.response && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openResponseEditor(f, f.response, f.response_disposition)}>Edit response</Btn>}
-          {appearsFixed && <Btn variant="primary" small disabled={busyId === f.id} title="The fix is on the drawings: close the item. The evidence on the row is kept - no note needed" onClick={() => openStatusEditor(f, "closed")}>{"\u2713"} Confirm fixed &amp; close</Btn>}
-          {appearsFixed && <Btn variant="ghost" small disabled={busyId === f.id} title="The drawings do not fix it: put it back on the punch list as open" onClick={() => openStatusEditor(f, "open")}>{"\u2717"} Not fixed - keep open</Btn>}
-          {f.status === "open" && <Btn variant="primary" small disabled={busyId === f.id} onClick={() => openStatusEditor(f, "closed")}>Resolved - close</Btn>}
-          {f.status === "open" && <Btn variant="ghost" small disabled={busyId === f.id} title="The fix is on the drawings (or a response came in) but someone else should confirm it: shows the item as 'appears fixed'" onClick={() => openStatusEditor(f, "ready_to_backcheck")}>Mark as fixed (needs confirm)</Btn>}
+          {f.status === "open" && <Btn variant="primary" small disabled={busyId === f.id} title="You have fixed it on the drawings (or answered it): the next QA review back-checks it" onClick={() => openStatusEditor(f, "ready_to_backcheck")}>Resolved - ready for back-check</Btn>}
+          {backchecked && <Btn variant="primary" small disabled={busyId === f.id} title="The back-check found it on the drawings: close it out. The evidence on the row is kept - no note needed" onClick={() => openStatusEditor(f, "closed")}>{"\u2713"} Close</Btn>}
           {isOpen && <Btn variant="ghost" small disabled={busyId === f.id} title="Set the discipline that fixes this, and optionally the person" onClick={() => openAssignEditor(f)}>{f.assignee ? "Reassign" : "Assign"}</Btn>}
           {isOpen && (f.key_item
             ? <Btn variant="ghost" small disabled={busyId === f.id} title="Remove the key item mark: the row goes back to normal weight" onClick={() => commitKey(f, false)}>Unmark key</Btn>
@@ -17940,7 +17955,7 @@ function ProjectQAReviewsView({ project, onChange }) {
                 {QA_KEY_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
               </select>)}
           {keyErr && keyErr.id === f.id && <span style={{ fontSize: 11, color: P.red }}>{keyErr.msg}</span>}
-          {isOpen && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openStatusEditor(f, "dismissed")}>Dismiss</Btn>}
+          {isOpen && <Btn variant="ghost" small disabled={busyId === f.id} title="Not a valid finding or comment: closes it with your reason, kept on the record" onClick={() => openStatusEditor(f, "dismissed")}>Dismiss</Btn>}
           {!isOpen && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openStatusEditor(f, "open")}>Reopen</Btn>}
         </div>
       </div>
@@ -18047,7 +18062,7 @@ function ProjectQAReviewsView({ project, onChange }) {
         }
         const extras = [
           r.unanswered ? plural(r.unanswered, "reviewer comment", "reviewer comments") + " unanswered" : "",
-          r.awaitingClose ? plural(r.awaitingClose, "item", "items") + " appear fixed, waiting for a person to confirm" : "",
+          r.awaitingClose ? plural(r.awaitingClose, "item", "items") + " resolved or back-checked, waiting to close" : "",
           r.open.total && r.unassigned ? r.unassigned + " of " + r.open.total + " open unassigned" : "",
         ].filter(Boolean);
         return (
@@ -18411,15 +18426,26 @@ function ProjectQAReviewsView({ project, onChange }) {
           </div>
           {sendState.msg && <div style={{ fontSize: 11.5, marginBottom: 8, color: sendState.status === "error" ? "var(--c-e5534b)" : "var(--c-3fb950)" }}>{sendState.msg}</div>}
           {shownOpen.length === 0 && <div style={{ color: P.textDim, fontSize: 12, marginBottom: 8 }}>No open items match these filters.</div>}
-          {toConfirm.length > 0 && (
+          {toClose.length > 0 && (
             <div style={{ marginBottom: 16, border: "1px solid var(--c-3fb950)", borderRadius: 8, padding: "8px 10px" }}>
               <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", color: "var(--c-3fb950)", marginBottom: 2 }}>
-                {"\u2713"} Appear fixed - confirm ({toConfirm.length})
+                {"\u2713"} Back-checked: picked up - close out ({toClose.length})
               </div>
               <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 8 }}>
-                The back-check found these fixed on the newest drawings. Check the evidence on each, then confirm it (it closes) or send it back to the punch list.
+                The back-check found these on the newest drawings. Check the evidence on each and close it.
               </div>
-              {toConfirm.map(f => renderFinding(f))}
+              {toClose.map(f => renderFinding(f))}
+            </div>
+          )}
+          {toBackcheck.length > 0 && (
+            <div style={{ marginBottom: 16, border: "1px dashed var(--c-d4a72c)", borderRadius: 8, padding: "8px 10px" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", color: "var(--c-d4a72c)", marginBottom: 2 }}>
+                Resolved - waiting for back-check ({toBackcheck.length})
+              </div>
+              <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 8 }}>
+                Marked resolved by the team. The next QA review checks each one on the drawings.
+              </div>
+              {toBackcheck.map(f => renderFinding(f))}
             </div>
           )}
           {stillOpenGroups.map(g => (

@@ -443,14 +443,20 @@ back-checked, counted or put on the punch list here.
    pickup on the NEWEST revision of the cited sheets (`search_drawings`
    history / `read_drawing_schedule` / `view_drawing`). Then move status
    with `update_qa_finding`, always with the evidence as the note:
+   - back-check BOTH the `open` rows and the rows the team marked
+     "Resolved - ready for back-check" (status `ready_to_backcheck` whose
+     note does NOT start `Auto-backcheck:`; the team's note may say what was
+     changed and where);
    - every row the drawings now answer, internal findings and reviewer
-     comments alike, goes to `ready_to_backcheck`. Never close a row
-     yourself: a person confirms the fix. The tool stores your note as
-     `Auto-backcheck: <evidence>`, and the QA tab shows the row at the top
-     of the punch list under "Appear fixed - confirm", in green, with your
-     evidence and two buttons (confirm and close, or not fixed). So make
-     the evidence note self-sufficient: sheet, revision, and what shows the
-     fix;
+     comments alike, goes to `ready_to_backcheck` with the evidence as the
+     note. Never close a row yourself: a person closes it. The tool stores
+     your note as `Auto-backcheck: <evidence>`, and the QA tab shows the row
+     at the top of the punch list under "Back-checked: picked up - close
+     out", in green, with your evidence and a Close button. So make the
+     evidence note self-sufficient: sheet, revision, and what shows the fix;
+   - a row the team marked resolved that the drawings do NOT show goes
+     back to `open`, with a note naming what is missing and the sheet and
+     revision you checked;
    - a sheet not reissued stays `open`; a deliberate no-fix is `dismissed`
      with the reasoning.
 5. Reviewer comments outrank internal findings at equal severity; a prior
