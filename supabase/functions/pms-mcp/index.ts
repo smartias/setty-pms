@@ -75,7 +75,7 @@ import { COVERING_LESSON_STATUSES } from "./lessonCoverage.ts";
 // set_project_fee: what may be written into the Fee Calculator and what is
 // refused. Pure; see feeCalculator.test.mjs.
 import { extractSheetTables, orientSheetItems, type SheetTextItem, type SheetTable } from "./scheduleExtract.ts";
-import { imageTableRegions, type PdfBox, type ImageRegion } from "./scheduleImages.ts";
+import { allImageTableRegions, displayBox, displayPoint, displaySize, IMAGE_TABLE_MAX_REGIONS, type PdfBox, type ImageRegion } from "./scheduleImages.ts";
 import { buildLedgerMatcher, sheetKey, normalizeTag, scheduleRowsForTag } from "./qaLedgerMatch.ts";
 // Which projects have ledger rows due a back-check against a newer set. Pure; see its tests.
 import { issuedSets, backcheckStatus } from "./backcheckCandidates.ts";
@@ -10890,7 +10890,7 @@ const SCHED_MAX_CHARS = 60_000; // whole response guard
 // extractor version matches and the file is the size it was when parsed, so a
 // PDF replaced in place is re-read. Reads and writes are best-effort: any
 // failure (the table not created yet included) falls back to the live parse.
-const SCHED_PARSER = "sched-v7"; // bump when extractSheetTables changes what it returns (v2: rotated pages, panels, side-by-side tables; v3: panels side by side at uneven heights, load summary; v4: a panel's two loads per phase in two columns; v5: panels whose title is centred over them, two-line panel headings; v6: switchgear distribution tables, one-word heading lines; v7: schedules pasted as pictures found and attached as images)
+const SCHED_PARSER = "sched-v8"; // bump when extractSheetTables changes what it returns (v2: rotated pages, panels, side-by-side tables; v3: panels side by side at uneven heights, load summary; v4: a panel's two loads per phase in two columns; v5: panels whose title is centred over them, two-line panel headings; v6: switchgear distribution tables, one-word heading lines; v7: schedules pasted as pictures found and attached as images; v8: also on rotated pages, whose v7 copies were saved without their pictures)
 type SchedTable = SheetTable;
 async function schedCacheGet(fileId: string, page: number): Promise<{ tables: SchedTable[]; hasText: boolean; cachedAt: string } | null> {
   try {
@@ -10922,42 +10922,72 @@ async function schedCachePut(fileId: string, page: number, sizeBytes: number, ha
 // Claude that called the tool to read. No model call from the connector and
 // no API key: the caller is already a model that reads drawings (the user's
 // choice, 2026-12-02; the first version transcribed them with a server-side
-// key). Only unrotated pages: PDFium reports image bounds unrotated. Never
-// throws; `error` says why nothing could be rendered.
+// key). PDFium gives image bounds, and pdf.js text positions, in the page's
+// unrotated user space while it renders the page as displayed, so both are
+// moved into the displayed frame first (displayBox / displayPoint): an
+// AutoCAD plot is often a portrait page with /Rotate 270, and until
+// 2026-12-03 those pages were skipped, so their pictures went unseen and
+// unmentioned (Homeport E-651.00). `textRuns` are pdf.js text items as
+// returned (transform in user space). Never throws; `error` says why nothing
+// could be rendered, `skipped` how many pictures the per-page cap left out.
 const PICTURE_IMG_MAX_BYTES = 1_200_000; // per crop: larger PNGs go out as JPEG so 4 crops stay well under a tool answer's size
-async function readPictureTables(pdfBytes: Uint8Array, pageInFile: number, items: SheetTextItem[]): Promise<{ images: Array<{ b64: string; mimeType: string; width: number; height: number }>; regions: number; error: string | null }> {
+async function readPictureTables(pdfBytes: Uint8Array, pageInFile: number, textRuns: Array<{ str?: unknown; transform?: unknown }>): Promise<{ images: Array<{ b64: string; mimeType: string; width: number; height: number }>; regions: number; skipped: number; error: string | null }> {
   const shots: Array<{ b64: string; mimeType: string; width: number; height: number }> = [];
   let regions: ImageRegion[] = [];
+  let skipped = 0;
   let doc: any = null;
   try {
     const library = await pdfiumLibrary();
     doc = await library.loadDocument(pdfBytes);
     const pg = doc.getPage(pageInFile - 1);
     const m = pg?.module;
-    const { wPt, hPt } = drawingPageSize(pg);
+    const { wPt, hPt } = drawingPageSize(pg); // the page as displayed (rotation applied)
     const boxes: PdfBox[] = [];
+    const words: SheetTextItem[] = [];
+    let dispW = 0, dispH = 0;
     if (m && typeof m._FPDFPageObj_GetBounds === "function" && typeof pg.pageIdx === "number" && wPt > 0 && hPt > 0) {
       let rot = 0;
       try { rot = Number(m._FPDFPage_GetRotation(pg.pageIdx)) || 0; } catch { /* treat as upright */ }
-      if (rot === 0) {
-        const fp = m.wasmExports.malloc(16);
-        try {
-          const n = Number(m._FPDFPage_CountObjects(pg.pageIdx)) || 0;
-          for (let i = 0; i < n; i++) {
-            const o = m._FPDFPage_GetObject(pg.pageIdx, i);
-            if (m._FPDFPageObj_GetType(o) !== 3) continue; // FPDF_PAGEOBJ_IMAGE
-            if (!m._FPDFPageObj_GetBounds(o, fp, fp + 4, fp + 8, fp + 12)) continue;
-            const f = new Float32Array(m.HEAPU8.buffer, fp, 4);
-            boxes.push({ l: f[0], b: f[1], r: f[2], t: f[3] });
-          }
-        } finally {
-          m.wasmExports.free(fp);
+      const fp = m.wasmExports.malloc(16);
+      try {
+        // The visible box's corner is user space's origin for the displayed
+        // page; with no CropBox it is the MediaBox. Without either, assume 0,0
+        // and take the unrotated size from the displayed one.
+        let ox = 0, oy = 0;
+        const fallback = displaySize(rot, wPt, hPt); // a quarter turn swaps back
+        let userW = fallback.w, userH = fallback.h;
+        for (const fn of ["_FPDFPage_GetCropBox", "_FPDFPage_GetMediaBox"]) {
+          if (typeof m[fn] !== "function") continue;
+          if (!m[fn](pg.pageIdx, fp, fp + 4, fp + 8, fp + 12)) continue;
+          const f = new Float32Array(m.HEAPU8.buffer, fp, 4);
+          const l = Math.min(f[0], f[2]), r = Math.max(f[0], f[2]), b = Math.min(f[1], f[3]), t = Math.max(f[1], f[3]);
+          if (r - l > 0 && t - b > 0) { ox = l; oy = b; userW = r - l; userH = t - b; break; }
         }
+        ({ w: dispW, h: dispH } = displaySize(rot, userW, userH));
+        const n = Number(m._FPDFPage_CountObjects(pg.pageIdx)) || 0;
+        for (let i = 0; i < n; i++) {
+          const o = m._FPDFPage_GetObject(pg.pageIdx, i);
+          if (m._FPDFPageObj_GetType(o) !== 3) continue; // FPDF_PAGEOBJ_IMAGE
+          if (!m._FPDFPageObj_GetBounds(o, fp, fp + 4, fp + 8, fp + 12)) continue;
+          const f = new Float32Array(m.HEAPU8.buffer, fp, 4);
+          boxes.push(displayBox({ l: f[0] - ox, b: f[1] - oy, r: f[2] - ox, t: f[3] - oy }, rot, userW, userH));
+        }
+        for (const run of textRuns || []) {
+          const str = String(run?.str ?? "").trim();
+          const tr = Array.isArray(run?.transform) ? (run!.transform as unknown[]).map(Number) : [];
+          if (!str || !Number.isFinite(tr[4]) || !Number.isFinite(tr[5])) continue;
+          const [x, y] = displayPoint(tr[4] - ox, tr[5] - oy, rot, userW, userH);
+          words.push({ str, x, y });
+        }
+      } finally {
+        m.wasmExports.free(fp);
       }
     }
     try { m?._FPDF_ClosePage?.(pg.pageIdx); } catch { /* best effort */ }
-    regions = imageTableRegions(boxes, items, wPt, hPt);
-    if (!regions.length) return { images: [], regions: 0, error: null };
+    const found = allImageTableRegions(boxes, words, dispW, dispH);
+    regions = found.slice(0, IMAGE_TABLE_MAX_REGIONS);
+    skipped = found.length - regions.length;
+    if (!regions.length) return { images: [], regions: 0, skipped: 0, error: null };
     const Image = await imageClass();
     for (const rg of regions) {
       const r = renderRegionDirect(doc.getPage(pageInFile - 1), wPt, hPt, rg.box);
@@ -10970,11 +11000,11 @@ async function readPictureTables(pdfBytes: Uint8Array, pageInFile: number, items
       shots.push({ b64: b64FromBuffer(bytes), mimeType, width: img.width, height: img.height });
     }
   } catch (e) {
-    return { images: [], regions: regions.length, error: "could not render the pictures: " + String((e as any)?.message ?? e).slice(0, 160) };
+    return { images: [], regions: regions.length, skipped, error: "could not render the pictures: " + String((e as any)?.message ?? e).slice(0, 160) };
   } finally {
     try { doc?.destroy?.(); } catch { /* best-effort teardown */ }
   }
-  return { images: shots, regions: regions.length, error: shots.length || !regions.length ? null : "could not render the pictures" };
+  return { images: shots, regions: regions.length, skipped, error: shots.length || !regions.length ? null : "could not render the pictures" };
 }
 
 mcp.tool("read_drawing_schedule", {
@@ -11050,6 +11080,7 @@ mcp.tool("read_drawing_schedule", {
       allTables = cached.tables;
     } else {
       let items: SheetTextItem[];
+      let textRuns: any[] = []; // pdf.js's runs as returned: readPictureTables places them itself
       let sizeBytes = 0;
       let pageBytes: Uint8Array | null = null, pageInBytes = pageInFile;
       try {
@@ -11070,7 +11101,8 @@ mcp.tool("read_drawing_schedule", {
         // is often a portrait page with /Rotate 90, and reading its raw x/y
         // turns columns into rows (Tabler M601/M602, 2026-11-16). Null bytes
         // are stripped there too.
-        items = orientSheetItems(tc.items as any[]);
+        textRuns = Array.isArray(tc.items) ? tc.items as any[] : [];
+        items = orientSheetItems(textRuns);
         if (typeof pg.cleanup === "function") pg.cleanup();
       } catch (e) {
         return asText({ ...source, error: `Could not read the page: ${String((e as any)?.message ?? e).slice(0, 200)}` });
@@ -11079,9 +11111,15 @@ mcp.tool("read_drawing_schedule", {
       // transcription is NOT saved, so the next read tries again instead of
       // answering from a copy that is missing those tables.
       const pics = readPictures === false || !pageBytes
-        ? { images: [] as Array<{ b64: string; mimeType: string; width: number; height: number }>, regions: 0, error: null as string | null }
-        : await readPictureTables(pageBytes, pageInBytes, items);
-      if (pics.regions) source = { ...source, picturesOnSheet: pics.regions, ...(pics.error ? { picturesNotRead: pics.error } : {}) };
+        ? { images: [] as Array<{ b64: string; mimeType: string; width: number; height: number }>, regions: 0, skipped: 0, error: null as string | null }
+        : await readPictureTables(pageBytes, pageInBytes, textRuns);
+      if (pics.regions) {
+        source = {
+          ...source, picturesOnSheet: pics.regions + pics.skipped,
+          ...(pics.error ? { picturesNotRead: pics.error } : {}),
+          ...(pics.skipped ? { picturesNotAttached: `${pics.skipped} more picture(s) on this sheet were not attached (at most ${IMAGE_TABLE_MAX_REGIONS} per read, top to bottom). view_drawing with a region shows the rest.` } : {}),
+        };
+      }
       pictureImages = pics.images;
       if (!items.length && !pictureImages.length) {
         if (!pics.error) await schedCachePut(fileId, pageInFile, sizeBytes, false, [], indexRow);

@@ -402,12 +402,14 @@ for (const anchor of [
   'mcp.tool("read_drawing_schedule"',
   // The extractor lives in its own module; the tool turns the page upright first.
   'from "./scheduleExtract.ts"',
-  "items = orientSheetItems(tc.items as any[]);",
+  "items = orientSheetItems(textRuns);",
   // A changed extractor must not be served from an older saved parse.
-  'const SCHED_PARSER = "sched-v7";',
+  'const SCHED_PARSER = "sched-v8";',
   // Schedules pasted as pictures are found and transcribed (scheduleImages.ts).
   'from "./scheduleImages.ts"',
-  "await readPictureTables(pageBytes, pageInBytes, items)",
+  "await readPictureTables(pageBytes, pageInBytes, textRuns)",
+  // Rotated pages too: image bounds and text are moved into the displayed frame.
+  "boxes.push(displayBox(",
   // Pictures go back to the caller as images; the connector makes no model call.
   "...pictureImages.map((im) => ({ type: \"image\" as const, data: im.b64, mimeType: im.mimeType }))",
   // Shared resolver serves both drawing tools.

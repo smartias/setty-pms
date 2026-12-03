@@ -28,12 +28,48 @@ const MAX_TEXT_INSIDE = 4;                   // a stray label or two over a pict
 const PAD_PT = 6;                            // a little paper round the edge so no border cell is cut
 
 /**
- * The large images on a page that carry (almost) no text over them, top to
- * bottom then left to right. `items` are the page's text runs in the same
- * upright PDF space (orientSheetItems); pages with a /Rotate are the caller's
- * to skip, since image bounds are reported unrotated.
+ * A point of PDF user space (origin bottom-left of the unrotated page,
+ * `userW` x `userH` points) as it sits on the page AS DISPLAYED with its
+ * /Rotate applied: origin bottom-left again, the displayed page being
+ * `userH` x `userW` for a quarter turn. `rot` is PDFium's
+ * FPDFPage_GetRotation: clockwise quarter turns, 0-3.
+ *
+ * PDFium reports an image's bounds in user space but renders, and sizes, the
+ * page as displayed, and pdf.js gives text positions in user space too. So
+ * every position is moved into the displayed frame before the regions are
+ * worked out (Homeport E-651.00, 2026-12-03: an AutoCAD plot with /Rotate 270
+ * and four schedules pasted as pictures, none of which were found while
+ * rotated pages were skipped).
  */
-export function imageTableRegions(images: PdfBox[], items: SheetTextItem[], pageW: number, pageH: number): ImageRegion[] {
+export function displayPoint(x: number, y: number, rot: number, userW: number, userH: number): [number, number] {
+  switch (((Math.round(rot) % 4) + 4) % 4) {
+    case 1: return [y, userW - x];
+    case 2: return [userW - x, userH - y];
+    case 3: return [userH - y, x];
+    default: return [x, y];
+  }
+}
+
+/** An image's user-space bounds moved into the displayed frame (displayPoint). */
+export function displayBox(box: PdfBox, rot: number, userW: number, userH: number): PdfBox {
+  const [x1, y1] = displayPoint(box.l, box.b, rot, userW, userH);
+  const [x2, y2] = displayPoint(box.r, box.t, rot, userW, userH);
+  return { l: Math.min(x1, x2), b: Math.min(y1, y2), r: Math.max(x1, x2), t: Math.max(y1, y2) };
+}
+
+/** The displayed page's size for a page of `userW` x `userH` user-space points. */
+export function displaySize(rot: number, userW: number, userH: number): { w: number; h: number } {
+  return ((Math.round(rot) % 4) + 4) % 2 ? { w: userH, h: userW } : { w: userW, h: userH };
+}
+
+/**
+ * Every large image on a page that carries (almost) no text over them, top to
+ * bottom then left to right, with no cap: imageTableRegions keeps the first
+ * IMAGE_TABLE_MAX_REGIONS, and the caller can say how many it left out.
+ * `images` and `items` must be in the same frame, the page as displayed
+ * (displayBox, displayPoint), and `pageW` x `pageH` is that page's size.
+ */
+export function allImageTableRegions(images: PdfBox[], items: SheetTextItem[], pageW: number, pageH: number): ImageRegion[] {
   if (!(pageW > 0 && pageH > 0)) return [];
   const seen = new Set<string>();
   const out: ImageRegion[] = [];
@@ -55,5 +91,10 @@ export function imageTableRegions(images: PdfBox[], items: SheetTextItem[], page
     });
   }
   out.sort((a, b) => (b.pt.t - a.pt.t) || (a.pt.l - b.pt.l));
-  return out.slice(0, IMAGE_TABLE_MAX_REGIONS);
+  return out;
+}
+
+/** allImageTableRegions, first IMAGE_TABLE_MAX_REGIONS only. */
+export function imageTableRegions(images: PdfBox[], items: SheetTextItem[], pageW: number, pageH: number): ImageRegion[] {
+  return allImageTableRegions(images, items, pageW, pageH).slice(0, IMAGE_TABLE_MAX_REGIONS);
 }
