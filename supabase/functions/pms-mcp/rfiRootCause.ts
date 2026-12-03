@@ -8,6 +8,8 @@
 // reviewed, turns each project's log into counts that say which checks earn
 // their place and which problems no check covers yet.
 
+import { lessonCoversItsRecords } from "./lessonCoverage.ts";
+
 export const RFI_ROOT_CAUSES = [
   "doc-conflict",     // the documents disagree with themselves (two sheets, drawing vs spec, plan vs schedule)
   "doc-missing",      // something needed to build or price it is not in the documents
@@ -117,17 +119,18 @@ export function rfiKey(project: unknown, number: unknown): string {
   return String(project ?? "").trim().toUpperCase() + "#" + n;
 }
 
-export type LessonRow = { project_id?: string | null; status?: string | null; linked_records?: unknown; source_reference?: string | null };
+export type LessonRow = { project_id?: string | null; status?: string | null; linked_records?: unknown; source_reference?: string | null; review_note?: string | null };
 
 // The RFIs a lesson already covers. linked_records is the reliable record
 // ([{type:"rfi", project, rfi_id}]); a lesson on the same project whose source
 // text names the number counts too, because hand-saved lessons carry no links.
-// Rejected and archived lessons cover nothing.
+// Rejected and archived lessons cover nothing, except a lesson promoted to
+// Agency Preferences (lessonCoverage.ts).
 export function coveredRfiKeys(lessons: LessonRow[]): { linked: Set<string>; sourceText: Map<string, string> } {
   const linked = new Set<string>();
   const sourceText = new Map<string, string>();
   for (const l of lessons ?? []) {
-    if (l.status === "rejected" || l.status === "archived") continue;
+    if (!lessonCoversItsRecords(l)) continue;
     const links = Array.isArray(l.linked_records) ? l.linked_records : [];
     for (const x of links as any[]) {
       if (!x || String(x.type ?? "").toLowerCase() !== "rfi") continue;

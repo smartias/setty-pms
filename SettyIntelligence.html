@@ -2984,6 +2984,9 @@ async function rejectLesson(id, note) {
 // for how-an-agency-works knowledge (briefs and the connector's
 // search_agency_preferences read only that table). The lesson is archived —
 // not deleted — with a note pointing at where it went.
+// Keep that review_note text ("Promoted to Agency Preferences (...)"): the
+// connector reads it so a promoted lesson keeps covering its review comments
+// and RFIs (supabase/functions/pms-mcp/lessonCoverage.ts).
 function promoteLessonToPref(id) {
   const l = state.lessons.find(x => x.lesson_id === id);
   if (!l || !l.agency) { toast("Only lessons with an agency can move to Agency Preferences.", "error"); return; }

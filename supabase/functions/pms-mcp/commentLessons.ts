@@ -20,6 +20,7 @@
 // Pure functions, no I/O: index.ts reads the rows and calls these.
 
 import { isExternalComment, isAimedAtOthers } from "./qaReviewPacket.ts";
+import { lessonCoversItsRecords } from "./lessonCoverage.ts";
 
 export type CommentRow = {
   id: number | string;
@@ -34,7 +35,7 @@ export type CommentRow = {
   created_at?: string | null;
 };
 export type ProjectMeta = { projectNumber: string; owner?: string | null; name?: string | null };
-export type LessonLinkRow = { status?: string | null; agency?: string | null; linked_records?: unknown };
+export type LessonLinkRow = { status?: string | null; agency?: string | null; linked_records?: unknown; review_note?: string | null };
 
 export const COMMENT_LINK_TYPE = "qa_comment";
 export const COMMENT_GROUP_ITEMS = 15;
@@ -44,11 +45,12 @@ export const VERBATIM_MAX_WORDS = 8;   // a shared run this long or longer is qu
 const key = (v: unknown) => String(v ?? "").trim().toLowerCase();
 
 // The comment rows a live or queued lesson already links to. Rejected and
-// archived lessons cover nothing, so their comments come back as candidates.
+// archived lessons cover nothing, so their comments come back as candidates,
+// except a lesson promoted to Agency Preferences (lessonCoverage.ts).
 export function coveredCommentIds(lessons: LessonLinkRow[]): Set<string> {
   const out = new Set<string>();
   for (const l of lessons ?? []) {
-    if (l.status === "rejected" || l.status === "archived") continue;
+    if (!lessonCoversItsRecords(l)) continue;
     for (const x of (Array.isArray(l.linked_records) ? l.linked_records : []) as any[]) {
       if (x && String(x.type ?? "").toLowerCase() === COMMENT_LINK_TYPE && x.finding_id != null) out.add(String(x.finding_id));
     }

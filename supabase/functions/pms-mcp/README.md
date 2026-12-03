@@ -2278,8 +2278,11 @@ above, for comments (`commentLessons.ts`, `commentLessons.test.mjs`):
   `verbatimRun`); a firm-wide lesson (no agency, no project) needs comments
   from 2+ projects, one comment is enough for a client lesson; and the save
   always queues as `suggested`, project-scoped or not.
-- Covered = an approved or suggested lesson links the row. Rejected lessons
-  release their comments back to the list.
+- Covered = an approved or suggested lesson links the row, or an archived one
+  the reviewer promoted to Agency Preferences (`lessonCoverage.ts`: the
+  console archives it with review_note "Promoted to Agency Preferences (...)").
+  Rejected and other archived lessons release their comments back to the list.
+  The RFI list (`list_lesson_candidates`) follows the same rule.
 - The review-comment-responses skill offers the harvest after drafting
   responses (Step 6) and runs it as a back-fill on request.
 
