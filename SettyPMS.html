@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v240-mobile-project-title";
+    window.__appVersion = "2026-12-03-pms-v241-mobile-nav-scroll";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -2760,6 +2760,11 @@ const CSS = `
   label:has(> input:focus-visible){outline:2px solid ${P.accentLight};outline-offset:2px;}
   .pms-skip-link{position:absolute;left:-9999px;top:0;z-index:10000;background:${P.card};color:${P.accentLight};padding:10px 16px;border-radius:0 0 8px 0;font-size:13px;font-weight:600;}
   .pms-skip-link:focus{left:0;}
+  /* Primary nav: on a narrow screen the bar scrolls sideways instead of
+     squashing its labels onto two lines and running off the page. */
+  .pms-nav{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+  .pms-nav::-webkit-scrollbar{display:none;}
+  .pms-nav > *{flex-shrink:0;white-space:nowrap;}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;}}
 `;
 
@@ -39117,7 +39122,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       )}
 
       {/* ── Nav bar ── */}
-      <nav aria-label="Primary" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, padding: "0 32px", display: "flex", alignItems: "center", gap: 24, height: 54, position: "sticky", top: 0, zIndex: 100 }}>
+      <nav aria-label="Primary" className="pms-nav" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, padding: "0 32px", display: "flex", alignItems: "center", gap: 24, height: 54, position: "sticky", top: 0, zIndex: 100 }}>
         <h1
           onClick={handlePmsLogoClick}
           title={"v" + (window.__appVersion || "")}
