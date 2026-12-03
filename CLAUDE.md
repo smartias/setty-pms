@@ -1,9 +1,24 @@
 # setty-pms — working notes for Claude sessions
 
-Static HTML apps (no build step) deployed by Vercel from `main`, plus Supabase
+Static HTML apps (no build step) published from `main` (see below), plus Supabase
 edge functions under `supabase/functions/` (the `pms-mcp` connector). Data is
 Supabase Postgres; SharePoint access goes through Microsoft Graph from the
 browser (PMS pages) or from the connector (app permissions).
+
+## Where the pages are served
+
+- **Production is GitHub Pages: `https://smartias.github.io/setty-pms/`.** The
+  "pages build and deployment" run publishes it on every merge to `main`
+  (about a minute). People, the Outlook/Word add-in (`smartias/setty-pms-addin`,
+  itself served from `smartias.github.io/setty-pms-addin/`) and links saved in
+  emails, calendar events, SharePoint and project records all use this address.
+- Vercel also builds `main`, but its main job is the per-PR preview link (the
+  vercel[bot] comment). No code points at a Vercel address.
+- Do not move the app to another address as a find-and-replace: the Microsoft
+  sign-in `redirectUri` (`SettyPMS.html`, about line 744) must be registered in
+  Azure (and Supabase) first, each browser's saved settings are per address,
+  and old github.io links would still be out there. If it ever moves, give it a
+  custom domain so later host changes don't break links.
 
 ## Hard rules for `SettyPMS.html`
 
@@ -97,7 +112,8 @@ browser (PMS pages) or from the connector (app permissions).
 
 ## Debugging "it still doesn't work"
 
-- Check production actually deployed (`main` → Vercel) and then check the
+- Check production actually deployed (`main` → GitHub Pages; see the
+  "pages build and deployment" run in Actions) and then check the
   data: `pms_projects.project` (jsonb) and `pms_projects_history` show what
   the client really saved. No new field written after a deploy usually means
   the client is still running the old cached build (rule 1 above).
