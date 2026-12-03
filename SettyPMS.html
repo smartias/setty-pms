@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v244-tab-deep-link";
+    window.__appVersion = "2026-12-03-pms-v245-qa-email-tab-link";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17680,7 +17680,8 @@ function ProjectQAReviewsView({ project, onChange }) {
         projectLabel: label, groups: openGroups,
         setName: latest && latest.set_name, reviewDate: latest ? String(latest.run_at || "").slice(0, 10) : "",
         filterNote: filtersOn ? "This list is filtered: " + filterParts.join(", ") + "." : "",
-        tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id,
+        // Lands on this tab, not the project's Overview (#project:<id>:tab:<name>).
+        tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id + ":tab:" + encodeURIComponent("QA Reviews"),
         reportUrl: withReport ? withReport.report_url : "",
         backgroundGaps: latest && typeof qaBackgroundGaps === "function" ? qaBackgroundGaps(latest.checklist_results, latest.coverage) : [],
         // One narrative per set reviewed, newest first, at most three: a
