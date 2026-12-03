@@ -87,6 +87,13 @@ browser (PMS pages) or from the connector (app permissions).
   `SP_DRIVE_ID_HARDCODED` drive, named `<projectNumber> - <name>`; the last
   segment of `project.projectFolderUrl` (via `safeDecodeFolderUrl`, trailing
   slash stripped) is the drive-root-relative path.
+- **Regional sites (in progress, 2026-12):** `pms_regions.sp_drive_id` /
+  `sp_library_url` name a region's own project library (the Admin console's
+  Regions tab fills them in on save; empty = use NY). `spRegionDrive.js`
+  (`projectSpDrive`, `spRegionDrive.test.mjs`) is the one rule: an existing
+  folder keeps its library, a new folder goes to the region's library, NY
+  otherwise. Proposals and Contracts stay on NY. The PMS pages, the add-in and
+  the connector do not use it yet; each is its own PR.
 - Where the connector looks for one project's files is `project.fileStorage`
   ("", `sharepoint`, `drive`, `both`; Overview tab, "Claude searches documents
   in"). Empty means the region's rule (`pms_regions`): SharePoint, plus the
