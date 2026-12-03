@@ -91,3 +91,16 @@ test("the connector registers the tool and the docs name it", () => {
   assert.match(readFileSync(new URL("../../../SettyAdmin.html", here), "utf8"), /list_backcheck_candidates/);
   assert.match(readFileSync(new URL("../../../.claude/skills/qa-coordination-review/SKILL.md", here), "utf8"), /list_backcheck_candidates/);
 });
+
+test("a full review of the set counts as its back-check (it back-checks every open item first)", () => {
+  const done = [...reviews, { id: 40, project: P, set_name: "2025-08-22_100%_CD", kind: "review", run_at: "2026-11-16T19:00:00Z" }];
+  const c = backcheckStatus(P, rows, done, issuedSets(files));
+  assert.equal(c.due, 0);
+  assert.equal(c.lastBackcheckOfThisSet, "2026-11-16T19:00:00Z");
+  // A review row with no kind is a review (record_qa_findings' default).
+  const noKind = [...reviews, { id: 41, project: P, set_name: "2025-08-22_100%_CD", run_at: "2026-11-16T19:00:00Z" }];
+  assert.equal(backcheckStatus(P, rows, noKind, issuedSets(files)).due, 0);
+  // A comment-log ingest is not a review of the drawings.
+  const log = [...reviews, { id: 42, project: P, set_name: "2025-08-22_100%_CD", kind: "comment-log", run_at: "2026-11-16T19:00:00Z" }];
+  assert.equal(backcheckStatus(P, rows, log, issuedSets(files)).due, 2);
+});

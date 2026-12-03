@@ -12265,10 +12265,11 @@ mcp.tool("list_qa_findings", {
 mcp.tool("update_qa_finding", {
   description:
     "Move one QA ledger finding's status, stamping who and why. Statuses: 'ready_to_backcheck' (evidence of " +
-    "pickup found — the normal automated result for EXTERNAL comments; the note is stored as 'Auto-backcheck: " +
-    "...' so the QA tab shows it came from a machine pass, and the human close then needs no extra note), 'closed' " +
-    "(resolved — for external-source rows a note naming the human decision is REQUIRED and an automated pass " +
-    "must not close them), 'dismissed' (deliberate override — note required), 'open' (reopen). Always pass the " +
+    "pickup found — THE result of a back-check for any item the drawings now answer, internal findings and " +
+    "reviewer comments alike; the note is stored as 'Auto-backcheck: ...' and the QA tab shows the item as " +
+    "'appears fixed' for a person to confirm with one click), 'closed' (resolved — a person's decision: an " +
+    "automated pass does not close items; for external-source rows a note naming the human decision is REQUIRED), " +
+    "'dismissed' (deliberate override — note required), 'open' (reopen, or 'not fixed'). Always pass the " +
     "evidence or reasoning as note; the ledger is the project's defensibility record.",
   inputSchema: z.object({
     findingId: z.number().describe("The ledger row id (from record_qa_findings or list_qa_findings)."),

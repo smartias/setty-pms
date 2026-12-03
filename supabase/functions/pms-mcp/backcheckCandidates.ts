@@ -5,8 +5,9 @@
 // against it yet. That is the case unless one of these is true:
 //   - the row was raised ON that set (its review names the set): there is
 //     nothing newer to check it against;
-//   - a back-check review naming that set was recorded after the row was
-//     created: the pass already looked at it, whatever it decided.
+//   - a back-check or a full review naming that set was recorded after the
+//     row was created: the pass already looked at it, whatever it decided
+//     (a full review back-checks every open item first, skill Step 1).
 // So a pass that finds nothing still has to leave its review row
 // (record_qa_findings kind:'backcheck', setName = the set's folder name), or
 // the same project comes back as due on the next run.
@@ -22,6 +23,7 @@ export type IssuedSet = { name: string; date: string | null; firstSeenAt: string
 
 const EXTERNAL = new Set(["drchecks", "owner", "architect", "agency", "other"]);
 const NOT_QA = new Set(["rfi", "submittal"]);
+const CHECKS_SET = new Set(["backcheck", "review"]);
 
 // Letters and digits only, so "2025-08-22_100%_CD" and the review's
 // "2025-08-22_100%_CD (look-back review)" compare as the same set.
@@ -74,7 +76,9 @@ export function backcheckStatus(project: string, rows: OpenRow[], reviews: Revie
   const names = (r: ReviewRow) => !!key && setKey(r.set_name).includes(key);
   const projReviews = (reviews ?? []).filter((r) => r.project === project);
   const byId = new Map(projReviews.map((r) => [r.id, r]));
-  const checks = projReviews.filter((r) => r.kind === "backcheck" && names(r) && r.run_at)
+  // A full review back-checks every open item first (skill Step 1), so it
+  // counts as the back-check of the set it reviewed, like a back-check run.
+  const checks = projReviews.filter((r) => CHECKS_SET.has(String(r.kind ?? "review")) && names(r) && r.run_at)
     .map((r) => String(r.run_at)).sort();
   out.lastBackcheckOfThisSet = checks.length ? checks[checks.length - 1] : null;
   for (const r of mine) {

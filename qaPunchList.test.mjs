@@ -181,15 +181,29 @@ test("the tab keeps its guard rails", () => {
   assert.ok(view.includes('sheetRefRpc("pms_qa_finding_set_assignment"'));
 });
 
-test("the tab has a back-check button that hands only the back-check to Claude", () => {
+test("one button runs the review; it finds the sets and back-checks first", () => {
+  // Per Sara (2026-12-03): no set picker and no separate back-check button.
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
-  assert.match(page, /Back-check open items \(\{backcheckCount\}\)/);
-  assert.match(page, /href=\{backcheckUrl\}/);
-  const m = /const backcheckUrl = [\s\S]*?\]\.join/.exec(page);
-  assert.ok(m, "backcheckUrl is built");
-  assert.match(m[0], /list_backcheck_candidates/);
-  assert.match(m[0], /ready_to_backcheck, never closed/);
-  assert.match(m[0], /kind:'backcheck'/);
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.ok(!/backcheckUrl|Back-check open items|aria-label="Set to review"|Other folder&hellip;/.test(view), "the picker or the back-check button came back");
+  assert.match(view, /\{"🤖"\} Run QA Review/);
+  const m = /const reviewUrl = [\s\S]*?\]\.join/.exec(view);
+  assert.ok(m, "reviewUrl is built");
+  assert.match(m[0], /find_latest_drawing_sets/);
+  assert.match(m[0], /back-check every open item/);
+  assert.match(m[0], /ready_to_backcheck/);
+  assert.match(m[0], /never close one yourself/);
+});
+
+test("items that appear fixed are shown apart, in green, with their own two buttons", () => {
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /Appear fixed - confirm \(\{toConfirm\.length\}\)/);
+  assert.match(view, /toConfirm\.map\(f => renderFinding\(f\)\)/);
+  assert.match(view, /Confirm fixed &amp; close/);
+  assert.match(view, /Not fixed - keep open/);
+  assert.match(view, /openStatusEditor\(f, "open"\)/);
+  assert.ok(!view.includes('"Ready to backcheck"') && !view.includes(">Ready to backcheck<"), "the old ambiguous button label is back");
 });
 
 test("key items sort first and keep their order otherwise", () => {

@@ -405,7 +405,10 @@ permissions is reported in one line and the review goes on.
 
 ## Step 1 — Carry-over: prior comments and open findings
 
-Run this in EVERY review, not just back-checks. Reviewer comments on
+Run this in EVERY review, not just back-checks. The QA tab has one button,
+"Run QA Review", and no separate back-check: this step IS the back-check,
+and a full review of a set counts as that set's back-check for
+`list_backcheck_candidates`. Reviewer comments on
 previous submissions are the first thing a human reviewer would check the
 new set against, and a review that skips them can pass a set that ignores
 the owner's last round of comments.
@@ -432,14 +435,14 @@ back-checked, counted or put on the punch list here.
    pickup on the NEWEST revision of the cited sheets (`search_drawings`
    history / `read_drawing_schedule` / `view_drawing`). Then move status
    with `update_qa_finding`, always with the evidence as the note:
-   - internal (`source:'qa'`) rows may go straight to `closed`;
-   - EXTERNAL rows (DrChecks, owner, architect, agency) go to
-     `ready_to_backcheck` at most — a human closes those, never an
-     automated pass. The tool stores your note as
-     `Auto-backcheck: <evidence>`; the QA tab renders that as machine
-     evidence (an "auto-backchecked" chip, no person's name) and the human
-     close is then a single confirming click. So make the evidence note
-     self-sufficient: sheet, revision, and what shows the pickup;
+   - every row the drawings now answer, internal findings and reviewer
+     comments alike, goes to `ready_to_backcheck`. Never close a row
+     yourself: a person confirms the fix. The tool stores your note as
+     `Auto-backcheck: <evidence>`, and the QA tab shows the row at the top
+     of the punch list under "Appear fixed - confirm", in green, with your
+     evidence and two buttons (confirm and close, or not fixed). So make
+     the evidence note self-sufficient: sheet, revision, and what shows the
+     fix;
    - a sheet not reissued stays `open`; a deliberate no-fix is `dismissed`
      with the reasoning.
 5. Reviewer comments outrank internal findings at equal severity; a prior
