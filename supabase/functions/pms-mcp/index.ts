@@ -76,7 +76,7 @@ import { buildLedgerMatcher, sheetKey, normalizeTag, scheduleRowsForTag } from "
 import { issuedSets, backcheckStatus } from "./backcheckCandidates.ts";
 // The floor under the QA action standard: flags "Coordinate." and the like. Pure; see its tests.
 import { actionProblem, ACTION_STANDARD } from "./qaAction.ts";
-import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries, missingRequiredSources, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX, QA_KNOWLEDGE_RESULTS_MAX, QA_KNOWLEDGE_KINDS } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries, missingRequiredSources, shapeQaReview, QA_REVIEW_PARTS, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX, QA_KNOWLEDGE_RESULTS_MAX, QA_KNOWLEDGE_KINDS } from "./qaChecklistResults.ts";
 // Other disciplines' drawings in the index, kept apart from what Setty issued. Pure; see its tests.
 import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 // Reading a large PDF in byte ranges instead of downloading it whole. See its tests.
@@ -12258,6 +12258,56 @@ mcp.tool("list_qa_findings", {
         commentLogsNote: "These attachments look like review comment registers and no comment-log review names them as sourceDoc. Read each (read_email recordId, or find_document docType 'Comment Log' for the filed copy) and ingest with record_qa_findings kind:'comment-log', sourceDoc = the attachment name; a false positive (a Setty-issued responses register, a forwarded duplicate) needs no action.",
       } : {}),
       note: "Ordered worst-first (life-safety > agency > cost > rfi-bait > polish), external reviewer comments before internal findings at the same severity. 'ready_to_backcheck' external rows await a HUMAN close. Back-check: verify each open row against the newest revision of its cited sheets (search_drawings history / read_drawing_schedule / view_drawing), then update_qa_finding with the evidence. Responses: external rows without `response` are unanswered; draft with save_comment_responses (review-comment-responses skill), a person accepts in the QA Reviews tab.",
+    });
+  },
+});
+
+mcp.tool("get_qa_review", {
+  description:
+    "Read back ONE recorded QA review of a project: its checklist results (one entry per checklist item: disposition " +
+    "and what was examined), its knowledge and project-record entries, the 'Design as read' narrative, the coverage " +
+    "note, and the sheets it could not read, plus the punch-list rows it recorded. Use it to answer 'what did the last " +
+    "review say about qa-630', 'show me the design narrative', 'which items were not attempted', and to carry a " +
+    "previous review's checklist results forward when a set's files have not changed (QA skill Step 7). Omit " +
+    "reviewId for the newest completed review of the drawings (not a comment-log ingest). Narrow with parts, items " +
+    "(checklist item ids), disposition and kind (knowledge entry kind). The result also lists the project's other " +
+    "recent reviews. Read-only. list_qa_findings reads the punch list itself with live status.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR name."),
+    reviewId: z.number().optional().describe("The review to read (a QA Reviews tab number, e.g. 122). Omit for the newest completed review of the drawings."),
+    parts: z.array(z.enum(QA_REVIEW_PARTS)).optional().describe("Only these parts: checklist, knowledge, narrative, unread, coverage. Default all."),
+    items: z.array(z.string()).max(60).optional().describe("Only these checklist items, e.g. ['qa-630','qa-218']."),
+    disposition: z.string().optional().describe("Only checklist and knowledge entries with this result: clean, finding, flag, partial, not attempted, n/a."),
+    kind: z.string().optional().describe("Only knowledge entries of this kind: lesson, practice, preference, standard, action, decision, scope."),
+  }),
+  handler: async ({ projectNumber, reviewId, parts, items, disposition, kind }) => {
+    const pid = await resolveProjectId(projectNumber);
+    if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const p = await getProjectById(pid);
+    const project = String(p?.projectNumber || projectNumber);
+    const enc = encodeURIComponent;
+    let rows: any[]; let recent: any[];
+    try {
+      [rows, recent] = await Promise.all([
+        reviewId != null
+          ? sbGetAll(`pms_qa_reviews?select=*&id=eq.${Math.round(reviewId)}&project=eq.${enc(project)}`)
+          : sbGet(`pms_qa_reviews?select=*&project=eq.${enc(project)}&and=(or(kind.is.null,kind.eq.review,kind.eq.backcheck),or(status.is.null,status.eq.complete))&order=run_at.desc&limit=1`),
+        sbGet(`pms_qa_reviews?select=id,set_name,phase,kind,status,run_at&project=eq.${enc(project)}&order=run_at.desc&limit=12`),
+      ]);
+    } catch (e) {
+      return asText({ error: `Could not read the QA reviews: ${String((e as any)?.message ?? e)}` });
+    }
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) {
+      return asText({ error: reviewId != null ? `No QA review #${reviewId} on ${project}.` : `No completed QA review of the drawings on ${project} yet.`,
+        recentReviews: recent ?? [] });
+    }
+    let findings: any[] = [];
+    try { findings = (await sbGetAll(`pms_qa_findings?select=id,status,severity,discipline,title&review_id=eq.${row.id}&order=id`)) || []; } catch { /* the review still reads */ }
+    return asText({
+      project, ...shapeQaReview(row, { parts, items, disposition, kind }),
+      findingsRecorded: findings.map((f) => ({ id: f.id, status: f.status, severity: f.severity, discipline: f.discipline, title: String(f.title || "").slice(0, 160) })),
+      recentReviews: (recent ?? []).filter((r: any) => r.id !== row.id),
     });
   },
 });

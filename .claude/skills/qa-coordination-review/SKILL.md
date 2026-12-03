@@ -1834,6 +1834,8 @@ forward for an item instead of examining it again, on these terms:
 - Start the note with `Carried forward from #<review id> (file unchanged):`
   and keep the earlier note's evidence and `#id` citations after it, so
   the tab shows which results were examined in this run and which were not.
+- Read the earlier review's results with `get_qa_review` (its `reviewId`,
+  `parts: ['checklist']`, or `items` for a few), never from the database.
 - Say in `coverage` how many items were carried forward and from which
   review.
 - Send them through `record_qa_findings` like any other result. Carrying

@@ -216,3 +216,45 @@ export function missingRequiredSources(knowledge: QaKnowledgeResult[] | null): M
   }
   return out;
 }
+
+// get_qa_review: one recorded review read back, filtered. A Claude chat could
+// write a review's checklist results, knowledge entries and narrative but not
+// read them; review #122 (Skyport, 2026-12-02) wanted the previous reviews'
+// checklist to carry results forward and ended up querying the database.
+// Pure: the tool reads the row, this shapes it (qaChecklistResults.test.mjs).
+export const QA_REVIEW_PARTS = ["checklist", "knowledge", "narrative", "unread", "coverage"] as const;
+export type QaReviewPart = typeof QA_REVIEW_PARTS[number];
+
+export function shapeQaReview(row: any, opts: { parts?: string[]; items?: string[]; disposition?: string; kind?: string } = {}) {
+  const want = new Set((opts.parts && opts.parts.length ? opts.parts : QA_REVIEW_PARTS).map((p) => String(p).toLowerCase()));
+  const items = new Set((opts.items ?? []).map((i) => String(i).trim().toLowerCase()).filter(Boolean));
+  const disp = opts.disposition ? normalizeDisposition(opts.disposition) : null;
+  const kind = opts.kind ? String(opts.kind).trim().toLowerCase() : "";
+  const list = (v: unknown) => (Array.isArray(v) ? v : []);
+  const count = (rows: any[]) => {
+    const c: Record<string, number> = {};
+    for (const r of rows) { const d = String(r?.disposition ?? ""); c[d] = (c[d] ?? 0) + 1; }
+    return c;
+  };
+  const out: Record<string, unknown> = {
+    review: {
+      id: row?.id ?? null, setName: row?.set_name ?? null, phase: row?.phase ?? null, kind: row?.kind ?? "review",
+      status: row?.status ?? null, runAt: row?.run_at ?? null,
+      ...(row?.source_doc ? { sourceDoc: row.source_doc } : {}), ...(row?.report_url ? { reportUrl: row.report_url } : {}),
+    },
+  };
+  if (want.has("coverage")) out.coverage = row?.coverage ?? null;
+  if (want.has("checklist")) {
+    const all = list(row?.checklist_results);
+    const rows = all.filter((r: any) => (!items.size || items.has(String(r?.itemId ?? "").toLowerCase())) && (!disp || r?.disposition === disp));
+    out.checklist = { total: all.length, counts: count(all), shown: rows.length, results: rows };
+  }
+  if (want.has("knowledge")) {
+    const all = list(row?.knowledge_results);
+    const rows = all.filter((r: any) => (!kind || String(r?.kind ?? "").toLowerCase() === kind) && (!disp || r?.disposition === disp));
+    out.knowledge = { total: all.length, counts: count(all), shown: rows.length, results: rows };
+  }
+  if (want.has("narrative")) out.designNarrative = row?.design_narrative ?? null;
+  if (want.has("unread")) out.unreadSheets = list(row?.unread_sheets);
+  return out;
+}
