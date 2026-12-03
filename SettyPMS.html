@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v239-qa-drafts-then-register";
+    window.__appVersion = "2026-12-03-pms-v240-mobile-project-title";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -23362,12 +23362,15 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         ← Back to Dashboard
       </button>
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
+      {/* Wraps on narrow screens: without flexWrap the button row on the right
+          kept its width and squeezed the title column to one letter wide
+          (the h1's overflowWrap "anywhere" lets it shrink that far). */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
+        <div style={{ flex: "1 1 280px", minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 6 }}>
             {nameDraft == null ? (
               <React.Fragment>
-                <h1 style={{ fontSize: 22, fontWeight: 700, color: P.text, margin: 0, paddingBottom: 4, maxWidth: 640, overflowWrap: "anywhere" }}>{project.name || "(no name)"}</h1>
+                <h1 style={{ fontSize: 22, fontWeight: 700, color: P.text, margin: 0, paddingBottom: 4, maxWidth: 640, minWidth: 0, overflowWrap: "anywhere" }}>{project.name || "(no name)"}</h1>
                 <button type="button" onClick={() => setNameDraft(project.name || "")} title="Rename this project"
                   style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6, color: P.textMuted, cursor: "pointer", fontSize: 12, padding: "3px 8px" }}>
                   Rename
@@ -23378,7 +23381,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 <input value={nameDraft} autoFocus aria-label="New project name"
                   onChange={e => setNameDraft(e.target.value)}
                   onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commitRename(); } else if (e.key === "Escape") { setNameDraft(null); } }}
-                  style={{ fontSize: 22, fontWeight: 700, background: "none", border: "none", color: P.text, borderBottom: `2px solid ${P.accent}`, paddingBottom: 4, width: 440 }} />
+                  style={{ fontSize: 22, fontWeight: 700, background: "none", border: "none", color: P.text, borderBottom: `2px solid ${P.accent}`, paddingBottom: 4, width: 440, maxWidth: "100%", boxSizing: "border-box" }} />
                 <button type="button" onClick={commitRename} disabled={!String(nameDraft).trim()}
                   style={{ background: P.accent, border: "none", borderRadius: 6, color: "#fff", cursor: String(nameDraft).trim() ? "pointer" : "not-allowed", opacity: String(nameDraft).trim() ? 1 : 0.5, fontSize: 12, fontWeight: 600, padding: "4px 10px" }}>
                   Save name
@@ -23739,7 +23742,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             );
           })()}
         </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {/* Ask Claude menu — every Claude hand-off for this project in one
               dropdown. Prompt builders live in AskClaudeMenu (defined near
               ProjectCard); connector instructed FIRST, briefing entry keeps the
