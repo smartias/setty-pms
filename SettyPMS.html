@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-02-pms-v233-qa-email-narrative";
+    window.__appVersion = "2026-12-03-pms-v239-qa-drafts-then-register";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -11788,7 +11788,7 @@ const SUBMITTAL_STAMPS = ["Approved", "Approved as Noted", "Revise and Resubmit"
 // Opens a Claude seat prefilled to BACKFILL a CA item not yet in the PMS (the
 // Newforma cutover) and then review it — the submittal-rfi-review skill reads
 // the filed PDF / notification email, logs it via backload_ca_item, and saves
-// the review via save_ca_review. Mirrors the QA tab's "Run Coordination Review"
+// the review via save_ca_review. Mirrors the QA tab's "Run QA Review"
 // seat link and the transmittal backfill posture: prepare-only, human signs off.
 function caBackloadSeatUrl(project, type) {
   const isRFI = type === "rfi";
@@ -17063,6 +17063,42 @@ function qaGroupByDiscipline(rows) {
 // submittal/RFI review also writes a pms_qa_reviews row, and neither is a
 // review of the drawing set.
 const qaIsSetReview = r => !!r && r.kind !== "comment-log" && r.kind !== "ca-review";
+// The batches of reviewer comments a person can answer one at a time: each
+// comment log taken in (a comment-log review row: its file, its date, how
+// many of its comments still have no response), the unanswered comments
+// that came some other way, and the logs that arrived by email and were
+// never taken in. Newest log first. `rows` are the open rows.
+// Comment logs ready for their register: every reviewer comment taken in
+// from the log has an accepted response (a person's, not Claude's draft).
+// `rows` are ALL the project's rows (answered comments may be closed).
+// Newest log first; logs older than `sinceDays` are left out so the list
+// stays to the current rounds.
+function qaRegisterReadyLogs(reviews, rows, sinceDays, now) {
+  const cutoff = (now || Date.now()) - (sinceDays || 120) * 86400000;
+  return (reviews || []).filter(r => r && r.kind === "comment-log" && Date.parse(String(r.run_at || "")) >= cutoff).map(r => {
+    const mine = (rows || []).filter(f => f.review_id === r.id && QA_EXTERNAL_SRC[f.source]);
+    return { reviewId: r.id, count: mine.length, ready: mine.length > 0 && mine.every(f => f.response),
+      label: (r.source_doc || r.set_name || "Comment log #" + r.id) + (r.run_at ? " (" + String(r.run_at).slice(0, 10) + ")" : "") };
+  }).filter(x => x.ready);
+}
+function qaCommentBatches(reviews, rows, pendingLogs) {
+  const waiting = (rows || []).filter(f => QA_EXTERNAL_SRC[f.source] && !f.response);
+  const logs = (reviews || []).filter(r => r && r.kind === "comment-log");
+  const logIds = new Set(logs.map(r => r.id));
+  const out = [];
+  logs.forEach(r => {
+    const n = waiting.filter(f => f.review_id === r.id).length;
+    if (!n) return;
+    out.push({ value: "log:" + r.id, reviewId: r.id, count: n,
+      label: (r.source_doc || r.set_name || "Comment log #" + r.id) + (r.run_at ? " (" + String(r.run_at).slice(0, 10) + ")" : "") });
+  });
+  const other = waiting.filter(f => !logIds.has(f.review_id)).length;
+  if (other) out.push({ value: "other", count: other, label: "Other open comments" });
+  (pendingLogs || []).forEach((l, i) => {
+    if (l && l.attachment) out.push({ value: "new:" + i, attachment: l.attachment, count: null, label: "New, not taken in yet: " + l.attachment + (l.date ? " (" + l.date + ")" : "") });
+  });
+  return out;
+}
 // Where a review stands, for its card. A review reports its step as it runs
 // (set_qa_review_progress) and is marked complete when recorded. A "running"
 // row that has not reported for a long while is shown as probably ended: the
@@ -17350,16 +17386,15 @@ function ProjectQAReviewsView({ project, onChange }) {
   const [expanded, setExpanded] = React.useState({});
   const [busyId, setBusyId] = React.useState(null);
   const [issuedSets, setIssuedSets] = React.useState([]); // [{set, at}] newest first, from the register
-  const [selSet, setSelSet] = React.useState("");          // "" = current composed set
   const [pendingLogs, setPendingLogs] = React.useState([]); // comment registers in the emails that were never ingested
+  const [selBatch, setSelBatch] = React.useState("");       // "" = every open comment; else a qaCommentBatches value
+  const [selRegister, setSelRegister] = React.useState("");  // review id of the comment log whose register to build
   const [issueSheets, setIssueSheets] = React.useState([]); // sheet numbers of the newest issued set (register)
-  const [qaqcSets, setQaqcSets] = React.useState([]);      // pre-issuance set folders found under the project's QAQC folder (root-relative paths)
-  const [qaqcRoot, setQaqcRoot] = React.useState("");      // that folder's real name, e.g. "09 \u2705 QAQC"
-  const [customSet, setCustomSet] = React.useState(null);  // non-null while a folder path is being typed
   const [editor, setEditor] = React.useState(null);        // the one row being edited: { id, kind: status|response|assign, ... }
   const [fDisc, setFDisc] = React.useState("");            // punch list filters ("" = all)
   const [fSev, setFSev] = React.useState("");
   const [fWho, setFWho] = React.useState("");
+  const [fSrc, setFSrc] = React.useState("");              // "" | "__internal__" | "__external__" | "__unanswered__" | "log:<review id>"
   const [keyErr, setKeyErr] = React.useState(null);        // { id, msg } when marking a key item failed
   const [openReview, setOpenReview] = React.useState(null); // { id, view: "checklist" | "narrative" } - the review whose record is shown
   const [itemInfo, setItemInfo] = React.useState(null);    // { itemId: { text, section, sort } } for the checklist table, loaded on first open
@@ -17463,31 +17498,6 @@ function ProjectQAReviewsView({ project, onChange }) {
     return () => { dead = true; };
   }, [projNum]);
 
-  // Pre-issuance sets live in the project's QAQC folder, which is NOT in the
-  // transmittal register, so the picker lists that folder's subfolders by
-  // their real names (the provisioned folder is "09 \u2705 QAQC", and the
-  // connector resolves the path exactly as spelled). Advisory: if SharePoint
-  // cannot be read the picker still takes a typed path.
-  React.useEffect(() => {
-    let dead = false;
-    (async () => {
-      try {
-        const parts = String(project.projectFolderUrl || "").replace(/\/+$/, "").split("/");
-        const root = safeDecodeFolderUrl(parts[parts.length - 1] || "");
-        if (!root) return;
-        const { driveId } = await resolveSpIds();
-        const kids = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(root) + ":/children?$select=name,folder&$top=200");
-        const qa = ((kids && kids.value) || []).find(k => k.folder && /qaqc/i.test(String(k.name)));
-        if (!qa || dead) return;
-        const sub = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(root + "/" + qa.name) + ":/children?$select=name,folder&$top=200");
-        if (dead) return;
-        setQaqcRoot(qa.name);
-        setQaqcSets(((sub && sub.value) || []).filter(k => k.folder).map(k => String(k.name)).sort().reverse().map(n => qa.name + "/" + n));
-      } catch (e) { console.warn("[qa] could not list the QAQC folder:", e && e.message); }
-    })();
-    return () => { dead = true; };
-  }, [project.projectFolderUrl]);
-
   // Notes, responses and assignments are typed in an editor on the row itself
   // (a browser prompt is a single line and loses the text on a stray click).
   // `editor` holds the one row being edited. The rows are rendered by plain
@@ -17501,11 +17511,12 @@ function ProjectQAReviewsView({ project, onChange }) {
     // 2026-09-08.)
     const confirmClose = status === "closed" && f.status === "ready_to_backcheck";
     const required = status === "dismissed" || (status === "closed" && !confirmClose);
-    const label = confirmClose ? "Close as backchecked. Optional note - the evidence already on the row is kept:"
+    const label = confirmClose ? "Confirm it is fixed and close. Optional note - the evidence already on the row is kept:"
       : status === "closed"
       ? (external ? "Closing an EXTERNAL reviewer comment - record the human decision (required):" : "Close with the evidence or resolution (required):")
       : status === "dismissed" ? "Dismiss with the reasoning (required):"
-      : status === "ready_to_backcheck" ? "What shows this was addressed? (noted for the person backchecking - optional):" : "Reopen - note (optional):";
+      : status === "ready_to_backcheck" ? "What shows it is fixed? (optional - someone confirms it and closes it):"
+      : f.status === "ready_to_backcheck" ? "Not fixed - what is still wrong? (optional):" : "Reopen - note (optional):";
     setEditor({ id: f.id, kind: "status", status, text: "", required, label, err: "" });
   }
   const editorError = (id, msg) => setEditor(ed => (ed && ed.id === id ? { ...ed, err: msg } : ed));
@@ -17618,13 +17629,27 @@ function ProjectQAReviewsView({ project, onChange }) {
   const openSeverities = Object.keys(QA_SEV_RANK).filter(sv => openRows.some(f => f.severity === sv));
   const shownOpen = openRows.filter(f =>
     (!fDisc || discOf(f) === fDisc) && (!fSev || (fSev === "__key__" ? !!f.key_item : fSev === "__high__" ? !!QA_HIGH_SEV[f.severity] : f.severity === fSev)) &&
-    (!fWho || (fWho === "__none__" ? !f.assignee : f.assignee === fWho)))
+    (!fWho || (fWho === "__none__" ? !f.assignee : f.assignee === fWho)) &&
+    (!fSrc || (fSrc === "__internal__" ? !QA_EXTERNAL_SRC[f.source] : fSrc === "__external__" ? !!QA_EXTERNAL_SRC[f.source]
+      : fSrc === "__unanswered__" ? !!QA_EXTERNAL_SRC[f.source] && !f.response : fSrc.startsWith("log:") ? String(f.review_id) === fSrc.slice(4) : true)))
     .sort(qaKeyFirst);
   const openGroups = qaGroupByDiscipline(shownOpen);
-  const filtersOn = !!(fDisc || fSev || fWho);
+  // On screen the items that appear fixed come first, in their own section,
+  // so a back-check's results are what the reader sees; the email and the
+  // export keep them in their discipline (openGroups).
+  const toConfirm = shownOpen.filter(f => f.status === "ready_to_backcheck");
+  const stillOpenGroups = qaGroupByDiscipline(shownOpen.filter(f => f.status !== "ready_to_backcheck"));
+  const filtersOn = !!(fDisc || fSev || fWho || fSrc);
+  // Reviewer comments vs internal findings: the comment logs that still have
+  // open rows, for the "Source" filter, newest first.
+  const srcLogs = (reviews || []).filter(r => r && r.kind === "comment-log")
+    .map(r => ({ id: r.id, label: (r.source_doc || r.set_name || "Comment log #" + r.id) + (r.run_at ? " (" + String(r.run_at).slice(0, 10) + ")" : ""), n: openRows.filter(f => f.review_id === r.id).length }))
+    .filter(l => l.n > 0);
+  const srcLabel = !fSrc ? "" : fSrc === "__internal__" ? "internal findings only" : fSrc === "__external__" ? "reviewer comments only"
+    : fSrc === "__unanswered__" ? "reviewer comments awaiting a response" : "comments from " + ((srcLogs.find(l => "log:" + l.id === fSrc) || {}).label || "one comment log");
+  const filterParts = [fDisc, fSev === "__key__" ? "key items only" : fSev === "__high__" ? "life-safety / agency / cost" : fSev, fWho === "__none__" ? "unassigned" : fWho, srcLabel].filter(Boolean);
   const disciplineChoices = [...new Set([...QA_DISCIPLINES, ...findings.map(f => qaNormalizeDiscipline(f.discipline)).filter(Boolean)])];
   const teamNames = [...new Set((project.teamMembers || []).map(m => String((m && m.name) || "").trim()).filter(Boolean))];
-  const knownSet = selSet === "" || issuedSets.some(st => st.set === selSet) || qaqcSets.indexOf(selSet) >= 0;
 
   // Send to team: an Outlook draft holding the punch list as shown (filters
   // applied), for the PM to address and send. Same route as the schedule
@@ -17647,7 +17672,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       const bodyHtml = qaPunchListEmailHtml({
         projectLabel: label, groups: openGroups,
         setName: latest && latest.set_name, reviewDate: latest ? String(latest.run_at || "").slice(0, 10) : "",
-        filterNote: filtersOn ? "This list is filtered: " + [fDisc, fSev === "__key__" ? "key items only" : fSev === "__high__" ? "life-safety / agency / cost" : fSev, fWho === "__none__" ? "unassigned" : fWho].filter(Boolean).join(", ") + "." : "",
+        filterNote: filtersOn ? "This list is filtered: " + filterParts.join(", ") + "." : "",
         tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id,
         reportUrl: withReport ? withReport.report_url : "",
         backgroundGaps: latest && typeof qaBackgroundGaps === "function" ? qaBackgroundGaps(latest.checklist_results, latest.coverage) : [],
@@ -17690,7 +17715,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       f.key_item ? (f.key_reason || "yes") : "",
     ])));
     const summary = rows.length + " open item" + (rows.length === 1 ? "" : "s")
-      + (filtersOn ? " (filtered: " + [fDisc, fSev === "__key__" ? "key items only" : fSev === "__high__" ? "life-safety / agency / cost" : fSev, fWho === "__none__" ? "unassigned" : fWho].filter(Boolean).join(", ") + ")" : "")
+      + (filtersOn ? " (filtered: " + filterParts.join(", ") + ")" : "")
       + " - grouped by discipline, worst first";
     pmsExportTable({ project, title: "QA Punch List", fileTag: "QA_Punch_List", headers, rows, fmtKind, summary });
   }
@@ -17707,33 +17732,61 @@ function ProjectQAReviewsView({ project, onChange }) {
     onChange({ ...project, qaManualChecks: all });
   }
 
+  // One button runs the whole review. The review finds the sets itself
+  // (find_latest_drawing_sets: the newest plot of every discipline, wherever
+  // it was saved, with the QC markups and the reviewer comments to
+  // back-check), so the tab no longer asks which set: the person can still
+  // name one in the chat. It always back-checks the open items first, so
+  // there is no separate back-check button either (per Sara, 2026-12-03).
   const reviewUrl = "https://claude.ai/new?q=" + encodeURIComponent([
-    selSet
-      ? "Run an internal coordination QA review of a SPECIFIC set for " + label + ": review the folder \"" + (issuedSets.some(s => s.set === selSet) ? "Outgoing/" + selSet : selSet) + "\" - pass it as the subfolder to search_drawings and extract_sheet_index exactly as written, and treat it as the deliverable under review. A path under the QAQC folder is a PRE-ISSUANCE internal QA set: findings are fix-before-issue."
-      : "Run an internal coordination QA review of the current issued drawing set for " + label + ".",
+    "Run the QA review for " + label + ".",
     "",
-    "Use the Setty PMS connector and the qa-coordination-review skill, in its run order. Open the review in the PMS first with set_qa_review_progress and update it at each step, so this tab shows where the review stands; record with the reviewId it returns. Then: back-check this project's open ledger findings first (list_qa_findings), then the three passes - the checklist item by item (get_qa_checklist with the phase derived from the set), the knowledge layer, and the engineering review - and give me the punch list grouped by discipline. Record everything in the PMS with record_qa_findings so it shows here for my sign-off: the new findings (each with its discipline), checklistResults (one entry for every checklist item: its result, and what was examined or why it was not; when another discipline's drawings were missing or out of date, start that note with 'Missing background: <discipline>' or 'Stale background: <discipline>' so this tab can show it at the top), and designNarrative (the skill's brief 'Design as read' narrative, Step 5b: about one page, written only from the sheets of this set, every value quoted as scheduled with its sheet number, 'not stated on the drawings' wherever the set is silent). Do not write or file a separate report document: the QA Reviews tab is where we read the results.",
+    "Use the Setty PMS connector and the qa-coordination-review skill, in its run order. Open the review in the PMS first with set_qa_review_progress and update it at each step, so this tab shows where the review stands; record with the reviewId it returns.",
+    "Step 0: call find_latest_drawing_sets to find the newest drawings of every discipline (check-set folders, QAQC, Outgoing, SharePoint) and show me what it found before you go on. Review each discipline's newest set; if a discipline is far behind the others or the set is not clear, ask me before reviewing it.",
+    "Step 1, always: back-check every open item on this project against those sets - internal findings, owner, architect, agency and DrChecks comments, and the QC markups the tool lists. An item the drawings now answer goes to ready_to_backcheck with the evidence (sheet, revision, what shows the fix) so it shows here as 'appears fixed' for me to confirm; never close one yourself. An item still not fixed stays open with a note.",
+    "Then the passes - the checklist item by item (get_qa_checklist with the phase derived from the set), the cross-discipline check, the knowledge layer and the project record, and the engineering review - and give me the punch list grouped by discipline. Record everything with record_qa_findings so it shows here for my sign-off: the new findings (each with its discipline), checklistResults (one entry for every checklist item: its result, and what was examined or why it was not; when another discipline's drawings were missing or out of date, start that note with 'Missing background: <discipline>' or 'Stale background: <discipline>'), knowledgeResults, and designNarrative (the skill's brief 'Design as read', Step 5b). Do not write or file a separate report document: the QA Reviews tab is where we read the results.",
   ].join("\n"));
 
+  // One button for reviewer comments (owner, agency, architect, DrChecks):
+  // it takes in any comment log that arrived and is not in the ledger yet,
+  // then drafts the responses for sign-off here. Taking comments in used to
+  // be a separate "Ingest" banner; the QA review also takes them in on its
+  // own (skill Step 1), so the tab no longer asks for it apart (per Sara,
+  // 2026-12-03).
+  // Which batch the person is answering: every open comment (default), one
+  // comment log already taken in, or one log that arrived and was not.
+  const commentBatches = qaCommentBatches(reviews, openRows, pendingLogs);
+  const batch = commentBatches.find(b => b.value === selBatch) || null;
+  const scope = !batch
+    ? "Answer every open reviewer comment."
+    : batch.reviewId
+      ? "Answer ONLY the comments from " + batch.label + " (comment log, review #" + batch.reviewId + "): the work list is the needsResponse rows whose review_id is " + batch.reviewId + ". Leave comments from other logs alone, and do not take in other logs."
+      : batch.value === "other"
+        ? "Answer ONLY the open reviewer comments that did not come from a comment log taken in here (their review is not a comment-log review). Leave the comment logs' comments alone, and do not take in other logs."
+        : "Take in ONLY the comment log \"" + batch.attachment + "\" (it arrived by email and is not in the ledger yet), then answer only its comments. Do not take in other logs.";
   const responsesUrl = "https://claude.ai/new?q=" + encodeURIComponent([
-    "Draft responses to the open external reviewer comments for " + label + ".",
+    "Respond to the reviewer comments for " + label + ". " + scope,
     "",
-    "Use the Setty PMS connector and the review-comment-responses skill: list_qa_findings with needsResponse:true is the work list; verify each comment against the newest revision of the sheets it cites (search_drawings history, read_drawing_schedule, view_drawing), choose a disposition and draft the response in Setty's voice with the sheets and revisions cited, save the drafts with save_comment_responses so they appear here in QA Reviews for my sign-off, then build the Comments & Responses register and file it with file_qa_report. Drafts only - nothing goes back to the reviewer.",
+    "Use the Setty PMS connector and the review-comment-responses skill.",
+    (!batch || batch.attachment)
+      ? "First take in any comment log in scope that is not in the QA ledger yet - I am asking for it, so do not stop to ask: "
+        + (batch && batch.attachment ? "\"" + batch.attachment + "\". " : (pendingLogs.length ? "these arrived by email and were never taken in: " + pendingLogs.slice(0, 6).map(l => '"' + l.attachment + '"').join(", ") + (pendingLogs.length > 6 ? " and " + (pendingLogs.length - 6) + " more" : "") + "; also " : "")
+          + "look for others in the project's emails, SharePoint (Emails, review-comment folders) and the office drive (INCOMING, email, PM / Review Comments folders). ")
+        + "Read every comment and record them with record_qa_findings kind:'comment-log', sourceDoc = the file name, one row per comment, externalRef = the comment number, source naming the commenter, applying the prime/sub scope rule. A register Setty issued (our own responses) or a forwarded duplicate is not a reviewer's log: skip it and say so."
+      : "The comments are already in the QA ledger; do not take in logs.",
+    "Then draft the responses: list_qa_findings with needsResponse:true is the work list (narrowed as above); verify each comment against the newest revision of the sheets it cites (search_drawings history, read_drawing_schedule, view_drawing), choose a disposition and draft the response in Setty's voice with the sheets and revisions cited, and save the drafts with save_comment_responses so they appear here in QA Reviews for my sign-off. Stop there: do NOT build or file a Comments & Responses register now. We review and accept or edit each draft here first, and the register is built afterwards from the accepted responses (the tab's Build response register button). Drafts only - nothing goes back to the reviewer. Tell me which logs you took in, which you skipped and why, and how many responses you drafted, with the no-change and defer ones and anything to verify listed first.",
   ].join("\n"));
-  // Back-check only: the open rows against the newest issued set, nothing
-  // else. The count is rows still 'open'; 'ready to back-check' rows already
-  // carry evidence and wait for a person.
-  const backcheckCount = openRows.filter(f => f.status === "open").length;
-  const backcheckUrl = "https://claude.ai/new?q=" + encodeURIComponent([
-    "Back-check the open QA items for " + label + " against the newest issued drawing set. Back-check only: do not run a full review.",
+
+  // Step 3 of answering a reviewer: once every comment of a log has an
+  // accepted response, build the register that goes back FROM THOSE
+  // ACCEPTED RESPONSES (the drafts' register was marked DRAFT).
+  const registerLogs = qaRegisterReadyLogs(reviews, findings);
+  const registerLog = registerLogs.find(l => String(l.reviewId) === selRegister) || registerLogs[0] || null;
+  const registerUrl = registerLog ? "https://claude.ai/new?q=" + encodeURIComponent([
+    "Build the final Comments & Responses register for " + label + ", comment log " + registerLog.label + " (review #" + registerLog.reviewId + ").",
     "",
-    "Use the Setty PMS connector and the qa-coordination-review skill (its automatic back-check steps): call list_backcheck_candidates for this project to get the newest set and the rows that are due, and confirm the set with get_current_set. If the tool is not available, use list_qa_findings and back-check every row with status open. For each row, read the newest revision of the sheets it cites (search_drawings history, read_drawing_schedule, view_drawing) and move it with update_qa_finding ONLY on evidence you read: internal findings that are fixed go to closed, and owner, architect, agency and DrChecks comments that are picked up go to ready_to_backcheck, never closed, so I can confirm them here. Leave a row open when the set does not answer it or drawings cannot answer it. Leave RFI and submittal flags alone. Then record the pass with record_qa_findings kind:'backcheck', setName exactly the newest set's folder name, and tell me per row what moved, what stayed open and what you could not verify.",
-  ].join("\n"));
-  const ingestUrl = "https://claude.ai/new?q=" + encodeURIComponent([
-    "Ingest the review comment log" + (pendingLogs.length === 1 ? "" : "s") + " for " + label + " into the QA ledger: " + pendingLogs.slice(0, 6).map(l => '"' + l.attachment + '"').join(", ") + (pendingLogs.length > 6 ? " and " + (pendingLogs.length - 6) + " more" : "") + ".",
-    "",
-    "Use the Setty PMS connector and the qa-coordination-review skill: find each file (read_email on the filed message, or find_document docType 'Comment Log' for the SharePoint copy), read every comment, and record them with record_qa_findings kind:'comment-log' with sourceDoc set to the file name, one row per comment with externalRef = the comment number and source naming the commenter. Apply the prime/sub scope rule. Then tell me what was ingested and what could not be read.",
-  ].join("\n"));
+    "Use the Setty PMS connector and the review-comment-responses skill, Step 5 only: list_qa_findings with status:'all' and keep the rows whose review_id is " + registerLog.reviewId + ". Every comment has an accepted response - use the ACCEPTED response and disposition on each row (response, response_disposition), never Claude's draft (ai_response). One row per comment in the reviewer's numbering order; an Excel workbook, or Word if the log came as a Word table; no DRAFT marking - the engineer signed these off. File it with file_qa_report and give me the link. Do not change any response or status, and do not send anything to the reviewer.",
+  ].join("\n")) : "";
 
   function renderEditor(f) {
     const ed = editor;
@@ -17792,6 +17845,10 @@ function ProjectQAReviewsView({ project, onChange }) {
     // source_doc); auto-generated findings name the review run.
     const rev = reviewById[f.review_id];
     const autoNote = !!(f.status_note && /^auto[- ]backcheck/i.test(f.status_note));
+    // A back-check found the fix (or a person marked it fixed): the row waits
+    // for someone to confirm. It is drawn in green with its own buttons so it
+    // does not read like any other open item.
+    const appearsFixed = f.status === "ready_to_backcheck";
     const forRef = /^for reference\b/i.test(String(f.title || ""));
     const ai = f.ai_response && typeof f.ai_response === "object" ? f.ai_response : null;
     const provenance = external
@@ -17800,14 +17857,13 @@ function ProjectQAReviewsView({ project, onChange }) {
       : (f.source === "ripple" ? "Ripple check" : (QA_CA_SRC[f.source] || "Coordination review")) + (QA_CA_SRC[f.source] ? "" : (f.review_id ? " #" + f.review_id : ""))
         + (rev && (rev.source_doc || rev.set_name) ? " - " + (rev.source_doc || rev.set_name) : "");
     return (
-      <div key={f.id} style={{ border: "1px solid " + (external && isOpen ? "var(--c-8957e5)" : P.border), borderRadius: 8, padding: "10px 12px", marginBottom: 8, background: P.card }}>
+      <div key={f.id} style={{ border: appearsFixed ? "2px solid var(--c-3fb950)" : "1px solid " + (external && isOpen ? "var(--c-8957e5)" : P.border), borderRadius: 8, padding: "10px 12px", marginBottom: 8, background: P.card }}>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 4 }}>
           {f.key_item && <QAChip text={"\u2605 key item" + (f.key_reason ? ": " + f.key_reason : "")} color="var(--c-d4a72c)" solid />}
           {f.severity && <QAChip text={f.severity} color={sevColor} solid={f.severity === "life-safety"} />}
           <QAChip text={external ? (QA_EXTERNAL_SRC[f.source] + (f.external_ref ? " #" + f.external_ref : "")) : (f.source === "ripple" ? "ripple" : (QA_CA_SRC[f.source] ? QA_CA_SRC[f.source] + (f.external_ref ? " " + f.external_ref : "") : "internal QA"))} color={external ? "var(--c-8957e5)" : undefined} />
           {f.item_id && <QAChip text={f.item_id} />}
-          <QAChip text={String(f.status).replace(/_/g, " ")} color={f.status === "open" ? "var(--c-e5534b)" : f.status === "ready_to_backcheck" ? "var(--c-d4a72c)" : "var(--c-3fb950)"} />
-          {f.status === "ready_to_backcheck" && autoNote && <QAChip text="auto-backchecked" color="var(--c-3fb950)" />}
+          <QAChip text={appearsFixed ? "\u2713 appears fixed" : String(f.status).replace(/_/g, " ")} color={f.status === "open" ? "var(--c-e5534b)" : "var(--c-3fb950)"} solid={appearsFixed} />
           {forRef && <QAChip text="for reference" color="#8b949e" />}
           {external && isOpen && !f.response && <QAChip text={ai ? "draft response" : "awaiting response"} color={ai ? P.accentLight : "var(--c-8957e5)"} />}
           {external && f.response && <QAChip text="responded" color="var(--c-3fb950)" />}
@@ -17825,15 +17881,19 @@ function ProjectQAReviewsView({ project, onChange }) {
         )}
         {ex && f.evidence && <div style={{ fontSize: 11.5, color: P.textDim, background: P.bg, borderRadius: 6, padding: "6px 8px", marginBottom: 4, whiteSpace: "pre-wrap" }}>{f.evidence}</div>}
         {f.action && <div style={{ fontSize: 12, color: P.text, marginBottom: 4 }}><b style={{ color: P.textDim, fontWeight: 600 }}>Action:</b> {f.action}</div>}
-        {f.status_note && (f.status === "ready_to_backcheck" ? (
-          <div style={{ fontSize: 11, color: autoNote ? "var(--c-3fb950)" : P.textMuted, marginBottom: 4 }}>
-            {autoNote ? f.status_note : "Backcheck note: " + f.status_note}
+        {appearsFixed && (
+          <div style={{ fontSize: 11.5, border: "1px solid var(--c-3fb950)", borderRadius: 6, padding: "6px 8px", marginBottom: 6, background: P.bg }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: "var(--c-3fb950)", textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>
+              {"\u2713"} Appears fixed - please confirm{"  \u00b7  "}{autoNote ? "found by Claude's back-check" : "marked by " + (f.status_by || "?")}{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""}
+            </div>
+            <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, color: P.text }}>{f.status_note ? String(f.status_note).replace(/^auto[- ]backcheck:\s*/i, "") : "No evidence noted: check the sheets before confirming."}</div>
           </div>
-        ) : (
+        )}
+        {f.status_note && !appearsFixed && (
           <div style={{ fontSize: 11, color: P.textMuted, marginBottom: 4 }}>
             {(f.status === "dismissed" ? "Dismissed" : f.status === "closed" ? "Closed" : "Note")} by {f.status_by || "?"}{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""}: {f.status_note}
           </div>
-        ))}
+        )}
         {external && f.response && (
           <div style={{ fontSize: 11.5, border: "1px solid " + P.green, borderRadius: 6, padding: "6px 8px", marginBottom: 4, background: P.bg }}>
             <div style={{ fontSize: 10, fontWeight: 700, color: P.green, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>
@@ -17862,12 +17922,14 @@ function ProjectQAReviewsView({ project, onChange }) {
         {renderEditor(f)}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {(f.evidence || f.action || (ai && ai.evidence)) && <Btn variant="ghost" small onClick={() => setExpanded(x => ({ ...x, [f.id]: !ex }))}>{ex ? "Less" : "Evidence"}</Btn>}
-          {external && ai && !f.response && <Btn variant="primary" small disabled={busyId === f.id} title="Accepts Claude's draft as the response, under your name" onClick={() => commitResponse(f, ai.responseText, ai.disposition)}>Accept response</Btn>}
+          {external && ai && !f.response && <Btn variant="primary" small disabled={busyId === f.id} title="Accepts Claude's draft as the response, under your name" onClick={() => commitResponse(f, ai.responseText, ai.disposition)}>{"\u2461 "}Accept response</Btn>}
           {external && ai && !f.response && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openResponseEditor(f, ai.responseText, ai.disposition)}>Edit &amp; accept</Btn>}
           {external && !ai && !f.response && <Btn variant="ghost" small disabled={busyId === f.id} title="Record the response that goes back to the reviewer" onClick={() => openResponseEditor(f, "", null)}>Write response</Btn>}
           {external && f.response && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openResponseEditor(f, f.response, f.response_disposition)}>Edit response</Btn>}
-          {isOpen && <Btn variant="primary" small disabled={busyId === f.id} title={f.status === "ready_to_backcheck" ? "Confirms the backcheck evidence on the row - no note needed" : undefined} onClick={() => openStatusEditor(f, "closed")}>{f.status === "ready_to_backcheck" ? "Confirm & close" : "Resolved - close"}</Btn>}
-          {f.status === "open" && <Btn variant="ghost" small disabled={busyId === f.id} title="The fix appears on the drawings (or a response came in) - marks the row ready for a person to backcheck and close" onClick={() => openStatusEditor(f, "ready_to_backcheck")}>Ready to backcheck</Btn>}
+          {appearsFixed && <Btn variant="primary" small disabled={busyId === f.id} title="The fix is on the drawings: close the item. The evidence on the row is kept - no note needed" onClick={() => openStatusEditor(f, "closed")}>{"\u2713"} Confirm fixed &amp; close</Btn>}
+          {appearsFixed && <Btn variant="ghost" small disabled={busyId === f.id} title="The drawings do not fix it: put it back on the punch list as open" onClick={() => openStatusEditor(f, "open")}>{"\u2717"} Not fixed - keep open</Btn>}
+          {f.status === "open" && <Btn variant="primary" small disabled={busyId === f.id} onClick={() => openStatusEditor(f, "closed")}>Resolved - close</Btn>}
+          {f.status === "open" && <Btn variant="ghost" small disabled={busyId === f.id} title="The fix is on the drawings (or a response came in) but someone else should confirm it: shows the item as 'appears fixed'" onClick={() => openStatusEditor(f, "ready_to_backcheck")}>Mark as fixed (needs confirm)</Btn>}
           {isOpen && <Btn variant="ghost" small disabled={busyId === f.id} title="Set the discipline that fixes this, and optionally the person" onClick={() => openAssignEditor(f)}>{f.assignee ? "Reassign" : "Assign"}</Btn>}
           {isOpen && (f.key_item
             ? <Btn variant="ghost" small disabled={busyId === f.id} title="Remove the key item mark: the row goes back to normal weight" onClick={() => commitKey(f, false)}>Unmark key</Btn>
@@ -17894,105 +17956,55 @@ function ProjectQAReviewsView({ project, onChange }) {
             This project&apos;s QA punch list: review findings and reviewer comments, grouped by the discipline that fixes them.
             Claude drafts and back-checks; a person assigns, answers and closes. Findings stay on this project.
             QA is for design, before the set goes out; RFI and submittal flags from construction are listed separately at the bottom.
+            <br />Reviewer comments (owner, agency, architect): <b>{"\u2460"} Respond to reviewer comments</b> puts a draft answer on each comment (no register yet) {"\u2192"} <b>{"\u2461"} accept or edit</b> each draft on its card below {"\u2192"} <b>{"\u2462"} Build response register</b> appears when every comment in a log has an accepted answer, and files the one register that goes back.
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          {/* Always shown: internal QA runs 1-2 weeks BEFORE issuance, when
-              nothing is in the register yet, and that set must NOT sit in
-              Outgoing (reserved for what actually went out, per Sara). It
-              lives in the project's QAQC folder; the connector resolves an
-              explicit subfolder from the PROJECT ROOT exactly as spelled, so
-              a QAQC path can never be mistaken for an issued set. */}
-          <select value={knownSet ? selSet : "__typed__"} onChange={e => {
-            if (e.target.value === "__other__") setCustomSet(!knownSet ? selSet : (qaqcRoot || "09 \u2705 QAQC") + "/");
-            else if (e.target.value !== "__typed__") { setSelSet(e.target.value); setCustomSet(null); }
-          }}
-            aria-label="Set to review"
-            title="Which drawings the review examines - the current issued set, a pre-issuance set in the QAQC folder, or one specific issue from the transmittal register"
-            style={{ background: P.card, color: P.text, border: "1px solid " + P.border, borderRadius: 6, fontSize: 12, padding: "6px 8px", maxWidth: 280 }}>
-            <option value="">Current issued set (default)</option>
-            {qaqcSets.length > 0 && (
-              <optgroup label="Pre-issuance (QAQC folder)">
-                {qaqcSets.map(pth => <option key={pth} value={pth}>{pth.split("/").pop()}</option>)}
-              </optgroup>
-            )}
-            {issuedSets.length > 0 && (
-              <optgroup label="Issued sets">
-                {issuedSets.map(st => <option key={st.set} value={st.set}>{st.set}</option>)}
-              </optgroup>
-            )}
-            {!knownSet && <option value="__typed__">{selSet}</option>}
-            <option value="__other__">Other folder&hellip;</option>
-          </select>
-          {customSet !== null && (
-            <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-              <input autoFocus value={customSet} onChange={e => setCustomSet(e.target.value)} aria-label="Folder path from the project root"
-                placeholder="Folder path from the project root"
-                onKeyDown={e => { if (e.key === "Enter") { const v = customSet.trim().replace(/^\/+|\/+$/g, ""); if (v) setSelSet(v); setCustomSet(null); } if (e.key === "Escape") setCustomSet(null); }}
-                style={{ background: P.card, color: P.text, border: "1px solid " + P.border, borderRadius: 6, fontSize: 12, padding: "6px 8px", width: 260 }} />
-              <Btn small variant="primary" onClick={() => { const v = customSet.trim().replace(/^\/+|\/+$/g, ""); if (v) setSelSet(v); setCustomSet(null); }}>Use</Btn>
-              <Btn small variant="ghost" onClick={() => setCustomSet(null)}>Cancel</Btn>
-            </span>
-          )}
         <a href={reviewUrl} target="_blank" rel="noreferrer"
           style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px",
-            border: "1px solid " + P.border, borderRadius: 6, fontSize: 12, fontWeight: 600,
+            border: "1px solid " + P.accent, borderRadius: 6, fontSize: 12, fontWeight: 600,
             color: P.accentLight, textDecoration: "none", whiteSpace: "nowrap" }}
-          title="Opens your Claude seat with the QA review prefilled - backchecks open findings, runs the checklist, knowledge and engineering passes on the selected set, and records the punch list here for your sign-off">
-          {"🤖"} Run Coordination Review
+          title="Opens your Claude seat with the QA review prefilled - finds the newest drawings of every discipline, back-checks the open items and reviewer comments first, then runs the full review and records the punch list here for your sign-off">
+          {"🤖"} Run QA Review
         </a>
-        {backcheckCount > 0 && (
-          <a href={backcheckUrl} target="_blank" rel="noreferrer"
-            style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px",
-              border: "1px solid " + P.border, borderRadius: 6, fontSize: 12, fontWeight: 600,
-              color: P.accentLight, textDecoration: "none", whiteSpace: "nowrap" }}
-            title="Opens your Claude seat with a back-check prefilled - checks every open finding and reviewer comment against the newest issued set and moves the ones the drawings answer. Reviewer comments stop at 'ready to back-check' for you to confirm here">
-            {"🤖"} Back-check open items ({backcheckCount})
-          </a>
+        {commentBatches.length > 1 && (
+          <select value={batch ? selBatch : ""} onChange={e => setSelBatch(e.target.value)}
+            aria-label="Which reviewer comments to respond to"
+            title="Answer one round of comments at a time (one comment log), or all of them"
+            style={{ background: P.card, color: P.text, border: "1px solid var(--c-8957e5)", borderRadius: 6, fontSize: 12, padding: "6px 8px", maxWidth: 300 }}>
+            <option value="">All open comments{awaitingResponse ? " (" + awaitingResponse + ")" : ""}</option>
+            {commentBatches.map(b => <option key={b.value} value={b.value}>{b.label}{b.count ? " - " + b.count + " open" : ""}</option>)}
+          </select>
         )}
-        {awaitingResponse > 0 && (
+        {(awaitingResponse > 0 || pendingLogs.length > 0) && (
           <a href={responsesUrl} target="_blank" rel="noreferrer"
             style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px",
               border: "1px solid var(--c-8957e5)", borderRadius: 6, fontSize: 12, fontWeight: 600,
               color: "var(--c-b592f0)", textDecoration: "none", whiteSpace: "nowrap" }}
-            title="Opens your Claude seat with the response drafting prefilled - verifies each open reviewer comment against the newest drawings, drafts a disposition and response per comment for your sign-off here, and builds the Comments & Responses register">
-            {"🤖"} Draft comment responses ({awaitingResponse})
+            title={"Opens your Claude seat to answer owner, agency and architect comments: takes in any new comment log first"
+              + (pendingLogs.length ? " (" + pendingLogs.length + " found in the emails: " + pendingLogs.slice(0, 3).map(l => l.attachment).join(", ") + (pendingLogs.length > 3 ? "..." : "") + ")" : "")
+              + ", then puts a draft response on each open comment for you to accept or edit here. No register yet: that is step 3, from the accepted responses"}>
+            {"\u2460 "}{"🤖"} Respond to reviewer comments{batch ? (batch.count ? " (" + batch.count + ")" : " (new log)") : (awaitingResponse > 0 ? " (" + awaitingResponse + ")" : "") + (pendingLogs.length > 0 ? " \u00b7 " + pendingLogs.length + " new log" + (pendingLogs.length === 1 ? "" : "s") : "")}
+          </a>
+        )}
+        {registerLog && registerLogs.length > 1 && (
+          <select value={String(registerLog.reviewId)} onChange={e => setSelRegister(e.target.value)}
+            aria-label="Which comment log's register to build"
+            style={{ background: P.card, color: P.text, border: "1px solid var(--c-3fb950)", borderRadius: 6, fontSize: 12, padding: "6px 8px", maxWidth: 260 }}>
+            {registerLogs.map(l => <option key={l.reviewId} value={String(l.reviewId)}>{l.label} - all {l.count} answered</option>)}
+          </select>
+        )}
+        {registerLog && (
+          <a href={registerUrl} target="_blank" rel="noreferrer"
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px",
+              border: "1px solid var(--c-3fb950)", borderRadius: 6, fontSize: 12, fontWeight: 600,
+              color: "var(--c-3fb950)", textDecoration: "none", whiteSpace: "nowrap" }}
+            title={"Every comment in " + registerLog.label + " has an accepted response: builds the register that goes back to the reviewer from your accepted responses, and files it"}>
+            {"\u2462 \ud83d\udcc4"} Build response register{registerLogs.length === 1 ? " - " + registerLog.label : ""}
           </a>
         )}
         </div>
       </div>
-
-      {reviews !== null && issuedSets.length === 0 && !selSet && (
-        <div style={{ border: "1px dashed " + P.border, borderRadius: 8, padding: "8px 12px", marginBottom: 14, fontSize: 12, color: P.textDim }}>
-          Nothing has been issued through the transmittal tool on this project yet, so there is no &quot;current issued set&quot;.
-          For a review before issuance, pick the set from the QAQC folder in the list above
-          {qaqcSets.length === 0 ? " (none found there yet - put the PDFs in a dated folder under the project's QAQC folder, or choose Other folder)" : ""}.
-        </div>
-      )}
-
-      {pendingLogs.length > 0 && (
-        <div style={{ border: "1px solid var(--c-8957e5)", borderRadius: 8, padding: "10px 14px", marginBottom: 14, fontSize: 12, color: P.text, background: P.card }}>
-          <div style={{ display: "flex", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
-            <div style={{ flex: 1, minWidth: 260 }}>
-              <b>Not yet in the ledger:</b> {pendingLogs.length} attachment{pendingLogs.length === 1 ? "" : "s"} in this project&apos;s emails look{pendingLogs.length === 1 ? "s" : ""} like a review comment register, and no comment-log ingest names {pendingLogs.length === 1 ? "it" : "them"}.
-              <ul style={{ margin: "6px 0 0 16px", padding: 0, color: P.textDim }}>
-                {pendingLogs.slice(0, 6).map(l => (
-                  <li key={l.attachment}>{l.attachment}<span style={{ color: P.textMuted }}>{l.date ? " · " + l.date : ""}{l.from ? " · " + l.from : ""}</span></li>
-                ))}
-              </ul>
-              {pendingLogs.length > 6 && <div style={{ color: P.textMuted, marginTop: 2 }}>+{pendingLogs.length - 6} more</div>}
-              <div style={{ color: P.textMuted, marginTop: 4, fontSize: 11 }}>A Setty-issued responses register or a forwarded duplicate can be ignored; a reviewer&apos;s log should be ingested so its comments are tracked and answered here.</div>
-            </div>
-            <a href={ingestUrl} target="_blank" rel="noreferrer"
-              style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px",
-                border: "1px solid var(--c-8957e5)", borderRadius: 6, fontSize: 12, fontWeight: 600,
-                color: "var(--c-b592f0)", textDecoration: "none", whiteSpace: "nowrap" }}
-              title="Opens your Claude seat with the ingest prefilled - reads each log and records one ledger row per comment for your sign-off here">
-              {"🤖"} Ingest with Claude
-            </a>
-          </div>
-        </div>
-      )}
 
       {(() => {
         // Issue readiness (internal). Before issue: where the punch list
@@ -18035,7 +18047,7 @@ function ProjectQAReviewsView({ project, onChange }) {
         }
         const extras = [
           r.unanswered ? plural(r.unanswered, "reviewer comment", "reviewer comments") + " unanswered" : "",
-          r.awaitingClose ? plural(r.awaitingClose, "item", "items") + " back-checked, awaiting a person to close" : "",
+          r.awaitingClose ? plural(r.awaitingClose, "item", "items") + " appear fixed, waiting for a person to confirm" : "",
           r.open.total && r.unassigned ? r.unassigned + " of " + r.open.total + " open unassigned" : "",
         ].filter(Boolean);
         return (
@@ -18050,7 +18062,7 @@ function ProjectQAReviewsView({ project, onChange }) {
             {extras.length > 0 && <div style={{ color: P.textMuted, marginTop: 4, fontSize: 11 }}>{extras.join("  \u00b7  ")}</div>}
             {r.open.high > 0 && fSev !== "__high__" && (
               <div style={{ marginTop: 6 }}>
-                <Btn small variant="ghost" onClick={() => { setFSev("__high__"); setFDisc(""); setFWho(""); }}>Show the {r.open.high} life-safety / agency / cost item{r.open.high === 1 ? "" : "s"}</Btn>
+                <Btn small variant="ghost" onClick={() => { setFSev("__high__"); setFDisc(""); setFWho(""); setFSrc(""); }}>Show the {r.open.high} life-safety / agency / cost item{r.open.high === 1 ? "" : "s"}</Btn>
               </div>
             )}
           </div>
@@ -18372,7 +18384,21 @@ function ProjectQAReviewsView({ project, onChange }) {
                     <option value="__none__">Unassigned</option>
                     {[...new Set([...openAssignees, fWho === "__none__" ? "" : fWho].filter(Boolean))].map(w => <option key={w} value={w}>{w}</option>)}
                   </select>
-                  {filtersOn && <Btn small variant="ghost" onClick={() => { setFDisc(""); setFSev(""); setFWho(""); }}>Clear</Btn>}
+                  {openRows.some(f => QA_EXTERNAL_SRC[f.source]) && (
+                    <select value={fSrc} onChange={e => setFSrc(e.target.value)} style={{ ...sel, borderColor: fSrc && fSrc !== "__internal__" ? "var(--c-8957e5)" : P.border }} aria-label="Filter by source: reviewer comments or internal findings">
+                      <option value="">All sources</option>
+                      <option value="__external__">Reviewer comments only</option>
+                      <option value="__unanswered__">Reviewer comments awaiting a response</option>
+                      <option value="__internal__">Internal findings only</option>
+                      {srcLogs.length > 0 && (
+                        <optgroup label="One comment log">
+                          {srcLogs.map(l => <option key={l.id} value={"log:" + l.id}>{l.label} ({l.n} open)</option>)}
+                        </optgroup>
+                      )}
+                      {fSrc.startsWith("log:") && !srcLogs.some(l => "log:" + l.id === fSrc) && <option value={fSrc}>{srcLabel}</option>}
+                    </select>
+                  )}
+                  {filtersOn && <Btn small variant="ghost" onClick={() => { setFDisc(""); setFSev(""); setFWho(""); setFSrc(""); }}>Clear</Btn>}
                   <Btn small variant="ghost" disabled={!shownOpen.length} onClick={() => exportPunchList("csv")} title="Download the punch list as shown (filters applied) as a spreadsheet that opens in Excel">{"\u2b07"} Excel</Btn>
                   <Btn small variant="ghost" disabled={!shownOpen.length} onClick={() => exportPunchList("pdf")} title="Open a print-ready copy of the punch list as shown (choose Save as PDF)">{"\ud83d\udda8"} PDF</Btn>
                   <Btn small variant="primary" disabled={!shownOpen.length || sendState.status === "sending"} onClick={sendPunchListToTeam}
@@ -18385,7 +18411,18 @@ function ProjectQAReviewsView({ project, onChange }) {
           </div>
           {sendState.msg && <div style={{ fontSize: 11.5, marginBottom: 8, color: sendState.status === "error" ? "var(--c-e5534b)" : "var(--c-3fb950)" }}>{sendState.msg}</div>}
           {shownOpen.length === 0 && <div style={{ color: P.textDim, fontSize: 12, marginBottom: 8 }}>No open items match these filters.</div>}
-          {openGroups.map(g => (
+          {toConfirm.length > 0 && (
+            <div style={{ marginBottom: 16, border: "1px solid var(--c-3fb950)", borderRadius: 8, padding: "8px 10px" }}>
+              <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", color: "var(--c-3fb950)", marginBottom: 2 }}>
+                {"\u2713"} Appear fixed - confirm ({toConfirm.length})
+              </div>
+              <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 8 }}>
+                The back-check found these fixed on the newest drawings. Check the evidence on each, then confirm it (it closes) or send it back to the punch list.
+              </div>
+              {toConfirm.map(f => renderFinding(f))}
+            </div>
+          )}
+          {stillOpenGroups.map(g => (
             <div key={g.name} style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", color: g.name === QA_DISCIPLINE_NONE ? P.textMuted : P.textDim, borderBottom: "1px solid " + P.border, paddingBottom: 4, marginBottom: 8 }}>
                 {g.name} ({g.rows.length})

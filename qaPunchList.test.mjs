@@ -19,7 +19,7 @@ assert.ok(start > 0 && end > start, "punch-list helpers not found in SettyPMS.ht
 const QA_EXTERNAL_SRC_COPY = 'const QA_EXTERNAL_SRC = { drchecks: "Dr.Checks", owner: "Owner", architect: "Architect", agency: "Agency" };\n';
 assert.ok(html.includes(QA_EXTERNAL_SRC_COPY.trim()), "QA_EXTERNAL_SRC changed in SettyPMS.html");
 const api = new Function(QA_EXTERNAL_SRC_COPY + html.slice(start, end) +
-  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS };")();
+  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs };")();
 
 test("discipline spellings fold to one name", () => {
   assert.equal(api.qaNormalizeDiscipline(" m "), "Mechanical");
@@ -181,15 +181,29 @@ test("the tab keeps its guard rails", () => {
   assert.ok(view.includes('sheetRefRpc("pms_qa_finding_set_assignment"'));
 });
 
-test("the tab has a back-check button that hands only the back-check to Claude", () => {
+test("one button runs the review; it finds the sets and back-checks first", () => {
+  // Per Sara (2026-12-03): no set picker and no separate back-check button.
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
-  assert.match(page, /Back-check open items \(\{backcheckCount\}\)/);
-  assert.match(page, /href=\{backcheckUrl\}/);
-  const m = /const backcheckUrl = [\s\S]*?\]\.join/.exec(page);
-  assert.ok(m, "backcheckUrl is built");
-  assert.match(m[0], /list_backcheck_candidates/);
-  assert.match(m[0], /ready_to_backcheck, never closed/);
-  assert.match(m[0], /kind:'backcheck'/);
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.ok(!/backcheckUrl|Back-check open items|aria-label="Set to review"|Other folder&hellip;/.test(view), "the picker or the back-check button came back");
+  assert.match(view, /\{"🤖"\} Run QA Review/);
+  const m = /const reviewUrl = [\s\S]*?\]\.join/.exec(view);
+  assert.ok(m, "reviewUrl is built");
+  assert.match(m[0], /find_latest_drawing_sets/);
+  assert.match(m[0], /back-check every open item/);
+  assert.match(m[0], /ready_to_backcheck/);
+  assert.match(m[0], /never close one yourself/);
+});
+
+test("items that appear fixed are shown apart, in green, with their own two buttons", () => {
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /Appear fixed - confirm \(\{toConfirm\.length\}\)/);
+  assert.match(view, /toConfirm\.map\(f => renderFinding\(f\)\)/);
+  assert.match(view, /Confirm fixed &amp; close/);
+  assert.match(view, /Not fixed - keep open/);
+  assert.match(view, /openStatusEditor\(f, "open"\)/);
+  assert.ok(!view.includes('"Ready to backcheck"') && !view.includes(">Ready to backcheck<"), "the old ambiguous button label is back");
 });
 
 test("key items sort first and keep their order otherwise", () => {
@@ -246,4 +260,89 @@ test("the team email carries the missing-backgrounds warning before the list", (
   // The tab passes the newest review's gaps to the email.
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.match(page, /backgroundGaps: latest && typeof qaBackgroundGaps === "function" \? qaBackgroundGaps\(latest\.checklist_results, latest\.coverage\) : \[\]/);
+});
+
+test("reviewer comments have one button that takes logs in and drafts responses; no ingest banner", () => {
+  // Per Sara (2026-12-03): the separate "Ingest with Claude" banner was confusing.
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.ok(!/ingestUrl|Ingest with Claude|Not yet in the ledger:/.test(view), "the ingest banner came back");
+  assert.match(view, /Respond to reviewer comments/);
+  assert.match(view, /\(awaitingResponse > 0 \|\| pendingLogs\.length > 0\) && \(/, "shown when logs are waiting, even with no open comment yet");
+  const m = /const responsesUrl = [\s\S]*?\]\.join/.exec(view);
+  assert.ok(m, "responsesUrl is built");
+  assert.match(m[0], /kind:'comment-log'/);
+  assert.match(m[0], /office drive/);
+  assert.match(m[0], /save_comment_responses/);
+  assert.match(m[0], /do not stop to ask/);
+  // Drafting stops at the drafts: the register is built once, from accepted responses (step 3).
+  assert.match(m[0], /do NOT build or file a Comments & Responses register now/);
+  assert.ok(!/file it with file_qa_report/.test(m[0]), "the Respond prompt files a register again");
+});
+
+test("reviewer comments are offered batch by batch: each log, the rest, and logs not taken in", () => {
+  const reviews = [
+    { id: 90, kind: "comment-log", source_doc: "CD Comments - DDC.xlsx", run_at: "2026-11-20T10:00:00Z" },
+    { id: 80, kind: "comment-log", source_doc: "DD Comments - DDC.xlsx", run_at: "2026-08-01T10:00:00Z" },
+    { id: 70, kind: "comment-log", source_doc: "SD Comments.pdf", run_at: "2026-05-01T10:00:00Z" },
+    { id: 60, kind: "review", set_name: "100% CD" },
+  ];
+  const rows = [
+    { id: 1, source: "owner", review_id: 90 }, { id: 2, source: "owner", review_id: 90 },
+    { id: 3, source: "agency", review_id: 80 }, { id: 4, source: "agency", review_id: 80, response: "Done." },
+    { id: 5, source: "owner", review_id: 70, response: "Will comply." },
+    { id: 6, source: "architect", review_id: 60 },
+    { id: 7, source: "qa", review_id: 60 },
+  ];
+  const b = JSON.parse(JSON.stringify(api.qaCommentBatches(reviews, rows, [{ attachment: "PRB comments 12-01.xlsx", date: "2026-12-01" }])));
+  assert.deepEqual(b.map((x) => x.value), ["log:90", "log:80", "other", "new:0"]);
+  assert.deepEqual(b.map((x) => x.count), [2, 1, 1, null]);
+  assert.equal(b[0].label, "CD Comments - DDC.xlsx (2026-11-20)");
+  assert.match(b[3].label, /^New, not taken in yet: PRB comments 12-01\.xlsx/);
+  // A fully answered log and internal findings are not offered.
+  assert.ok(!b.some((x) => x.reviewId === 70));
+  assert.deepEqual(JSON.parse(JSON.stringify(api.qaCommentBatches([], [], []))), []);
+  // The prompt narrows to the chosen batch.
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.match(page, /Answer ONLY the comments from " \+ batch\.label/);
+  assert.match(page, /aria-label="Which reviewer comments to respond to"/);
+  assert.match(page, /commentBatches\.length > 1 && \(/, "the selector shows only when there is a choice");
+});
+
+test("the register button appears once every comment of a log has an accepted response, and uses those responses", () => {
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  const reviews = [
+    { id: 90, kind: "comment-log", source_doc: "CD Comments.xlsx", run_at: "2026-11-20T10:00:00Z" },
+    { id: 80, kind: "comment-log", source_doc: "DD Comments.xlsx", run_at: "2026-10-01T10:00:00Z" },
+    { id: 50, kind: "comment-log", source_doc: "SD Comments.xlsx", run_at: "2026-02-01T10:00:00Z" },
+  ];
+  const rows = [
+    { review_id: 90, source: "owner", response: "Will comply." }, { review_id: 90, source: "owner", response: "Revised.", status: "closed" },
+    { review_id: 80, source: "agency", response: "Done." }, { review_id: 80, source: "agency", ai_response: { responseText: "draft" } },
+    { review_id: 50, source: "owner", response: "Ok." },
+  ];
+  const ready = JSON.parse(JSON.stringify(api.qaRegisterReadyLogs(reviews, rows, 120, now)));
+  assert.deepEqual(ready.map((x) => x.reviewId), [90], "DD has a comment with only a draft; SD is older than 120 days");
+  assert.equal(ready[0].count, 2);
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  const m = /const registerUrl = [\s\S]*?\]\.join/.exec(view);
+  assert.ok(m, "registerUrl is built");
+  assert.match(m[0], /ACCEPTED response/);
+  assert.match(m[0], /never Claude's draft/);
+  assert.match(m[0], /no DRAFT marking/);
+  assert.match(view, /Build response register/);
+  assert.match(view, /Respond to reviewer comments<\/b> puts a draft answer on each comment \(no register yet\)/, "the tab says what to do, step by step");
+});
+
+test("the punch list filters by source: reviewer comments, unanswered ones, internal findings, or one comment log", () => {
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /aria-label="Filter by source: reviewer comments or internal findings"/);
+  for (const v of ["__external__", "__unanswered__", "__internal__"]) assert.ok(view.includes('value="' + v + '"'), v + " option missing");
+  assert.match(view, /fSrc\.startsWith\("log:"\) \? String\(f\.review_id\) === fSrc\.slice\(4\)/);
+  // The filter is named in the email and the export, and Clear resets it.
+  assert.match(view, /const filterParts = \[[^\]]*srcLabel\]/);
+  assert.match(view, /"This list is filtered: " \+ filterParts\.join/);
+  assert.match(view, /setFWho\(""\); setFSrc\(""\); \}\}>Clear/);
 });

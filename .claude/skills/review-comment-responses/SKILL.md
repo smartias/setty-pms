@@ -168,6 +168,15 @@ call): `projectNumber`, `respondingSet`, and for each row `findingId`,
 
 ## Step 5: The register that goes back
 
+**Only when asked, and only from accepted responses.** Drafting (Steps 0
+to 4) ends with the drafts in the QA Reviews tab; it does not build a
+register. A person reviews each draft there and accepts or edits it. The
+register is built later, as its own request (the QA tab's "Build response
+register" button, which appears once every comment of a log has an accepted
+response), from the ACCEPTED `response` and `response_disposition` on each
+row, never from `ai_response`. One register per comment log; that way there
+is never a draft register and a final one filed side by side.
+
 Reviewers want their own list back with the response column filled, in their
 format where one exists (a DrChecks export is answered in DrChecks by the
 engineer; the register you build is the working copy). Build it with the
@@ -177,8 +186,7 @@ engineer; the register you build is the working copy). Build it with the
 
 One row per ledger row, in the reviewer's numbering order, the response text
 exactly as saved. Add a short cover block: project, set the responses
-accompany, date, "DRAFT: pending engineer review" until the engineer says
-otherwise. Then **`file_qa_report`** with title `Review Comment Responses -
+accompany, date. Then **`file_qa_report`** with title `Review Comment Responses -
 <source_doc without extension>` so the register lands in a dated folder
 under Design Reports and Narratives, and hand back the folder link.
 
@@ -186,7 +194,8 @@ under Design Reports and Narratives, and hand back the folder link.
 
 Lead with counts by disposition, then the `no-change` and `defer` rows in
 full (those are the ones the engineer will argue with), then everything
-flagged `needsVerify`, then the link to the filed register. Say plainly:
+flagged `needsVerify` (and, for a register request, the link to the filed
+register). Say plainly:
 "Drafts are in QA Reviews for your sign-off; nothing has gone back to the
 reviewer."
 
