@@ -94,6 +94,10 @@ browser (PMS pages) or from the connector (app permissions).
   folder keeps its library, a new folder goes to the region's library, NY
   otherwise. Proposals and Contracts stay on NY. The PMS pages, the add-in and
   the connector do not use it yet; each is its own PR.
+  Update 2026-12-03: the PMS pages, Field Photos, Site Report, Transmittal and
+  the Outlook and Word panes now use it. The connector still does not. Admin
+  onboarding (`grantSpAccess`, `spDrivesToGrant`) invites a new person on the
+  three NY libraries plus every enabled region's own library.
 - Where the connector looks for one project's files is `project.fileStorage`
   ("", `sharepoint`, `drive`, `both`; Overview tab, "Claude searches documents
   in"). Empty means the region's rule (`pms_regions`): SharePoint, plus the

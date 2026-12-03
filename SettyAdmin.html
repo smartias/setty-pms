@@ -410,9 +410,11 @@ const roleLabel = (r) => r === "qaqc" ? "QA/QC" : r.replace("_", " ");
 const roleOpts = (sel) => ROLES.map(o => `<option value="${o}" ${o === sel ? "selected" : ""}>${roleLabel(o)}</option>`).join("");
 
 // ── SharePoint onboarding (Graph sharing invitations) ────────────────────────
-// Grants a new person access to the NYCProjects document libraries by inviting
-// them on each library ROOT (Files.ReadWrite.All — already consented; no new
-// IT approvals). Uses the same c4739c11 registration as the PMS, so its MSAL
+// Grants a new person access to the Setty SharePoint libraries by inviting
+// them on each library ROOT: the three NYCProjects libraries below, plus every
+// enabled region's own project library (pms_regions.sp_drive_id, filled in by
+// the Regions tab) — see spDrivesToGrant(). (Files.ReadWrite.All — already
+// consented; no new IT approvals.) Uses the same c4739c11 registration as the PMS, so its MSAL
 // token cache is shared — if the admin has used the PMS in this browser the
 // token is acquired silently. Teams team membership (project channels/OneNote
 // notebooks) still needs a Teams owner: that Graph write scope isn't granted.
@@ -421,6 +423,27 @@ const SP_DRIVES = [
   { label: "Proposals",                id: "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BD05MwIg6LcTbBQFEDE4JKC" },
   { label: "Contracts",                id: "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BDwTLUC_kC6TYDhC8BfQTMb" },
 ];
+// The libraries to invite a person on: the NY ones above, plus each enabled
+// region's own project library (DC, Baltimore…) that has a drive id saved.
+// Everyone gets every library, as they always got all three NY ones; to grant
+// only a person's own region, filter `regions` on the person's team here.
+// Returns { drives, problem } — problem is set when the region list could not
+// be read, so the caller reports a partial grant instead of silently skipping.
+async function spDrivesToGrant() {
+  const drives = SP_DRIVES.slice();
+  let problem = "";
+  try {
+    const regions = await sb("GET", "/rest/v1/pms_regions?select=team,region_name,enabled,sp_drive_id&order=team.asc");
+    const have = new Set(drives.map(d => d.id));
+    for (const r of regions || []) {
+      const id = String(r.sp_drive_id || "").trim();
+      if (r.enabled === false || !id || have.has(id)) continue;   // NY's own row repeats the first library
+      have.add(id);
+      drives.push({ label: (r.region_name || r.team) + " project library", id });
+    }
+  } catch (e) { problem = "couldn't read the region libraries (" + e.message + ")"; }
+  return { drives, problem };
+}
 let _msalApp = null;
 async function graphToken(interactiveOk) {
   if (!window.msal) throw new Error("MSAL script not loaded");
@@ -449,18 +472,20 @@ async function graphToken(interactiveOk) {
   const res = await _msalApp.loginPopup({ scopes });
   return res.accessToken;
 }
-// Returns { granted: [lib…], failed: [{lib, error}…] }
+// Returns { granted: [lib…], failed: [{lib, error}…], total }
 async function grantSpAccess(email, interactiveOk) {
   const token = await graphToken(interactiveOk);
+  const { drives, problem } = await spDrivesToGrant();
   const granted = [], failed = [];
-  for (const d of SP_DRIVES) {
+  if (problem) failed.push({ lib: "Regional libraries", error: problem });
+  for (const d of drives) {
     const invite = async (sendInvitation) => fetch(
       "https://graph.microsoft.com/v1.0/drives/" + d.id + "/root/invite", {
         method: "POST",
         headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
         body: JSON.stringify({
           recipients: [{ email }], requireSignIn: true, sendInvitation,
-          roles: ["write"], message: "You've been onboarded to the Setty PMS — this grants access to the NYCProjects libraries.",
+          roles: ["write"], message: "You've been onboarded to the Setty PMS — this grants access to the Setty project libraries.",
         }),
       });
     try {
@@ -470,7 +495,7 @@ async function grantSpAccess(email, interactiveOk) {
       else failed.push({ lib: d.label, error: res.status + " " + (await res.text()).slice(0, 120) });
     } catch (e) { failed.push({ lib: d.label, error: e.message }); }
   }
-  return { granted, failed };
+  return { granted, failed, total: drives.length + (problem ? 1 : 0) };
 }
 // Inline button feedback. The #status toast sits at the top of the page and is
 // easy to miss when the roster is scrolled down (reported 2026-08-04), and the
@@ -513,7 +538,7 @@ async function grantSpForRow(btn, email) {
   await withBtn(btn, "granting…", "granted", async () => {
     const r = await grantSpAccess(email, true);
     if (r.failed.length) {
-      const msg = "Granted " + r.granted.length + "/" + SP_DRIVES.length + " — failed: " + r.failed.map(f => f.lib + " (" + f.error + ")").join("; ");
+      const msg = "Granted " + r.granted.length + "/" + r.total + " — failed: " + r.failed.map(f => f.lib + " (" + f.error + ")").join("; ");
       toast("📁 " + msg, "error");
       throw new Error(msg);
     }
@@ -924,7 +949,7 @@ async function addRole() {
       const r = await grantSpAccess(email, false);
       spNote = r.failed.length === 0
         ? " · 📁 SharePoint access granted"
-        : " · 📁 SP partial (" + r.granted.length + "/" + SP_DRIVES.length + ") — use the row button to retry";
+        : " · 📁 SP partial (" + r.granted.length + "/" + r.total + ") — use the row button to retry";
     } catch (_) { spNote = " · 📁 click “SP access” on their row to grant SharePoint"; }
     toast("Added " + email + mailNote + spNote, mailNote.includes("failed") ? "error" : "success");
   } catch (e) { toast(e.message, "error"); }
