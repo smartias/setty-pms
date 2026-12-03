@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v241-qa-short-directions";
+    window.__appVersion = "2026-12-03-pms-v242-qa-short-directions";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -2760,6 +2760,11 @@ const CSS = `
   label:has(> input:focus-visible){outline:2px solid ${P.accentLight};outline-offset:2px;}
   .pms-skip-link{position:absolute;left:-9999px;top:0;z-index:10000;background:${P.card};color:${P.accentLight};padding:10px 16px;border-radius:0 0 8px 0;font-size:13px;font-weight:600;}
   .pms-skip-link:focus{left:0;}
+  /* Primary nav: on a narrow screen the bar scrolls sideways instead of
+     squashing its labels onto two lines and running off the page. */
+  .pms-nav{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+  .pms-nav::-webkit-scrollbar{display:none;}
+  .pms-nav > *{flex-shrink:0;white-space:nowrap;}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;}}
 `;
 
@@ -23386,12 +23391,15 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         ← Back to Dashboard
       </button>
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
+      {/* Wraps on narrow screens: without flexWrap the button row on the right
+          kept its width and squeezed the title column to one letter wide
+          (the h1's overflowWrap "anywhere" lets it shrink that far). */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12, marginBottom: 20 }}>
+        <div style={{ flex: "1 1 280px", minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 6 }}>
             {nameDraft == null ? (
               <React.Fragment>
-                <h1 style={{ fontSize: 22, fontWeight: 700, color: P.text, margin: 0, paddingBottom: 4, maxWidth: 640, overflowWrap: "anywhere" }}>{project.name || "(no name)"}</h1>
+                <h1 style={{ fontSize: 22, fontWeight: 700, color: P.text, margin: 0, paddingBottom: 4, maxWidth: 640, minWidth: 0, overflowWrap: "anywhere" }}>{project.name || "(no name)"}</h1>
                 <button type="button" onClick={() => setNameDraft(project.name || "")} title="Rename this project"
                   style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6, color: P.textMuted, cursor: "pointer", fontSize: 12, padding: "3px 8px" }}>
                   Rename
@@ -23402,7 +23410,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 <input value={nameDraft} autoFocus aria-label="New project name"
                   onChange={e => setNameDraft(e.target.value)}
                   onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commitRename(); } else if (e.key === "Escape") { setNameDraft(null); } }}
-                  style={{ fontSize: 22, fontWeight: 700, background: "none", border: "none", color: P.text, borderBottom: `2px solid ${P.accent}`, paddingBottom: 4, width: 440 }} />
+                  style={{ fontSize: 22, fontWeight: 700, background: "none", border: "none", color: P.text, borderBottom: `2px solid ${P.accent}`, paddingBottom: 4, width: 440, maxWidth: "100%", boxSizing: "border-box" }} />
                 <button type="button" onClick={commitRename} disabled={!String(nameDraft).trim()}
                   style={{ background: P.accent, border: "none", borderRadius: 6, color: "#fff", cursor: String(nameDraft).trim() ? "pointer" : "not-allowed", opacity: String(nameDraft).trim() ? 1 : 0.5, fontSize: 12, fontWeight: 600, padding: "4px 10px" }}>
                   Save name
@@ -23763,7 +23771,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             );
           })()}
         </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           {/* Ask Claude menu — every Claude hand-off for this project in one
               dropdown. Prompt builders live in AskClaudeMenu (defined near
               ProjectCard); connector instructed FIRST, briefing entry keeps the
@@ -39138,7 +39146,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       )}
 
       {/* ── Nav bar ── */}
-      <nav aria-label="Primary" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, padding: "0 32px", display: "flex", alignItems: "center", gap: 24, height: 54, position: "sticky", top: 0, zIndex: 100 }}>
+      <nav aria-label="Primary" className="pms-nav" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, padding: "0 32px", display: "flex", alignItems: "center", gap: 24, height: 54, position: "sticky", top: 0, zIndex: 100 }}>
         <h1
           onClick={handlePmsLogoClick}
           title={"v" + (window.__appVersion || "")}
