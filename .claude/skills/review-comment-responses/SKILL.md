@@ -190,6 +190,46 @@ accompany, date. Then **`file_qa_report`** with title `Review Comment Responses 
 <source_doc without extension>` so the register lands in a dated folder
 under Design Reports and Narratives, and hand back the folder link.
 
+## Step 6: Lessons from the comments (offer, then on a yes)
+
+A reviewer who asked for something on this job will ask for it on the next
+one. Once the drafts are saved, **offer once**: "Want me to turn the
+recurring asks in this log into suggested lessons for future QA reviews?"
+Do it only on a yes, or when the request itself asked to harvest comments
+("harvest the review comments into the knowledge layer" is a request on its
+own, with no log to answer: start here).
+
+1. **`list_comment_lesson_candidates`** with `projectNumber` (this log's
+   project), or `owner` for a back-fill across that client's jobs. It
+   returns the external comments no lesson links to yet, grouped by owner
+   and discipline, each with `commentId`, the comment, the design team's
+   answer (`settyResponse`) and the back-check note (`outcome`). Comments
+   addressed to the architect or structural engineer are left out.
+2. **Draft one lesson per recurring ask**, not one per comment. A group can
+   hold several asks; a lone comment is enough when it shows how that client
+   reviews (a requirement they enforce, a format they want, a check they
+   always make). Skip typos, one-off questions answered for that site, and
+   decisions about that building alone.
+3. **Write it in your own words.** What a designer should do before the
+   next submission to that client, and why, in 1 to 3 sentences, citing the
+   client's own standard when the comment names one (e.g. SCA design
+   requirements 6.1.6). Never quote the reviewer and never name them: the
+   connector refuses a summary that copies 8 or more words of a comment.
+4. **Save** each with `save_knowledge {automated: true, agency, discipline,
+   linkedComments: [every commentId it rests on], source: "<log file
+   name(s)>, comments <numbers>"}`. Spell `agency` the way the knowledge
+   layer already does (`agencyNamesInUse`: SCA, DASNY, NYCEDC, BPL, ...),
+   not the project's long Owner text. Leave out `projectNumber` for a
+   client lesson. A firm-wide lesson (no agency) must rest on comments from
+   2+ projects; the connector refuses it otherwise.
+5. **Report** how many lessons were queued and from how many comments, and
+   say plainly: "Queued for review in the Intelligence console; no QA review
+   reads them until a reviewer approves them." The linked comments leave the
+   candidate list, so a second run does not draft them again.
+
+The automated queue holds 50 suggestions per person: on a large back-fill,
+stop at that point and say how many groups remain.
+
 ## Report in the chat
 
 Lead with counts by disposition, then the `no-change` and `defer` rows in
@@ -207,3 +247,5 @@ reviewer."
 - Do not send, forward, or draft an email to the reviewer unless asked, and
   then only as a draft for the engineer.
 - Do not close or dismiss an external row.
+- Do not save a lesson from comments without `linkedComments`, and never
+  copy the reviewer's wording into one.

@@ -67,6 +67,7 @@ import { rankByQuery, closeByQuery, CLOSE_QUERY_NOTE, pickByMeaning, BY_MEANING_
 import { lazyModule } from "./lazyModule.ts";
 import { buildLabel, deploymentIdFromEnv } from "./buildLabel.ts";
 import { buildQaReviewPacket } from "./qaReviewPacket.ts";
+import { commentLessonCandidates, verbatimRun, commentLessonScopeError, COMMENT_LINK_TYPE } from "./commentLessons.ts";
 // set_project_fee: what may be written into the Fee Calculator and what is
 // refused. Pure; see feeCalculator.test.mjs.
 import { extractSheetTables, orientSheetItems, type SheetTextItem, type SheetTable } from "./scheduleExtract.ts";
@@ -16516,6 +16517,68 @@ mcp.tool("list_lesson_candidates", {
   },
 });
 
+// ─── REVIEW COMMENTS → LESSONS: list_comment_lesson_candidates ─────────────
+// The comment half of the lesson loop (commentLessons.ts): external reviewer
+// comments in the QA ledger that no lesson links to yet, grouped by owner and
+// discipline. Read-only; the saves go through save_knowledge linkedComments.
+mcp.tool("list_comment_lesson_candidates", {
+  description:
+    "Which reviewer comments has the firm NOT yet turned into a lesson? Reads the external comments in the QA " +
+    "ledger (owner, agency, DrChecks and architect comment logs) and the knowledge layer, and returns the comments " +
+    "no lesson links to, GROUPED by owner and discipline, asks seen on the most projects first. Use it when asked " +
+    "to harvest review comments into the knowledge layer, or after a comment log has been worked. Then draft ONE " +
+    "lesson per recurring ask (a group can hold several asks; a lone comment is enough when it shows how that " +
+    "client reviews): write what a designer should do before the next submission to that client and why, in your " +
+    "own words, never the reviewer's (no long quotation, no names), and save it with save_knowledge {automated: " +
+    "true, agency: <the client, spelled as in agencyNamesInUse>, discipline, linkedComments: [...every commentId " +
+    "it rests on]}. A firm-wide lesson (no agency) needs comments from 2+ projects. Skip comments that are only " +
+    "typos, one-off questions answered for that site, or decisions about that building alone. Every such save is " +
+    "a SUGGESTION a reviewer approves in the Intelligence console: say so. Internal: never quote to a client. Read-only.",
+  inputSchema: z.object({
+    owner: z.string().optional().describe("Only this owner's projects (text as in the project's Owner field, partial match, e.g. 'School Construction', 'DASNY')."),
+    projectNumber: z.string().optional().describe("Only one project (number OR name)."),
+    discipline: z.string().optional().describe("Only one discipline, e.g. 'Mechanical'."),
+    limit: z.number().optional().describe("Groups to return (default 10, max 40)."),
+  }),
+  handler: async ({ owner, projectNumber, discipline, limit }) => {
+    let only: string | null = null;
+    if (projectNumber) {
+      const pid = await resolveProjectId(projectNumber);
+      if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+      only = String((await getProjectById(pid))?.projectNumber || "").trim().toLowerCase() || null;
+    }
+    // Visible projects only (getProjects applies projects.view); a merged
+    // duplicate keeps its number, so the live record wins.
+    const byNumber = new Map<string, any>();
+    for (const x of await getProjects()) {
+      const n = String(x?.projectNumber ?? "").trim();
+      if (!n || (only && n.toLowerCase() !== only)) continue;
+      if (owner && !String(x?.owner ?? "").toLowerCase().includes(owner.trim().toLowerCase())) continue;
+      if (!byNumber.has(n) || byNumber.get(n)?.archived) byNumber.set(n, x);
+    }
+    if (!byNumber.size) return asText({ error: "No visible project matches." + (owner ? ` Owner filter: "${owner}".` : ""), nextStep: "Check the owner text with get_project, or drop the filter." });
+    let rows: any[], lessons: any[];
+    try {
+      rows = await sbGetAll("pms_qa_findings?select=id,project,source,discipline,title,evidence,status,status_note,sheets,created_at" +
+        "&source=not.in.(qa,ripple,rfi,submittal)&status=neq.dismissed" +
+        (discipline ? "&discipline=ilike." + encodeURIComponent(discipline.trim()) : "") + "&order=project,id");
+      // Suggested lessons cover their comments too: a draft already queued must not be drafted again.
+      lessons = await sbGetAll("pms_lessons?select=status,agency,linked_records&status=in.(approved,suggested)");
+    } catch (e) {
+      return asText({ error: `Could not read the comments or the lessons: ${String((e as any)?.message ?? e).slice(0, 200)}` });
+    }
+    const out = commentLessonCandidates(rows, lessons,
+      [...byNumber.entries()].map(([n, x]) => ({ projectNumber: n, owner: x?.owner ?? null, name: x?.name ?? null })),
+      { groupLimit: Math.min(Math.max(Math.trunc(Number(limit) || 10), 1), 40) });
+    return asText({
+      ...out,
+      note: out.withoutALesson
+        ? "Draft one lesson per recurring ask, paraphrased, and save each with save_knowledge {automated: true, agency, discipline, linkedComments}: it queues for review and those comments then leave this list. `settyResponse` is what the design team answered in the register; `outcome` is the back-check note. aimedAtOthers counts comments addressed to the architect or structural engineer, left out. Internal: never quote to a client."
+        : "Every external comment on the visible projects is already linked to a lesson, or is addressed to another party.",
+    });
+  },
+});
+
 mcp.tool("save_knowledge", {
   description:
     "Save a durable finding to Setty's SHARED project knowledge record (the knowledge layer) in the PMS. " +
@@ -16553,8 +16616,9 @@ mcp.tool("save_knowledge", {
     allowDuplicate: z.boolean().optional().describe("Set true ONLY after this tool returned possibleDuplicate and the user confirmed the new entry is genuinely different."),
     automated: z.boolean().optional().describe("Set true when this save comes from an automated pipeline or batch extraction (e.g. a QC memo run) rather than a finding the user personally confirmed in this conversation. Automated entries always queue for human review."),
     linkedRfis: z.array(z.object({ project: z.string(), number: z.string() })).max(60).optional().describe("The RFIs this lesson rests on, e.g. [{project:'SAPX196006.00', number:'RFI-158'}]. Pass them whenever a lesson comes from RFIs (list_lesson_candidates): it is how the firm knows which preventable RFIs already have a lesson."),
+    linkedComments: z.array(z.number().int().positive()).max(60).optional().describe("The reviewer comments (QA ledger row ids, `commentId` from list_comment_lesson_candidates) this lesson rests on. Pass them whenever a lesson comes from review comments: they leave the candidate list, the save always queues for review, the summary must paraphrase them (a long verbatim run is refused), and a firm-wide lesson (no agency, no project) needs comments from 2+ projects."),
   }),
-  handler: async ({ summary, projectNumber, agency, discipline, source, allowDuplicate, automated, linkedRfis }) => {
+  handler: async ({ summary, projectNumber, agency, discipline, source, allowDuplicate, automated, linkedRfis, linkedComments }) => {
     // Identity is not optional here. The old no-write rule existed because
     // sign-in was a boolean gate; an unattributed knowledge row would be
     // exactly that failure again.
@@ -16587,6 +16651,31 @@ mcp.tool("save_knowledge", {
         error: "Your role does not have the knowledge.contribute capability" + (pn ? ` for project ${pn}` : "") + ".",
         nextStep: "An admin can grant it on the Users & Roles tab of the Admin console.",
       });
+    }
+
+    // Lessons drawn from reviewer comments (commentLessons.ts): every id must be
+    // an external ledger row on a project the caller can see; the summary must
+    // paraphrase them; firm-wide needs two projects.
+    let commentLinks: { type: string; finding_id: number; project: string }[] = [];
+    if (linkedComments?.length) {
+      const ids = [...new Set(linkedComments)];
+      const found = await sbGet("pms_qa_findings?select=id,project,source,title,evidence&id=in.(" + ids.join(",") + ")");
+      const byId = new Map((Array.isArray(found) ? found : []).map((r: any) => [Number(r.id), r]));
+      const bad = ids.filter((id) => {
+        const r: any = byId.get(id);
+        return !r || ["qa", "ripple", "rfi", "submittal"].includes(String(r.source || "qa").toLowerCase()) || !projectVisible(caps, r.project);
+      });
+      if (bad.length) {
+        return asText({ error: `Not reviewer comments you can link: ${bad.join(", ")}. linkedComments takes the commentId values list_comment_lesson_candidates returns (external comments on projects you can see).` });
+      }
+      const rows = ids.map((id) => byId.get(id) as any);
+      const quoted = verbatimRun(summary, rows.flatMap((r) => [r.title, r.evidence]));
+      if (quoted) {
+        return asText({ error: `Nothing was saved: the summary repeats the comment word for word ("${quoted}"). Lessons from review comments paraphrase the reviewer: say what to do and why in your own words, then retry.` });
+      }
+      const scopeError = commentLessonScopeError({ agency, projectNumber: pn, commentProjects: rows.map((r) => String(r.project)) });
+      if (scopeError) return asText({ error: "Nothing was saved. " + scopeError });
+      commentLinks = rows.map((r) => ({ type: COMMENT_LINK_TYPE, finding_id: Number(r.id), project: String(r.project) }));
     }
 
     // Queue ceiling: outstanding suggestions by this caller, not lifetime.
@@ -16649,7 +16738,9 @@ mcp.tool("save_knowledge", {
     // Sensitive-terms gate (2026-11-06): contract/insurance/legal language
     // queues too, project-scoped or not — see KNOWLEDGE_SENSITIVE_TERMS.
     const sensitiveTerm = knowledgeSensitiveTerm(summary, source);
-    const status = pn && !isAutomated && !sensitiveTerm ? "approved" : "suggested";
+    // A lesson drawn from reviewer comments always queues: it generalises what
+    // one client's reviewer asked, which a person checks before reviews use it.
+    const status = pn && !isAutomated && !sensitiveTerm && !commentLinks.length ? "approved" : "suggested";
     // The same shape the mining passes write, so one reader serves both.
     const rfiLinks = (linkedRfis ?? [])
       .map((x) => ({ type: "rfi", rfi_id: String(x.number ?? "").trim(), project: String(x.project ?? "").trim() }))
@@ -16664,7 +16755,8 @@ mcp.tool("save_knowledge", {
       origin: isAutomated ? "mined" : "connector",
       author_email: caller.email,
       author_name: caller.name,
-      ...(rfiLinks.length ? { linked_records: rfiLinks, source_type: "rfi" } : {}),
+      ...(rfiLinks.length || commentLinks.length
+        ? { linked_records: [...rfiLinks, ...commentLinks], source_type: rfiLinks.length ? "rfi" : "comment" } : {}),
     });
 
     return asText({
@@ -16674,9 +16766,13 @@ mcp.tool("save_knowledge", {
         project: pn, agency: agency?.trim() || null,
         author: caller.email,
         ...(rfiLinks.length ? { linkedRfis: rfiLinks.length } : {}),
+        ...(commentLinks.length ? { linkedComments: commentLinks.length } : {}),
         ...(sensitiveTerm ? { heldForReview: "sensitive-terms", matchedTerm: sensitiveTerm } : {}),
       },
-      note: isAutomated
+      note: commentLinks.length && !isAutomated
+        ? "Queued as a SUGGESTION — NOT live. Lessons drawn from reviewer comments always go through human review " +
+          "in the Intelligence console (Project Knowledge tab) before any review reads them. Tell the user it is queued, not shared."
+        : isAutomated
         ? "Queued as a SUGGESTION — automated/pipeline entries always go through human review in the " +
           "Intelligence console (Project Knowledge tab), even project-scoped ones. Report it as pending review."
         : sensitiveTerm

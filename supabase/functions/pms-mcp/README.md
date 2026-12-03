@@ -2256,6 +2256,33 @@ RFIs were tagged preventable and 64 lessons came from RFIs.
   project, names it in `source_reference`. Rules and tests: `rfiRootCause.ts`.
 - `rfi_root_cause_summary` reports `coverage`: RFIs in the log with no tag.
 
+## From a review comment to a lesson (`list_comment_lesson_candidates`)
+
+External comments (owner, agency, DrChecks, architect) are ledger rows
+(`record_qa_findings kind:'comment-log'`). On 2026-12-03 there were 454 on 9
+projects and no lesson or agency preference cited one. This is the RFI loop
+above, for comments (`commentLessons.ts`, `commentLessons.test.mjs`):
+
+- `list_comment_lesson_candidates` (read-only) returns the external comments
+  no lesson links to, on projects the caller can see, grouped by owner and
+  discipline, asks on the most projects first (`firmWideEligible` when on 2+).
+  Leaves out dismissed rows and comments addressed to the architect or
+  structural engineer (`isAimedAtOthers`: "For reference: ..." or every cited
+  sheet marked (Arch)/(Struct)). Returns `agencyNamesInUse` so lessons spell
+  the client the way existing ones do.
+- `save_knowledge {linkedComments: [ids]}` writes
+  `linked_records [{type:"qa_comment", finding_id, project}]` and
+  `source_type "comment"`. Rules (owner's call, 2026-12-03): every id must be
+  an external row on a visible project; the summary must paraphrase (a run of
+  8+ words copied from a comment's title or evidence is refused,
+  `verbatimRun`); a firm-wide lesson (no agency, no project) needs comments
+  from 2+ projects, one comment is enough for a client lesson; and the save
+  always queues as `suggested`, project-scoped or not.
+- Covered = an approved or suggested lesson links the row. Rejected lessons
+  release their comments back to the list.
+- The review-comment-responses skill offers the harvest after drafting
+  responses (Step 6) and runs it as a back-fill on request.
+
 ## The checklist review routine (`start_checklist_routine` / `propose_checklist_items`)
 
 A preventable RFI that no checklist item covers (`pms_rfi_root_causes`:

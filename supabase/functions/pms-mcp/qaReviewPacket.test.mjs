@@ -255,3 +255,19 @@ test("the handler reads only the owner's visible projects and leaves internal an
   assert.match(reader, /source=not\.in\.\(qa,ripple,rfi,submittal\)/);
   assert.match(reader, /status=neq\.dismissed/);
 });
+
+test("comments addressed to the architect come last in their discipline, and dates say logged", () => {
+  const data = { projects: [{ projectNumber: "SAPX111111.00" }], rows: [
+    { project: "SAPX111111.00", source: "owner", discipline: "Mechanical", title: "For reference: CM 52 (A212): ceiling heights", sheets: ["A212 30% DD (Arch)"], status: "open", created_at: "2026-12-02T00:00:00Z" },
+    { project: "SAPX111111.00", source: "owner", discipline: "Mechanical", title: "CM 9 (M-101): kitchen hood ceiling clash", sheets: ["A101 (Arch)"], status: "open", created_at: "2026-11-01T00:00:00Z" },
+    { project: "SAPX111111.00", source: "owner", discipline: "Mechanical", title: "CM 8 (M102): verify return duct length", sheets: ["M102.00 30% DD"], status: "open", created_at: "2026-10-01T00:00:00Z" },
+  ] };
+  const oc = summarizeOwnerComments(data, { projectNumber: "SAPX000000.00", owner: "SCA" });
+  assert.deepEqual(oc.listed.map((x) => x.comment.slice(0, 5)), ["CM 8 ", "For r", "CM 9 "]);
+  assert.equal(oc.listed[0].aimedAtOthers, undefined);
+  assert.equal(oc.listed[1].aimedAtOthers, true, "a 'For reference' comment");
+  assert.equal(oc.listed[2].aimedAtOthers, true, "every sheet it cites is the architect's");
+  assert.equal(oc.listed[0].logged, "2026-10-01");
+  assert.equal("raised" in oc.listed[0], false);
+  assert.match(oc.note, /`logged` is when the register was loaded/);
+});
