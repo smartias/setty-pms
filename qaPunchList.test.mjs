@@ -343,7 +343,8 @@ test("the register button appears once every comment of a log has an accepted re
   assert.match(m[0], /never Claude's draft/);
   assert.match(m[0], /no DRAFT marking/);
   assert.match(view, /Build response register/);
-  assert.match(view, /Respond to reviewer comments<\/b> puts a draft answer on each comment \(no register yet\)/, "the tab says what to do, step by step");
+  assert.match(view, /<b>Reviewer comments:<\/b> <b>\{"\\u2460"\} Respond<\/b> drafts an answer on each/, "the tab says what to do, step by step");
+  assert.match(view, /<b>QA items:<\/b> Run QA Review/);
 });
 
 test("the punch list filters by source: reviewer comments, unanswered ones, internal findings, or one comment log", () => {

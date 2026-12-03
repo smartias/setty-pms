@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v240-qa-resolve-backcheck-close";
+    window.__appVersion = "2026-12-03-pms-v241-qa-short-directions";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17968,10 +17968,8 @@ function ProjectQAReviewsView({ project, onChange }) {
         <div>
           <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 2 }}>QA Reviews</div>
           <div style={{ fontSize: 12, color: P.textDim, lineHeight: 1.5, maxWidth: 640 }}>
-            This project&apos;s QA punch list: review findings and reviewer comments, grouped by the discipline that fixes them.
-            Claude drafts and back-checks; a person assigns, answers and closes. Findings stay on this project.
-            QA is for design, before the set goes out; RFI and submittal flags from construction are listed separately at the bottom.
-            <br />Reviewer comments (owner, agency, architect): <b>{"\u2460"} Respond to reviewer comments</b> puts a draft answer on each comment (no register yet) {"\u2192"} <b>{"\u2461"} accept or edit</b> each draft on its card below {"\u2192"} <b>{"\u2462"} Build response register</b> appears when every comment in a log has an accepted answer, and files the one register that goes back.
+            <b>QA items:</b> Run QA Review {"\u2192"} fix an item and press <b>Resolved - ready for back-check</b> {"\u2192"} the next review checks the drawings {"\u2192"} <b>Close</b>.
+            <br /><b>Reviewer comments:</b> <b>{"\u2460"} Respond</b> drafts an answer on each {"\u2192"} <b>{"\u2461"} accept or edit</b> each one {"\u2192"} <b>{"\u2462"} Build response register</b>.
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
