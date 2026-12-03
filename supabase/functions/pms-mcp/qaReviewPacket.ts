@@ -103,6 +103,16 @@ export interface QaPacketDeps {
 const INTERNAL_SOURCES = new Set(["qa", "ripple", "rfi", "submittal"]);
 export const isExternalComment = (f: { source?: string | null }) => !INTERNAL_SOURCES.has(String(f?.source || "qa").toLowerCase());
 
+// A reviewer comment addressed to another party (the architect, the structural
+// engineer) and logged "for reference": PS 9's register files them as
+// "For reference: CM 61 (A941): ..." citing "A941 30% DD (Arch)". They show what
+// the reviewer looks at, but they are not about our drawings.
+export function isAimedAtOthers(f: { title?: string | null; sheets?: unknown }): boolean {
+  if (/^\s*for reference\b/i.test(String(f?.title ?? ""))) return true;
+  const sheets = Array.isArray(f?.sheets) ? (f!.sheets as unknown[]).map(String) : [];
+  return sheets.length > 0 && sheets.every((x) => /\((arch|architectural|struct|structural|civil|landscape)\)/i.test(x));
+}
+
 // What the same owner's reviewers flagged on their other jobs, as checks to
 // run on this set. Spread across disciplines (one at a time, newest first in
 // each) so one long mechanical log does not crowd out the electrical comments.
@@ -120,7 +130,10 @@ export function summarizeOwnerComments(
   if (!rows.length) return null;
   const discOf = (r: any) => String(r.discipline || "").trim() || "Unassigned";
   const byDisc = new Map<string, any[]>();
-  for (const r of rows.slice().sort((x, y) => String(y.created_at ?? "").localeCompare(String(x.created_at ?? "")))) {
+  // Newest first, but comments addressed to another party after ours.
+  const ordered = rows.slice().sort((x, y) => Number(isAimedAtOthers(x)) - Number(isAimedAtOthers(y))
+    || String(y.created_at ?? "").localeCompare(String(x.created_at ?? "")));
+  for (const r of ordered) {
     (byDisc.get(discOf(r)) ?? byDisc.set(discOf(r), []).get(discOf(r))!).push(r);
   }
   const picked: any[] = [];
@@ -137,10 +150,11 @@ export function summarizeOwnerComments(
     listed: picked.map((r) => ({
       project: r.project, source: r.source ?? null, discipline: r.discipline ?? null,
       comment: String(r.title ?? "").replace(/\s+/g, " ").trim().slice(0, L.ownerCommentChars),
-      sheets: r.sheets ?? null, status: r.status ?? null, raised: day(r.created_at),
+      sheets: r.sheets ?? null, status: r.status ?? null, logged: day(r.created_at),
+      ...(isAimedAtOthers(r) ? { aimedAtOthers: true } : {}),
     })),
     ...(rows.length > picked.length ? { moreNotShown: rows.length - picked.length, nextStep: "list_qa_findings {projectNumber} on a project in fromProjects has the rest of its comments." } : {}),
-    note: "What this owner's reviewers raised on the firm's OTHER projects for them. Treat each that fits this job as a check to run on this set, before the reviewer raises it again: confirm the set already answers it, and record a finding only with evidence on this set's own sheets (cite it as raised by the owner on the other project). Sheet numbers are the other project's. These are not this project's comments and are never back-checked or closed here.",
+    note: "What this owner's reviewers raised on the firm's OTHER projects for them. Treat each that fits this job as a check to run on this set, before the reviewer raises it again: confirm the set already answers it, and record a finding only with evidence on this set's own sheets (cite it as raised by the owner on the other project). Sheet numbers are the other project's; `logged` is when the register was loaded, not when the reviewer wrote it; `aimedAtOthers` marks a comment addressed to the architect or structural engineer (listed last in each discipline). These are not this project's comments and are never back-checked or closed here.",
   };
 }
 

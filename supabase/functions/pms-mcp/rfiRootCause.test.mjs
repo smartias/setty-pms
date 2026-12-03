@@ -132,8 +132,8 @@ test("the lessons loop is wired: candidates are listed, drafts queue for review 
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.match(src, /mcp\.tool\("list_lesson_candidates"/);
   assert.ok(src.includes("status=in.(approved,suggested)"), "a draft already in the queue is not drafted again");
-  assert.ok(src.includes('linked_records: rfiLinks, source_type: "rfi"'), "save_knowledge writes the links the candidates reader reads");
-  assert.ok(src.includes('const status = pn && !isAutomated && !sensitiveTerm ? "approved" : "suggested";'), "an automated save is never live without a reviewer");
+  assert.ok(src.includes('linked_records: [...rfiLinks, ...commentLinks], source_type: rfiLinks.length ? "rfi" : "comment"'), "save_knowledge writes the links the candidates reader reads");
+  assert.ok(src.includes('const status = pn && !isAutomated && !sensitiveTerm && !commentLinks.length ? "approved" : "suggested";'), "an automated save is never live without a reviewer");
   assert.ok(src.includes("...(untagged ? { coverage: untagged } : {})"), "the summary says how much of the log is untagged");
   assert.match(readFileSync(new URL("../../../SettyAdmin.html", import.meta.url), "utf8"), /list_lesson_candidates/);
 });

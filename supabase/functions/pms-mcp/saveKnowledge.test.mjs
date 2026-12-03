@@ -60,9 +60,9 @@ function knowledgeSensitiveTerm(...fields) {
   return null;
 }
 // The handler's publish rule, with the three inputs it reads.
-const publishStatus = ({ pn, isAutomated, summary, source }) => {
+const publishStatus = ({ pn, isAutomated, summary, source, commentLinks = [] }) => {
   const sensitiveTerm = knowledgeSensitiveTerm(summary, source);
-  return pn && !isAutomated && !sensitiveTerm ? "approved" : "suggested";
+  return pn && !isAutomated && !sensitiveTerm && !commentLinks.length ? "approved" : "suggested";
 };
 
 // ── 1. Restatements are caught ──────────────────────────────────────────────
@@ -182,6 +182,10 @@ check(publishStatus({ pn: "SAPX196006.00", isAutomated: true, summary: "Riser re
   "automated project-scoped saves still queue");
 check(publishStatus({ pn: "SAPX196006.00", isAutomated: true, summary: "MSA fee cap applies." }) === "suggested",
   "automated + sensitive queues (no double-publish path)");
+// A lesson drawn from reviewer comments always queues (2026-12-03), even
+// project-scoped and hand-saved: it generalises what one reviewer asked.
+check(publishStatus({ pn: "SAPX266013.00", isAutomated: false, summary: "SCA wants a floor drain in RPZ closets.", commentLinks: [{ finding_id: 1 }] }) === "suggested",
+  "a project-scoped lesson from reviewer comments still queues");
 
 // ── 8. Drift checks against the shipped source ─────────────────────────────
 import { readFileSync } from "node:fs";
@@ -195,7 +199,7 @@ has("return inter / Math.min(A.size, B.size);", "containment denominator");
 // entries ALWAYS stay suggestions (Sara, 2026-09-06), landing as origin
 // 'mined' so the review screen badges and filters the machine stream.
 has('const sensitiveTerm = knowledgeSensitiveTerm(summary, source);', "gate reads summary AND source");
-has('const status = pn && !isAutomated && !sensitiveTerm ? "approved" : "suggested";', "scoped publish rule with automated + sensitive-terms gates");
+has('const status = pn && !isAutomated && !sensitiveTerm && !commentLinks.length ? "approved" : "suggested";', "scoped publish rule with automated + sensitive-terms + reviewer-comment gates");
 has('...(sensitiveTerm ? { heldForReview: "sensitive-terms", matchedTerm: sensitiveTerm } : {}),', "response names the matched term");
 has('"Queued as a SUGGESTION — NOT live. The text reads like contract, insurance or legal content "', "sensitive-terms note tells the model it is queued, not shared");
 // The pattern table itself must match this copy term for term, or the tests
