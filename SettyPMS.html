@@ -17868,7 +17868,7 @@ function ProjectQAReviewsView({ project, onChange }) {
           {f.severity && <QAChip text={f.severity} color={sevColor} solid={f.severity === "life-safety"} />}
           <QAChip text={external ? (QA_EXTERNAL_SRC[f.source] + (f.external_ref ? " #" + f.external_ref : "")) : (f.source === "ripple" ? "ripple" : (QA_CA_SRC[f.source] ? QA_CA_SRC[f.source] + (f.external_ref ? " " + f.external_ref : "") : "internal QA"))} color={external ? "var(--c-8957e5)" : undefined} />
           {f.item_id && <QAChip text={f.item_id} />}
-          <QAChip text={backchecked ? "\u2713 back-checked: picked up" : awaitingBackcheck ? "resolved: waiting for back-check" : String(f.status).replace(/_/g, " ")}
+          <QAChip text={backchecked ? "\u2713 back-checked: picked up" : awaitingBackcheck ? "\u23f3 waiting for back-check" : String(f.status).replace(/_/g, " ")}
             color={f.status === "open" ? "var(--c-e5534b)" : awaitingBackcheck ? "var(--c-d4a72c)" : "var(--c-3fb950)"} solid={backchecked} />
           {forRef && <QAChip text="for reference" color="#8b949e" />}
           {external && isOpen && !f.response && <QAChip text={ai ? "draft response" : "awaiting response"} color={ai ? P.accentLight : "var(--c-8957e5)"} />}
@@ -17898,11 +17898,11 @@ function ProjectQAReviewsView({ project, onChange }) {
         {awaitingBackcheck && (
           <div style={{ fontSize: 11.5, border: "1px dashed var(--c-d4a72c)", borderRadius: 6, padding: "6px 8px", marginBottom: 6, background: P.bg }}>
             <div style={{ fontSize: 10, fontWeight: 700, color: "var(--c-d4a72c)", textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 2 }}>
-              Resolved by {f.status_by || "?"}{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""} - waiting for back-check
+              {"\u23f3"} Marked resolved by {f.status_by || "?"}{f.status_at ? " on " + String(f.status_at).slice(0, 10) : ""}
             </div>
             <div style={{ lineHeight: 1.5, color: P.textDim }}>
               {f.status_note ? <span style={{ color: P.text, whiteSpace: "pre-wrap" }}>{f.status_note}<br /></span> : null}
-              The next QA review checks the drawings: if the change is there it shows here as picked up, ready to close; if not, it goes back on the punch list.
+              The next QA review will check the drawings: if the change is there, the item moves to "picked up" with a Close button; if not, it goes back on the punch list.
             </div>
           </div>
         )}
@@ -18440,10 +18440,10 @@ function ProjectQAReviewsView({ project, onChange }) {
           {toBackcheck.length > 0 && (
             <div style={{ marginBottom: 16, border: "1px dashed var(--c-d4a72c)", borderRadius: 8, padding: "8px 10px" }}>
               <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".05em", color: "var(--c-d4a72c)", marginBottom: 2 }}>
-                Resolved - waiting for back-check ({toBackcheck.length})
+                {"\u23f3"} Waiting for back-check ({toBackcheck.length})
               </div>
               <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 8 }}>
-                Marked resolved by the team. The next QA review checks each one on the drawings.
+                Nothing to do here: the team marked these resolved, and the next QA review checks each one on the drawings.
               </div>
               {toBackcheck.map(f => renderFinding(f))}
             </div>

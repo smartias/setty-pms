@@ -208,7 +208,9 @@ test("review buttons: Resolved - ready for back-check, then Close once a back-ch
   }
   // Two sections above the discipline groups.
   assert.match(view, /Back-checked: picked up - close out \(\{toClose\.length\}\)/);
-  assert.match(view, /Resolved - waiting for back-check \(\{toBackcheck\.length\}\)/);
+  // The waiting section's name must not echo the button's (Sara, 2026-12-03).
+  assert.match(view, /\{"\\u23f3"\} Waiting for back-check \(\{toBackcheck\.length\}\)/);
+  assert.ok(!view.includes("Resolved - waiting for back-check"), "the section name echoes the button again");
   // The review back-checks the rows the team marked resolved, and puts back the ones not picked up.
   const m = /const reviewUrl = [\s\S]*?\]\.join/.exec(view);
   assert.match(m[0], /Resolved - ready for back-check/);
