@@ -177,3 +177,41 @@ for (const f of ["SettyFieldPhotos.html", "SiteReport.html", "transmittal.html"]
     assert.throws(() => ctx.folderLocation(DC_ROW.sp_library_url + "/SAPX3%20-%20Job"), /region settings/);
   });
 }
+
+// ── Admin onboarding grants the regions' libraries too ──────────────────────
+{
+  const admin = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  const i = admin.indexOf("const SP_DRIVES = [");
+  const j = admin.indexOf("let _msalApp = null;");
+  assert.ok(i > 0 && j > i, "SP_DRIVES / spDrivesToGrant not found");
+  const make = (rows, fail) => {
+    const ctx = { sb: async () => { if (fail) throw new Error("GET 401: nope"); return rows; } };
+    vm.runInNewContext(admin.slice(i, j) + "\nglobalThis.spDrivesToGrant = spDrivesToGrant;", ctx);
+    return ctx.spDrivesToGrant;
+  };
+  const NY_ID = "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BBnJPKsNGM-TaGmbGiL3ZaU";
+
+  test("onboarding: the NY libraries plus each enabled region's own", async () => {
+    const r = await make([
+      { team: "NY", region_name: "New York", enabled: true, sp_drive_id: NY_ID },       // repeats the first NY library
+      { team: "DC", region_name: "Washington DC", enabled: true, sp_drive_id: "b!DC" },
+      { team: "BT", region_name: "Baltimore", enabled: true, sp_drive_id: "b!BT" },
+      { team: "XX", region_name: "Not set up", enabled: true, sp_drive_id: null },
+      { team: "YY", region_name: "Switched off", enabled: false, sp_drive_id: "b!YY" },
+    ])();
+    assert.deepEqual(plain(r.drives.map((d) => d.label)), [
+      "Project Document Library", "Proposals", "Contracts",
+      "Washington DC project library", "Baltimore project library"]);
+    assert.equal(r.problem, "");
+  });
+
+  test("onboarding: an unreadable region list is reported, the NY libraries still go", async () => {
+    const r = await make(null, true)();
+    assert.equal(r.drives.length, 3);
+    assert.match(r.problem, /region libraries/);
+  });
+
+  test("onboarding: nothing counts libraries from the fixed list any more", () => {
+    assert.ok(!/SP_DRIVES\.length/.test(admin));
+  });
+}
