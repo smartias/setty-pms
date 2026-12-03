@@ -123,12 +123,12 @@ has("const az = await azureCtxForTeam(dec.team, dec.label);", "both az: entry po
 has("const { hits, problems, labels } = await azureProjectHits(t, num);", "azure-only listing and the hybrid annex search EVERY share of the region", 2);
 has("return `/sites/${u.hostname}:${path || \"/\"}`;", "URL-form site refs resolve via hostname:path");
 has("/sites/${await resolveSiteId(region.siteId)}/drives?$select=id,name", "drive lookups resolve URL-form site refs");
-has("async function docDriveId(team?: string | null): Promise<string> {", "docDriveId is region-aware");
-has("async function siteDrives(team?: string | null): Promise<Array<{ id: string; name: string }>> {",
+has("async function docDriveId(team?: string | null, projectNumber?: string | null): Promise<string> {", "docDriveId is region-aware");
+has("async function siteDrives(team?: string | null, projectNumber?: string | null): Promise<Array<{ id: string; name: string }>> {",
   "siteDrives is region-aware");
 has('siteId: SP_SITE_ID, docLibrary: DOC_LIBRARY, kind: "sharepoint",', "env-default fallback (sharepoint kind)");
-has("const drive = await docDriveId(await teamForProject(projectNumber));", "projectFolder routes by project team");
-has("const drives = await siteDrives(await teamForProject(numPrefix));", "tree/subtree walks route by project team");
+has("const drive = await docDriveId(await teamForProject(projectNumber), projectNumber);", "projectFolder routes by project team");
+has("const drives = await siteDrives(await teamForProject(numPrefix), numPrefix);", "tree/subtree walks route by project team");
 has('const proj = await findProjectFolderInDrive(driveId, "sapx26xxx");', "templates stay default-region (NY) for now");
 // The map refresh shares the projects cache's 300s clock; a stale-forever
 // region map would make adding a region silently require a redeploy.
@@ -184,9 +184,9 @@ has("const entries: Array<[string | null, RegionSite]> = [[null, DEFAULT_REGION]
 // region (browse, read, drawing index, sheet index, current set) instead of
 // dying on the first Graph call. Every storage-kind gate reads the EFFECTIVE
 // kind; the refusal is remembered 300 s; other failures keep the declared kind.
-has("async function effectiveRegionForTeam(team: string | null | undefined): Promise<EffectiveRegion> {", "the effective-storage resolver exists");
-has("return effectiveRegionForTeam(await teamForProject(projectNumber));", "storageFor resolves the EFFECTIVE kind");
-check((shipped.match(/const region = await effectiveRegionForTeam\(team\);/g) || []).length === 5,
+has("async function effectiveRegionForTeam(team: string | null | undefined, projectNumber?: string | null): Promise<EffectiveRegion> {", "the effective-storage resolver exists");
+has("return effectiveRegionForTeam(await teamForProject(projectNumber), projectNumber);", "storageFor resolves the EFFECTIVE kind");
+check((shipped.match(/const region = await effectiveRegionForTeam\(team, \w+\);/g) || []).length === 5,
   "list_project_documents, projectTree, subtreeFiles, drawingScopeWalk, and driveFieldPhotoRows (1.20.0) gate on the effective kind");
 check(!/const region = await siteForTeam\(team\);\n\s*if \(region\.kind !== "sharepoint"(\)| &&)/.test(shipped), "no storage-kind gate still reads the DECLARED kind (only the resolver itself does)");
 has('if (region.kind !== "sharepoint" || !region.shares.length) return region;', "a region without drive shares never falls back (its SharePoint error stands)");

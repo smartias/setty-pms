@@ -56,6 +56,9 @@ import {
 import {
   RegionAccessError, regionAccessError, regionAccessResult, siteMismatchHint, graphStatusOf, graphErrorCodeOf,
 } from "./regionAccess.ts";
+// A project whose folder is already on another region's site keeps using that
+// site (the connector's half of spRegionDrive.js). Pure; see folderSite.test.mjs.
+import { teamOfFolderUrl, pickRecordedFolderUrl } from "./folderSite.ts";
 // A folder created under a different number than the project carries now is
 // found through the record's projectFolderUrl. Pure; see recordedFolder.test.mjs.
 import { pickRecordedFolderName, matchRecordedFolder } from "./recordedFolder.ts";
@@ -875,6 +878,9 @@ type AzureShareRef = { label: string; url: string; sasEnv: string | null };
 type RegionSite = {
   siteId: string; docLibrary: string; kind: StorageKind;
   shares: AzureShareRef[];
+  // The region's project library address (pms_regions.sp_library_url), used to
+  // tell which region's library a project's existing folder is in.
+  libraryUrl?: string;
 };
 const DEFAULT_REGION: RegionSite = {
   siteId: SP_SITE_ID, docLibrary: DOC_LIBRARY, kind: "sharepoint", shares: [],
@@ -884,7 +890,11 @@ async function regionMap(): Promise<Map<string, RegionSite>> {
   if (_regions && (Date.now() - _regions.at) < 300000) return _regions.map;
   const map = new Map<string, RegionSite>();
   try {
-    const rows = await sbGet("pms_regions?select=team,sharepoint_site_id,doc_library,storage_kind&enabled=eq.true");
+    // sp_library_url (2026-12-03) is read on its own try: a database without
+    // the column must still route every region exactly as before.
+    let rows: any[] = [];
+    try { rows = await sbGet("pms_regions?select=team,sharepoint_site_id,doc_library,storage_kind,sp_library_url&enabled=eq.true"); }
+    catch { rows = await sbGet("pms_regions?select=team,sharepoint_site_id,doc_library,storage_kind&enabled=eq.true"); }
     // A region's drives live in pms_region_shares (1.15.0+); the single-share
     // columns on pms_regions were dropped in 1.18.1. A failed share read is
     // logged and leaves every region without drives for this 300 s window
@@ -906,6 +916,7 @@ async function regionMap(): Promise<Map<string, RegionSite>> {
           docLibrary: String(r.doc_library || DOC_LIBRARY),
           kind: r.storage_kind === "azure_files" ? "azure_files" : "sharepoint",
           shares,
+          libraryUrl: r.sp_library_url ? String(r.sp_library_url) : undefined,
         });
       }
     }
@@ -934,11 +945,52 @@ const AZURE_LIMITED_NOTE =
   "equipment) work there. Finding documents by description, field photos, transmittal staging and " +
   "filing need the project record in the region's SharePoint site.";
 async function storageFor(projectNumber: string | null | undefined): Promise<EffectiveRegion> {
-  return effectiveRegionForTeam(await teamForProject(projectNumber));
+  return effectiveRegionForTeam(await teamForProject(projectNumber), projectNumber);
 }
 async function siteForTeam(team: string | null | undefined): Promise<RegionSite> {
   if (!team) return DEFAULT_REGION;
   return (await regionMap()).get(String(team).toUpperCase().trim()) ?? DEFAULT_REGION;
+}
+// A project's recorded folder address (project.projectFolderUrl), by number:
+// one row, cached 300 s on the same clock as the rest. Any failure answers
+// null, which leaves the project on its region's site as before.
+const _recordedFolderUrl = new Map<string, { at: number; url: Promise<string | null> }>();
+function recordedFolderUrl(numPrefix: string): Promise<string | null> {
+  const num = String(numPrefix || "").toLowerCase().trim();
+  if (!num) return Promise.resolve(null);
+  const hit = _recordedFolderUrl.get(num);
+  if (hit && (Date.now() - hit.at) < 300000) return hit.url;
+  const url = (async () => {
+    try {
+      const pat = encodeURIComponent(num.replace(/[%_*]/g, "") + "*");
+      const rows = await sbGet(
+        "pms_projects?select=projectNumber:project->>projectNumber,projectFolderUrl:project->>projectFolderUrl" +
+        "&project->>projectNumber=ilike." + pat + "&order=id.asc&limit=25");
+      return pickRecordedFolderUrl(Array.isArray(rows) ? rows : [], num);
+    } catch (e) {
+      console.warn("[site] folder address not read:", String((e as any)?.message ?? e));
+      return null;
+    }
+  })();
+  _recordedFolderUrl.set(num, { at: Date.now(), url });
+  return url;
+}
+// The SharePoint site a project's files are on. Its region's site, unless the
+// project's existing folder is inside ANOTHER region's library (today: DC and
+// Baltimore projects whose folder was made on the NY site before those regions
+// had their own), then that site. Only the site and library change: the
+// project's drive shares and storage kind stay its own team's. Without a
+// project number, or without a recorded folder, it is siteForTeam as ever.
+async function siteForProject(team: string | null | undefined, projectNumber?: string | null): Promise<RegionSite> {
+  const base = await siteForTeam(team);
+  if (!projectNumber) return base;
+  const url = await recordedFolderUrl(projectNumber);
+  if (!url) return base;
+  const map = await regionMap();
+  const hit = teamOfFolderUrl(url, [...map.entries()].map(([t, r]) => ({ team: t, libraryUrl: r.libraryUrl })));
+  const other = hit ? map.get(hit) : undefined;
+  if (!other || other.siteId === base.siteId) return base;
+  return { ...base, siteId: other.siteId, docLibrary: other.docLibrary };
 }
 // A project's team, from the slim projects cache (team is a real column and
 // rides the same 300s cache every portfolio tool already pays for). Uses the
@@ -1317,8 +1369,8 @@ async function regionDrives(team: string | null | undefined, region: RegionSite)
 }
 
 const _docDrive = new Map<string, string>();
-async function docDriveId(team?: string | null): Promise<string> {
-  const region = await siteForTeam(team);
+async function docDriveId(team?: string | null, projectNumber?: string | null): Promise<string> {
+  const region = await siteForProject(team, projectNumber);
   const hit = _docDrive.get(region.siteId);
   if (hit) return hit;
   const list = await regionDrives(team, region);
@@ -1348,7 +1400,7 @@ function numberPrefixMatches(value: string, numPrefix: string): boolean {
   return !/^[.\d]/.test(name.slice(base.length));
 }
 async function projectFolder(projectNumber: string): Promise<any | null> {
-  const drive = await docDriveId(await teamForProject(projectNumber));
+  const drive = await docDriveId(await teamForProject(projectNumber), projectNumber);
   const num = projectNumber.toLowerCase().trim();
   const seen: any[] = [];
   let url: string = `/drives/${drive}/root/children?$select=id,name,folder&$top=200`;
@@ -1418,8 +1470,8 @@ function fileStorageFor(numPrefix: string): Promise<FileStorageMode> {
 // Proposals/Contracts live in their own libraries alongside the main
 // Project Document Library.
 const _drivesBySite = new Map<string, Array<{ id: string; name: string }>>();
-async function siteDrives(team?: string | null): Promise<Array<{ id: string; name: string }>> {
-  const region = await siteForTeam(team);
+async function siteDrives(team?: string | null, projectNumber?: string | null): Promise<Array<{ id: string; name: string }>> {
+  const region = await siteForProject(team, projectNumber);
   const hit = _drivesBySite.get(region.siteId);
   if (hit) return hit;
   const list = await regionDrives(team, region);
@@ -1441,14 +1493,14 @@ async function siteDrives(team?: string | null): Promise<Array<{ id: string; nam
 type EffectiveRegion = RegionSite & { siteError?: RegionAccessError };
 const _siteRefusal = new Map<string, { err: RegionAccessError; at: number }>();
 const SITE_REFUSAL_TTL = 300000;
-async function effectiveRegionForTeam(team: string | null | undefined): Promise<EffectiveRegion> {
-  const region = await siteForTeam(team);
+async function effectiveRegionForTeam(team: string | null | undefined, projectNumber?: string | null): Promise<EffectiveRegion> {
+  const region = await siteForProject(team, projectNumber);
   if (region.kind !== "sharepoint" || !region.shares.length) return region;
   if (_drivesBySite.has(region.siteId)) return region;
   const bad = _siteRefusal.get(region.siteId);
   if (bad && (Date.now() - bad.at) < SITE_REFUSAL_TTL) return { ...region, kind: "azure_files", siteError: bad.err };
   try {
-    await siteDrives(team);
+    await siteDrives(team, projectNumber);
     return region;
   } catch (e) {
     if (!(e instanceof RegionAccessError)) return region;
@@ -2678,7 +2730,7 @@ async function meetingRecords(
   if (!num) {
     return { items: [], truncated: false, note: "This project has no project number, so its SharePoint folder cannot be located." };
   }
-  const drive = await docDriveId(await teamForProject(projectNumber));
+  const drive = await docDriveId(await teamForProject(projectNumber), projectNumber);
   const root = await findProjectFolderInDrive(drive, num);
   if (!root) return { items: [], truncated: false, note: `No folder starting with "${projectNumber}" in the project document library.` };
 
@@ -5568,7 +5620,7 @@ mcp.tool("get_current_set", {
       }
     }
     try {
-      const driveId = await docDriveId(await teamForProject(String(project)));
+      const driveId = await docDriveId(await teamForProject(String(project)), String(project));
       const folder = await findProjectFolderInDrive(driveId, String(project).toLowerCase().trim());
       if (!folder) {
         return asText({
@@ -5952,7 +6004,7 @@ mcp.tool("list_project_documents", {
         catch (e) { return asText({ error: String((e as any)?.message ?? e), storage: "azure_files", region: dec.team }); }
       }
       const team = await teamForProject(projectNumber);
-      const region = await effectiveRegionForTeam(team);
+      const region = await effectiveRegionForTeam(team, projectNumber);
       // An azure_files region: the share IS the project record. Find the
       // project folder at the share root by number and list it. A SharePoint
       // region whose site refused the connector lands here too (drive
@@ -5985,7 +6037,7 @@ mcp.tool("list_project_documents", {
       }
       let drives: Array<{ id: string; name: string }>;
       try {
-        drives = await siteDrives(team);
+        drives = await siteDrives(team, projectNumber);
       } catch (e) {
         // The region's site refused (or does not exist). Say what that
         // means and who fixes it, and still hand over what IS reachable:
@@ -6006,7 +6058,7 @@ mcp.tool("list_project_documents", {
       // Mode 3: open a specific folder by composite id.
       if (folderId && String(folderId).trim()) {
         const bar = folderId.indexOf("|");
-        const dId = bar > 0 ? folderId.slice(0, bar) : await docDriveId(team);
+        const dId = bar > 0 ? folderId.slice(0, bar) : await docDriveId(team, projectNumber);
         const fId = bar > 0 ? folderId.slice(bar + 1) : folderId;
         const libName = (drives.find((d) => d.id === dId) || { name: "" }).name;
         const listPath = (rel
@@ -6777,7 +6829,7 @@ async function projectTree(
   // Which storage holds this project's files: the region's rule, unless the
   // project carries its own (project.fileStorage; see projectStorage.ts).
   const team = await teamForProject(numPrefix);
-  const region = await effectiveRegionForTeam(team);
+  const region = await effectiveRegionForTeam(team, numPrefix);
   const plan = storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0);
   const files: any[] = [];
   const libraries: string[] = [];
@@ -6789,7 +6841,7 @@ async function projectTree(
   // is all that was asked for.
   let drives: Array<{ id: string; name: string }> = [];
   if (plan.sharepoint) {
-    try { drives = await siteDrives(team); }
+    try { drives = await siteDrives(team, numPrefix); }
     catch (e) {
       if (!plan.drive) throw e;
       console.warn("[tree] SharePoint not read for", numPrefix, String((e as any)?.message ?? e));
@@ -6911,7 +6963,7 @@ async function subtreeFiles(numPrefix: string, rel: string): Promise<{
   // holds the project (standard names map to the drive's own names) and walk.
   {
     const team = await teamForProject(numPrefix);
-    const region = await effectiveRegionForTeam(team);
+    const region = await effectiveRegionForTeam(team, numPrefix);
     const plan = storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0);
     // A project read from both keeps SharePoint for a named subfolder: the
     // callers name Project Document Library paths.
@@ -6932,7 +6984,7 @@ async function subtreeFiles(numPrefix: string, rel: string): Promise<{
     }
   }
   const encoded = relClean.split("/").filter(Boolean).map(encodeURIComponent).join("/");
-  const drives = await siteDrives(await teamForProject(numPrefix));
+  const drives = await siteDrives(await teamForProject(numPrefix), numPrefix);
   const files: any[] = [];
   const resolvedIn: string[] = [];
   let requests = 0;
@@ -8793,8 +8845,8 @@ async function crossSiteDeliverables(numPrefix: string): Promise<{
   const out = { files: [] as any[], followed: [] as string[], truncated: false, error: null as string | null };
   try {
     const team = await teamForProject(numPrefix);
-    const region = await siteForTeam(team);
-    const drives = await siteDrives(team);
+    const region = await siteForProject(team, numPrefix);
+    const drives = await siteDrives(team, numPrefix);
     const docLib = drives.find((d) => d.name === region.docLibrary) || drives[0];
     if (!docLib) return out;
     const root = await findProjectFolderInDrive(docLib.id, numPrefix);
@@ -8927,13 +8979,13 @@ async function drawingScopeWalk(numPrefix: string, subfolder?: string): Promise<
   // Drive-based projects (1.16.0): the scope comes off the region's shares.
   // Which storage is the project's own answer when it has one (1.37.0).
   const team = await teamForProject(numPrefix);
-  const region = await effectiveRegionForTeam(team);
+  const region = await effectiveRegionForTeam(team, numPrefix);
   const plan = storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0);
   if (plan.drive && !plan.sharepoint && team) return azureDrawingScope(String(team).toUpperCase().trim(), numPrefix, subfolder);
   let rel = String(subfolder || "").replace(/^\/+|\/+$/g, "");
   const explicitSubfolder = !!rel;
   if (!rel) {
-    const drives = await siteDrives(team);
+    const drives = await siteDrives(team, numPrefix);
     const docLib = drives.find((d) => d.name === region.docLibrary) || drives[0];
     const root = docLib ? await findProjectFolderInDrive(docLib.id, numPrefix) : null;
     if (root) {
@@ -9664,7 +9716,7 @@ async function driveFieldPhotoRows(projectQuery: string): Promise<any[]> {
   if (!num) return [];
   const team = String(proj?.team || (await teamForProject(num)) || "").toUpperCase().trim();
   if (!team) return [];
-  const region = await effectiveRegionForTeam(team);
+  const region = await effectiveRegionForTeam(team, num);
   if (region.kind === "sharepoint") return [];
 
   let hits: Array<{ ctx: AzureCtx; folder: string }>;
@@ -10353,7 +10405,7 @@ async function projectOneNoteSections(project: any): Promise<OneNoteSectionRef[]
   if (!projectNumber) return out;
   // 2. The region's site. Every library is asked at once; a library with no
   // Notebooks folder answers 404, which is not an error here.
-  const drives = await siteDrives(await teamForProject(projectNumber));
+  const drives = await siteDrives(await teamForProject(projectNumber), projectNumber);
   const perDrive = await Promise.all(drives.map(async (dr) => {
     try { return { dr, folders: await children(dr.id, "root:/Notebooks:") }; }
     catch (e) { if (/Graph 404/.test(String((e as any)?.message ?? e))) return { dr, folders: [] as any[] }; throw e; }
@@ -15721,7 +15773,7 @@ mcp.tool("file_qa_report", {
     }
 
     try {
-      const drive = await docDriveId(await teamForProject(String(project)));
+      const drive = await docDriveId(await teamForProject(String(project)), String(project));
       const root = await findProjectFolderInDrive(drive, String(project).toLowerCase().trim());
       if (!root) return asText({ project, error: `No folder for ${project} in the project document library.`, nextStep: "Confirm provisioning with list_project_documents." });
       const reportsRoot = await ensureChildFolder(drive, root.id, QA_REPORTS_FOLDER);
@@ -15814,7 +15866,7 @@ mcp.tool("ensure_qaqc_folders", {
       try {
         const st = await storageFor(p.projectNumber);
         if (st.kind !== "sharepoint") { notProvisioned.push(p.projectNumber + (st.siteError ? " (region's SharePoint site refused the connector)" : " (non-SharePoint region)")); continue; }
-        const drive = await docDriveId(await teamForProject(String(p.projectNumber)));
+        const drive = await docDriveId(await teamForProject(String(p.projectNumber)), String(p.projectNumber));
         const root = await findProjectFolderInDrive(drive, num);
         if (!root) { notProvisioned.push(p.projectNumber); continue; }
         const kids = await graphGet(`/drives/${drive}/items/${root.id}/children?$select=id,name,folder&$top=200`);
