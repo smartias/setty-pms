@@ -104,3 +104,18 @@ test("a full review of the set counts as its back-check (it back-checks every op
   const log = [...reviews, { id: 42, project: P, set_name: "2025-08-22_100%_CD", kind: "comment-log", run_at: "2026-11-16T19:00:00Z" }];
   assert.equal(backcheckStatus(P, rows, log, issuedSets(files)).due, 2);
 });
+
+test("an item a person marked resolved is due for back-check; one a back-check confirmed is not", () => {
+  const marked = [
+    { id: 301, project: P, review_id: 38, source: "qa", created_at: "2026-10-01T00:00:00Z", status: "ready_to_backcheck", status_note: "Revised P-110", status_at: "2026-11-25T00:00:00Z" },
+    { id: 302, project: P, review_id: 38, source: "owner", created_at: "2026-10-01T00:00:00Z", status: "ready_to_backcheck", status_note: "Auto-backcheck: shown on P-110 rev 3", status_at: "2026-11-25T00:00:00Z" },
+  ];
+  const c = backcheckStatus(P, marked, reviews, issuedSets(files));
+  assert.deepEqual(c.dueIds, [301], "the person-marked row is due even though it was raised on this set");
+  // A review of the set after it was marked clears it.
+  const later = [...reviews, { id: 45, project: P, set_name: "2025-08-22_100%_CD", kind: "review", run_at: "2026-11-26T00:00:00Z" }];
+  assert.equal(backcheckStatus(P, marked, later, issuedSets(files)).due, 0);
+  // A review before it was marked does not.
+  const earlier = [...reviews, { id: 46, project: P, set_name: "2025-08-22_100%_CD", kind: "review", run_at: "2026-11-24T00:00:00Z" }];
+  assert.deepEqual(backcheckStatus(P, marked, earlier, issuedSets(files)).dueIds, [301]);
+});

@@ -12,11 +12,16 @@
 // (record_qa_findings kind:'backcheck', setName = the set's folder name), or
 // the same project comes back as due on the next run.
 //
-// Only rows with status 'open' are considered. 'ready_to_backcheck' rows are
-// waiting for a person, and source rfi/submittal rows are construction flags
-// that the QA back-check leaves alone.
+// Rows considered: 'open' ones, and 'ready_to_backcheck' ones a PERSON marked
+// resolved ("Resolved - ready for back-check" in the QA tab), which wait for
+// a back-check to confirm the pickup; for those the clock starts when they
+// were marked. A row a back-check already confirmed (its note starts
+// "Auto-backcheck:") waits for a person to close it and is not due. Source
+// rfi/submittal rows are construction flags the QA back-check leaves alone.
 
-export type OpenRow = { id: number; project: string; review_id?: number | null; source?: string | null; created_at?: string | null };
+export type OpenRow = { id: number; project: string; review_id?: number | null; source?: string | null; created_at?: string | null;
+  status?: string | null; status_note?: string | null; status_at?: string | null };
+const AUTO_NOTE = /^auto[- ]backcheck/i;
 export type ReviewRow = { id: number; project: string; set_name?: string | null; kind?: string | null; run_at?: string | null };
 export type SetFile = { set_name?: string | null; set_date?: string | null; first_seen_at?: string | null; discipline?: string | null };
 export type IssuedSet = { name: string; date: string | null; firstSeenAt: string | null; files: number };
@@ -64,7 +69,8 @@ export type Candidate = {
 };
 
 export function backcheckStatus(project: string, rows: OpenRow[], reviews: ReviewRow[], sets: IssuedSet[]): Candidate {
-  const mine = (rows ?? []).filter((r) => r.project === project && !NOT_QA.has(String(r.source ?? "")));
+  const mine = (rows ?? []).filter((r) => r.project === project && !NOT_QA.has(String(r.source ?? "")) &&
+    (r.status == null || r.status === "open" || (r.status === "ready_to_backcheck" && !AUTO_NOTE.test(String(r.status_note ?? "")))));
   const newest = sets?.[0] ?? null;
   const out: Candidate = {
     project, newestSet: newest, openRows: mine.length,
@@ -82,9 +88,10 @@ export function backcheckStatus(project: string, rows: OpenRow[], reviews: Revie
     .map((r) => String(r.run_at)).sort();
   out.lastBackcheckOfThisSet = checks.length ? checks[checks.length - 1] : null;
   for (const r of mine) {
+    const marked = r.status === "ready_to_backcheck";
     const origin = r.review_id != null ? byId.get(r.review_id) : undefined;
-    if (origin && names(origin)) { out.raisedOnThisSet++; continue; }
-    const made = Date.parse(String(r.created_at ?? ""));
+    if (!marked && origin && names(origin)) { out.raisedOnThisSet++; continue; }
+    const made = Date.parse(String((marked ? r.status_at : null) ?? r.created_at ?? ""));
     const checked = checks.some((c) => !Number.isFinite(made) || Date.parse(c) >= made);
     if (checked) { out.alreadyChecked++; continue; }
     out.due++;

@@ -190,20 +190,31 @@ test("one button runs the review; it finds the sets and back-checks first", () =
   const m = /const reviewUrl = [\s\S]*?\]\.join/.exec(view);
   assert.ok(m, "reviewUrl is built");
   assert.match(m[0], /find_latest_drawing_sets/);
-  assert.match(m[0], /back-check every open item/);
+  assert.match(m[0], /back-check against those sets every open item/);
   assert.match(m[0], /ready_to_backcheck/);
-  assert.match(m[0], /never close one yourself/);
+  assert.match(m[0], /Never close one yourself/);
 });
 
-test("items that appear fixed are shown apart, in green, with their own two buttons", () => {
+test("review buttons: Resolved - ready for back-check, then Close once a back-check confirms it; Dismiss stays", () => {
+  // Per Sara (2026-12-03): no 'Mark as fixed (needs confirm)', no 'Resolved - close' straight from open.
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
-  assert.match(view, /Appear fixed - confirm \(\{toConfirm\.length\}\)/);
-  assert.match(view, /toConfirm\.map\(f => renderFinding\(f\)\)/);
-  assert.match(view, /Confirm fixed &amp; close/);
-  assert.match(view, /Not fixed - keep open/);
-  assert.match(view, /openStatusEditor\(f, "open"\)/);
-  assert.ok(!view.includes('"Ready to backcheck"') && !view.includes(">Ready to backcheck<"), "the old ambiguous button label is back");
+  assert.match(view, /f\.status === "open" && <Btn[^>]*onClick=\{\(\) => openStatusEditor\(f, "ready_to_backcheck"\)\}>Resolved - ready for back-check</);
+  assert.match(view, /backchecked && <Btn[^>]*onClick=\{\(\) => openStatusEditor\(f, "closed"\)\}>\{"\\u2713"\} Close</);
+  assert.match(view, /const backchecked = f\.status === "ready_to_backcheck" && autoNote;/, "Close needs the back-check's evidence");
+  assert.match(view, /isOpen && <Btn[^\n]{0,300}?openStatusEditor\(f, "dismissed"\)\}>Dismiss</);
+  for (const gone of ["Mark as fixed (needs confirm)", "Resolved - close", "Confirm fixed &amp; close", "Not fixed - keep open", ">Ready to backcheck<"]) {
+    assert.ok(!view.includes(gone), "old button came back: " + gone);
+  }
+  // Two sections above the discipline groups.
+  assert.match(view, /Back-checked: picked up - close out \(\{toClose\.length\}\)/);
+  // The waiting section's name must not echo the button's (Sara, 2026-12-03).
+  assert.match(view, /\{"\\u23f3"\} Waiting for back-check \(\{toBackcheck\.length\}\)/);
+  assert.ok(!view.includes("Resolved - waiting for back-check"), "the section name echoes the button again");
+  // The review back-checks the rows the team marked resolved, and puts back the ones not picked up.
+  const m = /const reviewUrl = [\s\S]*?\]\.join/.exec(view);
+  assert.match(m[0], /Resolved - ready for back-check/);
+  assert.match(m[0], /goes back to open/);
 });
 
 test("key items sort first and keep their order otherwise", () => {
@@ -332,7 +343,8 @@ test("the register button appears once every comment of a log has an accepted re
   assert.match(m[0], /never Claude's draft/);
   assert.match(m[0], /no DRAFT marking/);
   assert.match(view, /Build response register/);
-  assert.match(view, /Respond to reviewer comments<\/b> puts a draft answer on each comment \(no register yet\)/, "the tab says what to do, step by step");
+  assert.match(view, /<b>Reviewer comments:<\/b> <b>\{"\\u2460"\} Respond<\/b> drafts an answer on each/, "the tab says what to do, step by step");
+  assert.match(view, /<b>QA items:<\/b> Run QA Review/);
 });
 
 test("the punch list filters by source: reviewer comments, unanswered ones, internal findings, or one comment log", () => {
