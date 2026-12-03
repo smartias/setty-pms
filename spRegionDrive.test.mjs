@@ -77,3 +77,29 @@ test("addresses compare without case, encoding, query or trailing slash", () => 
   assert.equal(spUrlKey("https://example.com/sites/x"), "");
   assert.equal(spUrlKey(""), "");
 });
+
+// ── SettyPMS.html uses the rule for every project-folder action ─────────────
+const PMS = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+test("SettyPMS.html loads spRegionDrive.js before its own code", () => {
+  const tag = PMS.indexOf('<script src="spRegionDrive.js"></script>');
+  assert.ok(tag > 0, "script tag missing");
+  assert.ok(tag < PMS.indexOf('type="text/x-pms-jsx"'), "must load before the JSX blocks");
+});
+
+test("project-folder actions ask for the project's library, not the fixed NY one", () => {
+  // Functions that work inside a project folder must call resolveSpIdsFor.
+  for (const name of [
+    "createMilestoneSpFolder", "findExistingProjectFolder", "installProjectShortcuts",
+    "createSharePointFolder", "saveEmailToSharePoint", "uploadCostDocument", "fileProposalDocx",
+  ]) {
+    const i = PMS.indexOf("async function " + name + "(");
+    assert.ok(i > 0, name + " not found");
+    const body = PMS.slice(i, PMS.indexOf("\n}\n", i));
+    assert.ok(body.includes("resolveSpIdsFor(project)"), name + " does not use resolveSpIdsFor(project)");
+    assert.ok(!/resolveSpIds\(\)/.test(body), name + " still calls resolveSpIds()");
+  }
+  // The only bare resolveSpIds() calls left are the firm-wide OneNote ones.
+  const bare = [...PMS.matchAll(/await resolveSpIds\(\)/g)].length;
+  assert.equal(bare, 2, "expected only the two OneNote calls to use the NY library directly");
+});
