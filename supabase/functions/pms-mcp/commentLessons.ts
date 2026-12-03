@@ -109,7 +109,13 @@ export function commentLessonCandidates(
 }
 
 // ── Paraphrase, not quotation ────────────────────────────────────────────────
-const words = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+// A dotted section number is ONE word: "DR 6.3.1A" is two words, not five.
+// Splitting on the dots made a plain citation look like copying: on the first
+// SCA batch (2026-12-03) "BC 903.2 exception and DR 6.3.1A" alone counted as 9
+// copied words, and "servery line (DR 1.3.5.1 F)" as 8, with nothing quoted.
+const words = (s: unknown) => String(s ?? "").toLowerCase()
+  .replace(/([a-z0-9])\.(?=[a-z0-9])/g, "$1")   // 6.3.1a -> 631a, 903.2 -> 9032
+  .replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
 
 // The longest run of consecutive words the summary shares with any of the
 // texts, or null when no run reaches VERBATIM_MAX_WORDS.
