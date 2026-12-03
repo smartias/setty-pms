@@ -489,6 +489,7 @@
 </div>
 
 <script src="setty-auth.js"></script>
+<script src="spRegionDrive.js"></script>
 <script>
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────
 // Same tenant + client ID used by transmittal.html and SettyFieldPhotos.html —
@@ -507,8 +508,11 @@ const MSAL_CONFIG = {
 };
 const LOGIN_SCOPES = ["User.Read", "openid", "profile"];
 const GRAPH_SCOPES = ["Files.ReadWrite.All"];
-// Setty SharePoint document library drive ID — same as SettyFieldPhotos.html.
-const DRIVE_ID = "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BBnJPKsNGM-TaGmbGiL3ZaU";
+// The NY project library (NYCProjects / Project Document Library). A project
+// whose folder is on a region's own site uses that site instead: see
+// reportDriveId() and spRegionDrive.js. Never use this constant directly.
+const NY_DRIVE_ID = "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BBnJPKsNGM-TaGmbGiL3ZaU";
+const NY_LIBRARY_URL = "https://setty.sharepoint.com/sites/NYCProjects/Project%20Document%20Library";
 const SUPABASE_URL  = "https://khxmgjilwhdguuepbhne.supabase.co";
 const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtoeG1namlsd2hkZ3V1ZXBiaG5lIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMwNjg2MDYsImV4cCI6MjA4ODY0NDYwNn0.vtHt2eydU2iQ426iYOzLrqpH2WLXdRnicq-3sNfoNq8";
 const SB_HEADERS = { "apikey": SUPABASE_ANON, "Authorization": "Bearer " + SUPABASE_ANON, "Content-Type": "application/json" };
@@ -525,6 +529,31 @@ function syncSettyAuth() { SB_HEADERS.Authorization = "Bearer " + settyAuth.toke
 settyAuth.onChange(syncSettyAuth);
 // popup: a full-page redirect would destroy an unsaved add-item form mid-visit.
 settyAuth.mountPill({ popup: true });
+
+// Region settings (pms_regions): which SharePoint library each region's new
+// folders go to. Read once, after sign-in. null = could not be read: signed
+// out, the table reads as empty (RLS), and the NY row always exists, so an
+// empty list is treated as unread too. Then only NY folders are used.
+let spRegionsPromise = null;
+function loadSpRegions() {
+  if (!spRegionsPromise) {
+    spRegionsPromise = settyAuthReady
+      .then(() => fetch(SUPABASE_URL + "/rest/v1/pms_regions?select=team,enabled,sp_drive_id,sp_library_url", { headers: SB_HEADERS }))
+      .then(r => (r.ok ? r.json() : null))
+      .then(rows => (Array.isArray(rows) && rows.length ? rows : null))
+      .catch(() => null)
+      .then(rows => { if (!rows) spRegionsPromise = null; return rows; });  // retry next time
+  }
+  return spRegionsPromise;
+}
+// The Graph drive id of the library selectedProject's folder is in. Throws
+// (with a readable message) when the region settings could not be read and
+// the folder is not certainly on the NY library.
+async function reportDriveId() {
+  const regions = await loadSpRegions();
+  return projectSpDriveChecked(selectedProject, regions,
+    { driveId: NY_DRIVE_ID, libraryUrl: NY_LIBRARY_URL }).driveId;
+}
 
 // Standard AEC discipline prefixes used for per-discipline item numbers.
 const DISCIPLINE_PREFIX = {
@@ -784,7 +813,7 @@ async function loadProjects() {
     // back already shaped like the slim project objects the code expects.
     const LEAN = "project->id,project->name,project->projectNumber,project->projectAddress," +
       "project->projectCity,project->projectState,project->clientName,project->prime," +
-      "project->projectFolderUrl,project->archived";
+      "project->projectFolderUrl,project->archived,team";
     const res = await fetch(SUPABASE_URL + "/rest/v1/pms_projects?select=" + LEAN, { headers: SB_HEADERS });
     if (!res.ok) throw new Error("pms_projects GET HTTP " + res.status);
     const rows = await res.json();
@@ -1708,9 +1737,9 @@ function encodePath(p) { return p.split("/").map(encodeURIComponent).join("/"); 
 
 // Idempotent folder create. Graph returns 409 / similar if the folder already
 // exists; we swallow it and return the path either way.
-async function ensureFolder(parentPath, name) {
+async function ensureFolder(driveId, parentPath, name) {
   try {
-    await graphFetch("POST", `/drives/${DRIVE_ID}/root:/${encodePath(parentPath)}:/children`,
+    await graphFetch("POST", `/drives/${driveId}/root:/${encodePath(parentPath)}:/children`,
       { name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" });
   } catch (e) { /* already exists is fine */ }
   return parentPath + "/" + name;
@@ -1733,10 +1762,11 @@ async function openProjectPhotosPicker() {
 
   try {
     // Same folder convention as SettyFieldPhotos: <projectFolder>/Photos/<session>/<files>
+    const driveId = await reportDriveId();
     const folderSegment = safeDecodeFolderUrl(selectedProject.projectFolderUrl.split("/").pop());
     const photosPath = folderSegment + "/Photos";
     const root = await graphFetch("GET",
-      `/drives/${DRIVE_ID}/root:/${encodePath(photosPath)}:/children?$select=id,name,folder,file&$top=200`);
+      `/drives/${driveId}/root:/${encodePath(photosPath)}:/children?$select=id,name,folder,file&$top=200`);
     if (!root || !root.value) { sub.textContent = "No Photos folder yet for this project."; return; }
 
     const sessions = root.value.filter(i => i.folder);
@@ -1745,7 +1775,7 @@ async function openProjectPhotosPicker() {
     const allPhotos = looseFiles.map(f => ({ file: f, sessionName: "(root)" }));
     for (const sess of sessions) {
       const c = await graphFetch("GET",
-        `/drives/${DRIVE_ID}/items/${sess.id}/children?$expand=thumbnails($select=medium)&$select=id,name,file,thumbnails&$top=200`);
+        `/drives/${driveId}/items/${sess.id}/children?$expand=thumbnails($select=medium)&$select=id,name,file,thumbnails&$top=200`);
       if (!c || !c.value) continue;
       c.value.filter(f => f.file && /\.(jpe?g|png|heic|webp)$/i.test(f.name || ""))
         .forEach(f => allPhotos.push({ file: f, sessionName: sess.name }));
@@ -1816,6 +1846,7 @@ async function pickFromProjectPhoto(file) {
     // Fetch the file content as a data URL so it lives in the report record.
     // (Cheaper alternative: store the driveItem id + name and resolve lazily —
     // but base64 keeps the report self-contained for the MVP.)
+    const driveId = await reportDriveId();
     let blob;
     if (/\.(heic|heif)$/i.test(file.name || "")) {
       // Browsers other than Safari can't decode HEIC: the item thumbnail
@@ -1823,11 +1854,11 @@ async function pickFromProjectPhoto(file) {
       // every save of this report), and the Word export can't embed it.
       // SharePoint pre-renders JPEG thumbnails for HEIC — use the large
       // rendition instead of the original bytes.
-      const t = await graphFetch("GET", `/drives/${DRIVE_ID}/items/${file.id}/thumbnails/0/large`);
+      const t = await graphFetch("GET", `/drives/${driveId}/items/${file.id}/thumbnails/0/large`);
       if (!t?.url) throw new Error("No JPEG rendition available for this HEIC photo — try re-saving it as JPEG");
       blob = await (await fetch(t.url)).blob();
     } else {
-      const meta = await graphFetch("GET", `/drives/${DRIVE_ID}/items/${file.id}?$select=@microsoft.graph.downloadUrl`);
+      const meta = await graphFetch("GET", `/drives/${driveId}/items/${file.id}?$select=@microsoft.graph.downloadUrl`);
       const url  = meta && meta["@microsoft.graph.downloadUrl"];
       if (!url) throw new Error("No download URL");
       blob = await (await fetch(url)).blob();
@@ -2644,16 +2675,17 @@ async function uploadSiteReportPhoto(item) {
     const baseName = loc ? `${num} ${loc}` : num;
     const suffix = item.id.slice(0, 4);
     const filename = `${sanitizeFilename(baseName)} (${suffix}).jpg`;
+    const driveId = await reportDriveId();
     const folderSegment = safeDecodeFolderUrl(selectedProject.projectFolderUrl.split("/").pop());
-    const photosRoot   = await ensureFolder(folderSegment, "Photos");
+    const photosRoot   = await ensureFolder(driveId, folderSegment, "Photos");
     const sessionLabel = `${visitDate} Site Report Photos`;
-    const sessionPath  = await ensureFolder(photosRoot, sessionLabel);
+    const sessionPath  = await ensureFolder(driveId, photosRoot, sessionLabel);
     const targetPath   = sessionPath + "/" + filename;
     const blob = await compressDataUrl(item.photoDataUrl, 0.8, 2000);
     const buf  = await blob.arrayBuffer();
     await graphFetch(
       "PUT",
-      `/drives/${DRIVE_ID}/root:/${encodePath(targetPath)}:/content`,
+      `/drives/${driveId}/root:/${encodePath(targetPath)}:/content`,
       buf,
       "image/jpeg"
     );
@@ -2829,14 +2861,15 @@ async function compositePlanWithPins(plan, pinnedItems, numberByItemId) {
 // lookup, minor naming variants on the user's SharePoint produced a second
 // folder alongside the original.
 async function uploadWordToSharePoint(blob, filename, visitDate) {
+  const driveId = await reportDriveId();
   const folderSegment = safeDecodeFolderUrl(selectedProject.projectFolderUrl.split("/").pop());
-  const reportsRoot = await findOrCreateReportsFolder(folderSegment);
-  const visitFolder = await ensureFolder(reportsRoot, visitDate);
+  const reportsRoot = await findOrCreateReportsFolder(driveId, folderSegment);
+  const visitFolder = await ensureFolder(driveId, reportsRoot, visitDate);
   const targetPath  = visitFolder + "/" + filename;
   const arrayBuffer = await blob.arrayBuffer();
   await graphFetch(
     "PUT",
-    `/drives/${DRIVE_ID}/root:/${encodePath(targetPath)}:/content`,
+    `/drives/${driveId}/root:/${encodePath(targetPath)}:/content`,
     arrayBuffer,
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   );
@@ -2853,11 +2886,11 @@ const REPORTS_FOLDER_NAME = "04 🏗 Site Field Reports";
 // match first (the canonical PMS folder), then a fuzzy pattern match for
 // projects where someone renamed it. If multiple matches, prefer one
 // containing non-ASCII (emoji = likely PMS-created) over plain ASCII.
-async function findOrCreateReportsFolder(projectFolder) {
+async function findOrCreateReportsFolder(driveId, projectFolder) {
   const PATTERN = /\bsite\s*[-._\s]?\s*field\s*[-._\s]?\s*reports?\b/i;
   try {
     const children = await graphFetch("GET",
-      `/drives/${DRIVE_ID}/root:/${encodePath(projectFolder)}:/children?$select=id,name,folder&$top=200`);
+      `/drives/${driveId}/root:/${encodePath(projectFolder)}:/children?$select=id,name,folder&$top=200`);
     if (children?.value) {
       // Exact canonical match wins outright.
       const canonical = children.value.find(item => item.folder && item.name === REPORTS_FOLDER_NAME);
@@ -2883,7 +2916,7 @@ async function findOrCreateReportsFolder(projectFolder) {
     console.warn("[findOrCreateReportsFolder] listing failed:", e.message);
   }
   // Truly missing — create with the canonical PMS name (including emoji).
-  return ensureFolder(projectFolder, REPORTS_FOLDER_NAME);
+  return ensureFolder(driveId, projectFolder, REPORTS_FOLDER_NAME);
 }
 
 

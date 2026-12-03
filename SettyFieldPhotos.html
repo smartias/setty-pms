@@ -87,6 +87,9 @@
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js" integrity="sha384-OJTwghM0Gh3Zc+gmd6l0lz1pFw9KuHHq0mSEZgmQEKgMnuSWWDb3bU9KzuD7w2hU" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.1/dist/umd/supabase.js" integrity="sha384-2DeuFKyqIlpZfFmj+jl/+IbM3DwDM4vGKsvK0fI32E0ZDt24W33hB6pka4RAdbz2" crossorigin="anonymous"></script>
 <script src="setty-auth.js"></script>
+<!-- projectSpDriveChecked: which SharePoint library a project's folder is in
+     (its region's own site, or NY). Shared with SettyPMS.html. -->
+<script src="spRegionDrive.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js" integrity="sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js" integrity="sha384-KrOocIA+lZcNUz2MDavnT/FuX+CbTREJihUi0bp8QUSwhE2AkGTNpv2b7yMbBkx5" crossorigin="anonymous"></script>
@@ -552,7 +555,10 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
 // ---- Config ----
 const TENANT_ID      = "f374c024-71c2-48b6-8420-076fff97327c";
 const MSAL_CLIENT_ID = "c4739c11-e89b-4a04-9580-f2d886356301";
-const DRIVE_ID       = "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BBnJPKsNGM-TaGmbGiL3ZaU";
+// NY's project library. A project in a region with its own SharePoint site
+// (pms_regions.sp_drive_id, Admin → Regions) uses that site's library instead:
+// always ask driveIdFor(project), never use NY_DRIVE_ID directly for a project.
+const NY_DRIVE_ID    = "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BBnJPKsNGM-TaGmbGiL3ZaU";
 const SP_BASE        = "https://setty.sharepoint.com/sites/NYCProjects/Project%20Document%20Library";
 const SUPABASE_URL   = "https://khxmgjilwhdguuepbhne.supabase.co";
 const SUPABASE_KEY   = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtoeG1namlsd2hkZ3V1ZXBiaG5lIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMwNjg2MDYsImV4cCI6MjA4ODY0NDYwNn0.vtHt2eydU2iQ426iYOzLrqpH2WLXdRnicq-3sNfoNq8";
@@ -573,6 +579,15 @@ let msalReady = null;     // promise — resolved once msalApp is initialized
 let currentUser = null;
 let allProjects = [];
 let selectedProject = null;
+// pms_regions rows ({ team, enabled, sp_drive_id, sp_library_url }), or null
+// when they could not be read (then only certain-NY projects can be used).
+let spRegions = null;
+// The library a project's folder is in: its existing folder's library, else
+// its region's, else NY (spRegionDrive.js). Throws when the region settings
+// did not load and the answer is not certainly NY.
+function driveIdFor(p) {
+  return projectSpDriveChecked(p, spRegions, { driveId: NY_DRIVE_ID, libraryUrl: SP_BASE }).driveId;
+}
 let pendingFiles = [];      // { file, previewUrl, status }
 let galleryData = [];       // all loaded photo items for lightbox/batch
 let lbIndex = 0;
@@ -957,7 +972,7 @@ async function loadProjects() {
       // project->id etc. into top-level keys, so rows come back already
       // shaped like the slim project objects the rest of the code expects.
       const { data: pRows, error: pErr } = await sb.from('pms_projects').select(
-        'project->id, project->name, project->projectNumber, project->projectAddress, ' +
+        'team, project->id, project->name, project->projectNumber, project->projectAddress, ' +
         'project->clientName, project->prime, project->projectFolderUrl, project->archived'
       );
       if (!pErr && Array.isArray(pRows) && pRows.length > 0) {
@@ -972,6 +987,18 @@ async function loadProjects() {
       projects = data?.projects || [];
     }
     allProjects = projects.filter(p => p && !p.archived);
+    // Which site each region's project folders are on. A failed read leaves
+    // spRegions null: driveIdFor then refuses anything not certainly NY.
+    try {
+      const { data: rRows, error: rErr } = await sb.from('pms_regions').select('team, enabled, sp_drive_id, sp_library_url');
+      if (rErr) throw rErr;
+      // Signed out, the table reads as EMPTY rather than failing (RLS). The NY
+      // row always exists, so an empty list means "not readable", not "no regions".
+      spRegions = Array.isArray(rRows) && rRows.length ? rRows : null;
+    } catch (rgErr) {
+      spRegions = null;
+      console.warn('Region settings not read:', rgErr.message || rgErr);
+    }
     populateGalleryProjectDropdown();
   } catch(e) {
     toast('Failed to load projects: ' + e.message, 'error');
@@ -1344,9 +1371,9 @@ function encodePath(p) {
   return p.split('/').map(s => encodeURIComponent(s)).join('/');
 }
 
-async function ensureFolder(parent, name) {
+async function ensureFolder(driveId, parent, name) {
   try {
-    await graphFetch('POST', `/drives/${DRIVE_ID}/root:/${encodePath(parent)}:/children`,
+    await graphFetch('POST', `/drives/${driveId}/root:/${encodePath(parent)}:/children`,
       { name, folder: {}, '@microsoft.graph.conflictBehavior': 'replace' });
   } catch(e) { /* folder may already exist */ }
   return parent + '/' + name;
@@ -1355,17 +1382,17 @@ async function ensureFolder(parent, name) {
 // Returns a unique session folder path. If "2026-04-14 - Phase" already has a sidecar
 // from a previous upload, we use "2026-04-14 - Phase (2)", "(3)", etc. so each session
 // gets its own metadata without overwriting an earlier batch.
-async function findSessionFolder(basePath, subfolderName) {
+async function findSessionFolder(driveId, basePath, subfolderName) {
   const candidates = [subfolderName, ...Array.from({length: 9}, (_, i) => `${subfolderName} (${i + 2})`)];
   for (const name of candidates) {
     const folderPath = basePath + '/' + name;
     // Check if folder exists and already has a sidecar
     const res = await graphFetch('GET',
-      `/drives/${DRIVE_ID}/root:/${encodePath(folderPath)}:/children?$select=name&$top=5`
+      `/drives/${driveId}/root:/${encodePath(folderPath)}:/children?$select=name&$top=5`
     ).catch(() => null);
     if (!res) {
       // Folder doesn't exist yet — create it and use it
-      await ensureFolder(basePath, name);
+      await ensureFolder(driveId, basePath, name);
       return folderPath;
     }
     const hasSidecar = (res.value || []).some(i => i.name === '_pms-metadata.json');
@@ -1377,11 +1404,11 @@ async function findSessionFolder(basePath, subfolderName) {
 }
 
 // ---- Chunked upload session (required for files > 4 MB, e.g. video) ----
-async function uploadWithSession(uploadFolder, fname, file, onChunk) {
+async function uploadWithSession(driveId, uploadFolder, fname, file, onChunk) {
   const token = await getToken();
   // 1. Create upload session
   const sessionRes = await graphFetch('POST',
-    `/drives/${DRIVE_ID}/root:/${encodePath(uploadFolder + '/' + fname)}:/createUploadSession`,
+    `/drives/${driveId}/root:/${encodePath(uploadFolder + '/' + fname)}:/createUploadSession`,
     { item: { '@microsoft.graph.conflictBehavior': 'replace' } }
   );
   const uploadUrl = sessionRes.uploadUrl;
@@ -1497,6 +1524,9 @@ async function startUpload() {
   // Location is free text, so strip characters SharePoint forbids in folder
   // names (/ \ : * ? " < > |) — otherwise the whole upload 400s at folder
   // creation after the user already waited through compression.
+  let driveId;
+  try { driveId = driveIdFor(selectedProject); }
+  catch (e) { toast(e.message, 'error'); return; }
   const folderSegment = safeDecodeFolderUrl(selectedProject.projectFolderUrl.split('/').pop());
   const location = sanitizeGraphName(document.getElementById('fLocation').value.trim());
   const subfolderName = location ? `${date} - ${phase} - ${location}` : `${date} - ${phase}`;
@@ -1522,8 +1552,8 @@ async function startUpload() {
 
   try {
     setProgress(0, 'Creating folder structure...');
-    await ensureFolder(folderSegment, 'Photos');
-    const uploadFolder = await findSessionFolder(basePath, subfolderName);
+    await ensureFolder(driveId, folderSegment, 'Photos');
+    const uploadFolder = await findSessionFolder(driveId, basePath, subfolderName);
 
     for (let i = 0; i < toUpload.length; i++) {
       const pf = toUpload[i];
@@ -1535,7 +1565,7 @@ async function startUpload() {
           // Videos: no compression, use chunked session upload
           const fname = pf.file.name.replace(/[^a-zA-Z0-9._\- ]/g, '_');
           setProgress(i + 1, `Uploading video ${fname}...`);
-          await uploadWithSession(uploadFolder, fname, pf.file, pct => {
+          await uploadWithSession(driveId, uploadFolder, fname, pf.file, pct => {
             const overall = Math.round(((i + pct) / (total + 2)) * 100);
             document.getElementById('progressBar').style.width = overall + '%';
             document.querySelector('#uploadProgress .progress-bar-wrap').setAttribute('aria-valuenow', overall);
@@ -1555,11 +1585,11 @@ async function startUpload() {
           // Use session upload for large files (> 4 MB)
           if (buf.byteLength > 4 * 1024 * 1024) {
             const blob = new Blob([buf], { type: mimeType });
-            await uploadWithSession(uploadFolder, fname, blob, () => {});
+            await uploadWithSession(driveId, uploadFolder, fname, blob, () => {});
           } else {
             // Small files use a single PUT with retry — critical on mobile networks.
             const token = await getToken();
-            await putWithRetry(DRIVE_ID, token,
+            await putWithRetry(driveId, token,
               encodePath(uploadFolder) + '/' + encodeURIComponent(fname),
               buf, mimeType);
           }
@@ -1596,7 +1626,7 @@ async function startUpload() {
       uploadedAt: new Date().toISOString()
     };
     const metaBytes = new TextEncoder().encode(JSON.stringify(metadata, null, 2));
-    await graphFetch('PUT', `/drives/${DRIVE_ID}/root:/${encodePath(uploadFolder)}/_pms-metadata.json:/content`, metaBytes);
+    await graphFetch('PUT', `/drives/${driveId}/root:/${encodePath(uploadFolder)}/_pms-metadata.json:/content`, metaBytes);
 
     const okCount = toUpload.filter(f => f.status === 'ok').length;
     const errCount = toUpload.filter(f => f.status === 'err').length;
@@ -1714,14 +1744,16 @@ async function loadGallery() {
 
   for (const p of projectsToLoad) {
     try {
+      const driveId = driveIdFor(p); // throws for a project whose site is unknown: skipped by the catch below
       const folderSegment = safeDecodeFolderUrl(p.projectFolderUrl.split('/').pop());
       const photosPath = folderSegment + '/Photos';
-      const res = await graphFetch('GET', `/drives/${DRIVE_ID}/root:/${encodePath(photosPath)}:/children?$select=id,name,folder,file,webUrl,size&$top=200`);
+      const res = await graphFetch('GET', `/drives/${driveId}/root:/${encodePath(photosPath)}:/children?$select=id,name,folder,file,webUrl,size&$top=200`);
       if (!res || !res.value) continue;
       const subfolders = res.value.filter(i => i.folder);
       for (const sf of subfolders) {
         galleryGroups.push({
           folderId: sf.id,
+          driveId,
           folderName: sf.name,
           projectLabel: (p.projectNumber ? p.projectNumber + ' — ' : '') + p.name,
           project: p,
@@ -1732,6 +1764,8 @@ async function loadGallery() {
       }
     } catch(e) {
       console.warn('Gallery load failed for project', p.name, e);
+      // One project picked: say why its gallery is empty instead of a silent blank.
+      if (projectsToLoad.length === 1) toast(e.message || 'Could not load this project\'s photos.', 'error');
     }
   }
 
@@ -1807,7 +1841,7 @@ function renderGallery() {
 
 async function fetchFolderCount(g) {
   try {
-    const res = await graphFetch('GET', `/drives/${DRIVE_ID}/items/${g.folderId}/children?$select=id,name,file&$top=250`);
+    const res = await graphFetch('GET', `/drives/${g.driveId}/items/${g.folderId}/children?$select=id,name,file&$top=250`);
     if (!res) return;
     const photos = res.value.filter(i => i.file && !i.name.startsWith('_'));
     const countEl = document.getElementById('fc-' + g.folderId);
@@ -1818,7 +1852,7 @@ async function fetchFolderCount(g) {
     if (meta) {
       try {
         const token = await getToken();
-        const mr = await fetch(`https://graph.microsoft.com/v1.0/drives/${DRIVE_ID}/items/${meta.id}/content`, {
+        const mr = await fetch(`https://graph.microsoft.com/v1.0/drives/${g.driveId}/items/${meta.id}/content`, {
           headers: { Authorization: 'Bearer ' + token }
         });
         if (mr.ok) g.metadata = await mr.json();
@@ -1828,6 +1862,7 @@ async function fetchFolderCount(g) {
     // Store items in group for lazy load
     g.items = photos.map(i => ({
       id: i.id,
+      driveId: g.driveId,
       name: i.name,
       webUrl: i.webUrl,
       size: i.size,
@@ -1907,7 +1942,7 @@ async function toggleFolder(headerEl, folderId) {
       // First time seeing this photo — fetch its thumbnail URL
       let thumbUrl = '';
       try {
-        const thumbRes = await graphFetch('GET', `/drives/${DRIVE_ID}/items/${item.id}/thumbnails/0/medium`);
+        const thumbRes = await graphFetch('GET', `/drives/${item.driveId}/items/${item.id}/thumbnails/0/medium`);
         if (thumbRes) thumbUrl = thumbRes.url;
       } catch(e) {}
       gIdx = galleryData.length;
@@ -1968,7 +2003,7 @@ async function renderLightbox() {
   // Try to get full-res URL
   if (!item.downloadUrl) {
     try {
-      const res = await graphFetch('GET', `/drives/${DRIVE_ID}/items/${item.id}?$select=@microsoft.graph.downloadUrl`);
+      const res = await graphFetch('GET', `/drives/${item.driveId}/items/${item.id}?$select=@microsoft.graph.downloadUrl`);
       if (res) item.downloadUrl = res['@microsoft.graph.downloadUrl'];
     } catch(e) {}
   }
@@ -2103,7 +2138,7 @@ async function downloadZip() {
       try {
         // Get download URL
         if (!item.downloadUrl) {
-          const res = await graphFetch('GET', `/drives/${DRIVE_ID}/items/${item.id}?$select=@microsoft.graph.downloadUrl`);
+          const res = await graphFetch('GET', `/drives/${item.driveId}/items/${item.id}?$select=@microsoft.graph.downloadUrl`);
           if (res) item.downloadUrl = res['@microsoft.graph.downloadUrl'];
         }
         if (!item.downloadUrl) continue;

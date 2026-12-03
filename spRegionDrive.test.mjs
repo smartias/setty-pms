@@ -10,7 +10,7 @@ import vm from "node:vm";
 const SRC = readFileSync(new URL("./spRegionDrive.js", import.meta.url), "utf8");
 const sandbox = { URL };
 vm.runInNewContext(SRC, sandbox);
-const { projectSpDrive, spUrlKey } = sandbox;
+const { projectSpDrive, projectSpDriveChecked, spUrlKey } = sandbox;
 // Results come from another realm; compare as plain data.
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
@@ -103,3 +103,77 @@ test("project-folder actions ask for the project's library, not the fixed NY one
   const bare = [...PMS.matchAll(/await resolveSpIds\(\)/g)].length;
   assert.equal(bare, 2, "expected only the two OneNote calls to use the NY library directly");
 });
+
+test("without region settings, only a certain-NY answer is given", () => {
+  const nyFolder = { team: "DC", projectFolderUrl: NY.libraryUrl + "/SAPX1%20-%20x" };
+  assert.equal(projectSpDriveChecked(nyFolder, null, NY).driveId, "b!NY");
+  assert.equal(projectSpDriveChecked({ team: "NY" }, null, NY).driveId, "b!NY");
+  assert.equal(projectSpDriveChecked({ team: "" }, null, NY).driveId, "b!NY");
+  assert.throws(() => projectSpDriveChecked({ team: "DC" }, null, NY), /region settings/);
+  const dcFolder = { team: "DC", projectFolderUrl: DC_ROW.sp_library_url + "/SAPX2%20-%20y" };
+  assert.throws(() => projectSpDriveChecked(dcFolder, null, NY), /region settings/);
+  // With settings loaded it is projectSpDrive.
+  assert.equal(projectSpDriveChecked({ team: "DC" }, REGIONS, NY).driveId, "b!DC");
+  assert.equal(projectSpDriveChecked(dcFolder, [], NY).reason, "folder-unknown");
+});
+
+// ── Field Photos, Site Report and Transmittal use the rule too ──────────────
+const page = (f) => readFileSync(new URL("./" + f, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const NY_DRIVE = "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BBnJPKsNGM-TaGmbGiL3ZaU";
+
+for (const f of ["SettyFieldPhotos.html", "SiteReport.html", "transmittal.html"]) {
+  test(f + " loads spRegionDrive.js and names the NY library only as the fallback", () => {
+    const html = page(f);
+    assert.ok(html.includes('<script src="spRegionDrive.js"></script>'), "script tag missing");
+    assert.ok(html.includes("projectSpDriveChecked("), "does not ask projectSpDriveChecked");
+    // The NY drive id appears once, as the NY_DRIVE_ID constant.
+    assert.equal(html.split(NY_DRIVE).length - 1, 1, "NY drive id used more than once");
+    assert.match(html, new RegExp('const NY_DRIVE_ID\\s*= "' + NY_DRIVE.replace(/[!-]/g, "\\$&") + '"'));
+    assert.ok(!/\bDRIVE_ID\b/.test(html.replace(/NY_DRIVE_ID/g, "")), "a bare DRIVE_ID is still used");
+    assert.ok(!html.includes("/sites/NYCProjects:"), "still looks the NY site up at runtime");
+  });
+}
+
+// transmittal.html's folderLocation, run on its own.
+{
+  const html = page("transmittal.html");
+  const fn = (name, endMarker) => {
+    const i = html.indexOf("function " + name + "(");
+    assert.ok(i > 0, name + " not found");
+    return html.slice(i, html.indexOf(endMarker, i));
+  };
+  const code = [
+    fn("safeDecodeFolderUrl", "\n}\n") + "\n}\n",
+    'const LIB_PREFIX = "Project Document Library/";',
+    'const NY_DRIVE_ID = "b!NY"; const NY_LIBRARY_URL = ' + JSON.stringify(NY.libraryUrl) + ";",
+    "let pmsRegions = [], pmsRegionsRead = false;",
+    fn("spRegionsOrNull", "\n// Where a SharePoint"),
+    fn("folderLocation", "\n// The path part only"),
+    "globalThis.setRegions = (rows, ok) => { pmsRegions = rows; pmsRegionsRead = ok; };",
+    "globalThis.folderLocation = folderLocation;",
+  ].join("\n");
+  const ctx = { URL };
+  vm.runInNewContext(SRC + "\n" + code, ctx);
+
+  test("transmittal folderLocation: each folder in its own library", () => {
+    ctx.setRegions([NY_ROW, DC_ROW, BT_EMPTY], true);
+    assert.deepEqual(plain(ctx.folderLocation(DC_ROW.sp_library_url + "/SAPX3%20-%20Job/Outgoing/")),
+      { driveId: "b!DC", libraryUrl: DC_ROW.sp_library_url, path: "SAPX3 - Job/Outgoing" });
+    assert.equal(ctx.folderLocation(NY.libraryUrl + "/SAPX1%20-%20x/Outgoing").path, "SAPX1 - x/Outgoing");
+    // Sharing links carry the path after "/:f:/r".
+    const share = "https://setty.sharepoint.com/:f:/r/sites/DCProjects/Project%20Document%20Library/SAPX3%20-%20Job?e=abc";
+    assert.equal(ctx.folderLocation(share).driveId, "b!DC");
+    assert.equal(ctx.folderLocation(share).path, "SAPX3 - Job");
+    // Not a project library at all.
+    assert.equal(ctx.folderLocation("https://setty.sharepoint.com/sites/Other/Shared%20Documents/x"), null);
+    assert.equal(ctx.folderLocation(""), null);
+  });
+
+  test("transmittal folderLocation: unread region settings refuse anything not certainly NY", () => {
+    ctx.setRegions([], true);   // signed out: the table reads empty
+    assert.equal(ctx.folderLocation(NY.libraryUrl + "/SAPX1%20-%20x").driveId, "b!NY");
+    assert.throws(() => ctx.folderLocation(DC_ROW.sp_library_url + "/SAPX3%20-%20Job"), /region settings/);
+    ctx.setRegions([NY_ROW, DC_ROW], false);   // the read failed
+    assert.throws(() => ctx.folderLocation(DC_ROW.sp_library_url + "/SAPX3%20-%20Job"), /region settings/);
+  });
+}
