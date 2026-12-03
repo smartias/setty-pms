@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v235-qa-respond-button";
+    window.__appVersion = "2026-12-03-pms-v236-qa-comment-batches";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17063,6 +17063,29 @@ function qaGroupByDiscipline(rows) {
 // submittal/RFI review also writes a pms_qa_reviews row, and neither is a
 // review of the drawing set.
 const qaIsSetReview = r => !!r && r.kind !== "comment-log" && r.kind !== "ca-review";
+// The batches of reviewer comments a person can answer one at a time: each
+// comment log taken in (a comment-log review row: its file, its date, how
+// many of its comments still have no response), the unanswered comments
+// that came some other way, and the logs that arrived by email and were
+// never taken in. Newest log first. `rows` are the open rows.
+function qaCommentBatches(reviews, rows, pendingLogs) {
+  const waiting = (rows || []).filter(f => QA_EXTERNAL_SRC[f.source] && !f.response);
+  const logs = (reviews || []).filter(r => r && r.kind === "comment-log");
+  const logIds = new Set(logs.map(r => r.id));
+  const out = [];
+  logs.forEach(r => {
+    const n = waiting.filter(f => f.review_id === r.id).length;
+    if (!n) return;
+    out.push({ value: "log:" + r.id, reviewId: r.id, count: n,
+      label: (r.source_doc || r.set_name || "Comment log #" + r.id) + (r.run_at ? " (" + String(r.run_at).slice(0, 10) + ")" : "") });
+  });
+  const other = waiting.filter(f => !logIds.has(f.review_id)).length;
+  if (other) out.push({ value: "other", count: other, label: "Other open comments" });
+  (pendingLogs || []).forEach((l, i) => {
+    if (l && l.attachment) out.push({ value: "new:" + i, attachment: l.attachment, count: null, label: "New, not taken in yet: " + l.attachment + (l.date ? " (" + l.date + ")" : "") });
+  });
+  return out;
+}
 // Where a review stands, for its card. A review reports its step as it runs
 // (set_qa_review_progress) and is marked complete when recorded. A "running"
 // row that has not reported for a long while is shown as probably ended: the
@@ -17351,6 +17374,7 @@ function ProjectQAReviewsView({ project, onChange }) {
   const [busyId, setBusyId] = React.useState(null);
   const [issuedSets, setIssuedSets] = React.useState([]); // [{set, at}] newest first, from the register
   const [pendingLogs, setPendingLogs] = React.useState([]); // comment registers in the emails that were never ingested
+  const [selBatch, setSelBatch] = React.useState("");       // "" = every open comment; else a qaCommentBatches value
   const [issueSheets, setIssueSheets] = React.useState([]); // sheet numbers of the newest issued set (register)
   const [editor, setEditor] = React.useState(null);        // the one row being edited: { id, kind: status|response|assign, ... }
   const [fDisc, setFDisc] = React.useState("");            // punch list filters ("" = all)
@@ -17704,14 +17728,28 @@ function ProjectQAReviewsView({ project, onChange }) {
   // be a separate "Ingest" banner; the QA review also takes them in on its
   // own (skill Step 1), so the tab no longer asks for it apart (per Sara,
   // 2026-12-03).
+  // Which batch the person is answering: every open comment (default), one
+  // comment log already taken in, or one log that arrived and was not.
+  const commentBatches = qaCommentBatches(reviews, openRows, pendingLogs);
+  const batch = commentBatches.find(b => b.value === selBatch) || null;
+  const scope = !batch
+    ? "Answer every open reviewer comment."
+    : batch.reviewId
+      ? "Answer ONLY the comments from " + batch.label + " (comment log, review #" + batch.reviewId + "): the work list is the needsResponse rows whose review_id is " + batch.reviewId + ". Leave comments from other logs alone, and do not take in other logs."
+      : batch.value === "other"
+        ? "Answer ONLY the open reviewer comments that did not come from a comment log taken in here (their review is not a comment-log review). Leave the comment logs' comments alone, and do not take in other logs."
+        : "Take in ONLY the comment log \"" + batch.attachment + "\" (it arrived by email and is not in the ledger yet), then answer only its comments. Do not take in other logs.";
   const responsesUrl = "https://claude.ai/new?q=" + encodeURIComponent([
-    "Respond to the reviewer comments for " + label + ".",
+    "Respond to the reviewer comments for " + label + ". " + scope,
     "",
     "Use the Setty PMS connector and the review-comment-responses skill.",
-    "First take in any comment log that is not in the QA ledger yet - I am asking for it, so do not stop to ask: "
-      + (pendingLogs.length ? "these arrived by email and were never taken in: " + pendingLogs.slice(0, 6).map(l => '"' + l.attachment + '"').join(", ") + (pendingLogs.length > 6 ? " and " + (pendingLogs.length - 6) + " more" : "") + "; also " : "")
-      + "look for others in the project's emails, SharePoint (Emails, review-comment folders) and the office drive (INCOMING, email, PM / Review Comments folders). Read every comment and record them with record_qa_findings kind:'comment-log', sourceDoc = the file name, one row per comment, externalRef = the comment number, source naming the commenter, applying the prime/sub scope rule. A register Setty issued (our own responses) or a forwarded duplicate is not a reviewer's log: skip it and say so.",
-    "Then draft the responses: list_qa_findings with needsResponse:true is the work list; verify each comment against the newest revision of the sheets it cites (search_drawings history, read_drawing_schedule, view_drawing), choose a disposition and draft the response in Setty's voice with the sheets and revisions cited, and save the drafts with save_comment_responses so they appear here in QA Reviews for my sign-off. Drafts only - nothing goes back to the reviewer. Tell me which logs you took in, which you skipped and why, and how many responses you drafted.",
+    (!batch || batch.attachment)
+      ? "First take in any comment log in scope that is not in the QA ledger yet - I am asking for it, so do not stop to ask: "
+        + (batch && batch.attachment ? "\"" + batch.attachment + "\". " : (pendingLogs.length ? "these arrived by email and were never taken in: " + pendingLogs.slice(0, 6).map(l => '"' + l.attachment + '"').join(", ") + (pendingLogs.length > 6 ? " and " + (pendingLogs.length - 6) + " more" : "") + "; also " : "")
+          + "look for others in the project's emails, SharePoint (Emails, review-comment folders) and the office drive (INCOMING, email, PM / Review Comments folders). ")
+        + "Read every comment and record them with record_qa_findings kind:'comment-log', sourceDoc = the file name, one row per comment, externalRef = the comment number, source naming the commenter, applying the prime/sub scope rule. A register Setty issued (our own responses) or a forwarded duplicate is not a reviewer's log: skip it and say so."
+      : "The comments are already in the QA ledger; do not take in logs.",
+    "Then draft the responses: list_qa_findings with needsResponse:true is the work list (narrowed as above); verify each comment against the newest revision of the sheets it cites (search_drawings history, read_drawing_schedule, view_drawing), choose a disposition and draft the response in Setty's voice with the sheets and revisions cited, and save the drafts with save_comment_responses so they appear here in QA Reviews for my sign-off. Drafts only - nothing goes back to the reviewer. Tell me which logs you took in, which you skipped and why, and how many responses you drafted.",
   ].join("\n"));
 
   function renderEditor(f) {
@@ -17892,6 +17930,15 @@ function ProjectQAReviewsView({ project, onChange }) {
           title="Opens your Claude seat with the QA review prefilled - finds the newest drawings of every discipline, back-checks the open items and reviewer comments first, then runs the full review and records the punch list here for your sign-off">
           {"🤖"} Run QA Review
         </a>
+        {commentBatches.length > 1 && (
+          <select value={batch ? selBatch : ""} onChange={e => setSelBatch(e.target.value)}
+            aria-label="Which reviewer comments to respond to"
+            title="Answer one round of comments at a time (one comment log), or all of them"
+            style={{ background: P.card, color: P.text, border: "1px solid var(--c-8957e5)", borderRadius: 6, fontSize: 12, padding: "6px 8px", maxWidth: 300 }}>
+            <option value="">All open comments{awaitingResponse ? " (" + awaitingResponse + ")" : ""}</option>
+            {commentBatches.map(b => <option key={b.value} value={b.value}>{b.label}{b.count ? " - " + b.count + " open" : ""}</option>)}
+          </select>
+        )}
         {(awaitingResponse > 0 || pendingLogs.length > 0) && (
           <a href={responsesUrl} target="_blank" rel="noreferrer"
             style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px",
@@ -17900,7 +17947,7 @@ function ProjectQAReviewsView({ project, onChange }) {
             title={"Opens your Claude seat to answer owner, agency and architect comments: takes in any new comment log first"
               + (pendingLogs.length ? " (" + pendingLogs.length + " found in the emails: " + pendingLogs.slice(0, 3).map(l => l.attachment).join(", ") + (pendingLogs.length > 3 ? "..." : "") + ")" : "")
               + ", then drafts a response to each open comment for your sign-off here"}>
-            {"🤖"} Respond to reviewer comments{awaitingResponse > 0 ? " (" + awaitingResponse + ")" : ""}{pendingLogs.length > 0 ? " \u00b7 " + pendingLogs.length + " new log" + (pendingLogs.length === 1 ? "" : "s") : ""}
+            {"🤖"} Respond to reviewer comments{batch ? (batch.count ? " (" + batch.count + ")" : " (new log)") : (awaitingResponse > 0 ? " (" + awaitingResponse + ")" : "") + (pendingLogs.length > 0 ? " \u00b7 " + pendingLogs.length + " new log" + (pendingLogs.length === 1 ? "" : "s") : "")}
           </a>
         )}
         </div>

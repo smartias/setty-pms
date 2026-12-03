@@ -19,7 +19,7 @@ assert.ok(start > 0 && end > start, "punch-list helpers not found in SettyPMS.ht
 const QA_EXTERNAL_SRC_COPY = 'const QA_EXTERNAL_SRC = { drchecks: "Dr.Checks", owner: "Owner", architect: "Architect", agency: "Agency" };\n';
 assert.ok(html.includes(QA_EXTERNAL_SRC_COPY.trim()), "QA_EXTERNAL_SRC changed in SettyPMS.html");
 const api = new Function(QA_EXTERNAL_SRC_COPY + html.slice(start, end) +
-  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS };")();
+  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches };")();
 
 test("discipline spellings fold to one name", () => {
   assert.equal(api.qaNormalizeDiscipline(" m "), "Mechanical");
@@ -275,4 +275,33 @@ test("reviewer comments have one button that takes logs in and drafts responses;
   assert.match(m[0], /office drive/);
   assert.match(m[0], /save_comment_responses/);
   assert.match(m[0], /do not stop to ask/);
+});
+
+test("reviewer comments are offered batch by batch: each log, the rest, and logs not taken in", () => {
+  const reviews = [
+    { id: 90, kind: "comment-log", source_doc: "CD Comments - DDC.xlsx", run_at: "2026-11-20T10:00:00Z" },
+    { id: 80, kind: "comment-log", source_doc: "DD Comments - DDC.xlsx", run_at: "2026-08-01T10:00:00Z" },
+    { id: 70, kind: "comment-log", source_doc: "SD Comments.pdf", run_at: "2026-05-01T10:00:00Z" },
+    { id: 60, kind: "review", set_name: "100% CD" },
+  ];
+  const rows = [
+    { id: 1, source: "owner", review_id: 90 }, { id: 2, source: "owner", review_id: 90 },
+    { id: 3, source: "agency", review_id: 80 }, { id: 4, source: "agency", review_id: 80, response: "Done." },
+    { id: 5, source: "owner", review_id: 70, response: "Will comply." },
+    { id: 6, source: "architect", review_id: 60 },
+    { id: 7, source: "qa", review_id: 60 },
+  ];
+  const b = JSON.parse(JSON.stringify(api.qaCommentBatches(reviews, rows, [{ attachment: "PRB comments 12-01.xlsx", date: "2026-12-01" }])));
+  assert.deepEqual(b.map((x) => x.value), ["log:90", "log:80", "other", "new:0"]);
+  assert.deepEqual(b.map((x) => x.count), [2, 1, 1, null]);
+  assert.equal(b[0].label, "CD Comments - DDC.xlsx (2026-11-20)");
+  assert.match(b[3].label, /^New, not taken in yet: PRB comments 12-01\.xlsx/);
+  // A fully answered log and internal findings are not offered.
+  assert.ok(!b.some((x) => x.reviewId === 70));
+  assert.deepEqual(JSON.parse(JSON.stringify(api.qaCommentBatches([], [], []))), []);
+  // The prompt narrows to the chosen batch.
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.match(page, /Answer ONLY the comments from " \+ batch\.label/);
+  assert.match(page, /aria-label="Which reviewer comments to respond to"/);
+  assert.match(page, /commentBatches\.length > 1 && \(/, "the selector shows only when there is a choice");
 });
