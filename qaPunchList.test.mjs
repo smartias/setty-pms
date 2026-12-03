@@ -261,3 +261,18 @@ test("the team email carries the missing-backgrounds warning before the list", (
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.match(page, /backgroundGaps: latest && typeof qaBackgroundGaps === "function" \? qaBackgroundGaps\(latest\.checklist_results, latest\.coverage\) : \[\]/);
 });
+
+test("reviewer comments have one button that takes logs in and drafts responses; no ingest banner", () => {
+  // Per Sara (2026-12-03): the separate "Ingest with Claude" banner was confusing.
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.ok(!/ingestUrl|Ingest with Claude|Not yet in the ledger:/.test(view), "the ingest banner came back");
+  assert.match(view, /Respond to reviewer comments/);
+  assert.match(view, /\(awaitingResponse > 0 \|\| pendingLogs\.length > 0\) && \(/, "shown when logs are waiting, even with no open comment yet");
+  const m = /const responsesUrl = [\s\S]*?\]\.join/.exec(view);
+  assert.ok(m, "responsesUrl is built");
+  assert.match(m[0], /kind:'comment-log'/);
+  assert.match(m[0], /office drive/);
+  assert.match(m[0], /save_comment_responses/);
+  assert.match(m[0], /do not stop to ask/);
+});

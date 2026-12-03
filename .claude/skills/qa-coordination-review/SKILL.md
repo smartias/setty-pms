@@ -422,12 +422,20 @@ back-checked, counted or put on the punch list here.
    status or discipline, or raise `limit` (max 500), and if you still
    cannot read them all, say so in the report. Note
    `commentLogsNotIngested` in the result.
-2. **Find comment packages**: `find_document` with docType 'Comment Log'
-   (queries like "review comments responses markup"), plus
-   `list_project_documents` on Emails — comment packages live in dated
-   Email folders named `*Comments*` (e.g. "2025-10-29_SD Review Comments",
-   "2026-06-12_Final SUCF DM Review Comments & Responses", Bluebeam markup
-   folders).
+2. **Find comment packages**, in SharePoint AND on the office drive:
+   `find_document` with docType 'Comment Log' (queries like "review
+   comments responses markup"; it covers both), plus
+   `list_project_documents` on the places they are filed:
+   - SharePoint: Emails, in dated folders named `*Comments*` (e.g.
+     "2025-10-29_SD Review Comments", "2026-06-12_Final SUCF DM Review
+     Comments & Responses", Bluebeam markup folders);
+   - the office drive (`driveAnnex`): `01-..._INCOMING`, `email`, and
+     `02-..._PM` / `06-Review Comments` (280 Broadway kept DDC's workshop
+     comments there).
+   `list_qa_findings` also returns `commentLogsNotIngested`: registers that
+   arrived by email and were never taken in. There is no separate ingest
+   step in the QA tab any more: this review, and the "Respond to reviewer
+   comments" button, take logs in.
 3. **Ingest any log NOT yet in the ledger** now (`record_qa_findings`
    `kind:'comment-log'`, rules in Step 7) — subject to the prime/sub scope
    rule above.
