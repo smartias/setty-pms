@@ -39,6 +39,23 @@ test("covered means a live or queued lesson links the comment; rejected and arch
   assert.equal(coveredCommentIds([{ status: "approved", linked_records: "not a list" }]).size, 0);
 });
 
+test("a lesson promoted to Agency Preferences keeps covering its comments; other archived lessons do not", () => {
+  const link = (id) => [{ type: COMMENT_LINK_TYPE, finding_id: id, project: "SAPX266013.00" }];
+  const c = coveredCommentIds([
+    { status: "archived", agency: "SCA", review_note: "Promoted to Agency Preferences (SCA)", linked_records: link(1) },
+    { status: "archived", agency: "SCA", review_note: "Superseded by a newer lesson", linked_records: link(3) },
+    { status: "archived", agency: "SCA", review_note: null, linked_records: link(4) },
+  ]);
+  assert.deepEqual([...c], ["1"]);
+  const out = commentLessonCandidates(ROWS, [...LESSONS, { status: "archived", agency: "SCA", review_note: "Promoted to Agency Preferences (SCA)", linked_records: link(1) }], PROJECTS);
+  assert.equal(out.alreadyInALesson, 2, "id 2 by an approved lesson, id 1 by a promoted one");
+});
+
+test("the candidate reader asks for archived lessons and their review note", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.ok(src.includes('pms_lessons?select=status,agency,linked_records,review_note&" + COVERING_LESSON_STATUSES'));
+});
+
 test("candidates: external, not dismissed, visible, uncovered, not addressed to another party", () => {
   const out = commentLessonCandidates(ROWS, LESSONS, PROJECTS);
   assert.equal(out.external, 6, "ids 1,2,3,4,5,9");

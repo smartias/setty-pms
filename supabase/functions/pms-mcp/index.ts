@@ -71,6 +71,7 @@ import { lazyModule } from "./lazyModule.ts";
 import { buildLabel, deploymentIdFromEnv } from "./buildLabel.ts";
 import { buildQaReviewPacket } from "./qaReviewPacket.ts";
 import { commentLessonCandidates, verbatimRun, commentLessonScopeError, COMMENT_LINK_TYPE } from "./commentLessons.ts";
+import { COVERING_LESSON_STATUSES } from "./lessonCoverage.ts";
 // set_project_fee: what may be written into the Fee Calculator and what is
 // refused. Pure; see feeCalculator.test.mjs.
 import { extractSheetTables, orientSheetItems, type SheetTextItem, type SheetTable } from "./scheduleExtract.ts";
@@ -16553,8 +16554,9 @@ mcp.tool("list_lesson_candidates", {
       tags = await sbGetAll("pms_rfi_root_causes?select=project,item_number,subject,cause,preventable,qa_item,note&item_type=eq.rfi&preventable=eq.true" +
         (project ? "&project=eq." + encodeURIComponent(project) : "") + "&order=project,item_number");
       // Suggested lessons count as covering their RFIs: a draft already in the
-      // queue must not be drafted again.
-      lessons = await sbGetAll("pms_lessons?select=project_id,status,linked_records,source_reference&status=in.(approved,suggested)");
+      // queue must not be drafted again. Archived rows are read so a lesson
+      // promoted to Agency Preferences keeps covering them (lessonCoverage.ts).
+      lessons = await sbGetAll("pms_lessons?select=project_id,status,linked_records,source_reference,review_note&" + COVERING_LESSON_STATUSES);
     } catch (e) {
       return asText({ error: `Could not read the tags or the lessons: ${String((e as any)?.message ?? e).slice(0, 200)}` });
     }
@@ -16615,7 +16617,8 @@ mcp.tool("list_comment_lesson_candidates", {
         "&source=not.in.(qa,ripple,rfi,submittal)&status=neq.dismissed" +
         (discipline ? "&discipline=ilike." + encodeURIComponent(discipline.trim()) : "") + "&order=project,id");
       // Suggested lessons cover their comments too: a draft already queued must not be drafted again.
-      lessons = await sbGetAll("pms_lessons?select=status,agency,linked_records&status=in.(approved,suggested)");
+      // Archived rows are read so a lesson promoted to Agency Preferences keeps covering them (lessonCoverage.ts).
+      lessons = await sbGetAll("pms_lessons?select=status,agency,linked_records,review_note&" + COVERING_LESSON_STATUSES);
     } catch (e) {
       return asText({ error: `Could not read the comments or the lessons: ${String((e as any)?.message ?? e).slice(0, 200)}` });
     }

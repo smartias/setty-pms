@@ -128,10 +128,20 @@ test("an RFI a lesson links to, or names in its source, is no longer a candidate
   assert.ok(!k.linked.has(rfiKey("A", "RFI-001")));
 });
 
+test("a lesson promoted to Agency Preferences still covers its RFIs; other archived lessons do not", () => {
+  const lessons = [
+    { project_id: "A", status: "archived", review_note: "Promoted to Agency Preferences (DASNY)", linked_records: [{ type: "rfi", rfi_id: "RFI-001", project: "A" }] },
+    { project_id: "A", status: "archived", review_note: "Superseded", linked_records: [{ type: "rfi", rfi_id: "RFI-002", project: "A" }] },
+  ];
+  const k = coveredRfiKeys(lessons);
+  assert.ok(k.linked.has(rfiKey("A", "RFI-001")));
+  assert.ok(!k.linked.has(rfiKey("A", "RFI-002")));
+});
+
 test("the lessons loop is wired: candidates are listed, drafts queue for review and record their RFIs", () => {
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.match(src, /mcp\.tool\("list_lesson_candidates"/);
-  assert.ok(src.includes("status=in.(approved,suggested)"), "a draft already in the queue is not drafted again");
+  assert.ok(src.includes('source_reference,review_note&" + COVERING_LESSON_STATUSES'), "a draft already in the queue, or a lesson promoted to Agency Preferences, is not drafted again");
   assert.ok(src.includes('linked_records: [...rfiLinks, ...commentLinks], source_type: rfiLinks.length ? "rfi" : "comment"'), "save_knowledge writes the links the candidates reader reads");
   assert.ok(src.includes('const status = pn && !isAutomated && !sensitiveTerm && !commentLinks.length ? "approved" : "suggested";'), "an automated save is never live without a reviewer");
   assert.ok(src.includes("...(untagged ? { coverage: untagged } : {})"), "the summary says how much of the log is untagged");
