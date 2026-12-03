@@ -186,3 +186,34 @@ test("the skill forbids direct database writes and says how to carry results for
   assert.match(skill, /Carried forward from #<review id> \(file unchanged\):/);
   assert.match(skill, /never a reason to write to the database directly/);
 });
+
+test("get_qa_review reads one review back, filtered by part, item, disposition and kind", async () => {
+  const { shapeQaReview } = await import("./qaChecklistResults.ts");
+  const row = {
+    id: 122, project: "SAPX236010.00", set_name: "Electrical 12-01 + Plumbing 07-21", phase: "CD", kind: "review", status: "complete", run_at: "2026-12-02T20:02:52Z",
+    coverage: "Combined E + P re-run", design_narrative: "Scope: ...",
+    checklist_results: [
+      { itemId: "qa-630", disposition: "finding", note: "#741" }, { itemId: "qa-001", disposition: "clean", note: "Title blocks" },
+      { itemId: "qa-218", disposition: "flag", note: "#724" },
+    ],
+    knowledge_results: [{ kind: "lesson", ref: "lesson:1", title: "x", disposition: "flag", note: "#735" }, { kind: "decision", ref: "minutes:2023-05-16", title: "y", disposition: "partial" }],
+    unread_sheets: [],
+  };
+  const all = shapeQaReview(row);
+  assert.equal(all.review.id, 122);
+  assert.equal(all.checklist.total, 3);
+  assert.deepEqual(all.checklist.counts, { finding: 1, clean: 1, flag: 1 });
+  assert.equal(all.designNarrative, "Scope: ...");
+  const one = shapeQaReview(row, { parts: ["checklist"], items: ["QA-630"] });
+  assert.deepEqual(one.checklist.results.map((r) => r.itemId), ["qa-630"]);
+  assert.equal(one.designNarrative, undefined, "only the parts asked for");
+  assert.equal(one.checklist.total, 3, "counts describe the whole review even when filtered");
+  assert.deepEqual(shapeQaReview(row, { disposition: "Flag" }).checklist.results.map((r) => r.itemId), ["qa-218"]);
+  assert.deepEqual(shapeQaReview(row, { parts: ["knowledge"], kind: "decision" }).knowledge.results.map((r) => r.ref), ["minutes:2023-05-16"]);
+  assert.equal(shapeQaReview({}).checklist.total, 0, "a review recorded before the columns existed reads as empty");
+  const src = read("index.ts");
+  assert.match(src, /mcp\.tool\("get_qa_review"/);
+  const tool = src.slice(src.indexOf('mcp.tool("get_qa_review"'), src.indexOf("mcp.tool(", src.indexOf('mcp.tool("get_qa_review"') + 10));
+  assert.ok(!/sbInsert|sbPatch|sbUpsert|sbDelete/.test(tool), "read-only");
+  assert.match(read("../../../.claude/skills/qa-coordination-review/SKILL.md"), /get_qa_review/);
+});

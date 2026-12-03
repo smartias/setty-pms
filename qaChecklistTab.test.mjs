@@ -76,7 +76,7 @@ test("search and filters narrow the list; the tab works without RFI counts", () 
 test("the tab is wired into the page", () => {
   assert.ok(page.includes('{ key: "checklist", label: "QA Checklist",'));
   assert.ok(page.includes('if (state.tab === "checklist") return renderQaChecklist();'));
-  assert.ok(page.includes('window.__appVersion = "2026-11-25-intel-v43-checklist-wording";'));
+  assert.ok(page.includes('window.__appVersion = "2026-12-03-intel-v44-qa-steps-latest";'));
   assert.ok(!/sb\("(POST|PATCH|DELETE)", "\/rest\/v1\/pms_qa_checklist/.test(page), "the page never writes the checklist");
 });
 
@@ -89,6 +89,11 @@ test("the tab says what a review does beyond the checklist, in the skill's own o
     assert.ok(html.includes(name), "step shown: " + name);
   }
   assert.ok(html.includes("What the others ask of us") && html.includes("What we ask of the others"), "the cross-discipline checks are listed");
+  // The steps describe how reviews work now (2026-12-03): one button, newest sets found, back-check of
+  // resolved items and markups, nothing closed by the review, the six record sources.
+  for (const phrase of ["Run QA Review", "Resolved - ready for back-check", "Back-checked: picked up", "never closes anything itself", "Not checked"]) {
+    assert.ok(html.includes(phrase), "step text mentions: " + phrase);
+  }
   assert.ok(html.includes("it runs no load, hydraulic, short-circuit or energy calculations"), "the engineering review states its limits");
   assert.ok(html.includes("no checklist rows"), "steps without checklist rows say so");
   assert.ok(html.includes("1 checklist item ↓"), "the cross-discipline step counts its checklist items");
