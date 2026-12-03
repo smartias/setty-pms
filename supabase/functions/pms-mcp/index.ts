@@ -11413,7 +11413,8 @@ mcp.tool("get_qa_review_packet", {
     "coordinated), with the snippet; which other disciplines' drawings are on file and how recent, and which " +
     "are missing; the open QA findings and reviewer comments to back-check, with the earlier reviews; which " +
     "schedules are already cached; what the firm's RFI log says to look for on a job like this; and how much " +
-    "knowledge is on file for the project and its owner. Then run the review: get_qa_checklist for the items, " +
+    "knowledge is on file for the project and its owner; and what the same owner's reviewers raised on the firm's other " +
+    "projects for them (ownerComments), as checks to run before they raise it again. Then run the review: get_qa_checklist for the items, " +
     "search_drawings, view_drawing and read_drawing_schedule for the checks. The packet FINDS things, it does " +
     "not read the drawings: a hand-off note it lists is a place to look, not a finding. When the set is a " +
     "pre-issue QA copy or any set other than the current issued one, pass its folder as `set`. Read-only.",
@@ -11463,6 +11464,24 @@ mcp.tool("get_qa_review_packet", {
           ...(p.owner ? { preferencesForOwner: Array.isArray(prefs) ? prefs.length : 0 } : {}),
           note: "Counts only. Pass 2 reads them: search_knowledge {projectNumber}, then by discipline, then search_agency_preferences and search_engineering_standards.",
         };
+      },
+      // The same owner's other projects (visible to this caller: getProjects
+      // applies projects.view) and their external reviewer comments.
+      ownerComments: async () => {
+        const key = String(p.owner ?? "").trim().toLowerCase();
+        if (!key) return null;
+        const byNumber = new Map<string, any>();
+        for (const x of await getProjects()) {
+          const n = String(x?.projectNumber ?? "").trim();
+          if (!n || n.toLowerCase() === numPrefix || String(x?.owner ?? "").trim().toLowerCase() !== key) continue;
+          if (!byNumber.has(n) || byNumber.get(n)?.archived) byNumber.set(n, x);   // a merged duplicate keeps the number: prefer the live record
+        }
+        if (!byNumber.size) return null;
+        const inList = [...byNumber.keys()].map((n) => '"' + n.replace(/"/g, "") + '"').join(",");
+        const rows = await sbGet("pms_qa_findings?select=project,source,discipline,title,sheets,status,created_at" +
+          "&project=in.(" + enc(inList) + ")&source=not.in.(qa,ripple,rfi,submittal)&status=neq.dismissed" +
+          "&order=created_at.desc&limit=600");
+        return { projects: [...byNumber.entries()].map(([n, x]) => ({ projectNumber: n, name: x?.name ?? null })), rows: rows || [] };
       },
     }, { projectNumber: project, projectName: p.name, owner: p.owner, prime: p.prime, status: p.status, set: folder });
     return asText(packet);
