@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildQaReviewPacket, phaseOfSet, backgroundDiscipline, possibleBackground, HANDOFF_PATTERN, DEFERRAL_PATTERN, QA_PACKET_LIMITS } from "./qaReviewPacket.ts";
+import { buildQaReviewPacket, phaseOfSet, backgroundDiscipline, possibleBackground, HANDOFF_PATTERN, DEFERRAL_PATTERN, QA_PACKET_LIMITS, summarizeOwnerComments, isExternalComment } from "./qaReviewPacket.ts";
 
 const SET = {
   sourceSets: [{ name: "2026-08-22_100% CD" }, { name: "2026-10-01_Bid Set" }],
@@ -191,4 +191,67 @@ test("backgrounds named by building are offered as possible, and 'not found' say
   const none = await buildQaReviewPacket(deps({ backgroundFiles: async () => RECEIVED.slice(3) }), ARGS);
   assert.equal("possible" in none.backgrounds, false);
   assert.ok(none.backgrounds.notFoundNote.startsWith("Nothing on file by name or folder, and no large unclassified PDF"));
+});
+
+// ── The same owner's comments on other projects ──────────────────────────────
+const OTHER = {
+  projects: [{ projectNumber: "SAPX111111.00", name: "Other Hall" }, { projectNumber: "SAPX222222.00", name: "Third Hall" }],
+  rows: [
+    { project: "SAPX111111.00", source: "owner", discipline: "Mechanical", title: "Show   the  ductwork access at each fire damper", sheets: ["M-101"], status: "closed", created_at: "2026-10-01T00:00:00Z" },
+    { project: "SAPX111111.00", source: "agency", discipline: "Mechanical", title: "Mechanical newer", status: "open", created_at: "2026-11-01T00:00:00Z" },
+    { project: "SAPX222222.00", source: "drchecks", discipline: "Electrical", title: "Provide available fault current at each panel", status: "open", created_at: "2026-09-01T00:00:00Z" },
+    { project: "SAPX222222.00", source: "agency", discipline: null, title: "No discipline", status: "ready_to_backcheck", created_at: "2026-08-01T00:00:00Z" },
+    // Left out: a dismissed comment, an internal finding, this project's own row, a project not on the owner's list.
+    { project: "SAPX222222.00", source: "owner", discipline: "Plumbing", title: "Dismissed one", status: "dismissed", created_at: "2026-11-02T00:00:00Z" },
+    { project: "SAPX222222.00", source: "qa", discipline: "Plumbing", title: "Internal one", status: "open", created_at: "2026-11-02T00:00:00Z" },
+    { project: "SAPX000000.00", source: "owner", discipline: "Plumbing", title: "Our own", status: "open", created_at: "2026-11-02T00:00:00Z" },
+    { project: "SAPX999999.00", source: "owner", discipline: "Plumbing", title: "Not this owner", status: "open", created_at: "2026-11-02T00:00:00Z" },
+  ],
+};
+
+test("external means anyone outside Setty: owner, agency, DrChecks, architect, other", () => {
+  for (const s of ["owner", "agency", "drchecks", "architect", "other", "Owner"]) assert.equal(isExternalComment({ source: s }), true, s);
+  for (const s of ["qa", "ripple", "rfi", "submittal", null, ""]) assert.equal(isExternalComment({ source: s }), false, String(s));
+});
+
+test("the packet lists the same owner's comments from its other projects, and nothing else", async () => {
+  const pk = await buildQaReviewPacket(deps({ ownerComments: async () => OTHER }), ARGS);
+  const oc = pk.ownerComments;
+  assert.equal(oc.owner, "SUNY");
+  assert.equal(oc.comments, 4);
+  assert.deepEqual(oc.fromProjects.map((x) => [x.projectNumber, x.name, x.comments]), [["SAPX111111.00", "Other Hall", 2], ["SAPX222222.00", "Third Hall", 2]]);
+  assert.deepEqual(oc.byDiscipline, { Mechanical: 2, Electrical: 1, Unassigned: 1 });
+  const texts = oc.listed.map((x) => x.comment);
+  for (const gone of ["Dismissed one", "Internal one", "Our own", "Not this owner"]) assert.ok(!texts.includes(gone), gone);
+  assert.ok(texts.includes("Show the ductwork access at each fire damper"), "whitespace is folded");
+  assert.match(oc.note, /OTHER projects/);
+  assert.match(oc.note, /never back-checked or closed here/);
+  assert.equal(pk.coverage.gaps.length, 0);
+});
+
+test("the list takes one discipline at a time, newest first, so one long log does not crowd out the rest", () => {
+  const oc = summarizeOwnerComments(OTHER, { projectNumber: "SAPX000000.00", owner: "SUNY" }, { ownerComments: 3 });
+  assert.deepEqual(oc.listed.map((x) => x.comment), ["Mechanical newer", "Provide available fault current at each panel", "No discipline"]);
+  assert.equal(oc.moreNotShown, 1);
+  assert.match(oc.nextStep, /list_qa_findings/);
+});
+
+test("no owner, no other projects or no comments: no section; a failed read is a gap", async () => {
+  assert.equal(summarizeOwnerComments(OTHER, { projectNumber: "SAPX000000.00", owner: null }), null);
+  assert.equal(summarizeOwnerComments(null, { projectNumber: "SAPX000000.00", owner: "SUNY" }), null);
+  assert.equal(summarizeOwnerComments({ projects: OTHER.projects, rows: [] }, { projectNumber: "SAPX000000.00", owner: "SUNY" }), null);
+  const plain = await buildQaReviewPacket(deps(), ARGS);
+  assert.equal("ownerComments" in plain, false, "a caller without the reader gets no section");
+  const failed = await buildQaReviewPacket(deps({ ownerComments: async () => { throw new Error("boom"); } }), ARGS);
+  assert.equal("ownerComments" in failed, false);
+  assert.ok(failed.coverage.gaps.some((g) => g.startsWith("owner's comments on other projects: boom")));
+});
+
+test("the handler reads only the owner's visible projects and leaves internal and dismissed rows out", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const tool = src.slice(src.indexOf('mcp.tool("get_qa_review_packet"'), src.indexOf('mcp.tool("get_qa_checklist"'));
+  const reader = tool.slice(tool.indexOf("ownerComments: async"));
+  assert.match(reader, /await getProjects\(\)/, "getProjects applies projects.view");
+  assert.match(reader, /source=not\.in\.\(qa,ripple,rfi,submittal\)/);
+  assert.match(reader, /status=neq\.dismissed/);
 });

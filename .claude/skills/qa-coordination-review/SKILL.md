@@ -180,6 +180,21 @@ does not read drawings. Everything below still applies: use the packet's
 answers where it has them, and do the step by hand where it reports a gap
 (`coverage.gaps`), an empty set, or a background as not found.
 
+**`ownerComments`: what this owner's reviewers raised on our other jobs.**
+When the packet carries it, it lists the external comments (owner, agency,
+DrChecks) logged on the firm's other projects for the same owner, spread
+across disciplines. A reviewer who asked for something on one job usually
+asks again on the next. Read them in Pass 2 with the knowledge layer and use
+each one that fits this job as a check on this set: does the set already
+answer it? Record a finding only with evidence on THIS set's sheets (sheet
+numbers in the list are the other project's), and say in the finding that
+the owner raised it on the other project ("SCA asked for this on PS 9").
+They are not this project's comments: never back-check, respond to or close
+them here, and never save them to the knowledge layer (rule 4). In the
+chat summary, the Carry-over line adds how many were read and how many
+became findings. `moreNotShown` means the list was cut: `list_qa_findings` on a
+project in `fromProjects` has the rest.
+
 **Then call `find_latest_drawing_sets`** for the project. It returns, for each
 discipline, the newest drawing PDFs on file wherever they were put: the dated
 folders under each discipline's `04-PDF-CHECK SETS` on the office drive (read
@@ -1803,7 +1818,8 @@ Checklist: <a> clean · <b> finding/flag · <c> partial · <d> not attempted · 
 
 Summary        3 to 6 lines: what would embarrass the firm in front of the owner; counts by severity
 Punch list     grouped by discipline, P-numbered, key items in bold
-Carry-over     prior comments and open ledger rows: picked up / still open / could not read
+Carry-over     prior comments and open ledger rows: picked up / still open / could not read; the owner's comments
+               from other jobs: <n> read, <k> became findings
 Not covered    backgrounds missing or stale, areas and checks not reached, sheets unread by machine
 ```
 

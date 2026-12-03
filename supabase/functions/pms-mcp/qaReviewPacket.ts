@@ -19,6 +19,8 @@ export const QA_PACKET_LIMITS = {
   backgroundFiles: 6,      // example files per other discipline
   possibleBackgrounds: 10, // received drawings no rule could classify
   schedulesListed: 80,
+  ownerComments: 60,       // reviewer comments from the same owner's other projects
+  ownerCommentChars: 200,
 };
 
 // Notes that hand work to someone else (cross-discipline check X-1b, qa-611 and
@@ -90,6 +92,56 @@ export interface QaPacketDeps {
   reviews: () => Promise<any[]>;                        // pms_qa_reviews, newest first
   rfiHistory: () => Promise<Record<string, unknown> | null>;
   knowledge: () => Promise<Record<string, unknown> | null>;
+  // External reviewer comments (pms_qa_findings, not dismissed) on the SAME
+  // owner's other projects, newest first. Optional: a caller without it gets
+  // no ownerComments section.
+  ownerComments?: () => Promise<{ projects: { projectNumber: string; name?: string | null }[]; rows: any[] } | null>;
+}
+
+// Rows on the ledger that come from people outside Setty. Everything else
+// (qa, ripple, rfi, submittal) is internal.
+const INTERNAL_SOURCES = new Set(["qa", "ripple", "rfi", "submittal"]);
+export const isExternalComment = (f: { source?: string | null }) => !INTERNAL_SOURCES.has(String(f?.source || "qa").toLowerCase());
+
+// What the same owner's reviewers flagged on their other jobs, as checks to
+// run on this set. Spread across disciplines (one at a time, newest first in
+// each) so one long mechanical log does not crowd out the electrical comments.
+export function summarizeOwnerComments(
+  data: { projects: { projectNumber: string; name?: string | null }[]; rows: any[] } | null,
+  self: { projectNumber: string; owner?: string | null },
+  limits: Partial<{ ownerComments: number; ownerCommentChars: number }> = QA_PACKET_LIMITS,
+): Record<string, unknown> | null {
+  if (!self.owner || !data) return null;
+  const L = { ownerComments: limits.ownerComments ?? QA_PACKET_LIMITS.ownerComments, ownerCommentChars: limits.ownerCommentChars ?? QA_PACKET_LIMITS.ownerCommentChars };
+  const selfKey = String(self.projectNumber).trim().toLowerCase();
+  const names = new Map(data.projects.map((x) => [String(x.projectNumber).trim().toLowerCase(), x.name ?? null]));
+  const rows = (data.rows ?? []).filter((r) => isExternalComment(r) && r.status !== "dismissed"
+    && String(r.project ?? "").trim().toLowerCase() !== selfKey && names.has(String(r.project ?? "").trim().toLowerCase()));
+  if (!rows.length) return null;
+  const discOf = (r: any) => String(r.discipline || "").trim() || "Unassigned";
+  const byDisc = new Map<string, any[]>();
+  for (const r of rows.slice().sort((x, y) => String(y.created_at ?? "").localeCompare(String(x.created_at ?? "")))) {
+    (byDisc.get(discOf(r)) ?? byDisc.set(discOf(r), []).get(discOf(r))!).push(r);
+  }
+  const picked: any[] = [];
+  const queues = [...byDisc.values()].map((q) => q.slice());
+  while (picked.length < L.ownerComments && queues.some((q) => q.length)) {
+    for (const q of queues) { if (q.length && picked.length < L.ownerComments) picked.push(q.shift()); }
+  }
+  const projectsSeen = [...new Set(rows.map((r) => String(r.project)))];
+  return {
+    owner: self.owner,
+    comments: rows.length,
+    fromProjects: projectsSeen.map((n) => ({ projectNumber: n, name: names.get(n.trim().toLowerCase()) ?? null, comments: rows.filter((r) => String(r.project) === n).length })),
+    byDiscipline: Object.fromEntries([...byDisc.entries()].map(([d, q]) => [d, q.length])),
+    listed: picked.map((r) => ({
+      project: r.project, source: r.source ?? null, discipline: r.discipline ?? null,
+      comment: String(r.title ?? "").replace(/\s+/g, " ").trim().slice(0, L.ownerCommentChars),
+      sheets: r.sheets ?? null, status: r.status ?? null, raised: day(r.created_at),
+    })),
+    ...(rows.length > picked.length ? { moreNotShown: rows.length - picked.length, nextStep: "list_qa_findings {projectNumber} on a project in fromProjects has the rest of its comments." } : {}),
+    note: "What this owner's reviewers raised on the firm's OTHER projects for them. Treat each that fits this job as a check to run on this set, before the reviewer raises it again: confirm the set already answers it, and record a finding only with evidence on this set's own sheets (cite it as raised by the owner on the other project). Sheet numbers are the other project's. These are not this project's comments and are never back-checked or closed here.",
+  };
 }
 
 export interface QaPacketArgs {
@@ -112,7 +164,7 @@ export async function buildQaReviewPacket(deps: QaPacketDeps, a: QaPacketArgs): 
     catch (e) { gaps.push(`${what}: ${String((e as any)?.message ?? e).slice(0, 160)}`); return fallback; }
   };
 
-  const [cs, files, handoffs, deferrals, sched, bgRows, findings, reviews, rfiHistory, knowledge] = await Promise.all([
+  const [cs, files, handoffs, deferrals, sched, bgRows, findings, reviews, rfiHistory, knowledge, ownerRows] = await Promise.all([
     attempt("current set", deps.currentSet, null as any),
     attempt("drawing index", deps.indexFiles, [] as any[]),
     // Three times the rows shown: the index holds every revision of a sheet,
@@ -125,6 +177,7 @@ export async function buildQaReviewPacket(deps: QaPacketDeps, a: QaPacketArgs): 
     attempt("earlier reviews", deps.reviews, [] as any[]),
     attempt("RFI history", deps.rfiHistory, null),
     attempt("knowledge", deps.knowledge, null),
+    deps.ownerComments ? attempt("owner's comments on other projects", deps.ownerComments, null) : Promise.resolve(null),
   ]);
 
   // ── The set ────────────────────────────────────────────────────────────────
@@ -259,6 +312,7 @@ export async function buildQaReviewPacket(deps: QaPacketDeps, a: QaPacketArgs): 
     schedules, backgrounds, carryOver,
     ...(rfiHistory ? { rfiHistory } : {}),
     ...(knowledge ? { knowledge } : {}),
+    ...((() => { const oc = summarizeOwnerComments(ownerRows, { projectNumber: a.projectNumber, owner: a.owner }, L); return oc ? { ownerComments: oc } : {}; })()),
     coverage: {
       gaps,
       note: "This packet finds things; it does not read the drawings. The checklist (get_qa_checklist), the cross-discipline pass and the engineering review still open the sheets. Text scans cover indexed sheets with a text layer only.",

@@ -2313,6 +2313,16 @@ budget before the cross-discipline pass finished.
   open findings and earlier reviews (`carryOver`); cached schedules; the RFI
   log read forward for a job like this (`rfiHistory`, same function as the
   project briefing's `designWatchlist`); knowledge counts.
+- `ownerComments` (2026-12-03): the external reviewer comments (any ledger
+  source but `qa`, `ripple`, `rfi`, `submittal`; dismissed rows left out)
+  logged on the same owner's OTHER projects, so a reviewer's comment on one
+  job becomes a check on the next. Same owner means the same `owner` text,
+  trimmed and case-folded, as `designWatchlist` matches it; only projects the
+  caller can see (`getProjects`, `projects.view`). Up to 60 listed, one
+  discipline at a time and newest first in each, with counts per project and
+  per discipline. Absent when the project has no owner or the owner has no
+  comments elsewhere. Read-only: it does not write to the knowledge layer;
+  turning comments into reviewed lessons is a separate step.
 - Database only: no SharePoint call and no rendering. A read that fails becomes
   a line in `coverage.gaps` and the rest still returns.
 - It finds things; it does not read drawings. Rules and tests:
