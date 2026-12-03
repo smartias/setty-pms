@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v242-qa-short-directions";
+    window.__appVersion = "2026-12-03-pms-v243-ask-claude-billing-sheet";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -26459,6 +26459,17 @@ function AskClaudeMenu({ project }) {
   const coworkReady = !!coworkFolderName && explorerHandlerInstalled();
   const coworkBridgeUrl = "explorer-bridge/open.html?verb=cowork&folder=" + encodeURIComponent(coworkFolderName);
 
+  const billingUrl = () => promptUrl([
+    "Build the billing sheet for " + label + ".",
+    "",
+    "Use the Setty PMS connector: start with the project's billing record, then read the " +
+    "contract and filed emails for what the client requires of an invoice (content, format, " +
+    "where and when it goes, any changes they asked for). Cover the work completed this cycle, " +
+    "the hours position on any hourly or not-to-exceed work, unpaid invoices, and additional " +
+    "services or change orders the client has not approved. Name the source of every line and " +
+    "mark anything you could not find as NOT FOUND IN THE RECORD rather than guessing. I may " +
+    "paste or attach the aging report or a timesheet export if amounts or hours matter.",
+  ]);
   const narrativeUrl = () => promptUrl([
     "Generate the design narrative / Basis of Design for " + label + " for the current phase.",
     "",
@@ -26471,6 +26482,7 @@ function AskClaudeMenu({ project }) {
     { icon: "📅", title: "Prep my next meeting", desc: "Per-item status, decisions, open questions, sources", url: meetingPrepUrl },
     { icon: "📄", title: "Draft a proposal from an RFP", desc: "Paste the RFP, get import-ready draft JSON", url: proposalUrl },
     { icon: "✅", title: "Build the open items log", desc: "Assumptions and awaited items for the next deliverable", url: openItemsUrl },
+    { icon: "🧾", title: "Build the billing sheet", desc: "Invoice instructions, work this cycle, unpaid invoices, unapproved changes", url: billingUrl },
     { icon: "📐", title: "Generate design narrative", desc: "Basis of Design from drawings, minutes, emails and prior narratives - with a drawing index", url: narrativeUrl },
   ];
   if (coworkReady) entries.push({
