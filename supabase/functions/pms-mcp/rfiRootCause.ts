@@ -117,7 +117,25 @@ export function rfiKey(project: unknown, number: unknown): string {
   return String(project ?? "").trim().toUpperCase() + "#" + n;
 }
 
-export type LessonRow = { project_id?: string | null; status?: string | null; linked_records?: unknown; source_reference?: string | null };
+export type LessonRow = { project_id?: string | null; status?: string | null; linked_records?: unknown; source_reference?: string | null; review_note?: string | null };
+
+// "→ Agency pref" in the Intelligence console (SettyIntelligence.html,
+// reallyPromoteLesson) copies a lesson into pms_agency_preferences and ARCHIVES
+// the lesson with this review note. The rule now lives on as a preference, so
+// the RFIs and comments it rests on stay covered: without this, promoting a
+// lesson put its sources back on the candidate list to be drafted again.
+export const PROMOTED_NOTE_PREFIX = "Promoted to Agency Preferences";
+// Lesson rows to read for coverage (PostgREST filter): live, queued, or promoted.
+export const COVERAGE_LESSON_FILTER = "or=(status.in.(approved,suggested),and(status.eq.archived,review_note.like." +
+  encodeURIComponent(PROMOTED_NOTE_PREFIX) + "*))";
+
+// Does this lesson still cover its sources? Rejected never; archived only when
+// it was promoted to an agency preference.
+export function lessonCovers(l: { status?: string | null; review_note?: string | null }): boolean {
+  if (l.status === "rejected") return false;
+  if (l.status === "archived") return String(l.review_note ?? "").startsWith(PROMOTED_NOTE_PREFIX);
+  return true;
+}
 
 // The RFIs a lesson already covers. linked_records is the reliable record
 // ([{type:"rfi", project, rfi_id}]); a lesson on the same project whose source
@@ -127,7 +145,7 @@ export function coveredRfiKeys(lessons: LessonRow[]): { linked: Set<string>; sou
   const linked = new Set<string>();
   const sourceText = new Map<string, string>();
   for (const l of lessons ?? []) {
-    if (l.status === "rejected" || l.status === "archived") continue;
+    if (!lessonCovers(l)) continue;
     const links = Array.isArray(l.linked_records) ? l.linked_records : [];
     for (const x of links as any[]) {
       if (!x || String(x.type ?? "").toLowerCase() !== "rfi") continue;

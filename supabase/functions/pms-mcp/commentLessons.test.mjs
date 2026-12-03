@@ -32,9 +32,16 @@ const LESSONS = [
   { status: "approved", agency: "DASNY", linked_records: [{ type: "rfi", rfi_id: "RFI-1", project: "SAPX196006.00" }] },
 ];
 
-test("covered means a live or queued lesson links the comment; rejected and archived lessons cover nothing", () => {
+test("covered means a live, queued or promoted lesson links the comment; rejected and other archived lessons cover nothing", () => {
   const c = coveredCommentIds(LESSONS);
   assert.deepEqual([...c], ["2"]);
+  // "→ Agency pref" archives the lesson; its comments stay covered (2026-12-03: 24 SCA lessons
+  // were promoted minutes after saving, which put their 133 comments back on the list).
+  const promoted = { status: "archived", agency: "SCA", review_note: "Promoted to Agency Preferences (SCA)",
+    linked_records: [{ type: COMMENT_LINK_TYPE, finding_id: 1, project: "SAPX266013.00" }] };
+  assert.deepEqual([...coveredCommentIds([promoted])], ["1"]);
+  assert.equal(coveredCommentIds([{ ...promoted, review_note: "superseded by a newer lesson" }]).size, 0);
+  assert.equal(commentLessonCandidates(ROWS, [...LESSONS, promoted], PROJECTS).alreadyInALesson, 2);
   assert.equal(coveredCommentIds([{ status: "suggested", linked_records: [{ type: "QA_COMMENT", finding_id: 7 }] }]).has("7"), true);
   assert.equal(coveredCommentIds([{ status: "approved", linked_records: "not a list" }]).size, 0);
 });

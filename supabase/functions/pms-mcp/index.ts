@@ -90,7 +90,7 @@ import { retryingRange, httpRange, openRangedPdf, type RangedPdf } from "./pdfRa
 import { openPdfPages, PdfExtractError } from "./pdfPageExtract.ts";
 import { readOneNoteSection, oneNoteReadResult, oneNoteNotebookFolder, type OneNoteSection } from "./oneNoteSection.ts";
 // Why an RFI was asked and which QA check would have caught it. Pure; see its tests.
-import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, rfiKey, designWatchlist } from "./rfiRootCause.ts";
+import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, rfiKey, designWatchlist, COVERAGE_LESSON_FILTER } from "./rfiRootCause.ts";
 import { isIssuedSetRow, notASetReason } from "./issuedSet.ts";
 import { needsOcr, pageImageMarker, pageImagesNote, PAGE_IMAGES_MAX_PER_CALL } from "./ocrPages.ts";
 import { planFeeWrite, BUILDING_CATEGORIES, PROJECT_TYPES, type FeeWritePlan } from "./feeCalculator.ts";
@@ -16553,8 +16553,9 @@ mcp.tool("list_lesson_candidates", {
       tags = await sbGetAll("pms_rfi_root_causes?select=project,item_number,subject,cause,preventable,qa_item,note&item_type=eq.rfi&preventable=eq.true" +
         (project ? "&project=eq." + encodeURIComponent(project) : "") + "&order=project,item_number");
       // Suggested lessons count as covering their RFIs: a draft already in the
-      // queue must not be drafted again.
-      lessons = await sbGetAll("pms_lessons?select=project_id,status,linked_records,source_reference&status=in.(approved,suggested)");
+      // queue must not be drafted again. So does a lesson promoted to an agency
+      // preference (archived by the promotion; lessonCovers).
+      lessons = await sbGetAll("pms_lessons?select=project_id,status,linked_records,source_reference,review_note&" + COVERAGE_LESSON_FILTER);
     } catch (e) {
       return asText({ error: `Could not read the tags or the lessons: ${String((e as any)?.message ?? e).slice(0, 200)}` });
     }
@@ -16614,8 +16615,8 @@ mcp.tool("list_comment_lesson_candidates", {
       rows = await sbGetAll("pms_qa_findings?select=id,project,source,discipline,title,evidence,status,status_note,sheets,created_at" +
         "&source=not.in.(qa,ripple,rfi,submittal)&status=neq.dismissed" +
         (discipline ? "&discipline=ilike." + encodeURIComponent(discipline.trim()) : "") + "&order=project,id");
-      // Suggested lessons cover their comments too: a draft already queued must not be drafted again.
-      lessons = await sbGetAll("pms_lessons?select=status,agency,linked_records&status=in.(approved,suggested)");
+      // Suggested and promoted lessons cover their comments too (lessonCovers).
+      lessons = await sbGetAll("pms_lessons?select=status,agency,linked_records,review_note&" + COVERAGE_LESSON_FILTER);
     } catch (e) {
       return asText({ error: `Could not read the comments or the lessons: ${String((e as any)?.message ?? e).slice(0, 200)}` });
     }

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, coveredRfiKeys, rfiKey, designWatchlist, workKindOf } from "./rfiRootCause.ts";
+import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, coveredRfiKeys, rfiKey, designWatchlist, workKindOf, lessonCovers, COVERAGE_LESSON_FILTER, PROMOTED_NOTE_PREFIX } from "./rfiRootCause.ts";
 
 test("root causes fold to the vocabulary", () => {
   assert.equal(normalizeRootCause("DOC-CONFLICT"), "doc-conflict");
@@ -131,7 +131,7 @@ test("an RFI a lesson links to, or names in its source, is no longer a candidate
 test("the lessons loop is wired: candidates are listed, drafts queue for review and record their RFIs", () => {
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.match(src, /mcp\.tool\("list_lesson_candidates"/);
-  assert.ok(src.includes("status=in.(approved,suggested)"), "a draft already in the queue is not drafted again");
+  assert.ok(COVERAGE_LESSON_FILTER.includes("status.in.(approved,suggested)") && src.includes("COVERAGE_LESSON_FILTER"), "a draft already in the queue is not drafted again");
   assert.ok(src.includes('linked_records: [...rfiLinks, ...commentLinks], source_type: rfiLinks.length ? "rfi" : "comment"'), "save_knowledge writes the links the candidates reader reads");
   assert.ok(src.includes('const status = pn && !isAutomated && !sensitiveTerm && !commentLinks.length ? "approved" : "suggested";'), "an automated save is never live without a reviewer");
   assert.ok(src.includes("...(untagged ? { coverage: untagged } : {})"), "the summary says how much of the log is untagged");
@@ -193,4 +193,28 @@ test("the briefing carries the watchlist only before construction, and survives 
   assert.ok(src.includes("...(watchlist ? { designWatchlist: watchlist } : {}),"));
   assert.ok(src.includes('console.warn("[project_briefing] design watchlist skipped:"'), "a failure drops the extra, not the briefing");
   assert.ok(src.includes("It is a forecast from other jobs, not a finding"));
+});
+
+test("a lesson promoted to an agency preference still covers its RFIs; other archived and rejected lessons do not", () => {
+  const link = [{ type: "rfi", project: "SAPX1", rfi_id: "RFI-9" }];
+  const promoted = { status: "archived", review_note: "Promoted to Agency Preferences (DASNY)", linked_records: link };
+  assert.equal(coveredRfiKeys([promoted]).linked.has(rfiKey("SAPX1", "RFI-9")), true);
+  assert.equal(coveredRfiKeys([{ ...promoted, review_note: "superseded" }]).linked.size, 0);
+  assert.equal(coveredRfiKeys([{ ...promoted, review_note: null }]).linked.size, 0);
+  assert.equal(lessonCovers({ status: "rejected", review_note: "Promoted to Agency Preferences (SCA)" }), false);
+  assert.equal(lessonCovers({ status: "approved" }), true);
+  assert.equal(lessonCovers({ status: "suggested" }), true);
+});
+
+test("promotion marker: the console writes the note the connector looks for, and both lesson reads ask for promoted rows", () => {
+  const page = readFileSync(new URL("../../../SettyIntelligence.html", import.meta.url), "utf8");
+  assert.ok(page.includes('review_note: "' + PROMOTED_NOTE_PREFIX + ' ('), "reallyPromoteLesson's review note must start with PROMOTED_NOTE_PREFIX");
+  assert.match(COVERAGE_LESSON_FILTER, /^or=\(status\.in\.\(approved,suggested\),and\(status\.eq\.archived,review_note\.like\.Promoted%20to%20Agency%20Preferences\*\)\)$/);
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const reads = src.match(/sbGetAll\("pms_lessons\?select=[^"]*linked_records[^"]*"[^)]*\)/g) || [];
+  assert.equal(reads.length, 2, "list_lesson_candidates and list_comment_lesson_candidates");
+  for (const r of reads) {
+    assert.match(r, /review_note/, r);
+    assert.match(r, /COVERAGE_LESSON_FILTER/, r);
+  }
 });
