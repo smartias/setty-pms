@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v243-ask-claude-billing-sheet";
+    window.__appVersion = "2026-12-03-pms-v244-tab-deep-link";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -23204,6 +23204,13 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
     // the RFIs/Submittals view then opens the item's modal and clears the stash.
     const dl = window.__pmsOpenCaItem;
     if (dl && dl.projectId === project.id) return dl.type === "rfi" ? "RFIs" : "Submittals";
+    // A tab deep link (#project:<id>:tab:<Tab name>) lands on that tab once.
+    // Unknown tab names fall through to Overview.
+    const tl = window.__pmsOpenTab;
+    if (tl && tl.projectId === project.id) {
+      delete window.__pmsOpenTab;
+      if (TABS.includes(tl.tab)) return tl.tab;
+    }
     return "Overview";
   });
   const [proposalSyncState, setProposalSyncState] = useState(project.proposalCalendarEventId ? "synced" : "idle"); // idle | syncing | synced | error
@@ -38064,12 +38071,18 @@ function App() {
     // Deep link: read hash on load e.g. #project:SAPX246008.00 — or, from an
     // assignment email, #project:<id>:rfi:<number> / :submittal:<number>,
     // which also opens that item's modal (stashed here, consumed once by
-    // ProjectDetail / the RFIs-Submittals views).
+    // ProjectDetail / the RFIs-Submittals views). #project:<id>:tab:<Tab name>
+    // (URL-encoded, e.g. tab:QA%20Reviews; the Outlook add-in's jobcard links
+    // here) opens the project on that tab, consumed once by ProjectDetail.
     const hash = window.location.hash.slice(1);
     if (hash.startsWith("project:")) {
       const parts = hash.split(":");
       if (parts.length >= 4 && (parts[2] === "rfi" || parts[2] === "submittal")) {
         window.__pmsOpenCaItem = { projectId: parts[1], type: parts[2], number: decodeURIComponent(parts.slice(3).join(":")) };
+        return "project:" + parts[1];
+      }
+      if (parts.length >= 4 && parts[2] === "tab") {
+        try { window.__pmsOpenTab = { projectId: parts[1], tab: decodeURIComponent(parts.slice(3).join(":")) }; } catch (e) {}
         return "project:" + parts[1];
       }
       return hash;
@@ -39048,6 +39061,13 @@ function renameCompanyAcrossProjects(oldName, newName) {
         if (parts.length >= 4 && (parts[2] === "rfi" || parts[2] === "submittal")) {
           window.__pmsOpenCaItem = { projectId: parts[1], type: parts[2], number: decodeURIComponent(parts.slice(3).join(":")) };
           setCaLinkTick(t => t + 1); // remount ProjectDetail even when already on this project
+          const short = "project:" + parts[1];
+          setView(v => v === short ? v : short);
+          return;
+        }
+        if (parts.length >= 4 && parts[2] === "tab") {
+          try { window.__pmsOpenTab = { projectId: parts[1], tab: decodeURIComponent(parts.slice(3).join(":")) }; } catch (e) {}
+          setCaLinkTick(t => t + 1); // remount ProjectDetail so its tab initializer reads the stash
           const short = "project:" + parts[1];
           setView(v => v === short ? v : short);
           return;
