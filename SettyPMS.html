@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v236-qa-comment-batches";
+    window.__appVersion = "2026-12-03-pms-v237-qa-response-register";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17068,6 +17068,19 @@ const qaIsSetReview = r => !!r && r.kind !== "comment-log" && r.kind !== "ca-rev
 // many of its comments still have no response), the unanswered comments
 // that came some other way, and the logs that arrived by email and were
 // never taken in. Newest log first. `rows` are the open rows.
+// Comment logs ready for their register: every reviewer comment taken in
+// from the log has an accepted response (a person's, not Claude's draft).
+// `rows` are ALL the project's rows (answered comments may be closed).
+// Newest log first; logs older than `sinceDays` are left out so the list
+// stays to the current rounds.
+function qaRegisterReadyLogs(reviews, rows, sinceDays, now) {
+  const cutoff = (now || Date.now()) - (sinceDays || 120) * 86400000;
+  return (reviews || []).filter(r => r && r.kind === "comment-log" && Date.parse(String(r.run_at || "")) >= cutoff).map(r => {
+    const mine = (rows || []).filter(f => f.review_id === r.id && QA_EXTERNAL_SRC[f.source]);
+    return { reviewId: r.id, count: mine.length, ready: mine.length > 0 && mine.every(f => f.response),
+      label: (r.source_doc || r.set_name || "Comment log #" + r.id) + (r.run_at ? " (" + String(r.run_at).slice(0, 10) + ")" : "") };
+  }).filter(x => x.ready);
+}
 function qaCommentBatches(reviews, rows, pendingLogs) {
   const waiting = (rows || []).filter(f => QA_EXTERNAL_SRC[f.source] && !f.response);
   const logs = (reviews || []).filter(r => r && r.kind === "comment-log");
@@ -17375,6 +17388,7 @@ function ProjectQAReviewsView({ project, onChange }) {
   const [issuedSets, setIssuedSets] = React.useState([]); // [{set, at}] newest first, from the register
   const [pendingLogs, setPendingLogs] = React.useState([]); // comment registers in the emails that were never ingested
   const [selBatch, setSelBatch] = React.useState("");       // "" = every open comment; else a qaCommentBatches value
+  const [selRegister, setSelRegister] = React.useState("");  // review id of the comment log whose register to build
   const [issueSheets, setIssueSheets] = React.useState([]); // sheet numbers of the newest issued set (register)
   const [editor, setEditor] = React.useState(null);        // the one row being edited: { id, kind: status|response|assign, ... }
   const [fDisc, setFDisc] = React.useState("");            // punch list filters ("" = all)
@@ -17752,6 +17766,17 @@ function ProjectQAReviewsView({ project, onChange }) {
     "Then draft the responses: list_qa_findings with needsResponse:true is the work list (narrowed as above); verify each comment against the newest revision of the sheets it cites (search_drawings history, read_drawing_schedule, view_drawing), choose a disposition and draft the response in Setty's voice with the sheets and revisions cited, and save the drafts with save_comment_responses so they appear here in QA Reviews for my sign-off. Then build the Comments & Responses register (the skill's Step 5: an Excel workbook, or Word if the log came as a Word table; one row per comment in the reviewer's order, marked DRAFT pending engineer review) and file it with file_qa_report, one register per comment log. Drafts only - nothing goes back to the reviewer. Tell me which logs you took in, which you skipped and why, how many responses you drafted, and give me the link to each filed register.",
   ].join("\n"));
 
+  // Step 3 of answering a reviewer: once every comment of a log has an
+  // accepted response, build the register that goes back FROM THOSE
+  // ACCEPTED RESPONSES (the drafts' register was marked DRAFT).
+  const registerLogs = qaRegisterReadyLogs(reviews, findings);
+  const registerLog = registerLogs.find(l => String(l.reviewId) === selRegister) || registerLogs[0] || null;
+  const registerUrl = registerLog ? "https://claude.ai/new?q=" + encodeURIComponent([
+    "Build the final Comments & Responses register for " + label + ", comment log " + registerLog.label + " (review #" + registerLog.reviewId + ").",
+    "",
+    "Use the Setty PMS connector and the review-comment-responses skill, Step 5 only: list_qa_findings with status:'all' and keep the rows whose review_id is " + registerLog.reviewId + ". Every comment has an accepted response - use the ACCEPTED response and disposition on each row (response, response_disposition), never Claude's draft (ai_response). One row per comment in the reviewer's numbering order; an Excel workbook, or Word if the log came as a Word table; no DRAFT marking - the engineer signed these off. File it with file_qa_report and give me the link. Do not change any response or status, and do not send anything to the reviewer.",
+  ].join("\n")) : "";
+
   function renderEditor(f) {
     const ed = editor;
     if (!ed || ed.id !== f.id) return null;
@@ -17886,7 +17911,7 @@ function ProjectQAReviewsView({ project, onChange }) {
         {renderEditor(f)}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {(f.evidence || f.action || (ai && ai.evidence)) && <Btn variant="ghost" small onClick={() => setExpanded(x => ({ ...x, [f.id]: !ex }))}>{ex ? "Less" : "Evidence"}</Btn>}
-          {external && ai && !f.response && <Btn variant="primary" small disabled={busyId === f.id} title="Accepts Claude's draft as the response, under your name" onClick={() => commitResponse(f, ai.responseText, ai.disposition)}>Accept response</Btn>}
+          {external && ai && !f.response && <Btn variant="primary" small disabled={busyId === f.id} title="Accepts Claude's draft as the response, under your name" onClick={() => commitResponse(f, ai.responseText, ai.disposition)}>{"\u2461 "}Accept response</Btn>}
           {external && ai && !f.response && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openResponseEditor(f, ai.responseText, ai.disposition)}>Edit &amp; accept</Btn>}
           {external && !ai && !f.response && <Btn variant="ghost" small disabled={busyId === f.id} title="Record the response that goes back to the reviewer" onClick={() => openResponseEditor(f, "", null)}>Write response</Btn>}
           {external && f.response && <Btn variant="ghost" small disabled={busyId === f.id} onClick={() => openResponseEditor(f, f.response, f.response_disposition)}>Edit response</Btn>}
@@ -17920,6 +17945,7 @@ function ProjectQAReviewsView({ project, onChange }) {
             This project&apos;s QA punch list: review findings and reviewer comments, grouped by the discipline that fixes them.
             Claude drafts and back-checks; a person assigns, answers and closes. Findings stay on this project.
             QA is for design, before the set goes out; RFI and submittal flags from construction are listed separately at the bottom.
+            <br />Reviewer comments (owner, agency, architect): <b>{"\u2460"} Respond to reviewer comments</b> drafts an answer on each comment {"\u2192"} <b>{"\u2461"} accept or edit</b> each draft on its card below {"\u2192"} <b>{"\u2462"} Build response register</b> appears when every comment in a log is answered, and files the register that goes back.
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -17947,7 +17973,23 @@ function ProjectQAReviewsView({ project, onChange }) {
             title={"Opens your Claude seat to answer owner, agency and architect comments: takes in any new comment log first"
               + (pendingLogs.length ? " (" + pendingLogs.length + " found in the emails: " + pendingLogs.slice(0, 3).map(l => l.attachment).join(", ") + (pendingLogs.length > 3 ? "..." : "") + ")" : "")
               + ", then drafts a response to each open comment for your sign-off here"}>
-            {"🤖"} Respond to reviewer comments{batch ? (batch.count ? " (" + batch.count + ")" : " (new log)") : (awaitingResponse > 0 ? " (" + awaitingResponse + ")" : "") + (pendingLogs.length > 0 ? " \u00b7 " + pendingLogs.length + " new log" + (pendingLogs.length === 1 ? "" : "s") : "")}
+            {"\u2460 "}{"🤖"} Respond to reviewer comments{batch ? (batch.count ? " (" + batch.count + ")" : " (new log)") : (awaitingResponse > 0 ? " (" + awaitingResponse + ")" : "") + (pendingLogs.length > 0 ? " \u00b7 " + pendingLogs.length + " new log" + (pendingLogs.length === 1 ? "" : "s") : "")}
+          </a>
+        )}
+        {registerLog && registerLogs.length > 1 && (
+          <select value={String(registerLog.reviewId)} onChange={e => setSelRegister(e.target.value)}
+            aria-label="Which comment log's register to build"
+            style={{ background: P.card, color: P.text, border: "1px solid var(--c-3fb950)", borderRadius: 6, fontSize: 12, padding: "6px 8px", maxWidth: 260 }}>
+            {registerLogs.map(l => <option key={l.reviewId} value={String(l.reviewId)}>{l.label} - all {l.count} answered</option>)}
+          </select>
+        )}
+        {registerLog && (
+          <a href={registerUrl} target="_blank" rel="noreferrer"
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px",
+              border: "1px solid var(--c-3fb950)", borderRadius: 6, fontSize: 12, fontWeight: 600,
+              color: "var(--c-3fb950)", textDecoration: "none", whiteSpace: "nowrap" }}
+            title={"Every comment in " + registerLog.label + " has an accepted response: builds the register that goes back to the reviewer from your accepted responses, and files it"}>
+            {"\u2462 \ud83d\udcc4"} Build response register{registerLogs.length === 1 ? " - " + registerLog.label : ""}
           </a>
         )}
         </div>

@@ -19,7 +19,7 @@ assert.ok(start > 0 && end > start, "punch-list helpers not found in SettyPMS.ht
 const QA_EXTERNAL_SRC_COPY = 'const QA_EXTERNAL_SRC = { drchecks: "Dr.Checks", owner: "Owner", architect: "Architect", agency: "Agency" };\n';
 assert.ok(html.includes(QA_EXTERNAL_SRC_COPY.trim()), "QA_EXTERNAL_SRC changed in SettyPMS.html");
 const api = new Function(QA_EXTERNAL_SRC_COPY + html.slice(start, end) +
-  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches };")();
+  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs };")();
 
 test("discipline spellings fold to one name", () => {
   assert.equal(api.qaNormalizeDiscipline(" m "), "Mechanical");
@@ -306,4 +306,30 @@ test("reviewer comments are offered batch by batch: each log, the rest, and logs
   assert.match(page, /Answer ONLY the comments from " \+ batch\.label/);
   assert.match(page, /aria-label="Which reviewer comments to respond to"/);
   assert.match(page, /commentBatches\.length > 1 && \(/, "the selector shows only when there is a choice");
+});
+
+test("the register button appears once every comment of a log has an accepted response, and uses those responses", () => {
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  const reviews = [
+    { id: 90, kind: "comment-log", source_doc: "CD Comments.xlsx", run_at: "2026-11-20T10:00:00Z" },
+    { id: 80, kind: "comment-log", source_doc: "DD Comments.xlsx", run_at: "2026-10-01T10:00:00Z" },
+    { id: 50, kind: "comment-log", source_doc: "SD Comments.xlsx", run_at: "2026-02-01T10:00:00Z" },
+  ];
+  const rows = [
+    { review_id: 90, source: "owner", response: "Will comply." }, { review_id: 90, source: "owner", response: "Revised.", status: "closed" },
+    { review_id: 80, source: "agency", response: "Done." }, { review_id: 80, source: "agency", ai_response: { responseText: "draft" } },
+    { review_id: 50, source: "owner", response: "Ok." },
+  ];
+  const ready = JSON.parse(JSON.stringify(api.qaRegisterReadyLogs(reviews, rows, 120, now)));
+  assert.deepEqual(ready.map((x) => x.reviewId), [90], "DD has a comment with only a draft; SD is older than 120 days");
+  assert.equal(ready[0].count, 2);
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  const m = /const registerUrl = [\s\S]*?\]\.join/.exec(view);
+  assert.ok(m, "registerUrl is built");
+  assert.match(m[0], /ACCEPTED response/);
+  assert.match(m[0], /never Claude's draft/);
+  assert.match(m[0], /no DRAFT marking/);
+  assert.match(view, /Build response register/);
+  assert.match(view, /Respond to reviewer comments<\/b> drafts an answer on each comment/, "the tab says what to do, step by step");
 });
