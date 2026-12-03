@@ -1550,7 +1550,7 @@ async function renderFiling() {
 // as-is and the connector resolves it server-side. SAS tokens for
 // azure_files regions NEVER go through this page — the form stores only the
 // NAME of the Edge Function secret that holds the token.
-const REGION_FIELDS = "team,region_name,sharepoint_site_id,doc_library,storage_kind,enabled,notes,updated_at";
+const REGION_FIELDS = "team,region_name,sharepoint_site_id,doc_library,storage_kind,enabled,notes,updated_at,sp_drive_id,sp_library_url";
 const SHARE_FIELDS = "id,team,label,share_url,sas_env,enabled,sort_order,notes";
 function regionBlank() {
   // A new region starts drive-first: every office but NY works from its
@@ -1645,6 +1645,7 @@ async function renderRegions() {
       <td><span class="pill ${r.storage_kind === "sharepoint" ? "ok" : "warn"}" title="${esc(title)}">${pill}</span>${r.notes ? ` <span style="color:var(--muted);font-size:11px" title="${esc(r.notes)}">📝</span>` : ""}</td>
       <td style="font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.sharepoint_site_id)}">${esc(r.sharepoint_site_id)}</td>
       <td style="font-size:12px">${esc(r.doc_library)}</td>
+      <td style="font-size:12px" title="${esc(r.sp_library_url || "")}">${r.sp_drive_id && r.sp_library_url ? '<span class="pill ok">own library</span>' : '<span class="pill warn">uses NY</span>'}</td>
       <td>${r.enabled ? '<span class="pill ok">on</span>' : '<span class="pill bad">off</span>'}</td>
       <td><button class="btn" onclick="editRegion(${i})">Edit</button></td>
     </tr>`; }).join("");
@@ -1674,6 +1675,9 @@ async function renderRegions() {
         <label style="font-size:12px">Document library<br><input id="rgLib" value="${esc(ed.doc_library)}" style="width:180px" oninput="state.regionEdit.doc_library=this.value"></label>
         <label style="font-size:12px"><input type="checkbox" ${ed.enabled ? "checked" : ""} onchange="state.regionEdit.enabled=this.checked"> enabled</label>
       </div>
+      <div style="margin-top:8px;color:var(--muted);font-size:12px">PMS + OUTLOOK LIBRARY — where new project folders for this region are created. Looked up from the site and library above each time you save.
+        ${ed.sp_drive_id && ed.sp_library_url ? 'Now: <a href="' + esc(ed.sp_library_url) + '" target="_blank" rel="noopener">' + esc(ed.sp_library_url) + '</a>' : "Now: not set — this region's new folders go to the NY library."}
+        Existing project folders stay where they are.</div>
       <div style="margin-top:10px;color:var(--muted);font-size:12px">NETWORK-DRIVE SHARES (any number, any region) — each office drive the region's project folders live on, with its own label, share URL (the folder that holds project folders named by number) and SAS secret name. Legacy documents stay browsable/readable while migration to SharePoint happens folder by folder; whatever is filed in SharePoint keeps the full feature set.</div>
       <div style="overflow-x:auto;margin-top:4px">
       <table><thead><tr><th>Label</th><th>Azure share URL</th><th>SAS secret name</th><th>on</th><th></th></tr></thead>
@@ -1708,8 +1712,8 @@ async function renderRegions() {
     ${form}
     ${regionOnbCard()}
     <div class="card">
-      <table><thead><tr><th>Team</th><th>Region</th><th>Storage</th><th>Site</th><th>Library</th><th>Enabled</th><th></th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="7" class="empty">No regions yet.</td></tr>'}</tbody></table>
+      <table><thead><tr><th>Team</th><th>Region</th><th>Storage</th><th>Site</th><th>Library</th><th>PMS folders</th><th>Enabled</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="8" class="empty">No regions yet.</td></tr>'}</tbody></table>
       <div style="color:var(--muted);font-size:12px;margin-top:6px">
         Regional sites must follow the NY filing standard: project folders at the library root named by project number,
         with the standard subfolders (Outgoing, Emails, Photos, …). Regions can run HYBRID during migration:
@@ -1865,6 +1869,24 @@ async function resolveSiteUrl(ref) {
     return j.id || ref;
   } catch (_) { return ref; }
 }
+// The region's project library as the PMS pages and the Outlook add-in need
+// it (spRegionDrive.js): its Graph drive id and webUrl, found by name on the
+// region's site. Needs only Files.ReadWrite.All (Graph "List drives").
+// Returns { sp_drive_id, sp_library_url } or { error }.
+async function resolveRegionLibrary(siteRef, libraryName) {
+  if (!GRAPH_SITE_ID_RE.test(siteRef)) return { error: "the site address could not be turned into a site id with your Microsoft sign-in" };
+  try {
+    const token = await graphToken(false);
+    const res = await fetch("https://graph.microsoft.com/v1.0/sites/" + encodeURIComponent(siteRef) + "/drives?$select=id,name,webUrl",
+      { headers: { "Authorization": "Bearer " + token } });
+    if (!res.ok) return { error: "Microsoft answered " + res.status + " when listing the site's libraries" };
+    const list = (await res.json()).value || [];
+    const want = String(libraryName || "").trim().toLowerCase();
+    const d = list.find((x) => String(x.name || "").trim().toLowerCase() === want);
+    if (!d || !d.id || !d.webUrl) return { error: "the site has no library named '" + libraryName + "' (it has: " + (list.map((x) => x.name).join(", ") || "none") + ")" };
+    return { sp_drive_id: d.id, sp_library_url: d.webUrl };
+  } catch (e) { return { error: e.message || String(e) }; }
+}
 async function saveRegion() {
   const ed = state.regionEdit;
   if (!ed) return;
@@ -1873,6 +1895,10 @@ async function saveRegion() {
   if (problem) { toast(problem, "error"); return; }
   const note = $("rgNote"); if (note) note.textContent = "Saving…";
   const siteRef = await resolveSiteUrl(String(ed.sharepoint_site_id).trim());
+  const docLibrary = String(ed.doc_library || "Project Document Library").trim();
+  // A library that cannot be found is CLEARED, not kept: a stale id would send
+  // new folders to the old site. Empty means the region uses the NY library.
+  const lib = await resolveRegionLibrary(siteRef, docLibrary);
   const shares = (ed.shares || []).map((s, i) => ({
     team, label: shareLabelClean(s.label), share_url: String(s.share_url || "").trim(),
     sas_env: String(s.sas_env || "").trim(), enabled: s.enabled !== false, sort_order: i,
@@ -1881,10 +1907,12 @@ async function saveRegion() {
   const row = {
     team, region_name: String(ed.region_name || team).trim(),
     sharepoint_site_id: siteRef,
-    doc_library: String(ed.doc_library || "Project Document Library").trim(),
+    doc_library: docLibrary,
     storage_kind: ed.storage_kind === "azure_files" ? "azure_files" : "sharepoint",
     notes: String(ed.notes || "").trim() || null,
     enabled: !!ed.enabled, updated_at: new Date().toISOString(),
+    sp_drive_id: lib.error ? "" : lib.sp_drive_id,
+    sp_library_url: lib.error ? "" : lib.sp_library_url,
   };
   try {
     // One transaction (pms_region_save, Codex P1 on #261): the region upsert
@@ -1893,6 +1921,7 @@ async function saveRegion() {
     // arrive. (The legacy single-share columns were dropped in 1.18.1.)
     await sb("POST", "/rest/v1/rpc/pms_region_save", { p_region: row, p_shares: shares });
     toast("Region " + team + " saved (" + shares.length + " drive share" + (shares.length === 1 ? "" : "s") + ")" + (siteRef !== ed.sharepoint_site_id ? " — site URL resolved to its Graph id" : "") + ". The connector picks it up within ~5 minutes.", "success");
+    if (lib.error) toast("PMS library for " + team + " not set: " + lib.error + ". New " + team + " project folders will go to the NY library until the region is saved again.", "error");
     state.regions = null; state.regionEdit = null; render();
   } catch (e) { toast("Save failed: " + e.message, "error"); if (note) note.textContent = ""; }
 }
