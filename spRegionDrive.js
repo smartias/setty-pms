@@ -85,6 +85,25 @@
     return { driveId: def.driveId, libraryUrl: def.libraryUrl, team: null, reason: "default" };
   }
 
+  // As projectSpDrive, for a page whose region settings may have failed to
+  // load: pass regions === null for "not loaded". Then only an answer that is
+  // certainly NY comes back (a folder on the NY library, or a NY or untagged
+  // project with no folder yet); anything else throws, so a folder is never
+  // created on, or looked for in, a guessed site.
+  function projectSpDriveChecked(project, regions, fallback) {
+    var pick = projectSpDrive(project, regions || [], fallback);
+    if (regions == null) {
+      var team = String((project && project.team) || "").toUpperCase().trim();
+      var sure = pick.reason === "folder" || (pick.reason === "default" && (!team || team === "NY"));
+      if (!sure) {
+        throw new Error("Couldn't read the region settings, so this page can't tell which SharePoint site " +
+          "this project's folder is on. Check your connection and reload the page.");
+      }
+    }
+    return pick;
+  }
+
   root.spUrlKey = spUrlKey;
   root.projectSpDrive = projectSpDrive;
+  root.projectSpDriveChecked = projectSpDriveChecked;
 })(typeof globalThis !== "undefined" ? globalThis : this);

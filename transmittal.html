@@ -851,6 +851,7 @@
 <script src="setty-auth.js"></script>
 <!-- greetingFirstName(name), shared with SettyPMS.html and Newsletter.html. -->
 <script src="greetingName.js"></script>
+<script src="spRegionDrive.js"></script>
 <script>
 // ─── CONFIG ───────────────────────────────────────────────────────────────────
 const MSAL_CONFIG = {
@@ -926,7 +927,8 @@ function canonicalDrivePath(p) {
 }
 function driveKey(p) { return canonicalDrivePath(p).toLowerCase(); }
 let localBlobs = new Map();        // file name -> File, from the picker
-let pmsRegions = [];               // { team, storage_kind, enabled }
+let pmsRegions = [];               // { team, storage_kind, enabled, sp_drive_id, sp_library_url }
+let pmsRegionsRead = false;        // false: the read failed, so pmsRegions says nothing
 let pmsRegionShares = [];          // { team, label, share_url }
 let resolvedDriveId = null;
 let resolvedFolderPath = null;
@@ -1269,14 +1271,15 @@ async function loadPmsData() {
         fetch(SUPABASE_URL + "/rest/v1/pms_clients?select=client",   { headers }),
         // Regions decide whether a project is browsed in SharePoint or read
         // off a drive. Both are readable by every signed-in user (RLS).
-        fetch(SUPABASE_URL + "/rest/v1/pms_regions?select=team,storage_kind,enabled", { headers }).catch(() => null),
+        fetch(SUPABASE_URL + "/rest/v1/pms_regions?select=team,storage_kind,enabled,sp_drive_id,sp_library_url", { headers }).catch(() => null),
         fetch(SUPABASE_URL + "/rest/v1/pms_region_shares?select=team,label,share_url&enabled=eq.true&order=sort_order", { headers }).catch(() => null),
       ]);
       if (pRes.ok && cRes.ok) {
         pRows = await pRes.json();
         cRows = await cRes.json();
       }
-      try { pmsRegions = (rRes && rRes.ok) ? await rRes.json() : []; } catch (_) { pmsRegions = []; }
+      try { pmsRegions = (rRes && rRes.ok) ? await rRes.json() : []; pmsRegionsRead = !!(rRes && rRes.ok); }
+      catch (_) { pmsRegions = []; pmsRegionsRead = false; }
       try { pmsRegionShares = (sRes && sRes.ok) ? await sRes.json() : []; } catch (_) { pmsRegionShares = []; }
     } catch (e) {
       console.warn("[TX] V2 load failed, falling back to legacy:", e.message);
@@ -1889,27 +1892,58 @@ function maybePrefillTxNo() {
 // name even when the leaf is "Drawings" or "M"), and you cannot accidentally
 // point at another project's folder.
 const LIB_PREFIX = "Project Document Library/";
+// The NY project library. A project folder on a region's own site (DC, BT…)
+// is in that site's library instead: folderLocation() decides, from the
+// folder's address and pms_regions (spRegionDrive.js).
+const NY_DRIVE_ID = "b!ZARYqukTtE6K1Mpv9bngAehneskb-yNKopp1Ol1X1BBnJPKsNGM-TaGmbGiL3ZaU";
+const NY_LIBRARY_URL = "https://setty.sharepoint.com/sites/NYCProjects/Project%20Document%20Library";
 let browsePath = "";        // path relative to the library root
+let browseLib = null;       // { driveId, libraryUrl } of the library being browsed
 let browseChildFolders = [];
 
-function libraryPathFromUrl(u) {
-  const decoded = safeDecodeFolderUrl(u || "");
+// Region rows, or null when they could not be read. Signed out the table
+// reads as EMPTY (RLS) and the NY row always exists, so empty = unread too.
+function spRegionsOrNull() { return pmsRegionsRead && pmsRegions.length ? pmsRegions : null; }
+
+// Where a SharePoint folder address lives: { driveId, libraryUrl, path } with
+// path relative to the library root, or null when it is not inside a project
+// library. Throws (readable message) when the region settings could not be
+// read and the folder is not certainly on the NY library, so nothing is ever
+// looked for in a guessed site.
+function folderLocation(u) {
+  // Sharing links ("/:f:/r/sites/…") carry the real path after the prefix.
+  const url = String(u || "").trim().replace(/\/:[a-z]:\/[a-z]\//i, "/");
+  if (!url) return null;
+  const pick = projectSpDriveChecked({ projectFolderUrl: url }, spRegionsOrNull(),
+    { driveId: NY_DRIVE_ID, libraryUrl: NY_LIBRARY_URL });
+  if (pick.reason === "folder") {
+    let segs, libSegs;
+    try {
+      segs = new URL(url).pathname.split("/").filter(Boolean);
+      libSegs = new URL(pick.libraryUrl).pathname.split("/").filter(Boolean).length;
+    } catch (e) { return null; }
+    const path = segs.slice(libSegs).map(x => safeDecodeFolderUrl(x)).join("/");
+    return path ? { driveId: pick.driveId, libraryUrl: pick.libraryUrl, path } : null;
+  }
+  // A library no region names: what this page always did, "Project Document
+  // Library/<path>" on the NY library.
+  const decoded = safeDecodeFolderUrl(url);
   const i = decoded.indexOf(LIB_PREFIX);
-  return i === -1 ? "" : decoded.slice(i + LIB_PREFIX.length).replace(/\/+$/, "");
+  const path = i === -1 ? "" : decoded.slice(i + LIB_PREFIX.length).replace(/\/+$/, "");
+  return path ? { driveId: NY_DRIVE_ID, libraryUrl: NY_LIBRARY_URL, path } : null;
+}
+// The path part only, "" when unknown (or the region settings are unread).
+function libraryPathFromUrl(u) {
+  try { const loc = folderLocation(u); return loc ? loc.path : ""; } catch (e) { return ""; }
 }
 function urlFromLibraryPath(p) {
-  return "https://setty.sharepoint.com/sites/NYCProjects/" + LIB_PREFIX + p;
+  const lib = browseLib ? browseLib.libraryUrl : NY_LIBRARY_URL;
+  return lib.replace(/\/+$/, "") + "/" + String(p || "").split("/").map(encodeURIComponent).join("/");
 }
 
 async function ensureDriveId() {
-  if (resolvedDriveId) return resolvedDriveId;
-  const token = await getToken();
-  const site = await graphFetch("GET", "/sites/setty.sharepoint.com:/sites/NYCProjects:", null, token);
-  const drives = await graphFetch("GET", `/sites/${site.id}/drives`, null, token);
-  const drive = (drives.value || []).find(d => d.name === "Project Document Library");
-  if (!drive) throw new Error("Project Document Library not found");
-  resolvedDriveId = drive.id;
-  return resolvedDriveId;
+  if (!browseLib) throw new Error("Choose the project's folder first.");
+  return browseLib.driveId;
 }
 
 async function listChildFolders(path) {
@@ -2155,7 +2189,16 @@ async function startBrowsingProject(proj) {
   syncStorageSwitch(proj);
   if (projectIsDriveBased(proj)) { enterDriveMode(proj); return; }
   leaveDriveMode();
-  const root = libraryPathFromUrl(proj.projectFolderUrl || "");
+  browseLib = null;
+  let loc;
+  try { loc = folderLocation(proj.projectFolderUrl || ""); }
+  catch (e) {
+    document.getElementById("folderBrowser").style.display = "none";
+    setStatus("loadStatus", "error", "\u2717 " + e.message);
+    return;
+  }
+  const root = loc ? loc.path : "";
+  if (loc) browseLib = { driveId: loc.driveId, libraryUrl: loc.libraryUrl };
   if (!root) {
     document.getElementById("folderBrowser").style.display = "none";
     setStatus("loadStatus", "warn",
@@ -2179,7 +2222,15 @@ async function startBrowsingProject(proj) {
 // Land the folder browser on a known library folder and load its files.
 // Used by the ?folder= deep link and by the paste-a-URL fallback.
 async function openDeepLinkedFolder() {
-  const path = libraryPathFromUrl(folderUrl);
+  let loc;
+  try { loc = folderLocation(folderUrl); }
+  catch (e) {
+    document.getElementById("folderUrlDisplay").textContent = safeDecodeFolderUrl(folderUrl);
+    setStatus("loadStatus", "error", "\u2717 " + e.message);
+    return;
+  }
+  const path = loc ? loc.path : "";
+  if (loc) browseLib = { driveId: loc.driveId, libraryUrl: loc.libraryUrl };
   if (!path) {
     document.getElementById("folderUrlDisplay").textContent = safeDecodeFolderUrl(folderUrl);
     setStatus("loadStatus", "warn",
@@ -2236,25 +2287,12 @@ async function loadFolder() {
     const token = await getToken();
     if (!token) return;
 
-    // Resolve the drive
-    const siteRes = await graphFetch("GET", "/sites/setty.sharepoint.com:/sites/NYCProjects:", null, token);
-    const siteId = siteRes.id;
-    const drivesRes = await graphFetch("GET", `/sites/${siteId}/drives`, null, token);
-    const drive = (drivesRes.value || []).find(d => d.name === "Project Document Library");
-    if (!drive) throw new Error("Project Document Library not found");
-    resolvedDriveId = drive.id;
-
-    // Build folder path from URL
-    let folderPath = "";
-    if (folderUrl) {
-      const url = safeDecodeFolderUrl(folderUrl);
-      const libIdx = url.indexOf("Project Document Library/");
-      if (libIdx !== -1) {
-        folderPath = url.slice(libIdx + "Project Document Library/".length);
-      }
-    }
-
+    // Which library (NY, or a region's own site) and which folder in it.
+    const loc = folderLocation(folderUrl);
+    const folderPath = loc ? loc.path : "";
     if (!folderPath) throw new Error("Could not parse folder path from URL. Please check the folder URL.");
+    resolvedDriveId = loc.driveId;
+    browseLib = { driveId: loc.driveId, libraryUrl: loc.libraryUrl };
     resolvedFolderPath = folderPath;
 
     setStatus("loadStatus", "info", "⏳ Reading files in folder…");
@@ -2454,14 +2492,15 @@ async function uploadLocalFiles(picked) {
     return;
   }
 
-  // Destination: parse the library path from folderUrl exactly like loadFolder().
-  const decoded = safeDecodeFolderUrl(folderUrl);
-  const libIdx = decoded.indexOf(LIB_PREFIX);
-  if (libIdx === -1) {
+  // Destination: the library and path of folderUrl, exactly like loadFolder().
+  let destLoc;
+  try { destLoc = folderLocation(folderUrl); }
+  catch (e) { setStatus("loadStatus", "error", "✗ " + e.message); return; }
+  if (!destLoc) {
     setStatus("loadStatus", "error", "✗ Could not parse the folder path from the SharePoint URL.");
     return;
   }
-  const destPath = decoded.slice(libIdx + LIB_PREFIX.length).replace(/\/+$/, "");
+  const destPath = destLoc.path;
 
   const totalMB = (files.reduce((s, f) => s + f.size, 0) / 1048576).toFixed(1);
   const nameList = files.slice(0, 15).map(f => "  • " + f.name).join("\n") +
@@ -2481,7 +2520,7 @@ async function uploadLocalFiles(picked) {
   loadBtn.disabled = true;
   const failed = [];
   try {
-    const driveId = await ensureDriveId();
+    const driveId = destLoc.driveId;
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const name = sanitizeGraphName(f.name);
@@ -4534,20 +4573,16 @@ async function backfillWebUrls() {
       if (page.length < 1000) break;
     }
 
-    // 2. Resolve the NYCProjects / Project Document Library drive once, exactly
-    //    as loadFolder() does. Rows on any other site won't path-parse (below)
-    //    and are counted as unresolved rather than guessed at.
+    // 2. Each row's folder is looked up in its own library (NY or a region's
+    //    site), exactly as loadFolder() does. Rows that don't path-parse
+    //    (below) are counted as unresolved rather than guessed at.
     const token = await getToken();
-    const siteRes = await graphFetch("GET", "/sites/setty.sharepoint.com:/sites/NYCProjects:", null, token);
-    const drivesRes = await graphFetch("GET", "/sites/" + siteRes.id + "/drives", null, token);
-    const drive = (drivesRes.value || []).find(d => d.name === "Project Document Library");
-    if (!drive) throw new Error("Project Document Library drive not found");
-    const driveId = drive.id;
 
     // Cache listings so several rows in one folder list it only once.
-    const folderCache = new Map(); // folderPath -> Map(name -> webUrl)
-    async function listFolder(folderPath) {
-      if (folderCache.has(folderPath)) return folderCache.get(folderPath);
+    const folderCache = new Map(); // driveId|folderPath -> Map(name -> webUrl)
+    async function listFolder(driveId, folderPath) {
+      const cacheKey = driveId + "|" + folderPath;
+      if (folderCache.has(cacheKey)) return folderCache.get(cacheKey);
       const map = new Map();
       let path = "/drives/" + driveId + "/root:/" + encodeURIComponent(folderPath)
         + ":/children?$top=200&$select=id,name,webUrl,folder";
@@ -4559,7 +4594,7 @@ async function backfillWebUrls() {
         const next = r["@odata.nextLink"];
         path = next ? next.replace("https://graph.microsoft.com/v1.0", "") : null;
       }
-      folderCache.set(folderPath, map);
+      folderCache.set(cacheKey, map);
       return map;
     }
 
@@ -4576,12 +4611,13 @@ async function backfillWebUrls() {
       const sheets = Array.isArray(files.sheets) ? files.sheets : [];
       const needing = sheets.filter(s => s && s.filename && !s.webUrl);
       if (!needing.length) { if (sheets.length) alreadyDone++; continue; }
-      const decoded = safeDecodeFolderUrl(r.sp_folder_url || "");
-      const libIdx = decoded.indexOf("Project Document Library/");
-      if (libIdx === -1) { offSite++; console.warn("[backfill] off-site row:", r.sp_folder_url); continue; }
-      const folderPath = decoded.slice(libIdx + "Project Document Library/".length);
+      let loc = null;
+      try { loc = folderLocation(r.sp_folder_url || ""); }
+      catch (e) { folderMiss++; console.warn("[backfill] library unknown:", r.sp_folder_url, "|", e.message); continue; }
+      if (!loc) { offSite++; console.warn("[backfill] off-site row:", r.sp_folder_url); continue; }
+      const folderPath = loc.path;
       let map;
-      try { map = await listFolder(folderPath); }
+      try { map = await listFolder(loc.driveId, folderPath); }
       catch (e) { folderMiss++; console.warn("[backfill] folder not listed:", folderPath, "|", e.message); continue; }
       let changed = 0;
       for (const s of needing) { const u = map.get(s.filename); if (u) { s.webUrl = u; changed++; } }

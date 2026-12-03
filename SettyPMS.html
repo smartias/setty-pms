@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v246-regional-sp-libraries";
+    window.__appVersion = "2026-12-03-pms-v247-regions-empty-is-unread";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3599,7 +3599,13 @@ function loadSpRegions() {
   const c = _spRegionsCache;
   if (c && Date.now() - c.at < SP_REGIONS_TTL_MS) return c.promise;
   const promise = sbFetchV2("GET", "/rest/v1/pms_regions?select=team,enabled,sp_drive_id,sp_library_url")
-    .then(rows => (Array.isArray(rows) ? rows : []));
+    .then(rows => {
+      // Signed out, the table reads as EMPTY rather than failing (RLS). The NY
+      // row always exists, so an empty list means "not readable": treat it as a
+      // failure so resolveSpIdsFor only answers when it is certainly NY.
+      if (!Array.isArray(rows) || !rows.length) throw new Error("region settings came back empty (signed out?)");
+      return rows;
+    });
   _spRegionsCache = { at: Date.now(), promise };
   // A failed read is not cached: the next call tries again.
   promise.catch(() => { if (_spRegionsCache && _spRegionsCache.promise === promise) _spRegionsCache = null; });
