@@ -90,6 +90,20 @@ test("paraphrase: a run of 8 or more words copied from the comment is quoting", 
   assert.ok(verbatimRun("PROVIDE FLOOR-DRAIN, in the RPZ closet: per SCA design!", [comment]));
 });
 
+test("paraphrase: a section number counts as one word, so citing the same code section is not quoting", () => {
+  // The two false refusals from the first SCA batch (PS 9 comments 1013 and 1019).
+  const c1013 = "CM 82 (F104): remove sprinkler heads in electrical closets, MDF and IDF per BC 903.2 exception and DR 6.3.1A; coordinate 2-hr rating with A020 series";
+  assert.equal(verbatimRun("Omit sprinklers in electrical rooms, MDF and IDF where the BC 903.2 exception and DR 6.3.1A allow.", [c1013]), null);
+  const c1019 = "CM 85 (P101): confirm two milk sinks in cafeteria; one per servery line (DR 1.3.5.1 F)";
+  assert.equal(verbatimRun("Provide one milk sink per servery line (DR 1.3.5.1 F) in SCA cafeterias.", [c1019]), null);
+  // A real copy that contains a section number is still caught, and the number counts once.
+  assert.equal(verbatimRun("Remove sprinkler heads in electrical closets, MDF and IDF per BC 903.2.", [c1013]),
+    "remove sprinkler heads in electrical closets mdf and idf per bc 9032");
+  // A sentence-ending period is not a section number.
+  assert.ok(verbatimRun("Provide floor drain in the RPZ closet per SCA design requirements. Section 6.1.6 applies.",
+    ["Provide floor drain in the RPZ closet per SCA design requirements section 6.1.6"]));
+});
+
 test("scope: one comment is enough for a client lesson; firm-wide needs two projects", () => {
   assert.equal(commentLessonScopeError({ agency: "SCA", commentProjects: ["SAPX266013.00"] }), null);
   assert.equal(commentLessonScopeError({ projectNumber: "SAPX266013.00", commentProjects: ["SAPX266013.00"] }), null);
