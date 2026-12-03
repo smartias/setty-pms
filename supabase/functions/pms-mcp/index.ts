@@ -157,6 +157,7 @@ import { buildCaReviewPacket, isSubmittalStandardsFolder, type PacketFile, type 
 import {
   SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, matchDriveCandidates,
 } from "./projectSearch.ts";
+import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
 import {
   MEETING_ITEM_TYPES, MEETING_KINDS, MEETING_NOTE_CATEGORY, isIsoDate, cleanMinutesItems,
@@ -11511,12 +11512,20 @@ mcp.tool("get_qa_review_packet", {
       knowledge: async () => {
         const [mine, prefs] = await Promise.all([
           sbGet("pms_lessons?select=lesson_id&status=eq.approved&project_id=eq." + enc(project) + "&limit=1000"),
-          p.owner ? sbGet("pms_agency_preferences?select=pref_id&status=eq.active&agency=ilike." + enc("*" + String(p.owner).trim() + "*") + "&limit=1000") : Promise.resolve([]),
+          // Every active preference's agency, matched to the Owner here: the
+          // Owner is long-hand ("School Construction Authority - New York City"),
+          // preferences are filed short ("SCA"). agencyMatch.ts.
+          p.owner ? sbGetAll("pms_agency_preferences?select=agency&status=eq.active") : Promise.resolve([]),
         ]);
+        const prefRows = Array.isArray(prefs) ? prefs : [];
+        const ownerAgencies = p.owner ? agenciesForOwner(prefRows.map((r: any) => r.agency), p.owner) : [];
+        const forOwner = prefRows.filter((r: any) => ownerAgencies.some((a) => a.toLowerCase() === String(r.agency ?? "").trim().toLowerCase())).length;
         return {
           lessonsOnThisProject: Array.isArray(mine) ? mine.length : 0,
-          ...(p.owner ? { preferencesForOwner: Array.isArray(prefs) ? prefs.length : 0 } : {}),
-          note: "Counts only. Pass 2 reads them: search_knowledge {projectNumber}, then by discipline, then search_agency_preferences and search_engineering_standards.",
+          ...(p.owner ? { preferencesForOwner: forOwner, ...(ownerAgencies.length ? { preferenceAgencies: ownerAgencies } : {}) } : {}),
+          note: "Counts only. Pass 2 reads them: search_knowledge {projectNumber}, then by discipline, then search_agency_preferences " +
+            (ownerAgencies.length ? "with agency set to each of preferenceAgencies (" + ownerAgencies.join(", ") + "), " : "") +
+            "and search_engineering_standards.",
         };
       },
       // The same owner's other projects (visible to this caller: getProjects
@@ -16162,7 +16171,10 @@ mcp.tool("search_agency_preferences", {
     );
     const has = (v: unknown, needle: string) => String(v ?? "").toLowerCase().includes(needle);
     let out = includeArchived ? rows : rows.filter((r: any) => r.status !== "archived");
-    if (agency) { const a = agency.toLowerCase().trim(); out = out.filter((r: any) => has(r.agency, a)); }
+    // A short name finds longer ones ("SUNY" finds "SUNY Stony Brook"), and an
+    // Owner written out finds the short one ("School Construction Authority"
+    // finds "SCA"; agencyMatch.ts).
+    if (agency) { const a = agency.toLowerCase().trim(); out = out.filter((r: any) => has(r.agency, a) || preferenceAppliesToOwner(r.agency, agency)); }
     if (discipline) { const d = discipline.toLowerCase().trim(); out = out.filter((r: any) => knowledgeTrades(r).some((t) => has(t, d))); }
     const beforeQuery = out;
     out = rankByQuery(out, agencyPrefFields, query);
