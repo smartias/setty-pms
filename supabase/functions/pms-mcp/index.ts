@@ -94,6 +94,7 @@ import { readOneNoteSection, oneNoteReadResult, oneNoteNotebookFolder, type OneN
 import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, rfiKey, designWatchlist } from "./rfiRootCause.ts";
 import { isIssuedSetRow, notASetReason } from "./issuedSet.ts";
 import { needsOcr, pageImageMarker, pageImagesNote, PAGE_IMAGES_MAX_PER_CALL } from "./ocrPages.ts";
+import { pageMarkups, countMarkups, markupsHint, markupsNote, MARKUPS_MAX_PER_CALL, MARKUPS_MAX_PAGES, type Markup } from "./pdfMarkups.ts";
 import { planFeeWrite, BUILDING_CATEGORIES, PROJECT_TYPES, type FeeWritePlan } from "./feeCalculator.ts";
 // record_construction_cost and the per-$1M RFI measure: the dated construction
 // cost history kept beside the Fee Calculator. A byte-identical copy of the
@@ -6160,15 +6161,22 @@ mcp.tool("read_document", {
     "binaries (drawings, images, .doc/.ppt) return metadata + a webUrl. PDF pages with NO text layer (scans, " +
     "image-only sheets) come back as a marker in the text, with an IMAGE of the page attached after the text " +
     "(up to 4 per call; more are named so you can ask for them by pages): read those pages from the images, and " +
-    "zoom with view_drawing where the print is small. A find: search cannot see inside them. This is a TEXT extraction: to get the " +
+    "zoom with view_drawing where the print is small. A find: search cannot see inside them. " +
+    "MARKED-UP PDFs: a reviewer's comments drawn on a drawing set or document (Bluebeam / Acrobat clouds, callouts, " +
+    "text boxes, strikeouts, notes) are ANNOTATIONS, not page text, so a plain read of a marked-up set looks exactly " +
+    "like the clean set. Pass markups:true to get them as a list (page, type, author, the reviewer's text, the " +
+    "printed text a strikeout or highlight covers, and the view_drawing region it sits in); a plain read says so " +
+    "when the pages it showed carry markups. Use it for any '...Comments.pdf' that reads like an unmarked drawing set. " +
+    "This is a TEXT extraction: to get the " +
     "actual file (edit an .xlsx and keep its formulas/dropdowns/formatting, forward a PDF), use download_document; " +
     "to write an edited file back into the project record, upload_document.",
   inputSchema: z.object({
     itemId: z.string().describe("Item id from list_project_documents: a SharePoint 'driveId|itemId' composite, or an 'az:TEAM.SHARE:path' id for a file on one of the region's network-drive shares"),
     find: z.string().optional().describe("PDF (and OneNote section: returns the pages whose title or text contains it): jump to the page(s) whose text contains this keyword/phrase (case-insensitive), e.g. a spec section number '15230' or a term like 'DIRECT-BURIED'. The best way to reach a specific section of a large manual."),
     pages: z.string().optional().describe("PDF (and OneNote section, where '2,5-7' also works): extract an explicit page range, e.g. '120-140' or '75'. Use after seeing totalPages, or to read around a find hit."),
+    markups: z.boolean().optional().describe("PDF only: return the file's MARKUPS (reviewer annotations: clouds, callouts, text boxes, strikeouts, notes) as a list instead of the page text. All pages by default; pages:'X-Y' narrows it. Not available for a PDF over 64MB."),
   }),
-  handler: async ({ itemId, find, pages }) => {
+  handler: async ({ itemId, find, pages, markups }) => {
     try {
       let name = "";
       let res: Response | null = null;
@@ -6237,6 +6245,8 @@ mcp.tool("read_document", {
       }
       const ext = (name.split(".").pop() || "").toLowerCase();
       let text = "";
+      if (markups && ext !== "pdf") return asText({ ...base!, ext, note: "markups:true reads PDF annotations only. Comments in a Word or Excel file are part of what a plain read_document returns, or open the file via webUrl." });
+      if (markups && pagewise) return asText({ ...base!, ext, note: "This PDF is too large (over 64MB) to list its markups here. Look at the marked sheets with view_drawing {itemId, page, region}, or save the marked sheets as a smaller PDF in the project folder and read that with markups:true." });
       if (ext === "pdf" && pagewise) {
         try {
           // Page images for textless pages ride after the text (ocrPages.ts).
@@ -6259,6 +6269,48 @@ mcp.tool("read_document", {
           const pdf: any = await getDocumentProxy(pdfBytes.byteLength > PDF_CACHE_MAX_BYTES ? pdfBytes : pdfBytes.slice());
           const total: number = pdf.numPages;
           const MAX_PAGES = 50;
+          if (markups) {
+            // Annotations only: no page is rendered, and text runs are read
+            // just for the pages that carry a markup (to say what it covers).
+            let startM = 1, endM = total;
+            if (pages && String(pages).trim()) {
+              const m = String(pages).match(/(\d+)\s*([-–])?\s*(\d+)?/);   // "5", "5-9", "5-" (to the end)
+              if (m) { startM = Math.max(1, parseInt(m[1], 10)); endM = m[3] ? Math.min(total, parseInt(m[3], 10)) : (m[2] ? total : startM); }
+            }
+            startM = Math.min(startM, total);
+            if (endM < startM) endM = startM;
+            endM = Math.min(endM, total, startM + MARKUPS_MAX_PAGES - 1);
+            const list: Markup[] = [];
+            const pagesWith: Array<{ page: number; count: number }> = [];
+            const unread: number[] = [];
+            let found = 0;
+            for (let i = startM; i <= endM; i++) {
+              try {
+                const pg = await pdf.getPage(i);
+                const annots: any[] = await pg.getAnnotations();
+                if (!countMarkups(annots)) continue;
+                let runs: any[] = [];
+                try { runs = ((await pg.getTextContent()).items as any[]) || []; } catch { /* onText is a bonus */ }
+                const rows = pageMarkups(annots, { page: i, view: pg.view, rotate: pg.rotate }, runs);
+                if (!rows.length) continue;
+                found += rows.length;
+                pagesWith.push({ page: i, count: rows.length });
+                for (const r of rows) if (list.length < MARKUPS_MAX_PER_CALL) list.push(r);
+              } catch { unread.push(i); }
+            }
+            const scanned = `${startM}-${endM}`;
+            return asText({ ...base, ext, totalPages: total, pagesScanned: scanned, markupCount: found, pagesWithMarkups: pagesWith,
+              note: markupsNote({ total: found, shown: list.length, pagesScanned: scanned, totalPages: total, pagesWith: pagesWith.length })
+                + (endM < total && !(pages && String(pages).trim()) ? ` Only the first ${MARKUPS_MAX_PAGES} pages were looked through; pages:"${endM + 1}-" continues.` : "")
+                + (unread.length ? ` Annotations on page(s) ${unread.join(", ")} could not be read: look at those with view_drawing.` : ""),
+              markups: list });
+          }
+          // Markups on the pages a plain read shows are counted, so the answer
+          // can say they exist: they are not in the text (pdfMarkups.ts).
+          const markupPages: Array<{ page: number; count: number }> = [];
+          const noteMarkups = async (i: number) => {
+            try { const c = countMarkups(await (await pdf.getPage(i)).getAnnotations()); if (c) markupPages.push({ page: i, count: c }); } catch { /* a hint only */ }
+          };
           const textEntry = pdfPageTexts(pdfCacheKey);
           // Pages with no text layer (scans, image exports): their image is
           // attached to the answer for the caller to read, a few per call
@@ -6290,7 +6342,7 @@ mcp.tool("read_document", {
             imgNotAttached.push(i);
             return (t ? t + "\n" : "") + pageImageMarker(i, null);
           };
-          const withOcrNote = (n: string) => { const o = pageImagesNote(imgAttached, imgNotAttached, notSearched); return o ? `${n} ${o}` : n; };
+          const withOcrNote = (n: string) => { const o = pageImagesNote(imgAttached, imgNotAttached, notSearched); const h = markupsHint(markupPages); return [n, o, h].filter(Boolean).join(" "); };
           const withImages = (ans: { content: Array<{ type: "text"; text: string }> }) => images.length
             ? { content: [...ans.content, ...images.map((im) => ({ type: "image" as const, data: im.b64, mimeType: im.mimeType }))] }
             : ans;
@@ -6309,7 +6361,7 @@ mcp.tool("read_document", {
                 note: withOcrNote(`\"${find}\" not found in the extractable text of the first ${scanCap} of ${total} page(s). It may be a scanned/image-only section — open via webUrl, or try pages:\"X-Y\".`) });
             }
             const parts: string[] = [];
-            for (const i of hits) parts.push(`[p.${i}]\n` + (await pageShown(i)));
+            for (const i of hits) { parts.push(`[p.${i}]\n` + (await pageShown(i))); await noteMarkups(i); }
             const body = parts.join("\n\n");
             return withImages(asText({ ...base, ext, totalPages: total, matchedPages: hits,
               note: withOcrNote(`Found \"${find}\" on page(s) ${hits.join(", ")}${total > scanCap ? ` (scanned first ${scanCap})` : ""}. Use pages:\"X-Y\" to read around them.`),
@@ -6324,7 +6376,7 @@ mcp.tool("read_document", {
           if (endP - startP + 1 > MAX_PAGES) endP = startP + MAX_PAGES - 1;
           endP = Math.min(endP, total);
           const parts: string[] = [];
-          for (let i = startP; i <= endP; i++) parts.push(`[p.${i}]\n` + (await pageShown(i)));
+          for (let i = startP; i <= endP; i++) { parts.push(`[p.${i}]\n` + (await pageShown(i))); await noteMarkups(i); }
           const body = parts.join("\n\n");
           const partial = startP > 1 || endP < total;
           return withImages(asText({ ...base, ext, totalPages: total, pagesShown: `${startP}-${endP}`,
