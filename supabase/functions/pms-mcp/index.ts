@@ -86,6 +86,8 @@ import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKno
 import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 // Reading a large PDF in byte ranges instead of downloading it whole. See its tests.
 import { retryingRange, httpRange, openRangedPdf, type RangedPdf } from "./pdfRanged.ts";
+// Which of a filed email's attachments are in its SharePoint folder (read_email). Pure; see its tests.
+import { matchFiledAttachments, attachmentsFiledNote, type FiledChild } from "./emailAttachments.ts";
 // One page of a PDF too large to hold whole, as a one-page PDF (view_drawing,
 // read_drawing_schedule, read_document). Pure; see its tests.
 import { openPdfPages, PdfExtractError } from "./pdfPageExtract.ts";
@@ -3984,19 +3986,51 @@ mcp.tool("search_emails", {
 });
 
 mcp.tool("read_email", {
-  description: "Read one filed email in full by its recordId (from search_emails).",
+  description: "Read one filed email in full by its recordId (from search_emails). When the email has attachments it also " +
+    "checks the email's SharePoint folder: filedAttachments gives each filed attachment's itemId (open it with " +
+    "read_document or view_drawing), and attachmentsNotFiled names any the folder does not hold (the upload from " +
+    "Outlook did not complete), so an attachment that was never filed is said plainly instead of found missing later.",
   inputSchema: z.object({ recordId: z.string().describe("record_id from search_emails") }),
   handler: async ({ recordId }) => {
     const rows = await sbGet(
       "pms_project_emails?record_id=eq." + encodeURIComponent(recordId) +
-      "&select=record_id,project_id,subject,from_name,from_address,to_addresses,cc_addresses,direction,email_date,attachment_names,body_text,body_html_compressed&limit=1",
+      "&select=record_id,project_id,subject,from_name,from_address,to_addresses,cc_addresses,direction,email_date,attachment_names,sp_folder_url,body_text,body_html_compressed&limit=1",
     );
     const r = rows?.[0];
     if (!r) return asText({ error: `No email with recordId \"${recordId}\"` });
+    // Are the attachments the row names actually in the email's folder?
+    // One Graph listing; advisory, so a failure never sinks the email itself.
+    const names: string[] = Array.isArray(r.attachment_names) ? r.attachment_names.map(String).filter((n: string) => n.trim())
+      : (typeof r.attachment_names === "string" && r.attachment_names.trim() ? [r.attachment_names] : []);
+    const folderUrl = String(r.sp_folder_url || "").trim();
+    let files: Record<string, unknown> = {};
+    if (names.length) {
+      let children: FiledChild[] = [];
+      let folderError: string | null = null;
+      const hasFolder = /^https:\/\//i.test(folderUrl);
+      if (hasFolder) {
+        try {
+          const f = await graphGet(`/shares/${encodeURIComponent(shareToken(folderUrl))}/driveItem?$select=id,name,folder,parentReference`);
+          const drive = f?.parentReference?.driveId;
+          if (!f?.id || !drive || !f.folder) throw new Error("the link did not resolve to a folder");
+          const gate = await sharePointItemVisible(drive, f);
+          if (!gate.ok) throw new Error("the folder is not in a project you can open");
+          const kids = await graphGet(`/drives/${drive}/items/${encodeURIComponent(f.id)}/children?$select=id,name,size,file&$top=200`);
+          children = ((kids?.value as any[]) || []).filter((c) => c?.file).map((c) => ({ id: String(c.id), name: String(c.name || ""), size: c.size, driveId: drive }));
+        } catch (e) { folderError = String((e as any)?.message ?? e).slice(0, 160); }
+      }
+      const m = folderError ? { filed: [], notFiled: [] as string[] } : matchFiledAttachments(r.attachment_names, children);
+      const note = attachmentsFiledNote({ names: names.length, filed: m.filed.length, notFiled: hasFolder ? m.notFiled : names, hasFolder, folderError });
+      files = {
+        ...(m.filed.length ? { filedAttachments: m.filed } : {}),
+        ...(hasFolder && !folderError && m.notFiled.length ? { attachmentsNotFiled: m.notFiled } : {}),
+        ...(note ? { attachmentsNote: note } : {}),
+      };
+    }
     return asText({
       recordId: r.record_id, project: r.project_id, date: r.email_date, direction: r.direction,
       from: r.from_name, fromAddress: r.from_address, to: r.to_addresses, cc: r.cc_addresses,
-      subject: r.subject, attachments: r.attachment_names, body: emailBody(r),
+      subject: r.subject, attachments: r.attachment_names, ...(folderUrl ? { spFolderUrl: folderUrl } : {}), ...files, body: emailBody(r),
     });
   },
 });
@@ -12407,7 +12441,7 @@ mcp.tool("list_qa_findings", {
     let notIngested: ReturnType<typeof commentLogsNotIngested> = [];
     try {
       const [mails, revs] = await Promise.all([
-        sbGet("pms_project_emails?select=record_id,subject,from_name,from_address,direction,email_date,attachment_names" +
+        sbGet("pms_project_emails?select=record_id,subject,from_name,from_address,direction,email_date,attachment_names,sp_folder_url" +
           "&project_id=eq." + encodeURIComponent(pid) + "&has_attachments=is.true&order=email_date.desc&limit=400"),
         sbGetAll("pms_qa_reviews?select=source_doc&project=eq." + encodeURIComponent(project) + "&source_doc=not.is.null"),
       ]);
@@ -12427,7 +12461,7 @@ mcp.tool("list_qa_findings", {
       findings: rows,
       ...(notIngested.length ? {
         commentLogsNotIngested: notIngested,
-        commentLogsNote: "These attachments look like review comment registers and no comment-log review names them as sourceDoc. Read each (read_email recordId, or find_document docType 'Comment Log' for the filed copy) and ingest with record_qa_findings kind:'comment-log', sourceDoc = the attachment name; a false positive (a Setty-issued responses register, a forwarded duplicate) needs no action.",
+        commentLogsNote: "These attachments look like review comment registers and no comment-log review names them as sourceDoc. Read each: read_email {recordId} returns the filed attachment's itemId under filedAttachments (open it with read_document), or says under attachmentsNotFiled that the file never reached SharePoint, in which case stop and ask for it to be filed rather than ingesting from the email body. find_document docType 'Comment Log' also finds a filed copy. Ingest with record_qa_findings kind:'comment-log', sourceDoc = the attachment name; a false positive (a Setty-issued responses register, a forwarded duplicate) needs no action.",
       } : {}),
       note: "Ordered worst-first (life-safety > agency > cost > rfi-bait > polish), external reviewer comments before internal findings at the same severity. 'ready_to_backcheck' external rows await a HUMAN close. Back-check: verify each open row against the newest revision of its cited sheets (search_drawings history / read_drawing_schedule / view_drawing), then update_qa_finding with the evidence. Responses: external rows without `response` are unanswered; draft with save_comment_responses (review-comment-responses skill), a person accepts in the QA Reviews tab.",
     });
@@ -13314,9 +13348,9 @@ function commentLogKey(name: unknown): string {
 // ingested (matched on the review row's source_doc). Pure, so the test pins it.
 // Newest first, one entry per distinct log. A Setty-sent register whose name
 // says "response" is our own answer going out, not a log to ingest.
-type CommentLogHit = { attachment: string; recordId: string | null; subject: string | null; from: string | null; direction: string | null; date: string | null };
+type CommentLogHit = { attachment: string; recordId: string | null; subject: string | null; from: string | null; direction: string | null; date: string | null; spFolderUrl?: string };
 function commentLogsNotIngested(
-  emails: Array<{ record_id?: string; subject?: string; from_name?: string; from_address?: string; direction?: string; email_date?: string; attachment_names?: unknown }>,
+  emails: Array<{ record_id?: string; subject?: string; from_name?: string; from_address?: string; direction?: string; email_date?: string; attachment_names?: unknown; sp_folder_url?: string | null }>,
   ingestedSourceDocs: unknown[],
 ): CommentLogHit[] {
   const ingested = new Set(ingestedSourceDocs.map(commentLogKey).filter(Boolean));
@@ -13337,6 +13371,7 @@ function commentLogsNotIngested(
         attachment: n, recordId: e.record_id ?? null, subject: e.subject ?? null,
         from: e.from_name || e.from_address || null, direction: e.direction ?? null,
         date: e.email_date ? String(e.email_date).slice(0, 10) : null,
+        ...(e.sp_folder_url ? { spFolderUrl: e.sp_folder_url } : {}),
       });
     }
   }
