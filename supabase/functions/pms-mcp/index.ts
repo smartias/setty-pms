@@ -86,9 +86,10 @@ import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKno
 import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 // Reading a large PDF in byte ranges instead of downloading it whole. See its tests.
 import { retryingRange, httpRange, openRangedPdf, type RangedPdf } from "./pdfRanged.ts";
+// Which of a filed email's attachments are in its SharePoint folder (read_email). Pure; see its tests.
+import { matchFiledAttachments, attachmentsFiledNote, type FiledChild } from "./emailAttachments.ts";
 // One page of a PDF too large to hold whole, as a one-page PDF (view_drawing,
 // read_drawing_schedule, read_document). Pure; see its tests.
-import { matchFiledAttachments, attachmentsFiledNote, type FiledChild } from "./emailAttachments.ts";
 import { openPdfPages, PdfExtractError } from "./pdfPageExtract.ts";
 import { readOneNoteSection, oneNoteReadResult, oneNoteNotebookFolder, type OneNoteSection } from "./oneNoteSection.ts";
 // Why an RFI was asked and which QA check would have caught it. Pure; see its tests.
