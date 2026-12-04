@@ -88,13 +88,13 @@ import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 import { retryingRange, httpRange, openRangedPdf, type RangedPdf } from "./pdfRanged.ts";
 // One page of a PDF too large to hold whole, as a one-page PDF (view_drawing,
 // read_drawing_schedule, read_document). Pure; see its tests.
+import { matchFiledAttachments, attachmentsFiledNote, type FiledChild } from "./emailAttachments.ts";
 import { openPdfPages, PdfExtractError } from "./pdfPageExtract.ts";
 import { readOneNoteSection, oneNoteReadResult, oneNoteNotebookFolder, type OneNoteSection } from "./oneNoteSection.ts";
 // Why an RFI was asked and which QA check would have caught it. Pure; see its tests.
 import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, rfiKey, designWatchlist } from "./rfiRootCause.ts";
 import { isIssuedSetRow, notASetReason } from "./issuedSet.ts";
 import { needsOcr, pageImageMarker, pageImagesNote, PAGE_IMAGES_MAX_PER_CALL } from "./ocrPages.ts";
-import { matchFiledAttachments, attachmentsFiledNote, type FiledChild } from "./emailAttachments.ts";
 import { planFeeWrite, BUILDING_CATEGORIES, PROJECT_TYPES, type FeeWritePlan } from "./feeCalculator.ts";
 // record_construction_cost and the per-$1M RFI measure: the dated construction
 // cost history kept beside the Fee Calculator. A byte-identical copy of the
