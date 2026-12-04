@@ -8,11 +8,13 @@ description: >
   clarify, no-change, already-addressed, not-in-scope, defer), write the
   response in Setty's voice with the sheets and revisions it rests on, save
   the drafts so they appear in the PMS QA Reviews tab for the engineer's
-  sign-off, and build the Comments & Responses register. Use whenever
+  sign-off. It stops at drafts: the Comments & Responses register is built
+  only when asked, from the responses a person accepted. Use whenever
   someone asks to respond to, answer, or draft responses for review
   comments, DrChecks, owner or agency comments, a comment log, or says "the
   comments came back", "respond to the SUCF comments", "what do we say to
-  comment 14". Also ingests a comment log not in the ledger yet. Drafts
+  comment 14". Also ingests a comment log not in the ledger yet, including
+  a marked-up drawing set (Bluebeam clouds, callouts, strikeouts). Drafts
   only: never sends anything, never writes the human response, never closes
   an external comment.
 ---
@@ -22,8 +24,9 @@ description: >
 The reviewer sent a numbered list of comments. The deliverable back is the
 same list with a **Setty response** beside every number, and it goes out
 with (or ahead of) the revised set. This skill produces those responses as
-**drafts the engineer accepts, edits, or rejects in the QA Reviews tab**,
-and produces the register document. The comment rows already live in the
+**drafts the engineer accepts, edits, or rejects in the QA Reviews tab**.
+The register document comes later, from the accepted responses, and only
+when asked (Step 5). The comment rows already live in the
 ledger (`pms_qa_findings`, one row per comment, `source` naming the
 commenter, `external_ref` = the comment number, the review row's
 `source_doc` = the log it came from); this skill adds the response side.
@@ -57,8 +60,14 @@ Three rules, same as every QA skill here:
    date order and say so.
 3. **If the result carries `commentLogsNotIngested`**, a register arrived by
    email that nobody ingested. Ask before ingesting unless the user pointed at
-   that log; then read it (`read_email` with the recordId for the attachment,
-   or `find_document` docType 'Comment Log' for the filed copy) and ingest
+   that log; then read it. `read_email` with the recordId returns the filed
+   attachment's `itemId` under `filedAttachments` (or use `find_document`
+   docType 'Comment Log' for the filed copy). **If `read_email` lists the
+   log under `attachmentsNotFiled`, or the email's folder is empty, the file
+   never reached SharePoint: stop and say so**, naming the folder
+   (`spFolderUrl`) the person should save it into. Do not ingest from the
+   email body, and do not draft responses to comments you have not read.
+   Once you can read it, ingest
    with `record_qa_findings kind:'comment-log'`, `sourceDoc` = the attachment
    name, one row per comment, `externalRef` = the comment number, `source`
    naming the commenter. Prime/sub scope rule applies: on a sub job, comments
@@ -66,6 +75,35 @@ Three rules, same as every QA skill here:
    reference: ..."; on a prime job every comment ingests as a full row.
 4. If `list_qa_findings` returns nothing to respond to, say so and stop. Do
    not invent comments from a PDF you were not asked to ingest.
+
+### When the log is a marked-up drawing set
+
+Many reviewers do not send a numbered list: they send the drawing set back
+with comments drawn on it. Those comments are PDF annotations, not page
+text, so a plain `read_document` returns the sheets exactly as issued and
+shows no comments at all. Signs: a file named "...Comments.pdf" whose text
+is a drawing set, or a `note` on the read saying the PDF carries markups.
+
+1. Call `read_document {itemId, markups:true}`. It lists every annotation:
+   `page`, `type`, `author`, `text` (what the reviewer typed), `onText`
+   (the printed text a strikeout or highlight covers) and `region`.
+2. **A strikeout is a comment** ("delete this"), even with no text. So is a
+   cloud with nothing typed in it: look at what it surrounds.
+3. A cloud and the callout or text box pointing at it are two annotations
+   for ONE comment. Merge them before you count.
+4. **Look at every marked sheet** with `view_drawing {itemId, page, region}`
+   before recording: the list gives the words, the sheet shows what they
+   point at. Anything you could not tie to a spot goes in `needsVerify`.
+   Pen marks and markups flattened into the page are not in the list at
+   all, so a marked-up set with zero annotations still needs the sheets
+   looked at.
+5. Take the sheet number from the page's title block, not the page number.
+6. **Numbering.** If the reviewer numbered the comments, use their numbers.
+   If not, number by sheet in reading order (`E501-1`, `E501-2`, ...), use
+   that as `externalRef`, and say in the chat that the numbering is yours.
+7. `source` names the commenter (the annotation `author`, checked against
+   who sent the email). Say which sheets carried comments and that the rest
+   had none, so the coverage is on the record.
 
 ## Step 1: Establish what you are responding against
 
@@ -119,16 +157,28 @@ For every row in the work list, before drafting anything:
      say what decision or input is needed and when it will be addressed.
 4. **Post-bid posture.** If the project is in bid or construction, a comment
    that forces a change is a cost event. The response still answers the
-   comment; `needsVerify` says "post-bid change: confirm change-order handling
-   with the PM before this goes back", and if the exposure is real, record it
-   as a `cost` finding with `record_qa_findings` so the ledger tracks it.
+   comment. Say it ONCE for the log, not on every row: record one `cost`
+   finding with `record_qa_findings` that lists the comment numbers forcing
+   a change and says "post-bid: confirm with the PM whether these go out by
+   addendum, bulletin or change order before the responses go back", and
+   lead the chat report with it. Keep a row's `needsVerify` for what is
+   specific to that comment; add a post-bid line there only when that one
+   comment carries its own cost question (a deleted allowance, a larger
+   feeder).
+5. **Comments that depend on each other.** When one comment's answer decides
+   whether others apply (the reviewer asks to delete a feeder on one sheet
+   and to improve the same feeder on another), do not pick a side. Draft the
+   deciding comment as **defer** with both outcomes laid out, and on each
+   dependent row start `needsVerify` with "Depends on comment N: ..." and
+   say in the response what it assumes. List the group together in the chat
+   report so the engineer settles the deciding one first.
 
 Never mark a comment "complied" because the reviewer asked for something
 reasonable. Only the drawings decide the disposition.
 
 ## Step 3: Write the response
 
-Setty's voice (the **engineering-judgment** skill is the reference):
+Setty's voice:
 
 - 2 to 4 sentences. First word carries the disposition ("Complied.",
   "Clarification:", "No change:", "Noted; outside Setty's scope..."). Then the
@@ -138,6 +188,12 @@ Setty's voice (the **engineering-judgment** skill is the reference):
 - No hedging words ("we believe", "should"). No apologies. No promises about
   cost or schedule. Where the engineer must decide, the sentence goes in
   `needsVerify`, not in the response.
+- A "Complied" says what changed and where, and stops. Do not add why the
+  design is sized or routed that way ("3 in. is used for the 230 ft pull"):
+  the reviewer did not ask, and a reason invites a second round. A code
+  section or calc belongs in a response only when it is the BASIS of the
+  disposition (a no-change, a clarify, or a comply that differs from what
+  was asked, e.g. the ground size the code table gives).
 - A reviewer who is wrong is answered with the code section or the calc, not
   with adjectives. Where Setty was wrong, say what changed and where, without
   narrative.
@@ -232,7 +288,10 @@ stop at that point and say how many groups remain.
 
 ## Report in the chat
 
-Lead with counts by disposition, then the `no-change` and `defer` rows in
+Lead with which logs you took in and which you skipped and why (a register
+Setty issued, a forwarded duplicate, a file that is not a design-review log),
+then counts by disposition, then any post-bid note and any group of comments
+that depend on each other, then the `no-change` and `defer` rows in
 full (those are the ones the engineer will argue with), then everything
 flagged `needsVerify` (and, for a register request, the link to the filed
 register). Say plainly:
@@ -244,6 +303,11 @@ reviewer."
 - Do not write a response for an internal finding (`source` qa / ripple /
   submittal / rfi). The tool refuses them; do not try to route around it.
 - Do not describe a drawing change that is not on a revision you read.
+- Do not build or file a register while drafting (Step 5 is its own request).
+- Do not skip Step 1's `search_agency_preferences` and `search_knowledge`
+  checks; if you did, say so in the report.
+- Do not treat a marked-up set as having no comments because its text reads
+  clean: check for markups, then look at the sheets.
 - Do not send, forward, or draft an email to the reviewer unless asked, and
   then only as a draft for the engineer.
 - Do not close or dismiss an external row.
