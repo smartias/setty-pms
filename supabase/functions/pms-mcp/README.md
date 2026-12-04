@@ -1550,6 +1550,30 @@ unchanged: they see page 1 of a small file.
   is refused. Sheet mode costs one extra metadata call when the file is not
   cached, which is what tells a 70MB file from a 7MB one before downloading.
 
+## Markups on a PDF (`read_document {markups:true}`, `pdfMarkups.ts`, 2026-12-04)
+
+A reviewer's comments drawn on a drawing set in Bluebeam or Acrobat (clouds,
+callouts, text boxes, strikeouts, notes) are PDF annotations, not page text.
+A plain `read_document` reads the text layer only, so a marked-up set read
+exactly like the set we issued (Upstate's "1223 TX-1_BID Submission
+Drawings_Comments 12-4-26.pdf": 17 comments, none returned).
+
+- `read_document {itemId, markups:true}` returns them as a list, one entry per
+  annotation: `page`, `n` (reading order on the upright sheet), `type`,
+  `author`, `text` (what the reviewer typed), `onText` (the printed text a
+  strikeout, highlight or bare cloud covers; approximate), `region` (the
+  `view_drawing` region that shows it) and `modified`. `pages:'14-16'` narrows it.
+- A plain read counts the markups on the pages it showed and says so in `note`,
+  so a caller that did not ask still learns they are there.
+- It reads annotations through pdf.js (`page.getAnnotations()`); no page is
+  rendered. Links, form fields and pop-up windows are skipped.
+- Limits: `MARKUPS_MAX_PER_CALL` entries and `MARKUPS_MAX_PAGES` pages a call;
+  not offered for a PDF over 64 MB (the page-at-a-time reader). A cloud and the
+  callout pointing at it are two entries for one comment. Markups that were
+  FLATTENED into the page are no longer annotations and are not listed: those
+  still need `view_drawing`. Bluebeam's subject ("Cloud+", "Callout") is not
+  exposed by pdf.js, so `type` comes from the annotation kind.
+
 ## OneNote sections (`read_document` on a `.one` file, 2026-11-23)
 
 Graph's OneNote API refuses app-only tokens (retired March 2025), so the
