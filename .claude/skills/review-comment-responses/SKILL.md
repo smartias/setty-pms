@@ -178,7 +178,8 @@ reasonable. Only the drawings decide the disposition.
 
 ## Step 3: Write the response
 
-Setty's voice:
+Setty's voice (the **engineering-judgment** skill is the reference where it
+is installed; the rules below stand on their own where it is not):
 
 - 2 to 4 sentences. First word carries the disposition ("Complied.",
   "Clarification:", "No change:", "Noted; outside Setty's scope..."). Then the
