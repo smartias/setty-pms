@@ -3245,9 +3245,15 @@ const DISCIPLINES = [
 ];
 const DISCIPLINE_NAMES = DISCIPLINES.map(d => d[1]);
 
+// Sheet prefixes that are a sub-type of a discipline, not a discipline of their
+// own: EM (electrical) and ED (electrical demolition) are Electrical; PE and PD
+// (plumbing, plumbing demolition) are Plumbing. Without these the discipline
+// dropdown has nothing to select and shows its first entry, "Mechanical".
+const DISCIPLINE_ALIASES = { EM: "Electrical", ED: "Electrical", PE: "Plumbing", PD: "Plumbing" };
+
 function mapDiscipline(code) {
   const map = Object.fromEntries(DISCIPLINES);
-  return map[code] || code || "General";
+  return map[code] || DISCIPLINE_ALIASES[code] || code || "General";
 }
 
 function discCode(disc) {
