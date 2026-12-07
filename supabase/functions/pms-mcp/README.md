@@ -232,10 +232,17 @@ number stayed "current" beside it.
   in the same discipline family (same first letter) with the same title (letters
   and digits only, at least 8 of them) that the newer issue did not reissue.
   Both numbers stay listed until a person confirms.
-- **`record_sheet_rename`** writes (or, with `undo`, removes) confirmed pairs. It
-  needs a signed-in caller and refuses a pair whose old sheet was never issued,
-  whose new sheet is not issued yet, or whose old sheet is the newer one. A
-  rename written on a sheet entry's `replaces` field cannot be undone with it.
+- **Recording a pair** takes `projects.edit` on the project, by either route.
+  In the PMS, the Current Set panel shows **Confirm** on each suggestion, a
+  "Record a renumbered sheet" form for pairs nobody suggested (like
+  `ED110` -> `EM100`, whose titles differ), and **Undo** on confirmed ones. In
+  Claude, `record_sheet_rename` does the same (with `undo`). Both run
+  `planRenames` (`currentSet.ts` / `currentSetFold.js`), so the rules are one:
+  refused when the old sheet was never issued, the new one is not issued yet, or
+  the old sheet is the newer one. The database itself lets any signed-in user
+  write the register's `files` (every logger must be able to log), so the
+  permission is enforced in the page and the tool, not by RLS. A rename written
+  on a sheet entry's `replaces` field cannot be undone from either place.
 - Matching on number prefix alone was left out on purpose: `E101` and `ED101`
   are usually two sheets, not one renamed.
 

@@ -20,7 +20,7 @@
 
 import {
   composeCurrentSet, canonicalSheet, canonicalSpec, specRank, disciplineRank, sheetRank,
-  DISCIPLINE_ORDER, registerIssueDate, prepareRegisterRows, encodeSpUrl, setDelta,
+  DISCIPLINE_ORDER, registerIssueDate, prepareRegisterRows, encodeSpUrl, setDelta, planRenames,
 } from "./currentSet.ts";
 import * as browser from "../../../currentSetFold.js";
 import { readFileSync } from "node:fs";
@@ -382,6 +382,47 @@ check(JSON.stringify(browser.prepareRegisterRows(raw)) === JSON.stringify(preppe
   check(nums(composeCurrentSet(prepareRegisterRows([dangling, NEW]))).includes("E501"), "replacement not issued yet: the old number stays");
   check(composeCurrentSet(prepareRegisterRows([OLD, { ...NEW, files: { ...NEW.files, renames: [{ from: "junk", to: "EM-100" }, { from: "ED110", to: "ED110" }] } }])).renamedCount === 0,
     "unreadable or self-referencing pairs are ignored");
+}
+
+// ── 9c. planRenames: where a person's "X was renumbered to Y" is written ────────
+// One rule for the connector tool and the Current Set panel's buttons.
+{
+  const OLDR = { ...row("T-001", "2026-07-10_75% CD Submission", "2026-07-10", [
+    { title: "ELECTRICAL DEMOLITION", sheetNo: "ED110", filename: "ED110.pdf" },
+    { title: "ELECTRICAL LIGHTING", sheetNo: "E-110", filename: "E110.pdf" }]), id: "old" };
+  const NEWR = { ...row("T-003", "2026-12-04_100% Review Set", "2026-12-04", [
+    { title: "ELECTRICAL DEMOLITION", sheetNo: "EM-100.00", filename: "EM100.pdf" },
+    { title: "ELECTRICAL LIGHTING", sheetNo: "EM-110.00", filename: "EM110.pdf" }]), id: "new" };
+  const rows = prepareRegisterRows([OLDR, NEWR]);
+  const BY = "pm@example.com", AT = "2026-12-07T12:00:00.000Z";
+  const plan = planRenames(rows, [{ from: "ED110", to: "EM100" }, { from: "E-110", to: "EM110" }], BY, AT);
+  check(plan.results.every((r) => r.done) && plan.patches.length === 1 && plan.patches[0].id === "new" && plan.patches[0].renames.length === 2,
+    "pairs are written on the newest row that lists the NEW number, one patch for both");
+  check(plan.patches[0].renames[0].by === BY && plan.patches[0].renames[0].at === AT && plan.patches[0].renames[0].from === "ED110",
+    "each stored pair carries who and when");
+  // The planned write folds the way the panel and the connector expect.
+  const applied = rows.map((r) => r.id === "new" ? { ...r, files: { ...r.files, renames: plan.patches[0].renames } } : r);
+  check(composeCurrentSet(applied).renamedCount === 2, "the planned write removes both old numbers from the current set");
+  // Idempotent, and undo takes the pair back out.
+  const again = planRenames(applied, [{ from: "ED110", to: "EM100" }], BY, AT);
+  check(again.results[0].alreadyRecorded === true && again.patches.length === 0, "recording a pair twice writes nothing");
+  const undone = planRenames(applied, [{ from: "ED110", to: "EM100" }], BY, AT, true);
+  check(undone.results[0].undone === true && undone.patches[0].renames.length === 1 && undone.patches[0].renames[0].from === "E110",
+    "undo removes just that pair");
+  check(planRenames(rows, [{ from: "ED110", to: "EM100" }], BY, AT, true).results[0].done === false, "undo of a pair that was never recorded says so");
+  // Refusals.
+  const bad = planRenames(rows, [
+    { from: "junk", to: "EM100" }, { from: "EM100", to: "EM-100.00" }, { from: "E999", to: "EM100" },
+    { from: "ED110", to: "EM999" }, { from: "EM100", to: "ED110" }], BY, AT);
+  check(bad.results.every((r) => r.done === false) && bad.patches.length === 0, "not a sheet / same sheet / never issued / not issued yet / reversed: nothing is planned");
+  check(/reversed/.test(bad.results[4].why), "a reversed pair is called out as such");
+  check(JSON.stringify(browser.planRenames(rows, [{ from: "ED110", to: "EM100" }, { from: "E110", to: "EM110" }, { from: "x", to: "y" }], BY, AT))
+    === JSON.stringify(planRenames(rows, [{ from: "ED110", to: "EM100" }, { from: "E110", to: "EM110" }, { from: "x", to: "y" }], BY, AT)),
+    "planRenames agrees across edge/browser");
+  const shipped2 = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const tool = shipped2.slice(shipped2.indexOf('mcp.tool("record_sheet_rename"'), shipped2.indexOf('mcp.tool("get_current_set"'));
+  check(/planRenames\(/.test(tool) && /capFor\(.*"projects\.edit"/.test(tool),
+    "record_sheet_rename uses the shared rules and requires projects.edit");
 }
 
 // ── 10. GUARD: index.ts delegates to the module, does not redefine the fold ─

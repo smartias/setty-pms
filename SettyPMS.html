@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-07-pms-v249-sheet-renames";
+    window.__appVersion = "2026-12-07-pms-v250-sheet-rename-buttons";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -22782,6 +22782,14 @@ function CurrentSetPanel({ project }) {
   const [open, setOpen] = React.useState(true);
   const [showUnusable, setShowUnusable] = React.useState(false);
   const [state, setState] = React.useState({ loading: true, error: null, set: null });
+  // Renumbered sheets: reload re-reads the register after a write; the rest is
+  // the Confirm / Undo / "record one" UI (shown only with projects.edit).
+  const [reload, setReload] = React.useState(0);
+  const [busy, setBusy] = React.useState(false);
+  const [renameMsg, setRenameMsg] = React.useState(null);
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [oldNo, setOldNo] = React.useState("");
+  const [newNo, setNewNo] = React.useState("");
   const pid = project?.id || null;
 
   React.useEffect(() => {
@@ -22819,15 +22827,66 @@ function CurrentSetPanel({ project }) {
           });
           delta = fold.setDelta(setSheets, prepared.filter(r => setKeyOf(r) !== key));
         }
-        if (alive) setState({ loading: false, error: null, set, delta });
+        if (alive) setState({ loading: false, error: null, set, delta, rows: prepared });
       } catch (e) {
         if (alive) setState({ loading: false, error: String((e && e.message) || e), set: null });
       }
     })();
     return () => { alive = false; };
-  }, [pid]);
+  }, [pid, reload]);
 
   const { loading, error, set, delta } = state;
+  // Who may record a renumbered sheet: people who can edit the project. The
+  // register itself lets any signed-in user write (so every logger can log), so
+  // this is enforced here and in the connector tool, not by the database.
+  const canRename = !!(pid && settyAuth.isSignedIn() && pmsCanEditProjects());
+  // The rules (what is refused, which register row a pair belongs on) are
+  // planRenames in currentSetFold.js, the same function the connector runs.
+  async function saveRenames(pairs, undo) {
+    if (!canRename) { pmsReadOnlyNudge(); return; }
+    const fold = window.CurrentSetFold;
+    if (!fold || !fold.planRenames || !state.rows) { setRenameMsg({ bad: true, text: "The current-set module is still loading. Reload the page." }); return; }
+    setBusy(true); setRenameMsg(null);
+    try {
+      const plan = fold.planRenames(state.rows, pairs, (settyAuth.email() || "").trim().toLowerCase(), new Date().toISOString(), !!undo);
+      const refused = plan.results.filter(r => !r.done);
+      if (!plan.patches.length) {
+        setRenameMsg(refused.length
+          ? { bad: true, text: refused.map(r => r.pair + ": " + r.why).join(" ") }
+          : { text: "That is already recorded." });
+        return;
+      }
+      const headers = { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + settyAuth.token(), "Content-Type": "application/json" };
+      const sameKey = (a, c) => { const x = fold.canonicalSheet({ sheetNo: a }), y = fold.canonicalSheet({ sheetNo: c }); return !!x && !!y && x.key === y.key; };
+      for (const p of plan.patches) {
+        // Re-read the row right before writing so a save made since this panel
+        // loaded is merged, not overwritten.
+        const rr = await fetch(SUPABASE_URL + "/rest/v1/pms_filing_log?id=eq." + encodeURIComponent(p.id) + "&select=files", { headers });
+        if (!rr.ok) throw new Error("could not re-read the register row (" + rr.status + ")");
+        const fresh = (await rr.json())[0];
+        if (!fresh || !fresh.files) throw new Error("the register row is gone");
+        let list = Array.isArray(fresh.files.renames) ? fresh.files.renames.slice() : [];
+        if (undo) list = list.filter(x => !pairs.some(q => sameKey(x && x.from, q.from) && sameKey(x && x.to, q.to)));
+        else for (const x of p.renames) if (!list.some(y => sameKey(y && y.from, x.from) && sameKey(y && y.to, x.to))) list.push(x);
+        const next = Object.assign({}, fresh.files);
+        if (list.length) next.renames = list; else delete next.renames;
+        // return=representation and count the rows back: under row-level security
+        // a PATCH that matched nothing still answers 2xx, so an ok status alone
+        // proves nothing (the same check transmittal.html makes).
+        const res = await fetch(SUPABASE_URL + "/rest/v1/pms_filing_log?id=eq." + encodeURIComponent(p.id),
+          { method: "PATCH", headers: Object.assign({ Prefer: "return=representation" }, headers), body: JSON.stringify({ files: next }) });
+        const wrote = res.ok ? await res.json().catch(() => []) : [];
+        if (!res.ok || !Array.isArray(wrote) || !wrote.length) throw new Error("the register did not accept the change" + (res.ok ? " (nothing was updated)" : " (" + res.status + ")"));
+      }
+      setRenameMsg({ text: (undo ? "Taken back: " : "Recorded: ") + plan.results.filter(r => r.done).map(r => r.pair).join(", ") + "." + (refused.length ? " Not done: " + refused.map(r => r.pair + " (" + r.why + ")").join(" ") : "") });
+      setOldNo(""); setNewNo(""); setFormOpen(false);
+      setReload(n => n + 1);
+    } catch (e) {
+      setRenameMsg({ bad: true, text: "Could not save: " + String((e && e.message) || e) });
+    } finally {
+      setBusy(false);
+    }
+  }
   const wrap = { marginTop: 20, borderTop: `1px solid ${P.border}`, paddingTop: 14 };
   // folderUrl arrives ALREADY ENCODED from the fold (encodeSpUrl in
   // currentSetFold.js handles '%', spaces and '#' — '%' first, or "100% CD"
@@ -22868,12 +22927,51 @@ function CurrentSetPanel({ project }) {
             <div style={{ fontSize: 12, color: P.textMuted, background: P.yellowDim, border: `1px solid ${P.border}`, borderRadius: 6, padding: "8px 10px", marginBottom: 10, lineHeight: 1.5 }}>
               <b style={{ color: P.text }}>Possibly renumbered, not confirmed.</b> Both numbers are still listed below. Each pair is a newer sheet and an older one with the same title that the newest issue did not reissue.
               <div style={{ marginTop: 4, fontFamily: "'JetBrains Mono',monospace" }}>
-                {set.possibleRenames.slice(0, 12).map(r => <div key={r.from + ">" + r.to} title={r.toTitle || ""}>{r.from} → {r.to}{r.toTitle ? <span style={{ color: P.textDim, fontFamily: "inherit" }}> · {r.toTitle}</span> : null}</div>)}
+                {set.possibleRenames.slice(0, 12).map(r => (
+                  <div key={r.from + ">" + r.to} title={r.toTitle || ""} style={{ display: "flex", alignItems: "center", gap: 8, padding: "1px 0" }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.from} → {r.to}{r.toTitle ? <span style={{ color: P.textDim, fontFamily: "inherit" }}> · {r.toTitle}</span> : null}</span>
+                    {canRename && <button disabled={busy} onClick={() => saveRenames([{ from: r.from, to: r.to }], false)} style={{ fontSize: 11, padding: "1px 8px", borderRadius: 4, border: `1px solid ${P.border}`, background: P.card, color: P.text, cursor: busy ? "default" : "pointer" }}>Confirm</button>}
+                  </div>
+                ))}
                 {set.possibleRenames.length > 12 && <div style={{ color: P.textDim }}>…and {set.possibleRenames.length - 12} more</div>}
               </div>
-              <div style={{ marginTop: 4, color: P.textDim }}>Once the engineer confirms one, ask Claude to record it (for example "ED110 was renumbered to EM100"). The old number then drops out of the current set.</div>
+              <div style={{ marginTop: 4, color: P.textDim }}>
+                {canRename
+                  ? "Confirm only after the engineer has said the old number was replaced. The old number then drops out of the current set."
+                  : "Someone who can edit this project confirms these. The old number then drops out of the current set."}
+              </div>
             </div>
           )}
+          {set.renamed && set.renamed.length > 0 && (
+            <div style={{ fontSize: 12, color: P.textMuted, marginBottom: 10, lineHeight: 1.5 }}>
+              <b style={{ color: P.text }}>Renumbered</b> (the old number is left out below):
+              <div style={{ fontFamily: "'JetBrains Mono',monospace" }}>
+                {set.renamed.map(r => (
+                  <div key={r.from + ">" + r.to} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span>{r.from} → {r.to}</span>
+                    {canRename && <button disabled={busy} onClick={() => saveRenames([{ from: r.from, to: r.to }], true)} title="Put the old number back in the current set" style={{ fontSize: 11, padding: "0 7px", borderRadius: 4, border: `1px solid ${P.border}`, background: "transparent", color: P.textDim, cursor: busy ? "default" : "pointer" }}>Undo</button>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {canRename && (
+            <div style={{ fontSize: 12, marginBottom: 10 }}>
+              {!formOpen
+                ? <span onClick={() => { setFormOpen(true); setRenameMsg(null); }} style={{ color: P.accent, cursor: "pointer" }}>＋ Record a renumbered sheet</span>
+                : (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ color: P.textMuted }}>Old number</span>
+                    <input value={oldNo} onChange={e => setOldNo(e.target.value)} placeholder="ED110" aria-label="Old sheet number" style={{ width: 90, fontSize: 12, padding: "2px 6px", background: P.bg, color: P.text, border: `1px solid ${P.border}`, borderRadius: 4 }} />
+                    <span style={{ color: P.textMuted }}>became</span>
+                    <input value={newNo} onChange={e => setNewNo(e.target.value)} placeholder="EM100" aria-label="New sheet number" style={{ width: 90, fontSize: 12, padding: "2px 6px", background: P.bg, color: P.text, border: `1px solid ${P.border}`, borderRadius: 4 }} />
+                    <button disabled={busy || !oldNo.trim() || !newNo.trim()} onClick={() => saveRenames([{ from: oldNo, to: newNo }], false)} style={{ fontSize: 12, padding: "2px 10px", borderRadius: 4, border: `1px solid ${P.border}`, background: P.card, color: P.text, cursor: busy ? "default" : "pointer" }}>Record</button>
+                    <span onClick={() => { setFormOpen(false); setRenameMsg(null); }} style={{ color: P.textDim, cursor: "pointer" }}>Cancel</span>
+                  </div>
+                )}
+            </div>
+          )}
+          {renameMsg && <div style={{ fontSize: 12, marginBottom: 10, color: renameMsg.bad ? P.red : P.green }}>{renameMsg.text}</div>}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, tableLayout: "fixed" }}>
             <colgroup>
               <col style={{ width: 92 }} />
