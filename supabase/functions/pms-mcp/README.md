@@ -214,6 +214,31 @@ have the model pick from the folder listing. That costs a round trip and buys ro
 Known and deliberately not fixed: 44 of 148 projects have no project number, so the
 document half of a briefing cannot resolve a SharePoint folder for them at all.
 
+## Renumbered sheets (`record_sheet_rename`)
+
+The current-set fold (`currentSet.ts`, mirrored in `currentSetFold.js`) knows a
+sheet only by its number. A sheet renumbered between issuances (Skyport:
+`ED110` became `EM100`, 2026-12) therefore looked like a new sheet, and its old
+number stayed "current" beside it.
+
+- **Confirmed pairs** are stored in the register, on the row that issued the new
+  number: `files.renames: [{from, to, by, at}]`, or a `replaces` field on the new
+  sheet's entry (`"ED110"` or a list). The old number drops out of the current
+  set only when the new one is current and was issued later; a set that lists
+  both numbers keeps both. The fold reports the pairs as `renamed`.
+- **Unconfirmed look-alikes** are only SUGGESTED, as `possibleRenames` in
+  `get_current_set`, the full-set `extract_sheet_index` and the Current Set panel:
+  a sheet that first appeared in its latest issuance, and an older current sheet
+  in the same discipline family (same first letter) with the same title (letters
+  and digits only, at least 8 of them) that the newer issue did not reissue.
+  Both numbers stay listed until a person confirms.
+- **`record_sheet_rename`** writes (or, with `undo`, removes) confirmed pairs. It
+  needs a signed-in caller and refuses a pair whose old sheet was never issued,
+  whose new sheet is not issued yet, or whose old sheet is the newer one. A
+  rename written on a sheet entry's `replaces` field cannot be undone with it.
+- Matching on number prefix alone was left out on purpose: `E101` and `ED101`
+  are usually two sheets, not one renamed.
+
 ## `extract_sheet_index`, and why it does not use the project tree
 
 Found on 2026-08-01 during the Tabler (SAPX196006.00) sheet-index pilot, and worth

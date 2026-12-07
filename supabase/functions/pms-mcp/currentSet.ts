@@ -87,6 +87,45 @@ export function canonicalSheet(sheet: any): { sheetNo: string; key: string; disc
 }
 
 
+// ── Renamed sheets ───────────────────────────────────────────────────────────
+// The fold knows a sheet only by its number, so a sheet that was RENUMBERED
+// between issuances (ED110 became EM100 on Skyport, 2026-12) looks like a new
+// sheet, and its old number stays "current" forever beside it. A person can say
+// what replaced what; the answer is recorded in the register in either of two
+// places, and read from every row:
+//   - files.renames: [{ from: "ED110", to: "EM100" }]   on a register row
+//   - sheets[].replaces: "ED110" (or ["ED110", ...])     on the new sheet's entry
+// The old sheet drops out of the current set only when the new one is current
+// too and was issued later; the pair is reported under `renamed`. Pairs nobody
+// has confirmed are only SUGGESTED (`possibleRenames`), never applied.
+export function explicitRenames(rows: any[]): Array<{ from: string; to: string }> {
+  const out: Array<{ from: string; to: string }> = [];
+  const seen = new Set<string>();
+  const add = (f: any, t: any) => {
+    const a = canonicalSheet({ sheetNo: f }), b = canonicalSheet({ sheetNo: t });
+    if (!a || !b || a.key === b.key) return;
+    const k = a.key + ">" + b.key;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ from: a.key, to: b.key });
+  };
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    const list = row?.files?.renames;
+    if (Array.isArray(list)) for (const r of list) add(r?.from, r?.to);
+    for (const s of sheetsOf(row)) {
+      const rep = s?.replaces;
+      for (const f of (Array.isArray(rep) ? rep : rep ? [rep] : [])) add(f, s?.sheetNo);
+    }
+  }
+  return out;
+}
+
+// Titles are compared as letters and digits only. Short or generic ones
+// ("PLANS") say nothing, so they never produce a suggestion.
+const titleKey = (t: any) => String(t ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+const MIN_TITLE_KEY = 8;
+
+
 // Specification sections. A set usually goes out with its specs, and the
 // transmittal tool records each section as a register row entry with
 // kind:"spec" and the CSI MasterFormat number in sheetNo — "16010" (1995,
@@ -293,6 +332,59 @@ export function composeCurrentSet(rows: any[]) {
     }
   }
 
+  // Confirmed renames: the old number leaves the current set when its
+  // replacement is current and was issued later (or in a later set the same day).
+  const renames = explicitRenames(rows);
+  const renamed: any[] = [];
+  for (const r of renames) {
+    const old = current.get(r.from), nu = current.get(r.to);
+    if (!old || !nu) continue;
+    if (String(old.issueDate) > String(nu.issueDate)) continue;
+    if (old.issueDate === nu.issueDate && old.issuedIn === nu.issuedIn) continue; // one set holds both: deliberate
+    current.delete(r.from);
+    const ss = sourceSets.get(`${old.issueDate}|${old.issuedIn ?? ""}`);
+    if (ss && ss.currentSheets > 0) ss.currentSheets--;
+    renamed.push({
+      from: old.sheetNo, to: nu.sheetNo, fromTitle: old.title, toTitle: nu.title,
+      fromLastIssuedIn: old.issuedIn, replacedIn: nu.issuedIn, replacedOn: nu.issueDate,
+    });
+  }
+
+  // Suggestions: a sheet that first appeared in its latest issuance, and an
+  // older current sheet in the same discipline family (same first letter) that
+  // carries the same title. Never applied; a person confirms.
+  const firstSeen = new Map<string, string>();
+  for (const row of rows) {
+    const d = registerIssueDate(row);
+    for (const s of sheetsOf(row)) {
+      const c = canonicalSheet(s);
+      if (!c) continue;
+      const have = firstSeen.get(c.key);
+      if (have === undefined || d < have) firstSeen.set(c.key, d);
+    }
+  }
+  const named = new Set<string>();
+  for (const r of renames) { named.add(r.from); named.add(r.to); }
+  const keyOf = (sheetNo: string) => canonicalSheet({ sheetNo })?.key ?? sheetNo;
+  const possibleRenames: any[] = [];
+  const now = [...current.values()];
+  for (const n of now) {
+    const nk = keyOf(n.sheetNo);
+    const tk = titleKey(n.title);
+    if (named.has(nk) || tk.length < MIN_TITLE_KEY || firstSeen.get(nk) !== n.issueDate) continue;
+    for (const o of now) {
+      const ok = keyOf(o.sheetNo);
+      if (ok === nk || named.has(ok) || !(String(o.issueDate) < String(n.issueDate))) continue;
+      if (o.discipline[0] !== n.discipline[0] || titleKey(o.title) !== tk) continue;
+      possibleRenames.push({
+        from: o.sheetNo, to: n.sheetNo, fromTitle: o.title, toTitle: n.title,
+        fromLastIssuedIn: o.issuedIn, toIssuedIn: n.issuedIn,
+        because: "same title, new number, old sheet not reissued",
+      });
+    }
+  }
+  possibleRenames.sort((a, b) => String(a.to).localeCompare(String(b.to)) || String(a.from).localeCompare(String(b.from)));
+
   const all = [...current.values()].sort((a, b) =>
     disciplineRank(a.discipline) - disciplineRank(b.discipline) ||
     a.discipline.localeCompare(b.discipline) ||
@@ -326,6 +418,11 @@ export function composeCurrentSet(rows: any[]) {
     disciplines,
     sheetCount: all.length,
     supersededCount,
+    // Sheets a person said were renumbered (see explicitRenames): the old number
+    // is left out of `disciplines`. `possibleRenames` are unconfirmed suggestions.
+    renamed,
+    renamedCount: renamed.length,
+    possibleRenames,
     // Specification sections at their most recent issuance, in section order.
     specifications,
     specCount: specifications.length,
