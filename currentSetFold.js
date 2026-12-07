@@ -104,6 +104,54 @@ export function explicitRenames(rows) {
   return out;
 }
 
+// Where would a person's "ED110 was renumbered to EM100" be written, and is it
+// allowed? One answer for the connector tool and the Current Set panel's
+// buttons, so they cannot disagree. Pure: it returns what to PATCH, the caller
+// writes it. `rows` are the register rows (newest first) the caller treats as
+// issued sets. A pair is written on the newest row that lists the NEW number.
+// Refused: not sheet numbers, the same sheet, an old number never issued, a new
+// number not issued yet, or an old sheet that is the NEWER of the two (a rename
+// points from older to newer, so that is almost certainly a reversed pair).
+// undo removes the pair from every row's files.renames (a `replaces` field on a
+// sheet entry is not touched).
+export function planRenames(rows, pairs, by, at, undo = false) {
+  const results = [];
+  const patches = new Map();
+  const reg = Array.isArray(rows) ? rows : [];
+  const listOf = (r) => patches.get(String(r.id))?.renames ?? (Array.isArray(r?.files?.renames) ? r.files.renames : []);
+  const rowWith = (key) => reg.find((r) => sheetsOf(r).some((s) => canonicalSheet(s)?.key === key));
+  for (const pair of (Array.isArray(pairs) ? pairs : [])) {
+    const a = canonicalSheet({ sheetNo: pair?.from }), b = canonicalSheet({ sheetNo: pair?.to });
+    const label = `${pair?.from} -> ${pair?.to}`;
+    const isPair = (x) => canonicalSheet({ sheetNo: x?.from })?.key === a?.key && canonicalSheet({ sheetNo: x?.to })?.key === b?.key;
+    if (!a || !b) { results.push({ pair: label, done: false, why: "Not a sheet number (a discipline prefix and a number, like ED110 or EM-100)." }); continue; }
+    if (a.key === b.key) { results.push({ pair: label, done: false, why: "Both numbers are the same sheet." }); continue; }
+    if (undo) {
+      let found = false;
+      for (const r of reg) {
+        const list = listOf(r);
+        const kept = list.filter((x) => !isPair(x));
+        if (kept.length !== list.length) { found = true; patches.set(String(r.id), { id: r.id, renames: kept }); }
+      }
+      results.push(found ? { pair: label, done: true, undone: true }
+        : { pair: label, done: false, why: "No recorded rename for that pair (one written on a sheet entry's 'replaces' field cannot be removed here)." });
+      continue;
+    }
+    const oldRow = rowWith(a.key), newRow = rowWith(b.key);
+    if (!oldRow) { results.push({ pair: label, done: false, why: `${a.sheetNo} was never issued in a recorded set, so there is nothing to replace.` }); continue; }
+    if (!newRow) { results.push({ pair: label, done: false, why: `${b.sheetNo} has not been issued in a recorded set yet. Record the rename after the set that introduces it is logged.` }); continue; }
+    if (registerIssueDate(oldRow) > registerIssueDate(newRow)) {
+      results.push({ pair: label, done: false, why: `${a.sheetNo} was issued ${registerIssueDate(oldRow)}, after ${b.sheetNo} (${registerIssueDate(newRow)}). A rename points from an older sheet to a newer one: is the pair reversed?` });
+      continue;
+    }
+    const list = listOf(newRow);
+    if (list.some(isPair)) { results.push({ pair: label, done: true, alreadyRecorded: true }); continue; }
+    patches.set(String(newRow.id), { id: newRow.id, renames: [...list, { from: a.sheetNo, to: b.sheetNo, by, at }] });
+    results.push({ pair: label, done: true, recordedOn: newRow.files?.milestoneName ?? null });
+  }
+  return { results, patches: [...patches.values()] };
+}
+
 // Titles are compared as letters and digits only. Short or generic ones
 // ("PLANS") say nothing, so they never produce a suggestion.
 const titleKey = (t) => String(t ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, "");

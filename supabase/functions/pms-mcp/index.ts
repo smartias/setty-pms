@@ -20,7 +20,7 @@ import Anthropic from "npm:@anthropic-ai/sdk@0.39.0";
 import {
   registerIssueDate, registerIssueDateSource, sheetsOf, prepareRegisterRows, setDelta,
   SHEET_NO_RE, canonicalSheet, canonicalSpec, encodeSpUrl, DISCIPLINE_ORDER, DISCIPLINE_NAME,
-  disciplineRank, sheetRank, composeCurrentSet,
+  disciplineRank, sheetRank, composeCurrentSet, planRenames,
 } from "./currentSet.ts";
 // Storage seam, slice B: the Azure Files browse/read provider behind every
 // region's network-drive annex. Pure + injectable-fetch; see azureFiles.ts.
@@ -5435,7 +5435,7 @@ mcp.tool("record_sheet_rename", {
     "pair: get_current_set and extract_sheet_index list unconfirmed look-alikes under possibleRenames, and those " +
     "are suggestions, never a reason to call this on your own. Each pair is stored on the register row that " +
     "issued the NEW number. The old number must have been issued, the new one must be issued later, and both " +
-    "must be real sheet numbers; otherwise nothing is written. Changes the register's answer to 'what is the " +
+    "must be real sheet numbers; otherwise nothing is written. Needs projects.edit on the project. Changes the register's answer to 'what is the " +
     "current set' for everyone, so state the pair back to the user when done. undo:true takes a pair back out. " +
     "A rename written on the sheet entry itself (a 'replaces' field) is not removed by undo.",
   inputSchema: z.object({
@@ -5451,45 +5451,25 @@ mcp.tool("record_sheet_rename", {
     if (!who.ok) return who.response;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm the number with search_projects, then call again." });
+    // Same rule as the Current Set panel's buttons: it takes projects.edit on the
+    // project (the register itself lets any signed-in user write, so this is the
+    // only place the rule is enforced for the Claude route).
+    const projForCaps = await getProjectById(pid);
+    if (!capFor(await resolveCaps(), "projects.edit", projForCaps?.projectNumber || null)) {
+      return asText({
+        error: `Your role does not have the projects.edit capability for project ${projForCaps?.projectNumber || projectNumber}; renumbering a sheet changes the project's current set.`,
+        nextStep: "Ask someone who can edit the project, or an admin can grant it on the Users & Roles tab of the Admin console.",
+      });
+    }
     let rows: any[];
     try { rows = await transmittalRows(pid); }
     catch (e) { return asText({ error: `Could not read the transmittal register: ${String((e as any)?.message ?? e)}` }); }
     const issued = rows.filter(isIssuedSetRow);
-    // Newest row (rows are newest-first) that lists a sheet, by identity key.
-    const rowWith = (key: string) => issued.find((r) => sheetsOf(r).some((s: any) => canonicalSheet(s)?.key === key));
-    const results: any[] = [];
-    const patches = new Map<string, { id: string; renames: any[] }>();   // row id -> new renames list
-    const filesOf = (r: any) => (Array.isArray(r?.files?.renames) ? r.files.renames : []);
-    for (const pair of renames) {
-      const a = canonicalSheet({ sheetNo: pair.from }), b = canonicalSheet({ sheetNo: pair.to });
-      const label = `${pair.from} -> ${pair.to}`;
-      if (!a || !b) { results.push({ pair: label, done: false, why: "Not a sheet number (a discipline prefix and a number, like ED110 or EM-100)." }); continue; }
-      if (a.key === b.key) { results.push({ pair: label, done: false, why: "Both numbers are the same sheet." }); continue; }
-      if (undo) {
-        let found = false;
-        for (const r of issued) {
-          const list = patches.get(r.id)?.renames ?? filesOf(r);
-          const kept = list.filter((x: any) => !(canonicalSheet({ sheetNo: x?.from })?.key === a.key && canonicalSheet({ sheetNo: x?.to })?.key === b.key));
-          if (kept.length !== list.length) { found = true; patches.set(r.id, { id: r.id, renames: kept }); }
-        }
-        results.push(found ? { pair: label, done: true, undone: true }
-          : { pair: label, done: false, why: "No recorded rename for that pair (one written on a sheet entry's 'replaces' field cannot be removed here)." });
-        continue;
-      }
-      const oldRow = rowWith(a.key), newRow = rowWith(b.key);
-      if (!oldRow) { results.push({ pair: label, done: false, why: `${a.sheetNo} was never issued in a recorded set, so there is nothing to replace.` }); continue; }
-      if (!newRow) { results.push({ pair: label, done: false, why: `${b.sheetNo} has not been issued in a recorded set yet. Record the rename after the set that introduces it is logged.` }); continue; }
-      if (registerIssueDate(oldRow) > registerIssueDate(newRow)) {
-        results.push({ pair: label, done: false, why: `${a.sheetNo} was issued ${registerIssueDate(oldRow)}, after ${b.sheetNo} (${registerIssueDate(newRow)}). A rename points from an older sheet to a newer one: did you mean the reverse?` });
-        continue;
-      }
-      const list = patches.get(newRow.id)?.renames ?? filesOf(newRow);
-      if (list.some((x: any) => canonicalSheet({ sheetNo: x?.from })?.key === a.key && canonicalSheet({ sheetNo: x?.to })?.key === b.key)) {
-        results.push({ pair: label, done: true, alreadyRecorded: true }); continue;
-      }
-      patches.set(newRow.id, { id: newRow.id, renames: [...list, { from: a.sheetNo, to: b.sheetNo, by: who.email, at: new Date().toISOString() }] });
-      results.push({ pair: label, done: true, recordedOn: newRow.files?.milestoneName ?? null });
-    }
+    // The rules (what is refused, which row a pair is written on) are planRenames
+    // in currentSet.ts, shared with the Current Set panel's buttons.
+    const plan = planRenames(issued, renames, who.email, new Date().toISOString(), undo === true);
+    const results: any[] = plan.results;
+    const patches = new Map<string, { id: string; renames: any[] }>(plan.patches.map((x: any) => [String(x.id), x]));
     // Write each changed row once, from a fresh read of its `files` so a save
     // that landed since the register was read is not overwritten.
     try {
