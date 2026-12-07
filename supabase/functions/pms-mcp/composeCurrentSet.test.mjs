@@ -327,6 +327,63 @@ check(browser.DISCIPLINE_ORDER.join(",") === DISCIPLINE_ORDER.join(","), "DISCIP
 check(JSON.stringify(browser.prepareRegisterRows(raw)) === JSON.stringify(prepped),
   "prepareRegisterRows agrees across edge/browser");
 
+// ── 9b. Renumbered sheets (Skyport: ED110 became EM100, 2026-12) ──────────────
+// The fold knows sheets by number, so a renumbering used to leave the old number
+// "current" beside the new one. Confirmed pairs remove the old number; unconfirmed
+// look-alikes are only suggested.
+{
+  const OLD = row("T-001", "2026-07-10_75% CD Submission", "2026-07-10", [
+    { title: "ELECTRICAL DEMOLITION", sheetNo: "ED110", filename: "ED110.pdf", revision: "0" },
+    { title: "ELECTRICAL LIGHTING", sheetNo: "E-110", filename: "E110.pdf", revision: "0" },
+    { title: "ELECTRICAL RISER", sheetNo: "E-501", filename: "E501.pdf", revision: "0" },
+    { title: "MECHANICAL PLAN", sheetNo: "M-101", filename: "M101.pdf", revision: "0" },
+  ]);
+  const NEW = row("T-003", "2026-12-04_100% Review Set", "2026-12-04", [
+    { title: "ELECTRICAL DEMOLITION", sheetNo: "EM-100.00", filename: "EM100.pdf" },
+    { title: "ELECTRICAL LIGHTING PLAN", sheetNo: "EM-111.00", filename: "EM111.pdf" },
+    { title: "PLANS", sheetNo: "EM-200.00", filename: "EM200.pdf" },
+  ]);
+  const nums = (c) => c.disciplines.flatMap((d) => d.sheets.map((x) => x.sheetNo)).sort();
+
+  // Nothing confirmed: all seven numbers current, and the one same-title pair is suggested.
+  const plain = composeCurrentSet(prepareRegisterRows([OLD, NEW]));
+  check(plain.sheetCount === 7 && plain.renamedCount === 0 && plain.renamed.length === 0,
+    "no confirmed rename: every number stays current");
+  check(plain.possibleRenames.length === 1 && plain.possibleRenames[0].from === "ED110" && plain.possibleRenames[0].to === "EM100.00",
+    "same title, new number, old not reissued -> suggested (and only that pair: different title, a generic title and an M sheet are not)");
+  check(browser.composeCurrentSet(prepareRegisterRows([OLD, NEW])).possibleRenames.length === 1, "suggestions agree across edge/browser");
+
+  // Confirmed on the row (files.renames): ED110 leaves, the suggestion goes away.
+  const withRow = { ...NEW, files: { ...NEW.files, renames: [{ from: "ED-110", to: "EM100.00" }, { from: "E-110", to: "EM-111" }] } };
+  const c1 = composeCurrentSet(prepareRegisterRows([OLD, withRow]));
+  check(c1.renamedCount === 2 && c1.sheetCount === 5 && !nums(c1).includes("ED110") && !nums(c1).includes("E110"),
+    "confirmed renames remove the old numbers (written with or without the hyphen)");
+  check(c1.possibleRenames.length === 0, "a confirmed pair is no longer suggested");
+  check(c1.renamed[0].replacedIn === "2026-12-04_100% Review Set" && c1.renamed[0].fromLastIssuedIn === "2026-07-10_75% CD Submission",
+    "renamed[] says where the old number was last issued and what replaced it");
+  check(c1.sourceSets.find((x) => x.setName === "2026-07-10_75% CD Submission").currentSheets === 2,
+    "the old set's current-sheet count drops by the renamed sheets");
+  check(JSON.stringify(browser.composeCurrentSet(prepareRegisterRows([OLD, withRow]))) === JSON.stringify(c1),
+    "a confirmed rename folds identically in edge/browser");
+
+  // Confirmed per sheet (sheets[].replaces), the transmittal tool's shape.
+  const withSheet = row("T-003", "2026-12-04_100% Review Set", "2026-12-04", [
+    { title: "ELECTRICAL DEMOLITION", sheetNo: "EM-100.00", filename: "EM100.pdf", replaces: "ED110" }]);
+  check(!nums(composeCurrentSet(prepareRegisterRows([OLD, withSheet]))).includes("ED110"), "sheets[].replaces removes the old number too");
+
+  // Safety: a rename never removes a sheet that is NEWER than its replacement,
+  // or one issued in the same set as it, or when the replacement is not current.
+  const backwards = { ...OLD, files: { ...OLD.files, renames: [{ from: "EM100", to: "ED110" }] } };
+  check(nums(composeCurrentSet(prepareRegisterRows([backwards, NEW]))).includes("EM100.00"), "a rename pointing back at an older sheet is ignored");
+  const sameSet = row("T-009", "2026-12-04_100% Review Set", "2026-12-04", [
+    { title: "A", sheetNo: "E-900", filename: "a.pdf" }, { title: "B", sheetNo: "EM-900", filename: "b.pdf", replaces: "E-900" }]);
+  check(composeCurrentSet(prepareRegisterRows([sameSet])).sheetCount === 2, "both numbers in one set: both stay (it was issued that way)");
+  const dangling = { ...OLD, files: { ...OLD.files, renames: [{ from: "E-501", to: "EM-501" }] } };
+  check(nums(composeCurrentSet(prepareRegisterRows([dangling, NEW]))).includes("E501"), "replacement not issued yet: the old number stays");
+  check(composeCurrentSet(prepareRegisterRows([OLD, { ...NEW, files: { ...NEW.files, renames: [{ from: "junk", to: "EM-100" }, { from: "ED110", to: "ED110" }] } }])).renamedCount === 0,
+    "unreadable or self-referencing pairs are ignored");
+}
+
 // ── 10. GUARD: index.ts delegates to the module, does not redefine the fold ─
 const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 check(/from ["']\.\/currentSet\.ts["']/.test(shipped), "index.ts imports the fold from ./currentSet.ts");

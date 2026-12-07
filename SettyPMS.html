@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-03-pms-v248-setty-prime-contacts";
+    window.__appVersion = "2026-12-07-pms-v249-sheet-renames";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -22857,12 +22857,23 @@ function CurrentSetPanel({ project }) {
             {set.specCount > 0 && <> · {set.specCount} spec section{set.specCount === 1 ? "" : "s"}</>}
             {set.sourceSets[0] && <> · newest set <span style={{ color: P.text }}>{set.sourceSets[0].setName || "—"}</span> ({set.sourceSets[0].issueDate})</>}
             {set.supersededCount > 0 && <> · {set.supersededCount} older sighting{set.supersededCount === 1 ? "" : "s"} superseded</>}
+            {set.renamedCount > 0 && <> · <span style={{ color: P.text }} title={set.renamed.map(r => r.from + " → " + r.to).join("\n")}>{set.renamedCount} renumbered sheet{set.renamedCount === 1 ? "" : "s"} left out</span></>}
             {delta && delta.priorSheetsKnown > 0 && (delta.revised.length + delta.newSheets.length + delta.reissued.length) > 0 && (
               <> · this set: <span style={{ color: P.text }} title={"Each sheet in the newest set vs the fold of everything issued before it: revised moved revision label, new never appeared before, reissued went out again unchanged." + (delta.unkeyable > 0 ? ` ${delta.unkeyable} sheet(s) had no parseable number and could not be diffed.` : "")}>
                 {delta.revised.length} revised / {delta.newSheets.length} new{delta.reissued.length > 0 && <> / {delta.reissued.length} reissued</>}
               </span></>
             )}
           </div>
+          {set.possibleRenames && set.possibleRenames.length > 0 && (
+            <div style={{ fontSize: 12, color: P.textMuted, background: P.yellowDim, border: `1px solid ${P.border}`, borderRadius: 6, padding: "8px 10px", marginBottom: 10, lineHeight: 1.5 }}>
+              <b style={{ color: P.text }}>Possibly renumbered, not confirmed.</b> Both numbers are still listed below. Each pair is a newer sheet and an older one with the same title that the newest issue did not reissue.
+              <div style={{ marginTop: 4, fontFamily: "'JetBrains Mono',monospace" }}>
+                {set.possibleRenames.slice(0, 12).map(r => <div key={r.from + ">" + r.to} title={r.toTitle || ""}>{r.from} → {r.to}{r.toTitle ? <span style={{ color: P.textDim, fontFamily: "inherit" }}> · {r.toTitle}</span> : null}</div>)}
+                {set.possibleRenames.length > 12 && <div style={{ color: P.textDim }}>…and {set.possibleRenames.length - 12} more</div>}
+              </div>
+              <div style={{ marginTop: 4, color: P.textDim }}>Once the engineer confirms one, ask Claude to record it (for example "ED110 was renumbered to EM100"). The old number then drops out of the current set.</div>
+            </div>
+          )}
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, tableLayout: "fixed" }}>
             <colgroup>
               <col style={{ width: 92 }} />

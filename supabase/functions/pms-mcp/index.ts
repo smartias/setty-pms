@@ -5424,6 +5424,96 @@ function normalisePhase(input: string): string | null {
   return PHASE_ALIASES[raw] ?? null;
 }
 
+// Record that a sheet was RENUMBERED (ED110 became EM100), so the old number stops
+// counting as current. The fold (currentSet.ts) only knows sheets by number; this
+// is the confirmation it needs. get_current_set's possibleRenames are the
+// unconfirmed suggestions; this is what a person's "yes" becomes.
+mcp.tool("record_sheet_rename", {
+  description:
+    "Record that a drawing sheet was RENUMBERED between issuances, e.g. ED110 became EM100, so the old number " +
+    "stops showing as part of the current set. Use it only after a person (the engineer or PM) has confirmed the " +
+    "pair: get_current_set and extract_sheet_index list unconfirmed look-alikes under possibleRenames, and those " +
+    "are suggestions, never a reason to call this on your own. Each pair is stored on the register row that " +
+    "issued the NEW number. The old number must have been issued, the new one must be issued later, and both " +
+    "must be real sheet numbers; otherwise nothing is written. Changes the register's answer to 'what is the " +
+    "current set' for everyone, so state the pair back to the user when done. undo:true takes a pair back out. " +
+    "A rename written on the sheet entry itself (a 'replaces' field) is not removed by undo.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR name."),
+    renames: z.array(z.object({
+      from: z.string().describe("The OLD sheet number, e.g. 'ED110'."),
+      to: z.string().describe("The NEW sheet number that replaced it, e.g. 'EM100'."),
+    })).min(1).max(40),
+    undo: z.boolean().optional().describe("true to remove these pairs instead of adding them."),
+  }),
+  handler: async ({ projectNumber, renames, undo }) => {
+    const who = qaLedgerCaller();
+    if (!who.ok) return who.response;
+    const pid = await resolveProjectId(projectNumber);
+    if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm the number with search_projects, then call again." });
+    let rows: any[];
+    try { rows = await transmittalRows(pid); }
+    catch (e) { return asText({ error: `Could not read the transmittal register: ${String((e as any)?.message ?? e)}` }); }
+    const issued = rows.filter(isIssuedSetRow);
+    // Newest row (rows are newest-first) that lists a sheet, by identity key.
+    const rowWith = (key: string) => issued.find((r) => sheetsOf(r).some((s: any) => canonicalSheet(s)?.key === key));
+    const results: any[] = [];
+    const patches = new Map<string, { id: string; renames: any[] }>();   // row id -> new renames list
+    const filesOf = (r: any) => (Array.isArray(r?.files?.renames) ? r.files.renames : []);
+    for (const pair of renames) {
+      const a = canonicalSheet({ sheetNo: pair.from }), b = canonicalSheet({ sheetNo: pair.to });
+      const label = `${pair.from} -> ${pair.to}`;
+      if (!a || !b) { results.push({ pair: label, done: false, why: "Not a sheet number (a discipline prefix and a number, like ED110 or EM-100)." }); continue; }
+      if (a.key === b.key) { results.push({ pair: label, done: false, why: "Both numbers are the same sheet." }); continue; }
+      if (undo) {
+        let found = false;
+        for (const r of issued) {
+          const list = patches.get(r.id)?.renames ?? filesOf(r);
+          const kept = list.filter((x: any) => !(canonicalSheet({ sheetNo: x?.from })?.key === a.key && canonicalSheet({ sheetNo: x?.to })?.key === b.key));
+          if (kept.length !== list.length) { found = true; patches.set(r.id, { id: r.id, renames: kept }); }
+        }
+        results.push(found ? { pair: label, done: true, undone: true }
+          : { pair: label, done: false, why: "No recorded rename for that pair (one written on a sheet entry's 'replaces' field cannot be removed here)." });
+        continue;
+      }
+      const oldRow = rowWith(a.key), newRow = rowWith(b.key);
+      if (!oldRow) { results.push({ pair: label, done: false, why: `${a.sheetNo} was never issued in a recorded set, so there is nothing to replace.` }); continue; }
+      if (!newRow) { results.push({ pair: label, done: false, why: `${b.sheetNo} has not been issued in a recorded set yet. Record the rename after the set that introduces it is logged.` }); continue; }
+      if (registerIssueDate(oldRow) > registerIssueDate(newRow)) {
+        results.push({ pair: label, done: false, why: `${a.sheetNo} was issued ${registerIssueDate(oldRow)}, after ${b.sheetNo} (${registerIssueDate(newRow)}). A rename points from an older sheet to a newer one: did you mean the reverse?` });
+        continue;
+      }
+      const list = patches.get(newRow.id)?.renames ?? filesOf(newRow);
+      if (list.some((x: any) => canonicalSheet({ sheetNo: x?.from })?.key === a.key && canonicalSheet({ sheetNo: x?.to })?.key === b.key)) {
+        results.push({ pair: label, done: true, alreadyRecorded: true }); continue;
+      }
+      patches.set(newRow.id, { id: newRow.id, renames: [...list, { from: a.sheetNo, to: b.sheetNo, by: who.email, at: new Date().toISOString() }] });
+      results.push({ pair: label, done: true, recordedOn: newRow.files?.milestoneName ?? null });
+    }
+    // Write each changed row once, from a fresh read of its `files` so a save
+    // that landed since the register was read is not overwritten.
+    try {
+      for (const { id, renames: list } of patches.values()) {
+        const fresh = await sbGetAll("pms_filing_log?select=id,files&id=eq." + encodeURIComponent(String(id)));
+        const files = fresh?.[0]?.files;
+        if (!files) { results.push({ pair: `row ${id}`, done: false, why: "The register row disappeared before it could be written." }); continue; }
+        const next = { ...files };
+        if (list.length) next.renames = list; else delete next.renames;
+        await sbPatch("pms_filing_log?id=eq." + encodeURIComponent(String(id)), { files: next });
+      }
+    } catch (e) {
+      return asText({ error: `Could not write the register: ${String((e as any)?.message ?? e)}`, results, nextStep: "Nothing may have been saved; call get_current_set to see what the register holds now." });
+    }
+    const after = composeCurrentSet(await transmittalRows(pid));
+    return asText({
+      project: (await getProjectById(pid))?.projectNumber || projectNumber,
+      results,
+      renamedNow: after.renamed.map((r: any) => ({ from: r.from, to: r.to })),
+      note: "A recorded rename takes the old number out of the current set once the new number is current and was issued later.",
+    });
+  },
+});
+
 mcp.tool("get_current_set", {
   description:
     "Authoritative answer to \"what is the current issued set?\" for a project — the drawing/spec set " +
@@ -5523,6 +5613,13 @@ mcp.tool("get_current_set", {
       // against the fold of everything issued BEFORE answers what a PM asks:
       // which sheets are new, which moved revision, which are unchanged.
       const changes = setDelta(wanted, candidates.filter((r) => setKey(r) !== key));
+      // Renumbered sheets: a sheet this set introduces under a new number is
+      // "new" to the diff above. The fold knows which old numbers a person has
+      // confirmed it replaced, and which look like it replaced them.
+      const foldedForRenames = composeCurrentSet(setRegister);
+      const setName = f.milestoneName ?? null;
+      const renamesHere = foldedForRenames.renamed.filter((r: any) => (r.replacedIn ?? null) === setName);
+      const possibleHere = foldedForRenames.possibleRenames.filter((r: any) => (r.toIssuedIn ?? null) === setName);
       // Prior sets are listed once each, not once per discipline row, or the
       // list is five rows of the same addendum.
       const priorSeen = new Set<string>();
@@ -5580,6 +5677,12 @@ mcp.tool("get_current_set", {
                   revised: changes.specs.revised,
                   reissued: changes.specs.reissued,
                 },
+              } : {}),
+              ...(renamesHere.length ? { renamed: renamesHere } : {}),
+              ...(possibleHere.length ? {
+                possibleRenames: possibleHere,
+                possibleRenamesNote: "UNCONFIRMED: a sheet new in this set that carries the same title as an older sheet this set did not reissue. " +
+                  "If a person confirms it was renumbered, record it with record_sheet_rename so the old number leaves the current set. Do not treat it as confirmed.",
               } : {}),
               note: "Each sheet vs the fold of everything issued before this set: " +
                 "newSheets never appeared before, revised moved revision label, reissued went out again unchanged." +
@@ -8223,6 +8326,16 @@ mcp.tool("extract_sheet_index", {
         // number order, one row per sheet at its most recent issuance.
         disciplines: composed.disciplines,
         supersededCount: composed.supersededCount,
+        // Renumbered sheets. `renamed` pairs were confirmed by a person (the
+        // old number is already left out of `disciplines`); `possibleRenames`
+        // are look-alikes nobody has confirmed, so BOTH numbers are still listed.
+        ...(composed.renamed.length ? { renamed: composed.renamed, renamedCount: composed.renamedCount } : {}),
+        ...(composed.possibleRenames.length ? {
+          possibleRenames: composed.possibleRenames,
+          possibleRenamesNote: "UNCONFIRMED: each pair is a newer sheet and an older, not-reissued sheet with the same title. Both are still " +
+            "listed above. Ask the engineer whether the old number was replaced; if yes, record_sheet_rename removes it from the current set. " +
+            "Until then, say the old sheet may be stale rather than dropping it.",
+        } : {}),
         // Specification sections at their most recent issuance, in CSI section
         // order, apart from the sheets. Empty for a project whose sets carried
         // no specs, or whose specs predate the transmittal tool recording them.
