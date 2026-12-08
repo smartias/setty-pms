@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-07-pms-v250-sheet-rename-buttons";
+    window.__appVersion = "2026-12-08-pms-v251-directory-inactive-contacts";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -16337,6 +16337,43 @@ function buildMergedDirectory(project) {
   return Array.from(map.values());
 }
 
+// Inactive flag from the global directory (Clients tab, "Mark inactive"):
+// project directory entries are copies, not links, so a person is looked up
+// by email first. With no email on the entry, the name has to match and the
+// company too when both sides have one (two firms can each have a "John
+// Smith"). A person counts as inactive only when every global record that
+// matches is inactive, so an active duplicate keeps them active.
+// Returns null (not inactive) or { inactiveAt, inactiveBy } of the record.
+const dirNorm = s => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+function buildGlobalContactIndex(clients) {
+  const byEmail = new Map(), byName = new Map();
+  const add = (map, key, rec) => { if (!key) return; if (!map.has(key)) map.set(key, []); map.get(key).push(rec); };
+  (clients || []).forEach(client => {
+    if (!client) return;
+    (client.contacts || []).forEach(ct => {
+      if (!ct) return;
+      const rec = { company: dirNorm(client.name), inactive: !!ct.inactive, inactiveAt: ct.inactiveAt || "", inactiveBy: ct.inactiveBy || "" };
+      add(byEmail, dirNorm(ct.email), rec);
+      add(byName, dirNorm(ct.name), rec);
+    });
+  });
+  return { byEmail, byName };
+}
+function globalContactInactive(entry, index) {
+  if (!entry || !index) return null;
+  const email = dirNorm(entry.email);
+  let recs;
+  if (email) {
+    recs = index.byEmail.get(email) || [];
+  } else {
+    const company = dirNorm(entry.company);
+    recs = (index.byName.get(dirNorm(entry.name)) || [])
+      .filter(r => !company || !r.company || r.company === company);
+  }
+  if (recs.length === 0 || !recs.every(r => r.inactive)) return null;
+  return { inactiveAt: recs[0].inactiveAt, inactiveBy: recs[0].inactiveBy };
+}
+
 // All companies on the project — Prime, Client (if different), every unique
 // subconsultant firm. Returns [{ name, role }] for the header summary row.
 function getProjectCompanies(project) {
@@ -16582,6 +16619,7 @@ function ProjectDirectoryView({ project, onChange, clients }) {
   const directory = project.directory || [];
   const merged = buildMergedDirectory(project);
   const companies = getProjectCompanies(project);
+  const globalIndex = React.useMemo(() => buildGlobalContactIndex(clients), [clients]);
   const [showForm, setShowForm] = React.useState(false);
   const [form, setForm] = React.useState(newDirectoryEntry());
   const [editId, setEditId] = React.useState(null);
@@ -16753,7 +16791,10 @@ function ProjectDirectoryView({ project, onChange, clients }) {
     if (!byCompany[key]) byCompany[key] = [];
     byCompany[key].push(c);
   });
-  Object.values(byCompany).forEach(list => list.sort((a, b) => (a.name || "").localeCompare(b.name || "")));
+  // Inactive people (per the global directory) sort to the bottom of their firm.
+  const inactiveOf = new Map(filtered.map(c => [c.id, globalContactInactive(c, globalIndex)]));
+  Object.values(byCompany).forEach(list => list.sort((a, b) =>
+    (inactiveOf.get(a.id) ? 1 : 0) - (inactiveOf.get(b.id) ? 1 : 0) || (a.name || "").localeCompare(b.name || "")));
 
   return (
     <div style={{ paddingBottom: 40 }}>
@@ -16938,14 +16979,21 @@ function ProjectDirectoryView({ project, onChange, clients }) {
           </div>
           {byCompany[company].map(c => {
             const sources = c._sources || [];
+            const inact = inactiveOf.get(c.id);
             return (
-              <div key={c.id} style={{ display: "flex", alignItems: "flex-start", gap: 12, padding: "10px 12px", borderBottom: `1px solid ${P.border}`, transition: "background 0.1s" }}
+              <div key={c.id} style={{ display: "flex", alignItems: "flex-start", gap: 12, padding: "10px 12px", borderBottom: `1px solid ${P.border}`, transition: "background 0.1s", opacity: inact ? 0.55 : 1 }}
                 onMouseOver={e => e.currentTarget.style.background = P.bg}
                 onMouseOut={e => e.currentTarget.style.background = "transparent"}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span style={{ fontWeight: 600, fontSize: 13 }}>{c.name || <span style={{ color: P.textDim, fontStyle: "italic" }}>(no name)</span>}</span>
                     {c.title && <span style={{ color: P.textMuted, fontSize: 12 }}>· {c.title}</span>}
+                    {inact && (
+                      <span title={"Marked inactive in the global directory (Clients tab)" + (inact.inactiveAt ? " on " + String(inact.inactiveAt).slice(0, 10) : "") + (inact.inactiveBy ? " by " + inact.inactiveBy : "")}
+                        style={{ background: "rgba(217,119,6,.15)", color: "var(--c-fbbf24)", fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 999, textTransform: "uppercase", letterSpacing: ".04em" }}>
+                        Inactive
+                      </span>
+                    )}
                     {sources.map((s, i) => (
                       <span key={i} title={c._derived ? "Auto-rolled from " + s : "Originally from " + s}
                         style={{ fontSize: 9.5, fontWeight: 600, padding: "1px 6px", borderRadius: 999, background: c._derived ? P.bg : "transparent", color: P.textDim, border: `1px solid ${P.border}`, textTransform: "uppercase", letterSpacing: ".04em" }}>
