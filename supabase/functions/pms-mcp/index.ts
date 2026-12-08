@@ -44,6 +44,7 @@ const rfiLikelyDuplicates = rfiLikelyDuplicatesJs as (candidate: { number?: stri
 import { changeSummary, listChanges, readChange, isSettyPrime } from "./constructionChangesView.ts";
 import { closeoutSummary, listCloseout } from "./closeoutView.ts";
 import { billingView } from "./billingView.ts";
+import { replyStatus, unansweredBlock, addressesForName, addressesIn, involves, participantOrFilter, nameIlikePatterns, REPLIES_NOTE } from "./emailReplies.ts";
 // Raw-bytes path (1.19.0): signed single-file links behind download_document /
 // upload_document and the /file/<token> routes. Pure; see fileLinks.ts.
 import {
@@ -3184,6 +3185,25 @@ async function recentMail(pid: string, cap: number): Promise<any[]> {
   });
 }
 
+// Who is waiting on whom in these projects' filed emails (emailReplies.ts):
+// people Setty emailed who have not answered, and people who emailed Setty
+// and have had nothing back. Headers only, so the whole log is cheap to read.
+const UNANSWERED_FETCH_LIMIT = 2000;
+async function unansweredEmails(pids: string[]): Promise<Record<string, unknown> | null> {
+  if (!pids.length) return null;
+  const rows = await sbGet(
+    "pms_project_emails?project_id=" + (pids.length > 1 ? "in.(" + pids.map(encodeURIComponent).join(",") + ")" : "eq." + encodeURIComponent(pids[0])) +
+    "&select=record_id,email_date,direction,from_name,from_address,to_addresses,cc_addresses,subject" +
+    "&order=email_date.desc.nullslast&limit=" + UNANSWERED_FETCH_LIMIT,
+  );
+  return unansweredBlock(replyStatus(Array.isArray(rows) ? rows : []));
+}
+const UNANSWERED_GUIDANCE =
+  "`unansweredEmails` lists people Setty emailed who have sent nothing filed since (`waitingOnThem`) and people " +
+  "who emailed Setty and have had no filed email back (`waitingOnUs`). Unanswered emails are easy to miss, so " +
+  "raise them in a status answer: who, since when, how many follow-ups. Do not judge who is waiting on whom from " +
+  "one side of the correspondence. Its note applies: confirm in the mailbox before saying someone has not replied.";
+
 // ── K5: team activity awareness ──────────────────────────────────────────────
 // Two people asking Claude about the same project at the same time cannot see
 // each other's sessions — but the telemetry table already records every tool
@@ -3337,7 +3357,7 @@ mcp.tool("project_briefing", {
     // Knowledge (K3): approved lessons ride along so a teammate opening the
     // project gets what the firm already learned without knowing to ask.
     // Approved-only — suggested rows are a review queue, not knowledge.
-    const [docs, mail, lessons, activityRows, meetingItemRows] = await Promise.all([
+    const [docs, mail, lessons, activityRows, meetingItemRows, unanswered] = await Promise.all([
       meetingRecords(p.projectNumber, docCap)
         .catch((e) => ({
           items: [] as any[], truncated: false,
@@ -3384,6 +3404,11 @@ mcp.tool("project_briefing", {
           )
         : Promise.resolve([])
       ).catch(() => [] as any[]),
+      // Extra, never load-bearing: a failure drops the block, not the briefing.
+      unansweredEmails([String(pid)]).catch((e) => {
+        console.warn("[project_briefing] unanswered emails skipped:", String((e as any)?.message ?? e));
+        return null;
+      }),
     ]);
     const teamActivity = summarizeTeamActivity(
       activityRows, currentCaller().email, [p.projectNumber, p.name]);
@@ -3546,6 +3571,7 @@ mcp.tool("project_briefing", {
         "before a DD or CD submission, each with its example. It is a forecast from other jobs, not a finding " +
         "on this one. search_knowledge has the lessons behind each check.");
     }
+    if (unanswered) guidance.push(UNANSWERED_GUIDANCE);
     guidance.push(SCOPE_POSTURE_GUIDANCE);
 
     const related = await relatedProjectsOf(p);
@@ -3569,6 +3595,7 @@ mcp.tool("project_briefing", {
       reviewComments: mail.filter((m: any) => m.reviewComments.length),
       recentEmails: mail.slice(0, 10).map((m: any) =>
         ({ recordId: m.recordId, date: m.date, direction: m.direction, from: m.from, subject: m.subject, attachments: m.attachments })),
+      ...(unanswered ? { unansweredEmails: unanswered } : {}),
       recentNotes: notes,
       ...(lessons.rows.length ? {
         knowledge: {
@@ -3828,6 +3855,75 @@ function filterEmailRows(rows: any[], sender?: string | null, direction?: string
   return out;
 }
 
+// search_emails with participant: one person's side of the log AND the other
+// side, so "has X replied?" is answered from both. A name is resolved to the
+// addresses the person writes from first, because an email sent TO someone
+// usually carries only the bare address.
+async function emailsWithParticipant(a: {
+  participant: string; pids: string[]; numberOf: Map<string, string>; q: string;
+  direction?: string; lim: number; relatedNote: string | null;
+}): Promise<Record<string, unknown>> {
+  const scope = (params: URLSearchParams) => {
+    if (a.pids.length > 1) params.append("project_id", "in.(" + a.pids.join(",") + ")");
+    else if (a.pids.length === 1) params.append("project_id", "eq." + a.pids[0]);
+  };
+  let addrs = addressesIn(a.participant);
+  if (!addrs.length) {
+    const patterns = nameIlikePatterns(a.participant);
+    if (!patterns.length) return { error: `"${a.participant}" is not a name or an email address.` };
+    const params = new URLSearchParams({ select: "from_name,from_address", limit: "500" });
+    for (const pat of patterns) params.append("from_name", "ilike." + pat);
+    scope(params);
+    addrs = addressesForName(await sbGet("pms_project_emails?" + params.toString()), a.participant);
+    if (!addrs.length) {
+      return {
+        count: 0, emails: [],
+        note: `No filed email${a.pids.length ? " on this project" : ""} is FROM anyone named "${a.participant}", so their ` +
+          "address is unknown, and emails sent TO someone usually carry only the address. Ask for their email " +
+          "address (find_contact may have it) and search with participant set to it.",
+      };
+    }
+  }
+  const or = participantOrFilter(addrs);
+  if (!or) return { error: `"${a.participant}" is not a usable email address.` };
+  const params = new URLSearchParams({
+    select: "record_id,project_id,subject,from_name,from_address,to_addresses,cc_addresses,direction,email_date,preview,has_attachments",
+    order: "email_date.desc.nullslast", limit: String(UNANSWERED_FETCH_LIMIT), or,
+  });
+  scope(params);
+  let rows: any[] = (await sbGet("pms_project_emails?" + params.toString()) ?? []).filter((r: any) => involves(r, addrs));
+  const status = replyStatus(rows, { only: addrs, minDaysWaiting: 0 });
+  const total = rows.length;
+  if (a.direction) rows = rows.filter((r: any) => r.direction === a.direction);
+  if (a.q) {
+    const words = a.q.toLowerCase().split(/\s+/).filter(Boolean);
+    rows = rows.filter((r: any) => {
+      const hay = [r.subject, r.preview, r.from_name].map((x) => String(x ?? "")).join(" ").toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }
+  const dropped = total - rows.length;
+  return {
+    participant: a.participant, addresses: addrs, totalWithThem: total, count: Math.min(rows.length, a.lim),
+    ...(a.q || a.direction ? { filterNote: `${dropped} of the ${total} emails with them did not match the query/direction and are left out.` } : {}),
+    replyStatus: {
+      ...(status.waitingOnThem.length ? { waitingOnThem: status.waitingOnThem } : {}),
+      ...(status.waitingOnUs.length ? { waitingOnUs: status.waitingOnUs } : {}),
+      ...(!status.waitingOnThem.length && !status.waitingOnUs.length
+        ? { summary: "In the filed emails, neither side is waiting: the last exchange with them was answered." } : {}),
+      note: REPLIES_NOTE,
+    },
+    ...(a.relatedNote ? { relatedProjects: a.relatedNote } : {}),
+    emails: rows.slice(0, a.lim).map((r: any) => ({
+      recordId: r.record_id, project: r.project_id,
+      ...(a.numberOf.has(String(r.project_id)) ? { projectNumber: a.numberOf.get(String(r.project_id)) } : {}),
+      date: r.email_date, direction: r.direction,
+      from: r.from_name || r.from_address, to: r.to_addresses, ...(r.cc_addresses ? { cc: r.cc_addresses } : {}),
+      subject: r.subject, preview: r.preview, hasAttachments: r.has_attachments,
+    })),
+  };
+}
+
 mcp.tool("search_emails", {
   description:
     "Full-text search the filed project email log across subject, sender, body, AND " +
@@ -3839,16 +3935,20 @@ mcp.tool("search_emails", {
     "Each row carries a snippet and keywordHit; when no row matched the words the answer " +
     "says so, and the rows are only the closest by meaning. A project in a Related Projects group " +
     "(phases, sister buildings) is searched together with its siblings by default; each row's " +
-    "projectNumber says which project the email is filed under.",
+    "projectNumber says which project the email is filed under. To see the correspondence WITH one person, " +
+    "use participant (a name or an address): it returns what they sent AND what they were sent, plus " +
+    "replyStatus saying whether Setty is waiting on them or they on Setty. Never decide whether someone has " +
+    "replied from the emails they sent alone.",
   inputSchema: z.object({
     query: z.string().optional().describe("Topic/keywords — searches subject, sender, body, and attachment names"),
     projectNumber: z.string().optional().describe("Scope to one project (number, id, or name)"),
-    sender: z.string().optional().describe("Filter by sender email address (contains)"),
+    sender: z.string().optional().describe("Filter by sender email ADDRESS or domain (contains). Not a person's name: use participant for that"),
+    participant: z.string().optional().describe("A person's name or email address: emails they sent, were sent, or were cc'd on, newest first, with replyStatus. With query, only those whose subject or preview contain every query word"),
     direction: z.enum(["outgoing", "incoming"]).optional().describe("'outgoing' = sent by Setty, 'incoming' = received from outside"),
     includeRelated: z.boolean().optional().describe("With a project: also search its Related Projects siblings (default true)"),
     limit: z.number().optional().describe("Max results (default 25, max 100)"),
   }),
-  handler: async ({ query, projectNumber, sender, direction, includeRelated, limit }) => {
+  handler: async ({ query, projectNumber, sender, participant, direction, includeRelated, limit }) => {
     const lim = Math.min(Math.max(limit ?? 25, 1), 100);
     let pid: string | null = null;
     let relatedNote: string | null = null;
@@ -3873,6 +3973,11 @@ mcp.tool("search_emails", {
       }
     }
     const q = (query ?? "").trim();
+    if (participant && participant.trim()) {
+      return asText(await emailsWithParticipant({
+        participant: participant.trim(), pids: pids.filter((x): x is string => !!x), numberOf, q, direction, lim, relatedNote,
+      }));
+    }
     let rows: any[];
     let searchMode: string | undefined;
     let semanticNote: string | undefined;
@@ -4038,7 +4143,8 @@ mcp.tool("read_email", {
 mcp.tool("summarize_project_emails", {
   description:
     "Pull the most recent filed emails for a project WITH full bodies, to summarize the " +
-    "correspondence. Defaults to the 12 newest." +
+    "correspondence. Defaults to the 12 newest. Also returns unansweredEmails, worked out from the " +
+    "WHOLE log: who Setty is waiting on for a reply and who is waiting on Setty." +
     RELATED_DESC + "the newest emails across the group are returned, each with the projectNumber it is filed under.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
@@ -4064,14 +4170,21 @@ mcp.tool("summarize_project_emails", {
         numberOf.set(String(sb.id), sb.projectNumber || sb.name || String(sb.id));
       }
     }
-    const rows = await sbGet(
-      "pms_project_emails?project_id=" + (pids.length > 1 ? "in.(" + pids.map(encodeURIComponent).join(",") + ")" : "eq." + pid) +
-      "&select=record_id,project_id,subject,from_name,from_address,to_addresses,direction,email_date,has_attachments,attachment_names,body_text,body_html_compressed" +
-      "&order=email_date.desc.nullslast&limit=" + lim,
-    );
+    const [rows, unanswered] = await Promise.all([
+      sbGet(
+        "pms_project_emails?project_id=" + (pids.length > 1 ? "in.(" + pids.map(encodeURIComponent).join(",") + ")" : "eq." + pid) +
+        "&select=record_id,project_id,subject,from_name,from_address,to_addresses,direction,email_date,has_attachments,attachment_names,body_text,body_html_compressed" +
+        "&order=email_date.desc.nullslast&limit=" + lim,
+      ),
+      unansweredEmails(pids).catch((e) => {
+        console.warn("[summarize_project_emails] unanswered emails skipped:", String((e as any)?.message ?? e));
+        return null;
+      }),
+    ]);
     return asText({
       project: projectNumber, returned: rows.length,
       ...(relatedNote ? { relatedProjects: relatedNote } : {}),
+      ...(unanswered ? { unansweredEmails: unanswered, unansweredGuidance: UNANSWERED_GUIDANCE } : {}),
       ...(!rows.length ? {
         note: "No emails are filed for this project. The log only holds emails filed with the Setty PMS Outlook add-in; emails left in a mailbox or saved to the office drive never reach it.",
         reminder: SHAREPOINT_NUDGE,

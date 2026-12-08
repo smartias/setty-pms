@@ -1464,6 +1464,20 @@ empty-email results additionally say where the email log comes from (the
 Outlook add-in). Successful SharePoint paths never carry it.
 `sharePointNudge.test.mjs` pins the text and the sites.
 
+**Unanswered emails (2026-12-08).** `project_briefing` and
+`summarize_project_emails` carry `unansweredEmails`, worked out from the
+whole filed log of the project (headers only): `waitingOnThem` is people
+outside Setty who were sent an email (To, not cc) and have sent nothing
+filed since; `waitingOnUs` is people who emailed Setty and have had no filed
+email back. `search_emails` takes `participant` (a name or an address): what
+the person sent AND what they were sent, with `replyStatus`. A name is first
+resolved to the addresses the person writes from, because an email sent TO
+someone carries only the address. This exists because a session judged
+"has counsel replied?" from counsel's own emails and answered the reverse of
+the truth. Every block says the log only holds filed emails, so a reply left
+in a mailbox must be checked before saying someone is silent.
+`emailReplies.ts`, `emailReplies.test.mjs`.
+
 Gotchas: the storage account must allow traffic from outside the tenant
 (Supabase's egress is not on the corporate network), the SAS needs `r` and
 `l` on the share (account SAS: service `f`, resource types `sco`), and the
