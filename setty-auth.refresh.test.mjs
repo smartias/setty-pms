@@ -59,8 +59,7 @@ const fastSetTimeout = (fn, ms) => {
   return t;
 };
 
-function makeTab({ storage, locks, server }) {
-  const listeners = {};
+function makeTab({ storage, locks, server, listeners = {} }) {
   const sandbox = {
     console, setTimeout: fastSetTimeout, clearTimeout, URLSearchParams, AbortController, JSON, Date, Math, Promise,
     localStorage: storage,
@@ -143,4 +142,67 @@ test("a stuck lock holder cannot block refresh forever", async () => {
   const result = await Promise.race([tab.init(), sleep(2000).then(() => "timeout")]);
   assert.notEqual(result, "timeout");
   assert.equal(result.access_token, "at1");
+});
+
+// A laptop waking from sleep runs the refresh before Wi-Fi is back. The server
+// never saw the token, so the session is still good: it must be kept and
+// renewed once the network returns, not thrown away.
+function makeFlakyServer(failure) {
+  const real = makeServer();
+  const state = { down: true, attempts: 0 };
+  return {
+    state, calls: real.calls,
+    async fetch(url, init) {
+      state.attempts += 1;
+      if (state.down) return failure();
+      return real.fetch(url, init);
+    },
+  };
+}
+const FAILURES = {
+  "no network": () => { throw new TypeError("Failed to fetch"); },
+  "a 502 error page": () => ({ ok: false, status: 502, text: async () => "<html>Bad gateway</html>" }),
+  "a rate limit": () => ({ ok: false, status: 429, text: async () => JSON.stringify({ msg: "Too many requests" }) }),
+  "a Wi-Fi sign-in page": () => ({ ok: true, status: 200, text: async () => "<html>Accept the terms</html>" }),
+};
+for (const [name, failure] of Object.entries(FAILURES)) {
+  test("a refresh that meets " + name + " keeps the session and recovers", async () => {
+    const storage = seedStorage();
+    const server = makeFlakyServer(failure);
+    const listeners = {};
+    const tab = makeTab({ storage, locks: makeLocks(), server, listeners });
+    await tab.init();
+    assert.ok(storage.getItem(STORE_KEY), "the stored session survives the failed refresh");
+    assert.equal(JSON.parse(storage.getItem(STORE_KEY)).refresh_token, "rt0");
+    assert.equal(server.calls.length, 0, "the refresh token was never spent");
+    server.state.down = false;
+    for (const fn of listeners.online || []) fn();
+    await sleep(120);
+    assert.equal(tab.isSignedIn(), true);
+    assert.equal(JSON.parse(storage.getItem(STORE_KEY)).access_token, "at1");
+  });
+}
+
+test("while the server is unreachable, data calls do not each fire a refresh", async () => {
+  const storage = seedStorage();
+  // Already expired, so token() takes its "kick a refresh" path.
+  const s = JSON.parse(storage.getItem(STORE_KEY));
+  s.expires_at = Math.floor(Date.now() / 1000) - 60;
+  storage.setItem(STORE_KEY, JSON.stringify(s));
+  const server = makeFlakyServer(FAILURES["no network"]);
+  const tab = makeTab({ storage, locks: makeLocks(), server });
+  await tab.init();
+  assert.equal(server.state.attempts, 1);
+  for (let i = 0; i < 25; i += 1) tab.token();
+  await sleep(30);
+  assert.equal(server.state.attempts, 1, "the retry timer sets the pace, not each call");
+  assert.ok(storage.getItem(STORE_KEY), "still holding the session");
+});
+
+test("a refresh the server refuses still signs out", async () => {
+  const storage = seedStorage();
+  const server = { fetch: async () => ({ ok: false, status: 400, text: async () => JSON.stringify({ error_description: "Invalid Refresh Token: Refresh Token Not Found" }) }) };
+  const tab = makeTab({ storage, locks: makeLocks(), server });
+  assert.equal(await tab.init(), null);
+  assert.equal(storage.getItem(STORE_KEY), null);
 });
