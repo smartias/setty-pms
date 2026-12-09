@@ -54,6 +54,7 @@
   }
   function store(sess) {
     session = sess;
+    retryMs = 0; retryAt = 0;
     try {
       if (sess) localStorage.setItem(STORE_KEY, JSON.stringify(sess));
       else localStorage.removeItem(STORE_KEY);
@@ -93,10 +94,15 @@
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     const text = await res.text();
-    const json = text ? JSON.parse(text) : null;
+    // A gateway error page or a Wi-Fi sign-in portal answers with HTML, not
+    // JSON. That is a failed call, not a verdict on the session.
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch (_) { json = null; }
     if (!res.ok) {
       const msg = (json && (json.error_description || json.msg || json.message || json.error)) || ("HTTP " + res.status);
-      throw new Error(msg);
+      const err = new Error(msg);
+      err.status = res.status;      // refresh() tells "refused" from "could not ask" by this
+      throw err;
     }
     return json;
   }
@@ -117,6 +123,37 @@
     const ms = Math.max(5000, (session.expires_at - REFRESH_SKEW_S) * 1000 - Date.now());
     refreshTimer = setTimeout(() => { refresh().catch(() => {}); }, ms);
   }
+
+  // A refresh can fail two ways. The server REFUSED the token (HTTP 4xx: used,
+  // revoked, signed out elsewhere): the session is over, sign in again. Or the
+  // question never got an answer (no network yet on a laptop waking from
+  // sleep, a timeout, a 5xx, a rate limit, a Wi-Fi sign-in page): the session
+  // is still good on the server, so keep it and ask again shortly. Treating
+  // the second like the first signed people out most mornings.
+  const RETRY_FIRST_MS = 5000;
+  const RETRY_MAX_MS = 5 * 60 * 1000;
+  let retryMs = 0;
+  let retryAt = 0;              // no automatic attempt before this time
+  function isRefused(e) {
+    const st = e && e.status;
+    return typeof st === "number" && st >= 400 && st < 500 && st !== 408 && st !== 429;
+  }
+  function scheduleRetry() {
+    retryMs = Math.min(retryMs ? retryMs * 2 : RETRY_FIRST_MS, RETRY_MAX_MS);
+    retryAt = Date.now() + retryMs;
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => { refresh().catch(() => {}); }, retryMs);
+  }
+  // The network came back, or the tab or pane was brought forward again:
+  // renew now instead of waiting out the retry timer.
+  function refreshIfDue() {
+    if (!session || !session.refresh_token || refreshing) return;
+    if (session.expires_at * 1000 - Date.now() < REFRESH_SKEW_S * 1000) refresh().catch(() => {});
+  }
+  window.addEventListener("online", refreshIfDue);
+  try {
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshIfDue(); });
+  } catch (_) {}
 
   // Every open tab (and the Outlook task pane on the web, which shares this
   // origin's storage) runs its own refresh timer against the SAME refresh
@@ -163,6 +200,7 @@
           session = stored;
         }
         const j = await authFetch("/token?grant_type=refresh_token", { refresh_token: session.refresh_token });
+        if (!j || !j.access_token) throw new Error("Refresh returned no session");   // no status: retried
         store(sessionFromTokenResponse(j));
         return session;
       } catch (e) {
@@ -170,8 +208,12 @@
         // before declaring the session dead.
         const other = loadStored();
         if (other && other.access_token !== (session && session.access_token)) { store(other); return session; }
-        store(null);
-        return null;
+        if (isRefused(e)) { store(null); return null; }
+        // Could not reach the server: keep the session and try again soon.
+        // Until that works token() answers as signed out once the access
+        // token has expired; store() tells every listener when it is back.
+        scheduleRetry();
+        return (session && session.expires_at * 1000 > Date.now()) ? session : null;
       }
     });
     // Cleared after assignment (not in a finally inside the task): the task
@@ -476,7 +518,9 @@
         // data, which callers misread as deletions — kick a refresh now
         // (single-flight) so the next call is authenticated again, and a hard
         // refresh failure clears the session so the sign-in pill reappears.
-        refresh().catch(() => {});
+        // While the server cannot be reached the retry timer owns the pace:
+        // every data call lands here, and each must not fire its own attempt.
+        if (Date.now() >= retryAt) refresh().catch(() => {});
       }
       return ANON_KEY;
     },
