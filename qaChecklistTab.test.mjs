@@ -76,7 +76,7 @@ test("search and filters narrow the list; the tab works without RFI counts", () 
 test("the tab is wired into the page", () => {
   assert.ok(page.includes('{ key: "checklist", label: "QA Checklist",'));
   assert.ok(page.includes('if (state.tab === "checklist") return renderQaChecklist();'));
-  assert.ok(page.includes('window.__appVersion = "2026-12-03-intel-v44-qa-steps-latest";'));
+  assert.ok(page.includes('window.__appVersion = "2026-12-10-intel-v45-qa-open-items-step";'));
   assert.ok(!/sb\("(POST|PATCH|DELETE)", "\/rest\/v1\/pms_qa_checklist/.test(page), "the page never writes the checklist");
 });
 

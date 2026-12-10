@@ -89,6 +89,7 @@ below with the detail.
 | 0 | **Setup**: lifecycle moment, prime vs sub, the set, the phase, index coverage | Report header |
 | 1 | **Carry-over**: prior reviewer comments and open ledger findings, back-checked against this set | Carry-over section |
 | 1b | **Project record**: the scope of work, and the decisions in the project's emails and meeting minutes, checked against this set | Decision list, knowledgeResults |
+| 1c | **Open items log**: the project's latest Open Items & Design Assumptions Log, checked against the record and this set for misses and inconsistencies | Log findings, knowledgeResults |
 | 2 | **Backgrounds inventory**: what other disciplines' drawings we hold, and how current | Backgrounds section |
 | 3 | **Pass 1 — Checklist**: every checklist item gets a disposition | Checklist coverage table |
 | 3b | **Cross-discipline pass**: MEPFP against architecture, structure, the life safety plan and the non-MEP specs, area by area | Coverage plan and cross-discipline table |
@@ -555,6 +556,75 @@ different receptacle schemes on the sheets).
 7. **Read, never write.** The decision list stays on this review. Do not
    save decisions to the knowledge layer (rule 4), and do not use them in
    the Step 5b narrative, which is read from the drawings only.
+
+## Step 1c — The open items log: misses and inconsistencies
+
+The team keeps one standing Open Items & Design Assumptions Log per project
+and issues it with each submission. It is the written record of what we are
+assuming and what we are waiting on, so a log that has gone stale, or that
+disagrees with the drawings, is a finding in its own right. Review the
+LATEST version in every full review. Read-only: never edit, re-issue or
+re-number the log (the open-items-log skill does that).
+
+1. **Find the latest log.** `list_project_documents`, open the folder whose
+   name contains "Project Management", and look for any workbook that reads
+   like an open items log ("Open Items Log", "OpenItems_Log", "Assumptions
+   Log"), whatever the naming: people rename them by hand ("... Open Items
+   Log 2026-12-08 Rev1.xlsx"). Take the newest by issue number, then
+   revision, then modified date. Also browse the `Emails` folder's dated
+   subfolders and any incoming folder for a newer copy; `find_document`
+   answers from an index that is about a day old, so do not rely on search
+   alone. If two could be the latest, say so and review both.
+   **No log found:** `search_emails` for "open items log" (a log attached to
+   a sent email means one went out). If a log was issued and you cannot get
+   the file, or none exists on a project in design coordination, record that
+   as a PM / project finding ("no open items log on file") and move on;
+   never build one here.
+2. **Read it.** `read_document` on the file. If the read returns no rows
+   (a workbook may not extract cleanly), say so in `coverage` and in the
+   report, and do not claim the log was checked.
+3. **Check the log against the record and the set.** Each check below is
+   evidence-based: quote the log row (item number) and the thing it
+   disagrees with, with the date.
+   - **Misses.** Open questions and assumptions the record carries that the
+     log does not: an email or minutes line from Step 1b that asks for
+     something and was never answered; a Step 2 background we are missing
+     or that is stale; a `rfi-bait` flag from this review that is really an
+     unconfirmed assumption; an open RFI or action (`list_action_items`,
+     `search_rfis_submittals`) that touches the design.
+   - **Stale rows.** An item marked Open or Assumed that a newer email,
+     minutes line or drawing now answers (the set shows the confirmed
+     value); an item whose need-by date has passed; an item that cites a
+     file or set older than the newest one on file.
+   - **Inconsistent rows.** The log's interim design basis disagrees with
+     what the sheets carry (the log says "size with 25% spare", the panel
+     schedule shows 10%; "600A service assumed", the riser says 400A). The
+     log's status contradicts its own source ("Resolved" with no
+     confirmation cited). Two rows say opposite things, or one issue is
+     split across rows with different statuses.
+   - **Hygiene.** Duplicate or skipped item numbers, a row with no source,
+     no owner or no need-by date, a Critical item with no interim design
+     basis, a Resolved row still listed as outstanding in the cover note,
+     a schedule on the Reference tab that disagrees with `list_milestones`.
+   - **Prior issue dropped.** When an earlier issue is on file, an item in
+     it that is missing from the latest with no "Resolved" note: the log
+     rule is that nothing is dropped between issues.
+4. **Try to disprove each one first** (Step 6 rules). A "missing" item may
+   already be in the log under different wording; a "stale" one may be
+   waiting on an answer the newer file does not actually give. An item you
+   cannot settle is a flag with CONFIRM, not a finding.
+5. **Record.** Each result goes on the punch list: log rows that are wrong
+   or stale go in the discipline's group, or **Multi-discipline /
+   coordination** when the item awaits another discipline; a missing or
+   absent log, and hygiene problems, go under **PM / project**. Severity:
+   `rfi-bait` for an unlogged open item or a stale assumption (it becomes
+   an RFI or a change order if nobody notices), `cost` when the wrong
+   assumption sits in feeder, service or equipment sizing, `polish` for
+   hygiene. In `knowledgeResults` (Step 7) add one entry per log row that
+   produced a finding, `kind` `action`, `ref` like `log:E-07`, `source` the
+   log's file name, `disposition` and `note` as for any entry.
+6. **Never change what the log says** and never mark an item resolved.
+   Findings tell the team what to update; the log's owner updates it.
 
 ## Step 2 — Backgrounds inventory: ALWAYS run, ALWAYS report
 
@@ -1818,6 +1888,7 @@ Checklist: <a> clean · <b> finding/flag · <c> partial · <d> not attempted · 
 
 Summary        3 to 6 lines: what would embarrass the firm in front of the owner; counts by severity
 Punch list     grouped by discipline, P-numbered, key items in bold
+Open items log <file name, issue/rev> checked: <n> misses · <k> stale · <m> inconsistent · <h> hygiene (or "none on file")
 Carry-over     prior comments and open ledger rows: picked up / still open / could not read; the owner's comments
                from other jobs: <n> read, <k> became findings
 Not covered    backgrounds missing or stale, areas and checks not reached, sheets unread by machine
@@ -1889,7 +1960,8 @@ does not show two:
 - `designNarrative`: the Step 5b text.
 - `knowledgeResults`: **everything the set was checked against besides the
   checklist**: the applicable knowledge-layer entries from Pass 2 and the
-  scope and decision lines from Step 1b, one entry each with `kind`, `ref`,
+  scope and decision lines from Step 1b and the open items log rows from
+  Step 1c (`kind` `action`), one entry each with `kind`, `ref`,
   `title`, `disposition` and `note` (the sheets compared, or the finding id
   it produced, or why it was not checked). Send them after the findings are
   recorded (with `reviewId`) when the note needs a finding id.
