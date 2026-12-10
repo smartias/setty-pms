@@ -89,6 +89,7 @@ import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 import { retryingRange, httpRange, openRangedPdf, type RangedPdf } from "./pdfRanged.ts";
 // Which of a filed email's attachments are in its SharePoint folder (read_email). Pure; see its tests.
 import { matchFiledAttachments, attachmentsFiledNote, type FiledChild } from "./emailAttachments.ts";
+import { quotedSections, pickOriginal, findInlineReplies, INLINE_REPLIES_NOTE, type FiledCandidate } from "./inlineReplies.ts";
 // One page of a PDF too large to hold whole, as a one-page PDF (view_drawing,
 // read_drawing_schedule, read_document). Pure; see its tests.
 import { openPdfPages, PdfExtractError } from "./pdfPageExtract.ts";
@@ -709,10 +710,56 @@ function htmlToText(html: string): string {
     .replace(/ +/g, " ").replace(/\n +/g, "\n")
     .trim();
 }
-function emailBody(r: any): string {
+function emailFullBody(r: any): string {
   let body = r.body_text || "";
   if (!body && r.body_html_compressed) body = htmlToText(decompressBody(r.body_html_compressed));
+  return body;
+}
+function emailBody(r: any): string {
+  const body = emailFullBody(r);
   return body.length > MAX_BODY_CHARS ? body.slice(0, MAX_BODY_CHARS) + "\n…[truncated]" : body;
+}
+
+// Inline replies typed into the quoted copy of an earlier message (see
+// inlineReplies.ts). For each quoted message, look up its filed original in
+// the same project (same sender, Sent: within 36 h, same subject) and compare.
+// Advisory: capped at 6 quoted messages and 4 s, and any failure returns
+// nothing, so read_email is never slower or broken because of it.
+const INLINE_LOOKUP_MS = 4000;
+async function inlineRepliesFor(r: any): Promise<Record<string, unknown>> {
+  const body = emailFullBody(r);
+  const sections = quotedSections(body, 6).filter((s) => s.sent);
+  if (!sections.length || !r.project_id) return {};
+  const work = (async () => {
+    const originals = new Map<number, FiledCandidate | null>();
+    await Promise.all(sections.map(async (s) => {
+      const from = s.fromAddress
+        ? "&from_address=ilike." + encodeURIComponent(s.fromAddress)
+        : (s.fromName ? "&from_name=ilike." + encodeURIComponent(s.fromName) : "");
+      if (!from) { originals.set(s.level, null); return; }
+      const t = s.sent!.getTime();
+      const rows = await sbGet(
+        "pms_project_emails?project_id=eq." + encodeURIComponent(String(r.project_id)) + from +
+        "&record_id=neq." + encodeURIComponent(String(r.record_id)) +
+        "&email_date=gte." + encodeURIComponent(new Date(t - 36 * 3600e3).toISOString()) +
+        "&email_date=lte." + encodeURIComponent(new Date(t + 36 * 3600e3).toISOString()) +
+        "&select=record_id,from_name,from_address,email_date,subject,body_text,body_html_compressed&limit=5",
+      );
+      const cands: FiledCandidate[] = (Array.isArray(rows) ? rows : []).map((c: any) => ({ ...c, body: emailFullBody(c) }));
+      originals.set(s.level, pickOriginal(s, cands));
+    }));
+    const { replies, notChecked } = findInlineReplies(
+      { from_name: r.from_name, from_address: r.from_address, body }, originals);
+    if (!replies.length && !notChecked.length) return {};
+    return {
+      ...(replies.length ? { inlineReplies: replies } : {}),
+      ...(notChecked.length ? { quotedNotChecked: notChecked } : {}),
+      ...(replies.length ? { inlineRepliesNote: INLINE_REPLIES_NOTE } : {}),
+    };
+  })();
+  let timer: number | undefined;
+  const timeout = new Promise<Record<string, unknown>>((res) => { timer = setTimeout(() => res({}), INLINE_LOOKUP_MS); });
+  try { return await Promise.race([work, timeout]); } catch { return {}; } finally { clearTimeout(timer); }
 }
 
 const GRAPH_TENANT = Deno.env.get("GRAPH_TENANT_ID");
@@ -4094,7 +4141,9 @@ mcp.tool("read_email", {
   description: "Read one filed email in full by its recordId (from search_emails). When the email has attachments it also " +
     "checks the email's SharePoint folder: filedAttachments gives each filed attachment's itemId (open it with " +
     "read_document or view_drawing), and attachmentsNotFiled names any the folder does not hold (the upload from " +
-    "Outlook did not complete), so an attachment that was never filed is said plainly instead of found missing later.",
+    "Outlook did not complete), so an attachment that was never filed is said plainly instead of found missing later. " +
+    "When the email quotes earlier messages that are filed too, inlineReplies lists sentences someone typed INTO a " +
+    "quoted message (\"responses in red below\"), with who typed them: in body those read as the quoted sender's words.",
   inputSchema: z.object({ recordId: z.string().describe("record_id from search_emails") }),
   handler: async ({ recordId }) => {
     const rows = await sbGet(
@@ -4108,6 +4157,7 @@ mcp.tool("read_email", {
     const names: string[] = Array.isArray(r.attachment_names) ? r.attachment_names.map(String).filter((n: string) => n.trim())
       : (typeof r.attachment_names === "string" && r.attachment_names.trim() ? [r.attachment_names] : []);
     const folderUrl = String(r.sp_folder_url || "").trim();
+    const inlinePromise = inlineRepliesFor(r);
     let files: Record<string, unknown> = {};
     if (names.length) {
       let children: FiledChild[] = [];
@@ -4135,7 +4185,8 @@ mcp.tool("read_email", {
     return asText({
       recordId: r.record_id, project: r.project_id, date: r.email_date, direction: r.direction,
       from: r.from_name, fromAddress: r.from_address, to: r.to_addresses, cc: r.cc_addresses,
-      subject: r.subject, attachments: r.attachment_names, ...(folderUrl ? { spFolderUrl: folderUrl } : {}), ...files, body: emailBody(r),
+      subject: r.subject, attachments: r.attachment_names, ...(folderUrl ? { spFolderUrl: folderUrl } : {}), ...files,
+      ...(await inlinePromise), body: emailBody(r),
     });
   },
 });
