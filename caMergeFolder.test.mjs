@@ -101,3 +101,23 @@ test("the list's Email reviewer button opens the item and makes the email once",
   const fn = page.slice(page.indexOf("async function draftAssignEmail("), page.indexOf("async function draftSubEmail("));
   assert.ok(fn.includes("{ dropPre(); setAssignWarn(true); return; }"), "a pre-opened tab is closed when the item asks first");
 });
+
+test("the Tracker keeps step: GC and sub fields, the emailed mark, and the same email order", () => {
+  const tr = readFileSync(new URL("./RFISubmittalSync_Preview.html", import.meta.url), "utf8");
+  for (const k of ['{k:"fromGc",l:"General contractor"}', '{k:"fromSub",l:"Subcontractor (originated by)"}'])
+    assert.equal(tr.split(k).length - 1, 2, k + " on RFIs and submittals");
+  const grab = name => { const a = tr.indexOf("function " + name + "("); assert.ok(a >= 0, name); return tr.slice(a, tr.indexOf("\n}\n", a) + 2); };
+  const assignEmailState = new Function("teamOf", grab("assignEmailState") + "\nreturn assignEmailState;")(() => [{ id: "a", name: "Ann" }, { id: "b", name: "Bo" }]);
+  assert.equal(assignEmailState({ assignedTo: ["a"] }).state, "none");
+  assert.deepEqual(assignEmailState({ assignedTo: ["a"], assignEmailed: { at: "2026-12-11T20:00:00Z", by: "S", to: ["a"] } }), { state: "sent", date: "12/11", by: "S", missingNames: [] });
+  assert.deepEqual(assignEmailState({ assignedTo: ["a", "b"], assignEmailed: { at: "2026-12-11T20:00:00Z", to: ["a"] } }).missingNames, ["Bo"]);
+  const mail = tr.slice(tr.indexOf('if(which==="assign"){'), tr.indexOf('} else if(which==="sub"){'));
+  assert.ok(!mail.includes("WHAT TO DO") && mail.includes("HOW TO ANSWER"));
+  assert.ok(mail.indexOf("${qBlock}") < mail.indexOf("HOW TO ANSWER"), "the question comes before the steps");
+});
+
+test("the sub-forward and response emails use the plain head, not the red banner", () => {
+  const modal = page.slice(page.indexOf("async function draftSubEmail("), page.indexOf("// Step 4 of PROPOSAL-portal-ca-exchange.md"));
+  assert.ok(!modal.includes("color:#C00000") && !modal.includes("border-collapse:collapse;width:100%"));
+  assert.equal((modal.match(/const bodyHtml = caEmailHead\(/g) || []).length, 2);
+});
