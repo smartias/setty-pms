@@ -53,6 +53,33 @@ export function nextCaNumber(items, type, highWater) {
   return { number: CA_PREFIX[type] + String(max + 1).padStart(3, "0"), value: max + 1 };
 }
 
+// A log number as typed by hand (copying a number from Newforma / Procore):
+// bare digits get the prefix and three-digit padding ("332" → "RFI-332",
+// "0332" → "RFI-332"); "rfi 332" / "RFI332" / "RFI-332" → "RFI-332"; anything
+// else ("RFI-332.1", "BID-RFI-337", "332R") is kept as typed, trimmed.
+export function normalizeCaNumber(input, type) {
+  const prefix = CA_PREFIX[type] || "";
+  const t = String(input == null ? "" : input).trim();
+  if (!t) return "";
+  const bare = t.match(/^#?\s*(\d+)$/);
+  if (bare) return prefix + String(parseInt(bare[1], 10)).padStart(3, "0");
+  const word = prefix.replace(/-$/, "");
+  const m = word && t.match(new RegExp("^" + word + "\\s*[-#:]?\\s*(\\d+)$", "i"));
+  if (m) return prefix + String(parseInt(m[1], 10)).padStart(3, "0");
+  return t;
+}
+// The other log item already using `number` ("RFI-012" and "012" are the same
+// number), or null. `selfId` is the item being edited.
+export function caNumberTaken(number, items, selfId) {
+  const key = rfiNumberKey(number).replace(/^SUB\s*[-#:]?\s*/, "");
+  if (!key) return null;
+  for (const it of items || []) {
+    if (!it || it.id === selfId || it.status === "Void") continue;
+    if (rfiNumberKey(it.number).replace(/^SUB\s*[-#:]?\s*/, "") === key) return it;
+  }
+  return null;
+}
+
 // The project's high-water mark after adding `value`.
 export function bumpHighWater(project, type, value) {
   const cur = (project && project.caNumberHighWater) || {};
@@ -269,9 +296,18 @@ export function rfiNumberKey(s) {
 const DUP_STOP = new Set(["please", "advise", "attached", "provide", "clarify", "clarification", "confirm", "regarding",
   "that", "this", "with", "from", "have", "been", "were", "will", "would", "should", "shall", "there", "their", "which",
   "refer", "submitted", "response", "question", "contractor", "drawings", "drawing", "during", "indicated", "also", "does", "what", "where", "when"]);
+// Newforma stamps every RFI it pulled from Procore with the same note ("NOTE:
+// Received 2 files from Procore at 09:57 AM CST on 02/06/2026. Any changes
+// made to the RFI in Procore after this time are not shown in Newforma.").
+// Left in, that sentence outweighs a short question and made dozens of
+// unrelated RFIs look like twins (Tabler Quad, 2026-12).
+const PORTAL_NOTE_RE = /\bNOTE:\s*Received\s+\d+\s+files?\s+from\s+\w+[^]*?not\s+shown\s+in\s+\w+\.?/gi;
+export function stripPortalBoilerplate(s) {
+  return String(s || "").replace(PORTAL_NOTE_RE, " ").replace(/\bQuestion:\s*/gi, " ");
+}
 function dupWords(s) {
   const out = new Set();
-  for (const w of String(s || "").toLowerCase().replace(/<[^>]+>/g, " ").split(/[^a-z0-9]+/)) {
+  for (const w of stripPortalBoilerplate(String(s || "").replace(/<[^>]+>/g, " ")).toLowerCase().split(/[^a-z0-9]+/)) {
     if (w.length >= 4 && !DUP_STOP.has(w)) out.add(w);
   }
   return out;
@@ -372,7 +408,7 @@ export function caLogRows(project, type) {
   };
   const headers = [
     "Number", "Contractor ref", isRFI ? "Subject" : "Description", ...(isRFI ? [] : ["Spec section"]), "Discipline", "From",
-    "Received", "Due", "Status", ...(isRFI ? [] : ["Stamp"]), "Ball in court",
+    "Originated by", "Received", "Due", "Status", ...(isRFI ? [] : ["Stamp"]), "Ball in court",
     "Subconsultant", "Sent to sub", "Sub due", "Sub answered",
     isRFI ? "Responded" : "Returned", "Issued", isRFI ? "Question" : "Notes", isRFI ? "Response" : "Review comments", "Logged from email",
   ];
@@ -381,7 +417,7 @@ export function caLogRows(project, type) {
     const src = it.sourceEmail ? `${it.sourceEmail.date || ""} ${it.sourceEmail.from || ""}: ${it.sourceEmail.subject || ""}`.trim() : "";
     return [
       it.number || "", it.contractorRef || "", isRFI ? (it.title || "") : (it.description || ""), ...(isRFI ? [] : [it.specSection || ""]),
-      it.discipline || "", it.from || "", it.dateReceived || "", it.dueDate || "", it.status || "",
+      it.discipline || "", it.from || "", it.fromSub || "", it.dateReceived || "", it.dueDate || "", it.status || "",
       ...(isRFI ? [] : [it.stamp && it.stamp !== "—" ? it.stamp : ""]), ballInCourt(it, type, subs).label,
       subName(it), r.sentAt || "", r.dueDate || "", r.respondedAt || "",
       (isRFI ? it.dateResponded : it.dateReturned) || "", String(it.issuedAt || "").slice(0, 10),
