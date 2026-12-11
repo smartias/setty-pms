@@ -408,7 +408,7 @@ export function caLogRows(project, type) {
   };
   const headers = [
     "Number", "Contractor ref", isRFI ? "Subject" : "Description", ...(isRFI ? [] : ["Spec section"]), "Discipline", "From",
-    "Originated by", "Received", "Due", "Status", ...(isRFI ? [] : ["Stamp"]), "Ball in court",
+    "General contractor", "Originated by", "Received", "Due", "Status", ...(isRFI ? [] : ["Stamp"]), "Ball in court",
     "Subconsultant", "Sent to sub", "Sub due", "Sub answered",
     isRFI ? "Responded" : "Returned", "Issued", isRFI ? "Question" : "Notes", isRFI ? "Response" : "Review comments", "Logged from email",
   ];
@@ -417,7 +417,7 @@ export function caLogRows(project, type) {
     const src = it.sourceEmail ? `${it.sourceEmail.date || ""} ${it.sourceEmail.from || ""}: ${it.sourceEmail.subject || ""}`.trim() : "";
     return [
       it.number || "", it.contractorRef || "", isRFI ? (it.title || "") : (it.description || ""), ...(isRFI ? [] : [it.specSection || ""]),
-      it.discipline || "", it.from || "", it.fromSub || "", it.dateReceived || "", it.dueDate || "", it.status || "",
+      it.discipline || "", it.from || "", it.fromGc || "", it.fromSub || "", it.dateReceived || "", it.dueDate || "", it.status || "",
       ...(isRFI ? [] : [it.stamp && it.stamp !== "—" ? it.stamp : ""]), ballInCourt(it, type, subs).label,
       subName(it), r.sentAt || "", r.dueDate || "", r.respondedAt || "",
       (isRFI ? it.dateResponded : it.dateReturned) || "", String(it.issuedAt || "").slice(0, 10),

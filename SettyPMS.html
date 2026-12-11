@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v253-rfi-number-gc-sub";
+    window.__appVersion = "2026-12-11-pms-v254-rfi-prime-gc-split";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -13146,21 +13146,29 @@ function RFIDetailModal({ item, project, staff, clients, onAddClient, onSave, on
               style={{ width: "100%", fontSize: 14, fontWeight: 600 }} />
           </Field>
 
-          {/* From: the GC / prime that sent it, and the trade sub that asked */}
-          <Field label="GC / Prime (sent by)">
+          {/* Who it came from: the firm that sent it to Setty (`from`, usually
+              the prime), the general contractor, and the trade sub that asked.
+              The GC is not the prime: on a job where Setty is a sub to an
+              architect, the architect is the prime and the GC is separate. */}
+          <Field label={isPrimeJob ? "Received from" : "Received from (Prime)"}>
             <CompanyTypeahead value={form.from || ""} onChange={v => setF("from", v)}
-              clients={companyOpts} filter="gc" onAddClient={onAddClient}
-              placeholder={isPrimeJob ? "Contractor (GC)…" : (companyName || "Pick or type a company…")} />
+              clients={companyOpts} filter="prime" onAddClient={onAddClient}
+              placeholder={isPrimeJob ? "Contractor (GC)…" : (project.prime || companyName || "Pick or type a company…")} />
           </Field>
-          <Field label="Originated by (subcontractor)">
+          <Field label="General Contractor">
+            <CompanyTypeahead value={form.fromGc || ""} onChange={v => setF("fromGc", v)}
+              clients={companyOpts} filter="gc" onAddClient={onAddClient}
+              placeholder="Pick or type the GC…" />
+          </Field>
+          <Field label="Subcontractor (originated by)">
             <CompanyTypeahead value={form.fromSub || ""} onChange={v => setF("fromSub", v)}
               clients={companyOpts} filter="sub" onAddClient={onAddClient}
               placeholder="e.g. the electrical sub (optional)" />
           </Field>
 
           {/* Discipline */}
-          <Field label="Discipline" style={{ gridColumn: "1 / -1" }}>
-            <select value={form.discipline || "Mechanical"} onChange={e => changeDiscipline(e.target.value)} style={{ width: "calc(50% - 6px)" }}>
+          <Field label="Discipline">
+            <select value={form.discipline || "Mechanical"} onChange={e => changeDiscipline(e.target.value)} style={{ width: "100%" }}>
               {(isRFI ? RFI_DISCIPLINES : SUBMITTAL_DISCIPLINES).map(d => <option key={d}>{d}</option>)}
             </select>
           </Field>
@@ -14702,7 +14710,7 @@ function caListFilter(items, st, search, ctx) {
       default: break;
     }
     if (q) {
-      const hay = [r.number, r.title, r.description, r.specSection, r.from, r.fromSub, r.discipline, r.status, r.stamp,
+      const hay = [r.number, r.title, r.description, r.specSection, r.from, r.fromGc, r.fromSub, r.discipline, r.status, r.stamp,
         r.response, r.comments, r.notes, caAssigneeNames(r, ctx.staffList).join(" ")].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -14990,7 +14998,7 @@ function RFIsView({ project, onChange, staff, clients, onAddClient }) {
                     {r.description && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{r.description.slice(0, 80)}{r.description.length > 80 ? "…" : ""}</div>}
                   </td>
                   <td style={{ fontSize: 12 }}>{r.discipline}</td>
-                  <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}{r.fromSub && <div style={{ fontSize: 11, color: P.textDim }}>via {r.fromSub}</div>}</td>
+                  <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}{(r.fromGc || r.fromSub) && <div style={{ fontSize: 11, color: P.textDim }}>{[r.fromGc && "GC: " + r.fromGc, r.fromSub && "sub: " + r.fromSub].filter(Boolean).join(" · ")}</div>}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={r} staffList={staffList} suggest={caAssignSuggestion(project, r.discipline)} onPatch={p => saveRFI(caInlinePatch(r, p, "rfi"))} />
                   </td>
