@@ -264,3 +264,43 @@ test("rfiLikelyDuplicates: a new item is checked before it is written", () => {
   assert.deepEqual(rfiLikelyDuplicates({ number: "015", title: "Sprinkler head clearance at soffit", description: "The sprinkler heads at the new soffit in the corridor conflict with the light fixtures shown on the reflected ceiling plan." }, log), []);
   assert.equal(rfiLikelyDuplicates({ number: "012", title: "x" }, [{ ...Q126[1], status: "Void" }]).length, 0);
 });
+
+import { normalizeCaNumber, caNumberTaken, findRfiDuplicates as findDups2 } from "./primeCa.js";
+
+test("normalizeCaNumber: a number typed from Newforma gets the log's form", () => {
+  assert.equal(normalizeCaNumber("332", "rfi"), "RFI-332");
+  assert.equal(normalizeCaNumber(" 0332 ", "rfi"), "RFI-332");
+  assert.equal(normalizeCaNumber("#7", "rfi"), "RFI-007");
+  assert.equal(normalizeCaNumber("rfi 332", "rfi"), "RFI-332");
+  assert.equal(normalizeCaNumber("RFI332", "rfi"), "RFI-332");
+  assert.equal(normalizeCaNumber("sub-7", "submittal"), "SUB-007");
+  // Anything else is the contractor's own numbering: keep it.
+  assert.equal(normalizeCaNumber("RFI-332.1", "rfi"), "RFI-332.1");
+  assert.equal(normalizeCaNumber("BID-RFI-337", "rfi"), "BID-RFI-337");
+  assert.equal(normalizeCaNumber("  ", "rfi"), "");
+});
+
+test("caNumberTaken: same number written two ways, not itself, not void", () => {
+  const items = [{ id: "a", number: "RFI-332" }, { id: "b", number: "014" }, { id: "c", number: "RFI-020", status: "Void" }];
+  assert.equal(caNumberTaken("332", items, "x").id, "a");
+  assert.equal(caNumberTaken("RFI-014", items, "x").id, "b");
+  assert.equal(caNumberTaken("RFI-332", items, "a"), null);
+  assert.equal(caNumberTaken("RFI-020", items, "x"), null);
+  assert.equal(caNumberTaken("RFI-332.1", items, "x"), null);
+  assert.equal(caNumberTaken("SUB-014", [{ id: "s", number: "14" }], "x").id, "s");
+});
+
+test("findRfiDuplicates: Newforma's Procore note alone does not make twins", () => {
+  const note = (t) => "NOTE: Received 2 files from Procore at 09:57 AM CST on 02/06/2026. Any changes made to the RFI in Procore after this time are not shown in Newforma.\n\nQuestion:\n" + t;
+  const rfis = [
+    { id: "1", number: "RFI-099", title: "Equipment Pad (HOT)", description: note("Confirm pad size for the condenser."), status: "Open" },
+    { id: "2", number: "RFI-084", title: "Refrigeration Pipe Penetration Detail", description: note("Provide penetration detail at roof."), status: "Closed" },
+    { id: "3", number: "RFI-122", title: "Commons Condensate Drain", description: note("Route of condensate drain in commons."), status: "Closed" },
+  ];
+  assert.deepEqual(findDups2(rfis), {});
+  // The same question imported twice is still caught.
+  const q = "Mechanical drawing M201 shows the rooftop condenser equipment pad smaller than the unit footprint; provide revised pad dimensions and anchorage.";
+  const twin = [{ id: "4", number: "RFI-150", title: "Equipment Pad", description: note(q), status: "Open" },
+                { id: "5", number: "RFI-151", title: "Pad size", description: note(q), status: "Open" }];
+  assert.ok(findDups2([...rfis, ...twin])["4"]);
+});

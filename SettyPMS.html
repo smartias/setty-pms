@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-10-pms-v252-open-items-prompt-files";
+    window.__appVersion = "2026-12-11-pms-v253-rfi-number-gc-sub";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12049,11 +12049,14 @@ function DuplicateBadge({ twins }) {
   if (!twins || !twins.length) return null;
   const nums = twins.map(t => t.number || "(no number)").join(", ");
   const why = twins.some(t => t.reason === "number") ? "it has the same RFI number, written differently" : "it asks the same question";
+  // The label stays short: with many twins the full list (on one line that
+  // could not wrap) stretched the # column across the whole table.
+  const label = twins.length <= 2 ? nums : twins.length + " RFIs";
   return (
     <span title={"This looks like the same RFI as " + nums + ": " + why + ". Open both and compare. If they are the same RFI, keep one and set the other's status to Void; the warning then goes away."}
       style={{ display: "inline-block", marginLeft: 6, padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700,
-        fontFamily: "inherit", background: P.redDim, color: P.red, verticalAlign: "middle", whiteSpace: "nowrap" }}>
-      ⚠ Possible duplicate of {nums}
+        fontFamily: "inherit", background: P.redDim, color: P.red, verticalAlign: "middle", whiteSpace: "normal" }}>
+      ⚠ Possible duplicate of {label}
     </span>
   );
 }
@@ -12131,6 +12134,31 @@ function caNextNumber(items, type, highWater) {
   let max = +highWater || 0;
   (items || []).forEach(it => { const n = caNumberValue(it && it.number); if (n != null && n > max) max = n; });
   return { number: (type === "rfi" ? "RFI-" : "SUB-") + String(max + 1).padStart(3, "0"), value: max + 1 };
+}
+// A number typed by hand ("332" → "RFI-332"); see primeCa.js normalizeCaNumber.
+function caNormalizeNumber(v, type) {
+  const L = window.PrimeCa;
+  return L && L.normalizeCaNumber ? L.normalizeCaNumber(v, type) : String(v == null ? "" : v).trim();
+}
+// The other item in the log already using this number, or null.
+function caNumberTakenBy(number, items, selfId) {
+  const L = window.PrimeCa;
+  try { return L && L.caNumberTaken ? L.caNumberTaken(number, items, selfId) : null; } catch (e) { return null; }
+}
+// Companies for the RFI/submittal "GC / Prime" and "Originated by" pickers:
+// this project's companies first (prime, subs, directory), then the global
+// Clients directory. Shaped like Clients entries for CompanyTypeahead.
+function caCompanyOptions(project, clients) {
+  const seen = new Set(); const out = [];
+  getProjectCompanies(project || {}).forEach(c => {
+    const k = c.name.toLowerCase();
+    if (!seen.has(k)) { seen.add(k); out.push({ id: "proj:" + k, name: c.name, contacts: [] }); }
+  });
+  (clients || []).forEach(c => {
+    const k = String((c && c.name) || "").trim().toLowerCase();
+    if (k && !seen.has(k)) { seen.add(k); out.push(c); }
+  });
+  return out;
 }
 // The project with a new RFI/submittal appended and the high-water mark bumped.
 function caWithNewItem(project, type, item) {
@@ -12325,7 +12353,7 @@ function isProcoreRfi(project, item) {
 }
 // ── end REPLY IN PROCORE helpers ──
 
-function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }) {
+function RFIDetailModal({ item, project, staff, clients, onAddClient, onSave, onClose, type }) {
   const [form, setForm] = useState({ ...item });
   const [emailStatus, setEmailStatus] = useState("idle");
   const [emailMsg, setEmailMsg] = useState("");
@@ -12463,7 +12491,21 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     if (ai && ai.suggestedResponse && (form[respKey] || "").trim()) {
       recordAiReviewFeedback(classifyAiReviewOutcome(ai.suggestedResponse, form[respKey]), form);
     }
-    const out = { ...form };
+    // The number can be typed (copied from Newforma / Procore): it must be
+    // there and must not be another item's number.
+    // Only a number someone changed is cleaned up and checked: older logs hold
+    // "255" next to "RFI-314", and saving an untouched item must not rewrite it.
+    const changedNum = form.number !== item.number;
+    const num = changedNum ? caNormalizeNumber(form.number, type) : form.number;
+    if (changedNum && !num) { window.alert("Give this " + (isRFI ? "RFI" : "submittal") + " a number before saving."); return; }
+    const twin = changedNum ? caNumberTakenBy(num, isRFI ? project.rfis : project.submittals, form.id) : null;
+    if (twin) {
+      window.alert(num + " is already used by another " + (isRFI ? "RFI" : "submittal") + " in this log"
+        + ((twin.title || twin.description) ? " (\"" + String(twin.title || twin.description).slice(0, 80) + "\")" : "")
+        + ".\n\nChange the number, or close this one and open the existing " + twin.number + " instead.");
+      return;
+    }
+    const out = { ...form, number: num };
     if (out.answerReady && !caIsOpenStatus(isRFI, out.status)) delete out.answerReady; // issued (or closed): the hand-off is done
     onSave(out); onClose();
   }
@@ -12676,6 +12718,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
   const staffList = project.teamMembers || [];
   const subList = (project.subconsultants || []);
   const companyName = contactCompanyName(project) || "";
+  const companyOpts = React.useMemo(() => caCompanyOptions(project, clients), [project, clients]);
   const company = (clients || []).find(c => c.name && c.name.toLowerCase() === companyName.toLowerCase());
   const clientContacts = company ? (company.contacts || []) : [];
 
@@ -13049,7 +13092,23 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
           <div>
             <div style={{ fontSize: 11, color: P.textDim, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 4 }}>{isRFI ? "RFI" : "Submittal"}</div>
-            <div style={{ fontWeight: 800, fontSize: 18 }}>{form.number}{odLabel && <span style={{ color: P.red, fontSize: 12, marginLeft: 10 }}>{odLabel}</span>}</div>
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
+              {isPrimeJob
+                ? <span style={{ fontWeight: 800, fontSize: 18 }} title="Setty is prime on this job, so the PMS log number is the official number and is not changed by hand.">{form.number}</span>
+                : <input value={form.number || ""} aria-label={(isRFI ? "RFI" : "Submittal") + " number"}
+                    title={"The number from Newforma / Procore. Type it as shown there; \"332\" becomes " + (isRFI ? "RFI" : "SUB") + "-332."}
+                    onChange={e => setF("number", e.target.value)}
+                    onBlur={e => { if (e.target.value !== item.number) setF("number", caNormalizeNumber(e.target.value, type)); }}
+                    style={{ fontWeight: 800, fontSize: 18, width: 180, padding: "2px 8px" }} />}
+              {odLabel && <span style={{ color: P.red, fontSize: 12, marginLeft: 6 }}>{odLabel}</span>}
+            </div>
+            {(() => {
+              const twin = form.number !== item.number ? caNumberTakenBy(form.number, isRFI ? project.rfis : project.submittals, form.id) : null;
+              if (twin) return <div role="alert" style={{ fontSize: 11.5, color: P.red, marginTop: 4 }}>⚠ {twin.number} is already in this log{twin.title ? " (" + twin.title + ")" : ""}. Pick another number.</div>;
+              if (form.number !== item.number && item.number && (form.spFolderUrl || (form.intake && form.intake.numberedFolderUrl)))
+                return <div style={{ fontSize: 11.5, color: P.textMuted, marginTop: 4 }}>Was {item.number}. Its SharePoint folder keeps the old name; rename it there if you want them to match.</div>;
+              return null;
+            })()}
             {/* Project reference — the modal floats over whichever tab opened
                 it, so say which project this item belongs to. */}
             {(project?.projectNumber || project?.name) && (
@@ -13087,15 +13146,21 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
               style={{ width: "100%", fontSize: 14, fontWeight: 600 }} />
           </Field>
 
-          {/* From */}
-          <Field label="From (GC / Prime)">
-            <input value={form.from || ""} onChange={e => setF("from", e.target.value)}
-              placeholder={isPrimeJob ? "Contractor (GC)…" : (companyName || "Company name…")} style={{ width: "100%" }} />
+          {/* From: the GC / prime that sent it, and the trade sub that asked */}
+          <Field label="GC / Prime (sent by)">
+            <CompanyTypeahead value={form.from || ""} onChange={v => setF("from", v)}
+              clients={companyOpts} filter="gc" onAddClient={onAddClient}
+              placeholder={isPrimeJob ? "Contractor (GC)…" : (companyName || "Pick or type a company…")} />
+          </Field>
+          <Field label="Originated by (subcontractor)">
+            <CompanyTypeahead value={form.fromSub || ""} onChange={v => setF("fromSub", v)}
+              clients={companyOpts} filter="sub" onAddClient={onAddClient}
+              placeholder="e.g. the electrical sub (optional)" />
           </Field>
 
           {/* Discipline */}
-          <Field label="Discipline">
-            <select value={form.discipline || "Mechanical"} onChange={e => changeDiscipline(e.target.value)} style={{ width: "100%" }}>
+          <Field label="Discipline" style={{ gridColumn: "1 / -1" }}>
+            <select value={form.discipline || "Mechanical"} onChange={e => changeDiscipline(e.target.value)} style={{ width: "calc(50% - 6px)" }}>
               {(isRFI ? RFI_DISCIPLINES : SUBMITTAL_DISCIPLINES).map(d => <option key={d}>{d}</option>)}
             </select>
           </Field>
@@ -14637,7 +14702,7 @@ function caListFilter(items, st, search, ctx) {
       default: break;
     }
     if (q) {
-      const hay = [r.number, r.title, r.description, r.specSection, r.from, r.discipline, r.status, r.stamp,
+      const hay = [r.number, r.title, r.description, r.specSection, r.from, r.fromSub, r.discipline, r.status, r.stamp,
         r.response, r.comments, r.notes, caAssigneeNames(r, ctx.staffList).join(" ")].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -14779,7 +14844,7 @@ function CaInlineAssign({ item, staffList, onPatch, suggest }) {
 // Row click opens the item, except on the row's own buttons and links.
 function caRowClick(e, open) { if (!(e.target.closest && e.target.closest("button, a, input, select, label, [role=group]"))) open(); }
 
-function RFIsView({ project, onChange, staff, clients }) {
+function RFIsView({ project, onChange, staff, clients, onAddClient }) {
   const rfis = project.rfis || [];
   const [editing, setEditing] = useState(null);
   const [ls, patchLs, resetLs] = useCaListState("rfi", project.id);
@@ -14919,13 +14984,13 @@ function RFIsView({ project, onChange, staff, clients }) {
               const overdue = isOverdue(r);
               return (
                 <tr key={r.id} onClick={e => caRowClick(e, () => openItem(r))} title="Click to open" style={{ cursor: "pointer", background: overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><AnswerReadyBadge item={r} isRFI={true} /></td>
+                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight, maxWidth: 220 }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><AnswerReadyBadge item={r} isRFI={true} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{r.title || <span style={{ color: P.textDim }}>No title</span>}</div>
                     {r.description && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{r.description.slice(0, 80)}{r.description.length > 80 ? "…" : ""}</div>}
                   </td>
                   <td style={{ fontSize: 12 }}>{r.discipline}</td>
-                  <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}</td>
+                  <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}{r.fromSub && <div style={{ fontSize: 11, color: P.textDim }}>via {r.fromSub}</div>}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={r} staffList={staffList} suggest={caAssignSuggestion(project, r.discipline)} onPatch={p => saveRFI(caInlinePatch(r, p, "rfi"))} />
                   </td>
@@ -14954,6 +15019,7 @@ function RFIsView({ project, onChange, staff, clients }) {
           project={project}
           staff={staff}
           clients={clients}
+          onAddClient={onAddClient}
           type="rfi"
           onSave={saveRFI}
           onClose={() => setEditing(null)}
@@ -14965,7 +15031,7 @@ function RFIsView({ project, onChange, staff, clients }) {
 
 // ─── SUBMITTALS VIEW ──────────────────────────────────────────────────────────
 
-function SubmittalsView({ project, onChange, staff, clients }) {
+function SubmittalsView({ project, onChange, staff, clients, onAddClient }) {
   const subs = project.submittals || [];
   const register = project.submittalRegister || [];
   const [editing, setEditing] = useState(null);
@@ -15202,6 +15268,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
           project={project}
           staff={staff}
           clients={clients}
+          onAddClient={onAddClient}
           type="submittal"
           onSave={saveSubmittal}
           onClose={() => setEditing(null)}
@@ -24440,8 +24507,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Projections" && <ProjectionsView project={project} />}
         {tab === "Financials" && <FinancialsView project={project} onChange={onUpdate} clients={clients} onUpdateClient={onUpdateClient} />}
         {tab === "Change Orders" && <ChangeOrdersView project={project} onChange={onUpdate} />}
-        {tab === "RFIs" && <RFIsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
-        {tab === "Submittals" && <SubmittalsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
+        {tab === "RFIs" && <RFIsView project={project} onChange={onUpdate} staff={staff} clients={clients} onAddClient={onAddClient} />}
+        {tab === "Submittals" && <SubmittalsView project={project} onChange={onUpdate} staff={staff} clients={clients} onAddClient={onAddClient} />}
         {tab === "Construction Changes" && <ConstructionChangesView project={project} onChange={onUpdate} />}
         {tab === "Closeout" && <CloseoutView project={project} onChange={onUpdate} />}
         {tab === "Contract" && <ContractView project={project} onChange={onUpdate} onEagerSave={onEagerSave} contractExpSyncState={contractExpSyncState} contractExpSyncMsg={contractExpSyncMsg} onSyncContractExp={syncContractExpiration} termContracts={termContracts} clients={clients} onUpdateClient={onUpdateClient} />}
@@ -33144,8 +33211,9 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
 
 // ─── COMPANY TYPEAHEAD ─────────────────────────────────────────────────────────
 function QuickAddCompanyModal({ filter, prefill, onSave, onClose, existingClients = [], onSelectExisting }) {
-  const typeLabel = filter === "client" ? "Client" : "Prime/GC";
-  const [form, setForm] = React.useState({ name: prefill || "", type: filter === "client" ? "Client" : "Prime/GC", contacts: [] });
+  const typeLabel = filter === "client" ? "Client" : filter === "sub" ? "Subcontractor" : filter === "gc" ? "General Contractor" : "Prime/GC";
+  const [form, setForm] = React.useState({ name: prefill || "", type: filter === "client" ? "Client" : "Prime/GC", contacts: [],
+    ...(filter === "sub" ? { types: ["Trade Contractor"] } : filter === "gc" ? { types: ["General Contractor"] } : {}) });
   const [contactName, setContactName] = React.useState("");
   const [contactEmail, setContactEmail] = React.useState("");
   // Repurposed: was per-contact "role" picker; now a free-text Title input.
@@ -35633,7 +35701,7 @@ function CompanyTypeahead({ value, onChange, clients, filter, placeholder, onAdd
               <span style={{ fontSize: 15, color: P.accentLight }}>+</span>
               <div>
                 <div style={{ fontSize: 12, fontWeight: 700, color: P.accentLight }}>Add "{value}" to directory</div>
-                <div style={{ fontSize: 11, color: P.textDim }}>Create new {filter === "client" ? "client" : "prime/GC"} and select</div>
+                <div style={{ fontSize: 11, color: P.textDim }}>Create new {filter === "client" ? "client" : filter === "sub" ? "subcontractor" : filter === "gc" ? "GC" : "prime/GC"} and select</div>
               </div>
             </div>
           )}
