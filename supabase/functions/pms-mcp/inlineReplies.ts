@@ -227,7 +227,7 @@ export function findInlineReplies(
 
 export const INLINE_REPLIES_NOTE =
   "inlineReplies lists sentences found in the quoted copy of an earlier message that are NOT in that message's filed " +
-  "original: someone typed them into the quote (\"responses in red below\"). In `body` they read as if the quoted " +
+  "original: someone typed them into the quote (\"responses in red below\"). In `body` or `thread` they read as if the quoted " +
   "sender wrote them; attribute them to `by` instead, with the date of the message `by` sent. `by` is the sender of " +
   "the message that quoted it, which is almost always right; for a deeply nested quote, confirm before relying on it. " +
   "quotedNotChecked names quoted messages whose original is not filed, so inline replies in them cannot be detected.";
