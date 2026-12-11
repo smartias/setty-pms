@@ -250,6 +250,54 @@ export function dropParts(doc, names) {
   return idx.length ? dropSections(doc, idx) : doc;
 }
 
+/**
+ * Before dropping parts, give every surviving section the header/footer
+ * references it was INHERITING from a section that is about to go.
+ *
+ * Word lets a section with no <w:headerReference> borrow the previous
+ * section's. The proposal section has none of its own: its letterhead comes
+ * from the cover letter's section. Omitting the cover letter therefore took
+ * the letterhead off the proposal's first page. Writing the effective
+ * references onto each later section explicitly changes nothing when the
+ * earlier section stays, and keeps them when it goes.
+ */
+export function keepInheritedHeaders(doc, names) {
+  const drop = new Set(names.flatMap((n) => PROPOSAL_PARTS[n] || []));
+  if (!drop.size) return doc;
+  const { children, sections: secs } = sections(doc);
+  const firstDropped = Math.min(...drop);
+  const refRe = /<w:(header|footer)Reference\b[^>]*\/>/g;
+  const edits = [];
+  let eff = new Map();
+  secs.forEach((sec, si) => {
+    const last = children[sec.last];
+    const at = doc.lastIndexOf("<w:sectPr", last.end);
+    if (at < last.start) return;                       // section with no sectPr
+    const end = doc.indexOf(">", at) + 1;
+    const close = doc.indexOf("</w:sectPr>", at);
+    const selfClosing = doc[end - 2] === "/";
+    const body = selfClosing ? "" : doc.slice(end, close);
+    const own = new Map();
+    for (const m of body.matchAll(refRe)) {
+      const type = (m[0].match(/w:type="(\w+)"/) || [, "default"])[1];
+      own.set(m[1] + ":" + type, m[0]);
+    }
+    eff = new Map([...eff, ...own]);
+    if (si <= firstDropped || drop.has(si)) return;
+    const add = [...eff].filter(([k]) => !own.has(k)).map(([, el]) => el).join("");
+    if (add) edits.push({ at, end, selfClosing, add });
+  });
+  let out = doc;
+  for (const e of edits.reverse()) {
+    const open = out.slice(e.at, e.end);
+    const next = e.selfClosing
+      ? open.slice(0, -2) + ">" + e.add + "</w:sectPr>"
+      : open + e.add;
+    out = out.slice(0, e.at) + next + out.slice(e.end);
+  }
+  return out;
+}
+
 // ── token substitution (mirrors docxRender.ts) ──────────────────────────────
 
 const RUN_RE = /<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g;
@@ -446,7 +494,10 @@ export function htmlToBlocks(html) {
       const tail = decodeEntities(afterLead.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
       if (tail.length <= 60) kind = "h";
     }
-    blocks.push({ kind, text });
+    // Remember which blocks were list items: Excluded/Additional open with a
+    // lead-in sentence ("Services excluded … include, but are not limited
+    // to:") that must not be lettered like the items under it.
+    blocks.push(name === "li" ? { kind, text, li: true } : { kind, text });
   };
   // Text with no block tag over it at all: hand-typed box content often has
   // no wrapper (contenteditable emits bare text and <span>/<b> for short
@@ -616,6 +667,11 @@ export function expandBlocks(xml, headingToken, bodyToken, blocks, opts = {}) {
     const proto = isH ? ph[0] : pb[0];
     const tok = isH ? headingToken : bodyToken;
     let para = replaceInParagraph(proto, tok, xmlEscape(b.text));
+    // A prototype lifted from hidden example text keeps <w:vanish/>, and
+    // every clone of it is then invisible in Word: the Additional Services
+    // prototype is exactly that, so its whole section printed empty.
+    // lastRenderedPageBreak is a stale layout hint from the example.
+    para = para.replace(/<w:vanish(?:\s[^>]*)?\/>/g, "").replace(/<w:lastRenderedPageBreak\/>/g, "");
     if (b.plain) para = unboldRuns(para);
     const numId = isH ? opts.headingNumId : opts.bodyNumId;
     if (numId) para = setParaNumId(para, numId);
@@ -625,8 +681,13 @@ export function expandBlocks(xml, headingToken, bodyToken, blocks, opts = {}) {
       para = setParaNumId(para, opts.bulletNumId);
       para = setIndent(para, 'w:left="1440" w:hanging="360"');
     }
+    if (b.numId != null) para = setParaNumId(para, b.numId);
+    if (b.ind) para = setIndent(para, b.ind);
     if (b.indLeft) para = setIndent(para, 'w:left="' + b.indLeft + '"');
     if (b.zeroBefore) para = patchSpacing(para, { before: 0 });
+    // The list prototypes use HTML-style "auto" spacing, which ignores
+    // before="0" until the auto flag is cleared too.
+    if (b.tightTop) para = patchSpacing(para, { before: 0, beforeAutospacing: 0 });
     return para;
   }).join("");
 
@@ -687,6 +748,74 @@ export function expandParagraph(xml, token, blocks) {
     xml: xml.slice(0, pm.index) + first + rest.join("") + xml.slice(pm.index + para.length),
     found: true,
   };
+}
+
+/**
+ * The To:/Date: block on the proposal page is two columns made of tab stops,
+ * and the right column (Project, Location) starts at 4.25". Three defects:
+ *   - a project name longer than ~2" wrapped back to the LEFT margin, so its
+ *     last word sat under the contact's title ("Building" under "Project
+ *     Manager"). A hanging indent at the right column's tab keeps the wrap in
+ *     its column.
+ *   - an empty paragraph between Location and the city line printed as a
+ *     blank line.
+ *   - with no street address, Location fell back to the city and the next
+ *     line repeated it ("Brooklyn" / "Brooklyn, NY"). Then Location carries
+ *     "City, ST" and the separate city line goes.
+ * Returns { xml, location }: the PROJECT_LOCATION value to fill.
+ */
+export function tidyAddressBlock(xml, fields = {}) {
+  const textOf = (para) => matchAll(RUN_RE, para).map((r) => runText(r[0])).join("");
+  const paras = matchAll(PARA_RE, xml);
+  const idx = (...toks) => paras.findIndex((p) => { const t = textOf(p[0]); return toks.every((k) => t.includes(k)); });
+  const iDate = idx("To:", "{{DATE}}");
+  const iPos = idx("{{CONTACT_POSITION}}", "{{PROJECT_NAME}}");
+  const iLoc = idx("{{CLIENT_FIRM}}", "{{PROJECT_LOCATION}}");
+  let location = fields.PROJECT_LOCATION || "";
+  if (iLoc === -1) return { xml, location };
+  const COL = 6120;                                   // right column's text tab
+  const hang = (para, firstLineAt) =>
+    setIndent(para, 'w:left="' + COL + '" w:hanging="' + (COL - firstLineAt) + '"');
+  const repl = new Map();                             // paragraph index -> new xml
+  if (iDate !== -1) repl.set(iDate, hang(paras[iDate][0], 0));
+  if (iPos !== -1) repl.set(iPos, hang(paras[iPos][0], 540));
+  repl.set(iLoc, hang(paras[iLoc][0], 540));
+
+  const removedStarts = [];
+  const drop = (k) => {
+    for (const m of paras[k][0].matchAll(/<w:bookmarkStart w:id="(\d+)"/g)) removedStarts.push(m[1]);
+    repl.set(k, "");
+  };
+  let j = iLoc + 1;
+  while (j < paras.length && !textOf(paras[j][0]).trim()) j++;
+  if (j < paras.length && textOf(paras[j][0]).includes("{{PROJECT_CITY}}")) {
+    // Blank spacer paragraph(s) between Location and the city line.
+    for (let k = iLoc + 1; k < j; k++) drop(k);
+    const city = String(fields.PROJECT_CITY || "").trim();
+    const state = String(fields.PROJECT_STATE || "").trim();
+    const cityLine = [city, state].filter(Boolean).join(", ");
+    const norm = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const loc = norm(location);
+    if (!cityLine) {
+      drop(j);                                        // would print a bare ", "
+    } else if (!loc || loc === norm(city) || loc === norm(cityLine)) {
+      drop(j);
+      location = cityLine;
+    }
+  }
+  let out = "", cursor = 0;
+  paras.forEach((p, k) => {
+    if (!repl.has(k)) return;
+    out += xml.slice(cursor, p.index) + repl.get(k);
+    cursor = p.index + p[0].length;
+  });
+  out += xml.slice(cursor);
+  // A bookmark whose start went with a dropped paragraph must not keep a
+  // dangling end (Word reports the file as damaged).
+  for (const id of removedStarts) {
+    out = out.replace(new RegExp('<w:bookmarkEnd w:id="' + id + '"/>'), "");
+  }
+  return { xml: out, location };
 }
 
 // ── page header ─────────────────────────────────────────────────────────────
@@ -954,7 +1083,14 @@ export function prepareProposalNumbering(numXml, docXml) {
     numXml = numXml.replace("</w:numbering>",
       '<w:num w:numId="' + bulletNumId + '"><w:abstractNumId w:val="' + nextAbstract + '"/></w:num></w:numbering>');
   }
-  return { xml: numXml, assumptionsNumId, termsNumId, bulletNumId };
+  // Additional Services items letter a./b./c. like Excluded, from their own
+  // counter (the template's Additional prototype is an unnumbered paragraph).
+  // Word counts every list on one abstract definition together, so once
+  // Additional letters from that definition, Excluded needs a restart too or
+  // it carries on at d./e./f.
+  const additionalNumId = restart(aList);
+  const excludedNumId = restart(aList);
+  return { xml: numXml, assumptionsNumId, termsNumId, bulletNumId, additionalNumId, excludedNumId };
 }
 
 // Attachment A's own title ("TERMS AND CONDITIONS") reads as a title, not as
@@ -1194,7 +1330,16 @@ export async function buildDocx(
     // (the footers carry the pre-move New York street).
     xml = replaceAll(xml, CHROME_FIX);
     if (name === "word/document.xml") {
-      if (omit.length) xml = dropParts(xml, omit);
+      // keepInheritedHeaders first: the proposal page borrows the cover
+      // letter's letterhead, and dropping the letter must not take it along.
+      if (omit.length) xml = dropParts(keepInheritedHeaders(xml, omit), omit);
+      // To:/Date: block: wrapped project names, blank line and a repeated
+      // city under Location.
+      {
+        const t = tidyAddressBlock(xml, fields);
+        xml = t.xml;
+        if (t.location !== (fields.PROJECT_LOCATION || "")) fields = { ...fields, PROJECT_LOCATION: t.location };
+      }
       // Dropping the attachment also drops the body's reference to it.
       if (omit.includes("terms")) {
         xml = removeHeading(xml, "TERMS AND CONDITIONS AS OUTLINED IN ATTACHMENT A.");
@@ -1235,11 +1380,31 @@ export async function buildDocx(
           blocks = mergeItemBlocks(blocks).concat([{ kind: "p", text: "" }]);
         }
         // Excluded/Assumptions items auto-letter; a typed "1. " would double.
-        if (key === "excluded" || key === "assumptions") {
+        if (key === "excluded" || key === "assumptions" || key === "additional") {
           blocks = blocks.map((x) => x.kind === "p" ? { ...x, text: stripEnum(x.text) } : x);
+        }
+        // Excluded and Additional open with a lead-in sentence (the library's
+        // exc-preamble / add-preamble) above a bulleted list. The lead-in is
+        // not an item: print it unnumbered at the section's text margin
+        // instead of as item "a.". Additional's items letter on their own
+        // counter, laid out like Excluded's. A box with no list items keeps
+        // its paragraphs as they are (Excluded) or as plain text at the
+        // section margin (Additional).
+        if (key === "excluded" || key === "additional") {
+          const firstItem = blocks.findIndex((x) => x.li);
+          const intro = { numId: 0, ind: 'w:left="360"', tightTop: true };
+          const item = key === "additional" && numFix && numFix.additionalNumId
+            ? { numId: numFix.additionalNumId, ind: 'w:left="720" w:hanging="360"' } : null;
+          blocks = blocks.map((x, i) => {
+            if (x.kind !== "p" || !x.text.trim()) return x;
+            if (firstItem === -1) return key === "additional" ? { ...x, ...intro } : x;
+            if (i < firstItem) return { ...x, ...intro };
+            return item ? { ...x, ...item } : x;
+          });
         }
         const opts = {};
         if (key === "assumptions" && numFix) opts.bodyNumId = numFix.assumptionsNumId;
+        if (key === "excluded" && numFix && numFix.excludedNumId) opts.bodyNumId = numFix.excludedNumId;
         if (key === "included" && numFix) opts.bulletNumId = numFix.bulletNumId;
         // The provisions preamble reads as intro text: pull it back to the
         // section margin and close the gap the first Heading2's

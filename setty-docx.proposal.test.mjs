@@ -475,6 +475,106 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   check(fullDoc.includes("AS OUTLINED IN ATTACHMENT A"), "with terms: the reference heading stays");
 }
 
+// ── 7. Additional / Excluded lead-ins, hidden prototype (2026-12-11) ──────
+// The real template's {{ADDITIONAL_BODY}} prototype is HIDDEN text
+// (<w:vanish/>), so every Additional Services line was written into the file
+// and invisible in Word. And the exc-preamble lead-in ("… include, but are not
+// limited to:") printed as excluded item "a.".
+{
+  eq(sd.htmlToBlocks("<p>Lead-in:</p><ul><li>One</li></ul>"),
+     [{ kind: "p", text: "Lead-in:" }, { kind: "p", text: "One", li: true }],
+     "htmlToBlocks marks list items");
+
+  const hiddenProto = P(`<w:jc w:val="both"/><w:rPr><w:vanish/></w:rPr>`,
+    `<w:r><w:rPr><w:vanish/></w:rPr><w:lastRenderedPageBreak/><w:t xml:space="preserve">{{ADDITIONAL_BODY}}</w:t></w:r>`);
+  const DOC2 = DOC.replace(P(`<w:jc w:val="both"/>`, R("{{ADDITIONAL_BODY}}")), hiddenProto);
+  check(DOC2 !== DOC, "fixture: Additional prototype swapped for the hidden one");
+  const enc = new TextEncoder();
+  const bytes = await sd.zip(new Map([
+    ["[Content_Types].xml", enc.encode(CT)],
+    ["word/document.xml", enc.encode(DOC2)],
+    ["word/numbering.xml", enc.encode(NUM)],
+  ]));
+  const built = await sd.buildDocx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), {
+    scopeSections: {
+      additional: `<div data-clause="add-preamble"><p>Additional services include work not in the base fee.</p></div><ul><li>Value engineering</li><li>Commissioning</li></ul>`,
+      excluded: `<div data-clause="exc-preamble"><p>Services excluded include, but are not limited to:</p></div><ul><li>Electrical testing</li><li>MEP system testing</li></ul>`,
+    },
+  });
+  const out = await sd.unzip(built.bytes.buffer.slice(built.bytes.byteOffset, built.bytes.byteOffset + built.bytes.byteLength));
+  const doc = new TextDecoder().decode(out.get("word/document.xml"));
+  const num = new TextDecoder().decode(out.get("word/numbering.xml"));
+  const paraWith = (needle) => (doc.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) || []).find((p) => p.includes(needle)) || "";
+  const numIdOf = (p) => { const m = p.match(/<w:numId w:val="(\d+)"\/>/); return m ? +m[1] : null; };
+
+  check(!/<w:vanish/.test(paraWith("Value engineering")), "additional: hidden-text flag stripped from the clones");
+  check(!/<w:vanish/.test(paraWith("not in the base fee")), "additional lead-in: not hidden");
+  check(!doc.includes("lastRenderedPageBreak"), "stale lastRenderedPageBreak dropped from clones");
+
+  eq(numIdOf(paraWith("not in the base fee")), 0, "additional lead-in: unnumbered");
+  const addItem = numIdOf(paraWith("Value engineering"));
+  check(addItem > 0 && addItem === numIdOf(paraWith("Commissioning")), "additional items: lettered on one list");
+  check(new RegExp('<w:num w:numId="' + addItem + '"><w:abstractNumId w:val="17"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/>').test(num),
+        "additional items: Excluded's letter style, restarted at a.");
+
+  eq(numIdOf(paraWith("not limited to:")), 0, "excluded lead-in: unnumbered, not item a.");
+  check(/w:beforeAutospacing="0"/.test(paraWith("not limited to:")), "excluded lead-in: no auto gap above it");
+  const excItem = numIdOf(paraWith("Electrical testing"));
+  check(excItem > 0 && excItem !== addItem, "excluded items: own counter, not continuing Additional's c./d.");
+  check(new RegExp('<w:num w:numId="' + excItem + '"><w:abstractNumId w:val="17"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/>').test(num),
+        "excluded items: restart at a.");
+
+  // An Excluded box with no list at all keeps every paragraph lettered.
+  const plain = sd.expandBlocks(DOC, "{{EXCLUDED_HEADING}}", "{{EXCLUDED_BODY}}", [{ kind: "p", text: "Only item" }]);
+  eq(numIdOf(plain.xml.match(/<w:p>(?:(?!<w:p>)[\s\S])*Only item[\s\S]*?<\/w:p>/)[0]), 28, "excluded without a list: unchanged");
+}
+
+// ── 8. omitted cover letter keeps the proposal page's letterhead ───────────
+{
+  const sp = (refs) => `<w:p><w:pPr><w:sectPr>${refs}<w:pgSz w:w="12240"/></w:sectPr></w:pPr></w:p>`;
+  let body = "";
+  for (let i = 0; i < 4; i++) body += P("", R("cover " + i)) + sp("");                         // 0-3 cover
+  body += P("", R("letter")) + sp(`<w:headerReference w:type="default" r:id="rId21"/><w:footerReference w:type="default" r:id="rId22"/>`); // 4
+  body += P("", R("proposal")) + sp(`<w:footerReference w:type="default" r:id="rId25"/>`);     // 5
+  body += P("", R("tail")) + `<w:sectPr/>`;
+  const doc = `<w:document><w:body>${body}</w:body></w:document>`;
+  const kept = sd.dropParts(sd.keepInheritedHeaders(doc, ["cover_page", "cover_letter"]), ["cover_page", "cover_letter"]);
+  check(!kept.includes(">letter<"), "cover letter dropped");
+  const propSect = kept.slice(kept.indexOf(">proposal<")).match(/<w:sectPr>[\s\S]*?<\/w:sectPr>/)[0];
+  check(propSect.includes('r:id="rId21"'), "proposal section now names the letterhead header itself");
+  check(propSect.includes('r:id="rId25"') && !propSect.includes('r:id="rId22"'), "its own footer wins over the inherited one");
+  check(/<w:sectPr><w:headerReference w:type="default" r:id="rId21"\/>/.test(kept.slice(kept.indexOf(">tail<"))),
+        "a self-closing final sectPr gets the reference too");
+  eq(sd.keepInheritedHeaders(doc, []), doc, "nothing omitted: untouched");
+}
+
+// ── 9. To:/Date: block ──────────────────────────────────────────────────────
+{
+  const tabs = `<w:tabs><w:tab w:val="left" w:pos="540"/><w:tab w:val="left" w:pos="5040"/><w:tab w:val="left" w:pos="6120"/></w:tabs>`;
+  const block =
+    P(tabs, R("To:") + `<w:r><w:tab/></w:r>` + R("{{CONTACT_HONORIFIC}} {{CONTACT_NAME}}") + `<w:r><w:tab/><w:t>Date:</w:t></w:r><w:r><w:tab/></w:r>` + R("{{DATE}}")) +
+    P(tabs + `<w:ind w:left="540"/>`, R("{{CONTACT_POSITION}}") + `<w:r><w:tab/></w:r>` + R("Project:") + `<w:r><w:tab/></w:r>` + R("{{PROJECT_NAME}}")) +
+    P(tabs + `<w:ind w:firstLine="540"/>`, R("{{CLIENT_FIRM}}") + `<w:r><w:tab/><w:t>Location:</w:t></w:r><w:r><w:tab/></w:r>` + R("{{PROJECT_LOCATION}}")) +
+    `<w:p><w:pPr>${tabs}</w:pPr><w:r><w:tab/></w:r><w:bookmarkStart w:id="37" w:name="txtProjectCity"/></w:p>` +
+    P(tabs, `<w:r><w:tab/></w:r>` + R("{{PROJECT_CITY}}") + `<w:bookmarkEnd w:id="37"/>` + R(", ") + R("{{PROJECT_STATE}}")) +
+    P("", R("Email: {{CONTACT_EMAIL}}"));
+  const wrap = (b) => `<w:document><w:body>${b}</w:body></w:document>`;
+
+  const noAddr = sd.tidyAddressBlock(wrap(block), { PROJECT_LOCATION: "Brooklyn", PROJECT_CITY: "Brooklyn", PROJECT_STATE: "NY" });
+  eq(noAddr.location, "Brooklyn, NY", "no street address: Location carries City, ST");
+  check(!noAddr.xml.includes("{{PROJECT_CITY}}"), "no street address: the repeated city line goes");
+  check(!noAddr.xml.includes("w:id=\"37\""), "dropped bookmark leaves no dangling end");
+  check(/<w:ind w:left="6120" w:hanging="5580"\/>[\s\S]*?\{\{PROJECT_NAME\}\}/.test(noAddr.xml),
+        "a long project name wraps inside its column");
+  check(/<w:ind w:left="6120" w:hanging="6120"\/>[\s\S]*?\{\{DATE\}\}/.test(noAddr.xml), "Date line: same hanging indent");
+
+  const addr = sd.tidyAddressBlock(wrap(block), { PROJECT_LOCATION: "123 Vandalia Ave", PROJECT_CITY: "Brooklyn", PROJECT_STATE: "NY" });
+  eq(addr.location, "123 Vandalia Ave", "street address kept");
+  check(addr.xml.includes("{{PROJECT_CITY}}"), "street address: the city line stays under it");
+  check(!addr.xml.includes("txtProjectCity") && !addr.xml.includes('<w:bookmarkEnd w:id="37"/>'),
+        "the blank line between them goes, bookmark pair with it");
+}
+
 // DUMP_DIR=<dir> writes the rendered parts out for external well-formedness
 // checks (see the python xml.dom.minidom pass in the PR notes).
 if (process.env.DUMP_DIR) {
