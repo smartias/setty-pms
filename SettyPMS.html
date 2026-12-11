@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v262-ca-emails-and-tracker-in-step";
+    window.__appVersion = "2026-12-11-pms-v263-hide-ca-backload-button";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -11916,6 +11916,9 @@ const SUBMITTAL_STAMPS = ["Approved", "Approved as Noted", "Revise and Resubmit"
 // the filed PDF / notification email, logs it via backload_ca_item, and saves
 // the review via save_ca_review. Mirrors the QA tab's "Run QA Review"
 // seat link and the transmittal backfill posture: prepare-only, human signs off.
+// The "Backload from PDF/email" button on the RFI and Submittal lists is hidden
+// for now (2026-12-11): items are typed in with + Add. Set to true to show it.
+var CA_BACKLOAD_BUTTON_ON = false;
 function caBackloadSeatUrl(project, type) {
   const isRFI = type === "rfi";
   const projLabel = (project.name || "Project") + (project.projectNumber ? " (" + project.projectNumber + ")" : "");
@@ -15189,13 +15192,13 @@ function RFIsView({ project, onChange, staff, clients }) {
         </select>
         <CaListFilterBar st={ls} patch={patchLs} reset={resetLs} search={search} setSearch={setSearch} shown={filtered.length} total={rfis.length} myIds={listCtx.myIds} noun="RFIs" />
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
-          <a href={caBackloadSeatUrl(project, "rfi")} target="_blank" rel="noreferrer"
+          {CA_BACKLOAD_BUTTON_ON && <a href={caBackloadSeatUrl(project, "rfi")} target="_blank" rel="noreferrer"
             title="For items still in Newforma: opens your Claude seat to find the filed RFI PDF/notification email, log it here (backfill), then review it against the current set and specs."
             style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "5px 10px",
               border: "1px solid " + P.border, borderRadius: 6, fontSize: 12, fontWeight: 600,
               color: P.accentLight, textDecoration: "none", whiteSpace: "nowrap" }}>
             🤖 Backload from PDF/email
-          </a>
+          </a>}
           <CaExportButtons project={project} type="rfi" />
           <Btn small onClick={addRFI}>+ Add RFI</Btn>
         </div>
@@ -15399,13 +15402,13 @@ function SubmittalsView({ project, onChange, staff, clients }) {
         </select>
         <CaListFilterBar st={ls} patch={patchLs} reset={resetLs} search={search} setSearch={setSearch} shown={filtered.length} total={subs.length} myIds={listCtx.myIds} noun="submittals" />
         <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
-          <a href={caBackloadSeatUrl(project, "submittal")} target="_blank" rel="noreferrer"
+          {CA_BACKLOAD_BUTTON_ON && <a href={caBackloadSeatUrl(project, "submittal")} target="_blank" rel="noreferrer"
             title="For items still in Newforma: opens your Claude seat to find the filed submittal PDF/notification email, log it here (backfill), then review it against the current set and specs."
             style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "5px 10px",
               border: "1px solid " + P.border, borderRadius: 6, fontSize: 12, fontWeight: 600,
               color: P.accentLight, textDecoration: "none", whiteSpace: "nowrap" }}>
             🤖 Backload from PDF/email
-          </a>
+          </a>}
           <Btn small variant="ghost" onClick={() => setShowRegister(v => !v)}>
             {showRegister ? "Hide Register" : "📋 Submittal Register" + (register.length > 0 ? ` (${register.length})` : "")}
           </Btn>
