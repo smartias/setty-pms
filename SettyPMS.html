@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v260-cleaner-assignment-email";
+    window.__appVersion = "2026-12-11-pms-v261-email-reviewer-from-list";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12547,7 +12547,7 @@ function isProcoreRfi(project, item) {
 }
 // ── end REPLY IN PROCORE helpers ──
 
-function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }) {
+function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, autoAssignEmail }) {
   // Empty company fields open filled from the project (caWithCompanyDefaults);
   // that alone is not an unsaved change.
   const initialForm = React.useMemo(() => caWithCompanyDefaults(item, project, caSettyIsPrime(project)), []);
@@ -12927,6 +12927,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     window.location.hash = "#project:" + project.id + ":" + (isRFI ? "rfi" : "submittal") + ":" + encodeURIComponent(form.number || "");
     window.location.reload();
   }
+  // Opened by the list's "Email reviewer" button: make the email straight away.
+  // done() clears the request, so reopening the item later does not repeat it.
+  React.useEffect(() => { if (autoAssignEmail) { if (autoAssignEmail.done) autoAssignEmail.done(); draftAssignEmail(false, autoAssignEmail.win); } }, []);
   const pullReplySeatUrl = "https://claude.ai/new?q=" + encodeURIComponent([
     "Pull the reviewer's emailed reply for " + (isRFI ? "RFI" : "submittal") + " " + (form.number || "") + " on " + projLabel + " into the PMS.",
     "",
@@ -12942,14 +12945,18 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
   const company = (clients || []).find(c => c.name && c.name.toLowerCase() === companyName.toLowerCase());
   const clientContacts = company ? (company.contacts || []) : [];
 
-  async function draftAssignEmail(force) {
+  // preWin: a blank tab the list's "Email reviewer" button opened at click
+  // time (pop-up blockers only allow a tab opened by the click itself).
+  async function draftAssignEmail(force, preWin) {
+    const dropPre = () => { try { if (preWin && !preWin.closed) preWin.close(); } catch (_) {} };
     const assignees = (staffList || []).filter(s => (form.assignedTo || []).includes(s.id));
-    if (!assignees.length) { setEmailMsg("Select at least one assignee first."); setEmailStatus("error"); return; }
-    if (!ai && force !== true) { setAssignWarn(true); return; }
+    if (!assignees.length) { dropPre(); setEmailMsg("Select at least one assignee first."); setEmailStatus("error"); return; }
+    if (!ai && force !== true) { dropPre(); setAssignWarn(true); return; }
     setAssignWarn(false);
     setEmailStatus("sending");
     const desktop = emailDraftsInDesktop();
-    const draftWin = desktop ? null : window.open("", "_blank");
+    if (desktop) dropPre();
+    const draftWin = desktop ? null : (preWin && !preWin.closed ? preWin : window.open("", "_blank"));
     const typLabel = isRFI ? "RFI" : "Submittal";
     const esc = v => String(v == null ? "" : v).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
     // Order: what it is and when it is due, the two links, the contractor's
@@ -14969,7 +14976,13 @@ function caAssignEmailState(item, staffList) {
   };
 }
 // Under the assignee in the RFI / submittal list.
-function CaAssignEmailMark({ item, staffList, isRFI }) {
+// onEmail (optional): the list passes it so an item nobody has been emailed
+// about gets a button that makes the assignment email.
+function CaAssignEmailMark({ item, staffList, isRFI, onEmail }) {
+  const emailBtn = (label, title) => (
+    <button type="button" title={title} onClick={e => { e.stopPropagation(); onEmail(); }}
+      style={{ display: "table", marginTop: 3, marginLeft: 4, padding: "2px 8px", borderRadius: 4, fontSize: 10.5, fontWeight: 600, fontFamily: "inherit", cursor: "pointer", color: P.accent, background: "transparent", border: "1px solid " + P.border, whiteSpace: "nowrap" }}>{label}</button>
+  );
   const st = caAssignEmailState(item, staffList);
   const open = caIsOpenStatus(isRFI, item.status);
   const chip = (text, color, bg, title) => (
@@ -14978,10 +14991,14 @@ function CaAssignEmailMark({ item, staffList, isRFI }) {
   if (st.state === "none") {
     // Only open items with someone assigned: closed history would be all noise.
     if (!open || !(item.assignedTo || []).length) return null;
+    if (onEmail) return emailBtn("\u2709 Email reviewer", "No assignment email has been made for this item. Makes it now and opens the item.");
     return chip("Not emailed yet", P.textDim, "transparent", "No assignment email has been made for this item. Open it and use Email, Assign to the team.");
   }
   const made = "Assignment email made " + st.date + (st.by ? " by " + st.by : "") + (st.sentNames.length ? " to " + st.sentNames.join(", ") : "") + ". The PMS makes the email; it cannot see that Send was pressed.";
-  if (st.state === "partial") return chip("\u2709 Emailed " + st.date + " \u00b7 not " + (st.missingNames.join(", ") || "everyone"), P.yellow, P.yellowDim, made + " Added since: " + (st.missingNames.join(", ") || "someone") + ".");
+  if (st.state === "partial") return (<React.Fragment>
+    {chip("\u2709 Emailed " + st.date + " \u00b7 not " + (st.missingNames.join(", ") || "everyone"), P.yellow, P.yellowDim, made + " Added since: " + (st.missingNames.join(", ") || "someone") + ".")}
+    {onEmail && open && emailBtn("\u2709 Email again", "Makes a new assignment email to everyone now assigned and opens the item.")}
+  </React.Fragment>);
   return chip("\u2709 Emailed " + st.date, P.green, P.greenDim, made);
 }
 
@@ -15153,6 +15170,15 @@ function caRowClick(e, open) { if (!(e.target.closest && e.target.closest("butto
 function RFIsView({ project, onChange, staff, clients }) {
   const rfis = project.rfis || [];
   const [editing, setEditing] = useState(null);
+  // "Email reviewer" on a row: open the item and have it make the email. The
+  // blank tab is opened here, inside the click, when the draft goes to Outlook
+  // on the web and the item has a Claude review (without one the item asks first).
+  const [autoEmail, setAutoEmail] = useState(null);
+  const emailReviewer = it => {
+    const item = withFresh(it);
+    const win = (!emailDraftsInDesktop() && item.aiReview && (item.assignedTo || []).length) ? window.open("", "_blank") : null;
+    setAutoEmail({ id: it.id, win, done: () => setAutoEmail(null) }); setEditing(item);
+  };
   const [ls, patchLs, resetLs] = useCaListState("rfi", project.id);
   const [search, setSearch] = useState("");
   // Waiting-for-Claude watcher: while any item here was sent for review and
@@ -15299,7 +15325,7 @@ function RFIsView({ project, onChange, staff, clients }) {
                   <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}{(r.fromGc || r.fromSub) && <div style={{ fontSize: 11, color: P.textDim }}>{[r.fromGc && "GC: " + r.fromGc, r.fromSub && "sub: " + r.fromSub].filter(Boolean).join(" · ")}</div>}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={r} staffList={staffList} suggest={caAssignSuggestion(project, r.discipline)} onPatch={p => saveRFI(caInlinePatch(r, p, "rfi"))} />
-                    <CaAssignEmailMark item={r} staffList={staffList} isRFI={true} />
+                    <CaAssignEmailMark item={r} staffList={staffList} isRFI={true} onEmail={() => emailReviewer(r)} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{r.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
@@ -15328,7 +15354,8 @@ function RFIsView({ project, onChange, staff, clients }) {
           clients={clients}
           type="rfi"
           onSave={saveRFI}
-          onClose={() => setEditing(null)}
+          onClose={() => { setEditing(null); setAutoEmail(null); }}
+          autoAssignEmail={autoEmail && autoEmail.id === editing.id ? autoEmail : null}
         />
       )}
     </div>
@@ -15341,6 +15368,15 @@ function SubmittalsView({ project, onChange, staff, clients }) {
   const subs = project.submittals || [];
   const register = project.submittalRegister || [];
   const [editing, setEditing] = useState(null);
+  // "Email reviewer" on a row: open the item and have it make the email. The
+  // blank tab is opened here, inside the click, when the draft goes to Outlook
+  // on the web and the item has a Claude review (without one the item asks first).
+  const [autoEmail, setAutoEmail] = useState(null);
+  const emailReviewer = it => {
+    const item = withFresh(it);
+    const win = (!emailDraftsInDesktop() && item.aiReview && (item.assignedTo || []).length) ? window.open("", "_blank") : null;
+    setAutoEmail({ id: it.id, win, done: () => setAutoEmail(null) }); setEditing(item);
+  };
   const [ls, patchLs, resetLs] = useCaListState("submittal", project.id);
   const [search, setSearch] = useState("");
   // Waiting-for-Claude watcher: while any item here was sent for review and
@@ -15547,7 +15583,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
                   <td style={{ fontSize: 12 }}>{s.discipline}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={s} staffList={staffList} suggest={caAssignSuggestion(project, s.discipline)} onPatch={p => saveSubmittal(caInlinePatch(s, p, "submittal"))} />
-                    <CaAssignEmailMark item={s} staffList={staffList} isRFI={false} />
+                    <CaAssignEmailMark item={s} staffList={staffList} isRFI={false} onEmail={() => emailReviewer(s)} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{s.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
@@ -15577,7 +15613,8 @@ function SubmittalsView({ project, onChange, staff, clients }) {
           clients={clients}
           type="submittal"
           onSave={saveSubmittal}
-          onClose={() => setEditing(null)}
+          onClose={() => { setEditing(null); setAutoEmail(null); }}
+          autoAssignEmail={autoEmail && autoEmail.id === editing.id ? autoEmail : null}
         />
       )}
     </div>

@@ -110,3 +110,13 @@ test("the assignment email leads with the question, not a details table, and say
   assert.ok(fn.indexOf("+ aiEmailSection(true)") < fn.indexOf("+ stepsHtml\n      + \"<div style='margin-top:16px"));
   assert.ok(!/var\(--/.test(page.slice(page.indexOf("function questionEmailBlock()"), page.indexOf("function aiEmailSection("))), "no CSS variables in an email");
 });
+
+test("the list's Email reviewer button opens the item and makes the email once", () => {
+  const mark = pageFn("CaAssignEmailMark");
+  assert.ok(mark.includes("Email reviewer") && mark.includes("e.stopPropagation(); onEmail();"));
+  assert.equal((page.match(/onEmail=\{\(\) => emailReviewer\(/g) || []).length, 2);
+  assert.equal((page.match(/autoAssignEmail=\{autoEmail && autoEmail\.id === editing\.id \? autoEmail : null\}/g) || []).length, 2);
+  assert.ok(page.includes("if (autoAssignEmail.done) autoAssignEmail.done(); draftAssignEmail(false, autoAssignEmail.win);"));
+  const fn = page.slice(page.indexOf("async function draftAssignEmail("), page.indexOf("async function draftSubEmail("));
+  assert.ok(fn.includes("{ dropPre(); setAssignWarn(true); return; }"), "a pre-opened tab is closed when the item asks first");
+});
