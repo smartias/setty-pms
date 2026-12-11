@@ -90,6 +90,8 @@ import { retryingRange, httpRange, openRangedPdf, type RangedPdf } from "./pdfRa
 // Which of a filed email's attachments are in its SharePoint folder (read_email). Pure; see its tests.
 import { matchFiledAttachments, attachmentsFiledNote, type FiledChild } from "./emailAttachments.ts";
 import { quotedSections, pickOriginal, findInlineReplies, INLINE_REPLIES_NOTE, type FiledCandidate } from "./inlineReplies.ts";
+// Filed email bodies split into their messages, each with its own author (read_email, summarize_project_emails).
+import { splitThread, ownTextAndQuotes, THREAD_NOTE } from "./emailThread.ts";
 // One page of a PDF too large to hold whole, as a one-page PDF (view_drawing,
 // read_drawing_schedule, read_document). Pure; see its tests.
 import { openPdfPages, PdfExtractError } from "./pdfPageExtract.ts";
@@ -718,6 +720,23 @@ function emailFullBody(r: any): string {
 function emailBody(r: any): string {
   const body = emailFullBody(r);
   return body.length > MAX_BODY_CHARS ? body.slice(0, MAX_BODY_CHARS) + "\n…[truncated]" : body;
+}
+
+// read_email's body: split into its messages when it quotes earlier ones
+// (emailThread.ts), so each message carries its own author and a long chain is
+// capped per message instead of cut off whole at MAX_BODY_CHARS.
+function emailThreadFields(r: any): Record<string, unknown> {
+  const full = emailFullBody(r);
+  const { messages, notListed } = splitThread(full, {
+    from: r.from_name, fromAddress: r.from_address, date: r.email_date, subject: r.subject,
+  });
+  if (messages.length < 2) return { body: emailBody(r) };
+  return {
+    messagesInThread: messages.length + notListed,
+    thread: messages,
+    ...(notListed ? { threadNotListed: `${notListed} older quoted messages are not listed. Find them with search_emails.` } : {}),
+    threadNote: THREAD_NOTE,
+  };
 }
 
 // Inline replies typed into the quoted copy of an earlier message (see
@@ -4143,7 +4162,9 @@ mcp.tool("read_email", {
     "read_document or view_drawing), and attachmentsNotFiled names any the folder does not hold (the upload from " +
     "Outlook did not complete), so an attachment that was never filed is said plainly instead of found missing later. " +
     "When the email quotes earlier messages that are filed too, inlineReplies lists sentences someone typed INTO a " +
-    "quoted message (\"responses in red below\"), with who typed them: in body those read as the quoted sender's words.",
+    "quoted message (\"responses in red below\"), with who typed them: in the thread those read as the quoted sender's words. " +
+    "A reply that quotes earlier messages comes back as thread: one entry per message, newest first, each with its own " +
+    "from and sent. Credit every statement to the message it is in, never to the filed email's sender.",
   inputSchema: z.object({ recordId: z.string().describe("record_id from search_emails") }),
   handler: async ({ recordId }) => {
     const rows = await sbGet(
@@ -4186,15 +4207,32 @@ mcp.tool("read_email", {
       recordId: r.record_id, project: r.project_id, date: r.email_date, direction: r.direction,
       from: r.from_name, fromAddress: r.from_address, to: r.to_addresses, cc: r.cc_addresses,
       subject: r.subject, attachments: r.attachment_names, ...(folderUrl ? { spFolderUrl: folderUrl } : {}), ...files,
-      ...(await inlinePromise), body: emailBody(r),
+      ...(await inlinePromise), ...emailThreadFields(r),
     });
   },
 });
 
+// summarize_project_emails: each email's OWN words and who it quotes. The
+// quoted chain is left out: the 12 newest emails usually repeat the same chain,
+// and inside it every message read as the filed sender's.
+const SUMMARY_BODY_NOTE =
+  "body is only what each email's sender wrote; the earlier messages it quotes are named in quotes (from, sent) " +
+  "and are usually filed on their own further down this list or in search_emails. read_email {recordId} returns " +
+  "the whole chain split by author.";
+function summaryBody(r: any): Record<string, unknown> {
+  const o = ownTextAndQuotes(emailFullBody(r), 3000);
+  return {
+    body: o.text,
+    ...(o.truncated ? { bodyTruncated: true } : {}),
+    ...(o.quotes.length ? { quotes: o.quotes.slice(0, 10), ...(o.quotes.length > 10 ? { quotesNotListed: o.quotes.length - 10 } : {}) } : {}),
+  };
+}
+
 mcp.tool("summarize_project_emails", {
   description:
-    "Pull the most recent filed emails for a project WITH full bodies, to summarize the " +
-    "correspondence. Defaults to the 12 newest. Also returns unansweredEmails, worked out from the " +
+    "Pull the most recent filed emails for a project with what each sender wrote, to summarize the " +
+    "correspondence. Each body is that email's own text; the earlier messages it quotes are listed by sender and date " +
+    "(read_email returns the whole chain split by author). Defaults to the 12 newest. Also returns unansweredEmails, worked out from the " +
     "WHOLE log: who Setty is waiting on for a reply and who is waiting on Setty." +
     RELATED_DESC + "the newest emails across the group are returned, each with the projectNumber it is filed under.",
   inputSchema: z.object({
@@ -4243,8 +4281,10 @@ mcp.tool("summarize_project_emails", {
       emails: rows.map((r: any) => ({
         ...(pids.length > 1 ? { projectNumber: numberOf.get(String(r.project_id)) ?? r.project_id } : {}),
         date: r.email_date, direction: r.direction, from: r.from_name || r.from_address, to: r.to_addresses,
-        subject: r.subject, hasAttachments: r.has_attachments, attachments: r.attachment_names, body: emailBody(r),
+        recordId: r.record_id, subject: r.subject, hasAttachments: r.has_attachments, attachments: r.attachment_names,
+        ...summaryBody(r),
       })),
+      ...(rows.length ? { bodyNote: SUMMARY_BODY_NOTE } : {}),
     });
   },
 });
