@@ -203,7 +203,7 @@
   <button type="button" class="chip" id="fMine" aria-pressed="false" onclick="toggleMine()" title="Only items assigned to you (matched by your sign-in)">👤 Mine</button>
   <button type="button" class="chip" id="fOverdue" aria-pressed="false" onclick="toggleFlag('overdue')" title="Only open items past their due date">⏰ Overdue</button>
   <button type="button" class="chip" id="fUnassigned" aria-pressed="false" onclick="toggleFlag('unassigned')" title="Only items with nobody assigned (no team member and no subconsultant)">∅ Unassigned</button>
-  <button type="button" class="chip" id="fUnrev" aria-pressed="false" onclick="toggleUnrev()" title="Only auto-imported items nobody has confirmed yet">📥 Unreviewed</button>
+  <button type="button" class="chip" id="fUnrev" hidden aria-pressed="false" onclick="toggleUnrev()" title="Only auto-imported items nobody has confirmed yet">📥 Unreviewed</button>
   <button type="button" class="chip" id="fReady" aria-pressed="false" onclick="toggleReady()" title="Answered by the engineer and waiting for someone to issue it to the contractor">📤 Ready to issue</button>
   <button class="ghost" onclick="clearFilters()" title="Back to the default view: all types, all disciplines, open items">Reset</button>
   <span id="filterCount" role="status" class="muted" style="font-size:13px"></span>
@@ -449,7 +449,7 @@ async function init(){
   try{ placePill(); }catch(e){}
   document.getElementById("fDisc").innerHTML = `<option value="all">All disciplines</option><option value="__unset__">(unset)</option>`+ALL_DISC.map(d=>`<option>${esc(d)}</option>`).join("");
   const opt=s=>`<option>${esc(s)}</option>`;
-  document.getElementById("fStatus").innerHTML = `<option value="all">All statuses</option><option value="__open__">Open (active)</option><option value="__unreviewed__">Unreviewed (auto-imported)</option>`+
+  document.getElementById("fStatus").innerHTML = `<option value="all">All statuses</option><option value="__open__">Open (active)</option>${UNREVIEWED_FILTER_ON?`<option value="__unreviewed__">Unreviewed (auto-imported)</option>`:""}`+
     `<optgroup label="RFI statuses">${RFI_STATUSES.map(opt).join("")}</optgroup><optgroup label="Submittal statuses">${SUB_STATUSES.map(opt).join("")}</optgroup>`;
   document.getElementById("fStatus").value = FILTER.status;
   try{
@@ -663,13 +663,17 @@ window.addEventListener("pagehide", ()=>{ try{ if(PROJECTS.length) saveView(); }
 function syncFilterUi(){
   const g=id=>document.getElementById(id);
   g("fType").value=FILTER.type; g("fDisc").value=FILTER.disc; g("fStatus").value=FILTER.status; if(g("fText").value.toLowerCase()!==FILTER.text) g("fText").value=FILTER.text;
-  g("fMine").setAttribute("aria-pressed",String(!!FILTER.mine)); g("fUnrev").setAttribute("aria-pressed",String(FILTER.status==="__unreviewed__")); g("fReady").setAttribute("aria-pressed",String(!!FILTER.ready));
+  if(!UNREVIEWED_FILTER_ON&&FILTER.status==="__unreviewed__") FILTER.status="__open__"; /* a saved view must not leave a filter on with no control to clear it */
+  g("fMine").setAttribute("aria-pressed",String(!!FILTER.mine)); g("fUnrev").hidden=!UNREVIEWED_FILTER_ON; g("fUnrev").setAttribute("aria-pressed",String(FILTER.status==="__unreviewed__")); g("fReady").setAttribute("aria-pressed",String(!!FILTER.ready));
   g("fOverdue").setAttribute("aria-pressed",String(!!FILTER.overdue)); g("fUnassigned").setAttribute("aria-pressed",String(!!FILTER.unassigned));
 }
 // Reset = back to the view the page opens on (open items), not "everything".
 function clearFilters(){ FILTER=FILTER_DEFAULT(); syncFilterUi(); renderProject(); }
 function toggleMine(){ if(!FILTER.mine&&!myIdentity()){ toast("Sign in so the Mine filter knows who you are.", false); return; } FILTER.mine=!FILTER.mine; syncFilterUi(); renderProject(); }
-function toggleUnrev(){ FILTER.status=FILTER.status==="__unreviewed__"?"__open__":"__unreviewed__"; syncFilterUi(); renderProject(); }
+// The Unreviewed filter is hidden for now along with the import panel (2026-12-11);
+// set this to true to bring back the chip, the status option and the count link.
+var UNREVIEWED_FILTER_ON=false;
+function toggleUnrev(){ if(!UNREVIEWED_FILTER_ON) return; FILTER.status=FILTER.status==="__unreviewed__"?"__open__":"__unreviewed__"; syncFilterUi(); renderProject(); }
 function toggleReady(){ FILTER.ready=!FILTER.ready; syncFilterUi(); renderProject(); }
 function toggleFlag(k){ FILTER[k]=!FILTER[k]; syncFilterUi(); renderProject(); }
 // Overdue = still ours to answer, confirmed, and past its due date (the same rule the row chip and the counts use).
@@ -859,7 +863,7 @@ function renderSection(kind, title, logged, inbox){
   const shown=sortForDisplay(kind, logged.filter(passFilter));
   const am=CURRENT.allMode;
   const late=logged.filter(r=>{const s=dueState(kind,r);return s&&s.cls==="late"&&daysUntil(r.dueDate)<0;}).length, unrev=logged.filter(isUnreviewed).length, ready=logged.filter(isAnswerReady).length, unasg=logged.filter(r=>OPEN_STATUSES.includes(r.status||"")&&isUnassigned(r)).length;
-  let html=`<div class="head"><h2>${title}</h2><span class="count">${shown.length===logged.length?logged.length:shown.length+" of "+logged.length} logged${late?` · <button type="button" class="countbtn late" onclick="toggleFlag('overdue')" title="Show only the overdue items (click again to clear)">${late} overdue</button>`:""}${unrev?` · <button type="button" class="countbtn unrev" onclick="toggleUnrev()" title="Show only the unreviewed items">${unrev} unreviewed</button>`:""}${ready?` · <button type="button" class="countbtn" style="color:var(--due-ok);font-weight:700" onclick="toggleReady()" title="Show only the items ready to issue">${ready} ready to issue</button>`:""}${unasg?` · <button type="button" class="countbtn" onclick="toggleFlag('unassigned')" title="Show only the open items with nobody assigned">${unasg} unassigned</button>`:""}${news.length?` · ${news.length} to import`:""}</span><span class="spacer"></span>`+
+  let html=`<div class="head"><h2>${title}</h2><span class="count">${shown.length===logged.length?logged.length:shown.length+" of "+logged.length} logged${late?` · <button type="button" class="countbtn late" onclick="toggleFlag('overdue')" title="Show only the overdue items (click again to clear)">${late} overdue</button>`:""}${unrev&&UNREVIEWED_FILTER_ON?` · <button type="button" class="countbtn unrev" onclick="toggleUnrev()" title="Show only the unreviewed items">${unrev} unreviewed</button>`:""}${ready?` · <button type="button" class="countbtn" style="color:var(--due-ok);font-weight:700" onclick="toggleReady()" title="Show only the items ready to issue">${ready} ready to issue</button>`:""}${unasg?` · <button type="button" class="countbtn" onclick="toggleFlag('unassigned')" title="Show only the open items with nobody assigned">${unasg} unassigned</button>`:""}${news.length?` · ${news.length} to import`:""}</span><span class="spacer"></span>`+
     `<button class="ghost" style="font-size:12px" onclick="exportCSV('${kind}')">⬇ CSV</button>`+
     (am?`<span class="muted" style="font-size:12px">pick one project to add ${IMPORT_PANEL_ON?"/ import":"an item"}</span>`:
        `<a href="${esc(caBackloadSeatUrl(kind, CURRENT.proj.name||"", CURRENT.proj.number||""))}" target="_blank" rel="noreferrer" title="For items still in Newforma: open a Claude seat to find the filed PDF / notification email, log it here (backfill), then review it against the current set and specs." style="font-size:12px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;color:var(--accent);font-weight:600">🤖 Log from filed PDF/email</a>`+

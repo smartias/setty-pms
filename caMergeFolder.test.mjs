@@ -128,3 +128,13 @@ test("the Tracker's import panel is off, and GC / sub suggest the project's comp
   assert.ok(tr.includes("if(!IMPORT_PANEL_ON) inbox=[];"), "nothing to import is ever drawn");
   assert.ok(tr.includes('list="caCompanyList"') && tr.includes('<datalist id="caCompanyList">'));
 });
+
+test("the Tracker's Unreviewed filter is hidden with one switch, and a saved view cannot leave it on", () => {
+  const tr = readFileSync(new URL("./RFISubmittalSync_Preview.html", import.meta.url), "utf8");
+  assert.ok(tr.includes("var UNREVIEWED_FILTER_ON=false;"));
+  assert.ok(/id="fUnrev" hidden /.test(tr), "the chip starts hidden");
+  assert.ok(tr.includes('g("fUnrev").hidden=!UNREVIEWED_FILTER_ON;'));
+  assert.ok(tr.includes('${UNREVIEWED_FILTER_ON?`<option value="__unreviewed__">'), "no Unreviewed entry in the status list");
+  assert.ok(tr.includes("${unrev&&UNREVIEWED_FILTER_ON?"), "no 'N unreviewed' link in the section head");
+  assert.ok(tr.includes('if(!UNREVIEWED_FILTER_ON&&FILTER.status==="__unreviewed__") FILTER.status="__open__";'));
+});
