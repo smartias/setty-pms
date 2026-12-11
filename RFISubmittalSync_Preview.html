@@ -847,7 +847,13 @@ function renderProject(){
   const d=FILTER_DEFAULT(); const filtered=Object.keys(d).some(k=>FILTER[k]!==d[k]);
   document.getElementById("filterCount").textContent = filtered? `showing ${shownTot} of ${total}` : "";
 }
+/* The "To import from portal emails" panel is switched off for now (it
+   confused people; to be reworked). Everything behind it is still here: set
+   this to true to bring the panel back. Items are logged with "+ Add" or
+   "Log from filed PDF/email", as in the PMS. */
+const IMPORT_PANEL_ON=false;
 function renderSection(kind, title, logged, inbox){
+  if(!IMPORT_PANEL_ON) inbox=[];
   const sec=document.createElement("section"); sec.className="sec";
   const news=inbox.filter(i=>i.verdict==="new");
   const shown=sortForDisplay(kind, logged.filter(passFilter));
@@ -855,7 +861,7 @@ function renderSection(kind, title, logged, inbox){
   const late=logged.filter(r=>{const s=dueState(kind,r);return s&&s.cls==="late"&&daysUntil(r.dueDate)<0;}).length, unrev=logged.filter(isUnreviewed).length, ready=logged.filter(isAnswerReady).length, unasg=logged.filter(r=>OPEN_STATUSES.includes(r.status||"")&&isUnassigned(r)).length;
   let html=`<div class="head"><h2>${title}</h2><span class="count">${shown.length===logged.length?logged.length:shown.length+" of "+logged.length} logged${late?` · <button type="button" class="countbtn late" onclick="toggleFlag('overdue')" title="Show only the overdue items (click again to clear)">${late} overdue</button>`:""}${unrev?` · <button type="button" class="countbtn unrev" onclick="toggleUnrev()" title="Show only the unreviewed items">${unrev} unreviewed</button>`:""}${ready?` · <button type="button" class="countbtn" style="color:var(--due-ok);font-weight:700" onclick="toggleReady()" title="Show only the items ready to issue">${ready} ready to issue</button>`:""}${unasg?` · <button type="button" class="countbtn" onclick="toggleFlag('unassigned')" title="Show only the open items with nobody assigned">${unasg} unassigned</button>`:""}${news.length?` · ${news.length} to import`:""}</span><span class="spacer"></span>`+
     `<button class="ghost" style="font-size:12px" onclick="exportCSV('${kind}')">⬇ CSV</button>`+
-    (am?`<span class="muted" style="font-size:12px">pick one project to add / import</span>`:
+    (am?`<span class="muted" style="font-size:12px">pick one project to add ${IMPORT_PANEL_ON?"/ import":"an item"}</span>`:
        `<a href="${esc(caBackloadSeatUrl(kind, CURRENT.proj.name||"", CURRENT.proj.number||""))}" target="_blank" rel="noreferrer" title="For items still in Newforma: open a Claude seat to find the filed PDF / notification email, log it here (backfill), then review it against the current set and specs." style="font-size:12px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;color:var(--accent);font-weight:600">🤖 Log from filed PDF/email</a>`+
        `<button class="primary" onclick="openEditor('${kind}',null)">+ Add ${kind==='rfi'?'RFI':'Submittal'}</button>`)+`</div>`;
   const updates=inbox.filter(i=>i.verdict==="update");
@@ -878,7 +884,7 @@ function renderSection(kind, title, logged, inbox){
       `<table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`+
       `<div class="actions"><button class="primary" onclick="importSelected('${kind}')">Import selected → log</button><span class="muted" style="font-size:12px">Tick the new ones, then import. Already-logged items are skipped.${staleCount?` <b>${staleCount} unticked</b>: their latest portal email is over ${STALE_IMPORT_DAYS} days old and no closing notice is on file, so they would import as open with no way to know. Tick those only if they really are still open.`:""}</span></div></div>`;
   }
-  if(!logged.length){ html+=`<div class="empty">No ${kind}s logged yet. Click “+ Add ${kind==='rfi'?'RFI':'Submittal'}” to log one, or import from the portal emails above.</div>`; }
+  if(!logged.length){ html+=`<div class="empty">No ${kind}s logged yet. Click “+ Add ${kind==='rfi'?'RFI':'Submittal'}” to log one${IMPORT_PANEL_ON?", or import from the portal emails above":""}.</div>`; }
   else {
     const T=(k,l)=>sortTh(kind,k,l);
     const head = kind==="rfi" ? T("number","RFI")+T("title","Title")+T("discipline","Discipline")+T("from","From")+T("assigned","Assigned")+T("received","Received")+T("due","Due")+T("status","Status")
@@ -1175,6 +1181,12 @@ async function openEditor(kind, id){
   if(isNew){ rec = kind==="rfi"?blankRFI():blankSub(); rec.number = nextNumber(kind, list); }
   else { rec = list.find(r=>r.id===id); if(!rec) return; }
   const projId = rec.__projId||CURRENT.proj.id;
+  // Companies already used on this project's items feed the GC / Subcontractor
+  // suggestions, and a new item opens with the GC used most.
+  const sameProj=[...(CURRENT.rfis||[]),...(CURRENT.submittals||[])].filter(r=>(r.__projId||CURRENT.proj.id)===projId);
+  const coCount={}; const coNames=[]; sameProj.forEach(r=>{ [r.fromGc,r.fromSub,r.from].forEach(c=>{ c=String(c||"").trim(); if(c&&!coNames.includes(c)) coNames.push(c); }); if(r.fromGc) coCount[r.fromGc]=(coCount[r.fromGc]||0)+1; });
+  if(isNew&&!rec.fromGc) rec.fromGc=Object.keys(coCount).sort((a,b)=>coCount[b]-coCount[a])[0]||"";
+  const coList=`<datalist id="caCompanyList">${coNames.map(c=>`<option value="${esc(c)}"></option>`).join("")}</datalist>`;
   if(isNew){ const dd=(CURRENT.dueDays&&CURRENT.dueDays[projId])||{}; rec.dueDate=addWD(rec.dateReceived, kind==="rfi"?(dd.rfi||5):(dd.sub||10)); }
   const seq=++EDIT_SEQ;
   EDIT={kind,isNew,id:rec.id,projId,seq,projName:rec.__projName||CURRENT.proj.name||"",projNum:rec.__projNum||((CURRENT.proj&&CURRENT.proj.number)||""),ai:(rec.aiReview||null),dismissAi:false,sheetRefsWork:(rec.sheetRefs||[]).map(x=>({...x}))};
@@ -1191,7 +1203,7 @@ async function openEditor(kind, id){
     // Mechanical, or Approved.
     if(f.sel) input=`<select id="f_${f.k}">${f.sel.includes(v)?"":`<option value="${esc(v)}" selected>${v===""?"— not set —":esc(v)}</option>`}${f.sel.map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select>`;
     else if(f.ta) input=`<textarea id="f_${f.k}">${esc(v)}</textarea>`;
-    else input=`<input id="f_${f.k}" type="${f.t||"text"}" value="${esc(v)}">`;
+    else input=`<input id="f_${f.k}" type="${f.t||"text"}" value="${esc(v)}"${(f.k==="from"||f.k==="fromGc"||f.k==="fromSub")?' list="caCompanyList"':""}>${f.k==="from"?coList:""}`;
     const req=REQUIRED[kind].some(([k])=>k===f.k);
     return `<div class="fld ${f.full?"full":""}"><label for="f_${f.k}">${esc(f.l)}${req?` <span class="req" title="Required" aria-hidden="true">*</span>`:""}</label>${req?input.replace(/^<(input|textarea|select) /, '<$1 aria-required="true" '):input}</div>`;
   }).join("");
