@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v254-rfi-prime-gc-split";
+    window.__appVersion = "2026-12-11-pms-v255-rfi-company-pulldowns";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12145,20 +12145,101 @@ function caNumberTakenBy(number, items, selfId) {
   const L = window.PrimeCa;
   try { return L && L.caNumberTaken ? L.caNumberTaken(number, items, selfId) : null; } catch (e) { return null; }
 }
-// Companies for the RFI/submittal "GC / Prime" and "Originated by" pickers:
-// this project's companies first (prime, subs, directory), then the global
-// Clients directory. Shaped like Clients entries for CompanyTypeahead.
-function caCompanyOptions(project, clients) {
-  const seen = new Set(); const out = [];
-  getProjectCompanies(project || {}).forEach(c => {
-    const k = c.name.toLowerCase();
-    if (!seen.has(k)) { seen.add(k); out.push({ id: "proj:" + k, name: c.name, contacts: [] }); }
-  });
-  (clients || []).forEach(c => {
-    const k = String((c && c.name) || "").trim().toLowerCase();
-    if (k && !seen.has(k)) { seen.add(k); out.push(c); }
-  });
+// Companies for the RFI/submittal "Received from", "General Contractor" and
+// "Subcontractor" pull-downs: only this project's companies (prime, client,
+// owner, Setty's subs, the project directory), never the firm-wide Clients
+// list, with the roles in `prefer` first. Setty itself is left out.
+const CA_GC_ROLES = ["General Contractor", "Construction Manager"];
+const CA_SUB_ROLES = ["Trade Contractor", "Sub (to other)"];
+const CA_PRIME_ROLES = ["Prime", "Client", "Owner/Agency"];
+function caCompanyChoices(project, prefer) {
+  const p = project || {};
+  const list = getProjectCompanies(p).filter(c => !isSettyFirm(c.name))
+    .map((c, i) => ({ name: c.name, roles: getCompanyRoles(c.name, p), i }));
+  // The prime, client and owner go last on lists that do not ask for them:
+  // they are almost never the GC or a trade sub.
+  const rank = c => {
+    const k = prefer.findIndex(r => c.roles.includes(r));
+    if (k >= 0) return k;
+    return c.roles.some(r => CA_PRIME_ROLES.includes(r)) ? prefer.length + 1 : prefer.length;
+  };
+  return list.sort((a, b) => rank(a) - rank(b) || a.i - b.i);
+}
+// The project's GC: a directory company marked General Contractor (or CM),
+// else the GC most often recorded on this project's RFIs and submittals.
+function caDefaultGc(project) {
+  const p = project || {};
+  const typed = caCompanyChoices(p, CA_GC_ROLES).find(c => c.roles.some(r => CA_GC_ROLES.includes(r)));
+  if (typed) return typed.name;
+  const n = {};
+  [...(p.rfis || []), ...(p.submittals || [])].forEach(x => { if (x && x.fromGc) n[x.fromGc] = (n[x.fromGc] || 0) + 1; });
+  return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || "";
+}
+// An item as the modal opens it: an empty GC filled from the project, and an
+// empty "Received from" set to the prime (not on prime jobs, where it is the
+// contractor).
+function caWithCompanyDefaults(item, project, isPrime) {
+  const out = { ...item };
+  if (!out.fromGc) { const gc = caDefaultGc(project); if (gc) out.fromGc = gc; }
+  if (!out.from && !isPrime && project && project.prime && !isSettyFirm(project.prime)) out.from = project.prime;
   return out;
+}
+// On save: a GC or sub that is new to the project joins its directory, and a
+// company with no role yet is marked General Contractor / Trade Contractor,
+// so the next RFI defaults to it and the Directory tab shows the role.
+function caRememberCompanies(project, item) {
+  let p = project;
+  const pairs = [[item && item.fromGc, "General Contractor"], [item && item.fromSub, "Trade Contractor"]];
+  for (const [name, type] of pairs) {
+    const t = String(name || "").trim();
+    if (!t || isSettyFirm(t)) continue;
+    const key = t.toLowerCase();
+    if (!getProjectCompanies(p).some(c => c.name.toLowerCase() === key)) {
+      p = { ...p, directory: [...(p.directory || []), newDirectoryEntry({ company: t, type, notes: "Added from the RFI/submittal log" })] };
+    }
+    if (!getCompanyAutoRoles(t, p).length && !(p.directoryCompanyTypes || {})[key]) {
+      p = { ...p, directoryCompanyTypes: { ...(p.directoryCompanyTypes || {}), [key]: type } };
+    }
+  }
+  return p;
+}
+// A short pull-down of the project's companies with "Add new company" at the
+// bottom. A value entered before (older records often hold a person's name)
+// stays listed as entered.
+function CaCompanySelect({ value, onChange, choices, ariaLabel, emptyLabel }) {
+  const [adding, setAdding] = React.useState(false);
+  const [draft, setDraft] = React.useState("");
+  const v = String(value || "");
+  const hit = choices.find(c => c.name.toLowerCase() === v.trim().toLowerCase());
+  function commit() {
+    const t = draft.trim();
+    if (t) { const same = choices.find(c => c.name.toLowerCase() === t.toLowerCase()); onChange(same ? same.name : t); }
+    setAdding(false); setDraft("");
+  }
+  if (adding) {
+    return (
+      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} placeholder="New company name"
+          aria-label={"New company: " + ariaLabel}
+          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") { e.stopPropagation(); setAdding(false); } }}
+          style={{ flex: 1, minWidth: 0 }} />
+        <Btn small onClick={commit}>Add</Btn>
+        <Btn small variant="ghost" onClick={() => { setAdding(false); setDraft(""); }}>Cancel</Btn>
+      </div>
+    );
+  }
+  return (
+    <select value={hit ? hit.name : v} aria-label={ariaLabel} style={{ width: "100%" }}
+      onChange={e => { if (e.target.value === "__add__") { setDraft(""); setAdding(true); } else onChange(e.target.value); }}>
+      <option value="">{emptyLabel || "— None —"}</option>
+      {v && !hit && <option value={v}>{v} (as entered)</option>}
+      {choices.map(c => {
+        const roles = c.roles.filter(r => r !== "Other");
+        return <option key={c.name} value={c.name}>{c.name}{roles.length ? " — " + roles.join(", ") : ""}</option>;
+      })}
+      <option value="__add__">{"＋ Add new company…"}</option>
+    </select>
+  );
 }
 // The project with a new RFI/submittal appended and the high-water mark bumped.
 function caWithNewItem(project, type, item) {
@@ -12353,8 +12434,11 @@ function isProcoreRfi(project, item) {
 }
 // ── end REPLY IN PROCORE helpers ──
 
-function RFIDetailModal({ item, project, staff, clients, onAddClient, onSave, onClose, type }) {
-  const [form, setForm] = useState({ ...item });
+function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }) {
+  // Empty company fields open filled from the project (caWithCompanyDefaults);
+  // that alone is not an unsaved change.
+  const initialForm = React.useMemo(() => caWithCompanyDefaults(item, project, caSettyIsPrime(project)), []);
+  const [form, setForm] = useState(initialForm);
   const [emailStatus, setEmailStatus] = useState("idle");
   const [emailMsg, setEmailMsg] = useState("");
   // Policy: an item goes to a Setty engineer with the Claude review already on
@@ -12367,7 +12451,7 @@ function RFIDetailModal({ item, project, staff, clients, onAddClient, onSave, on
   // What was last written to the project: the item as opened, then whatever
   // an action that saves at once wrote (persist). Closing compares the form
   // with it, so typed-but-unsaved edits get a Save / Discard prompt.
-  const savedSig = React.useRef(JSON.stringify(item));
+  const savedSig = React.useRef(JSON.stringify(initialForm));
   const [closeAsk, setCloseAsk] = useState(false);
   function persist(next) { savedSig.current = JSON.stringify(next); if (onSave) onSave(next); }
   function requestClose() { if (JSON.stringify(formRef.current) !== savedSig.current) setCloseAsk(true); else onClose(); }
@@ -12718,7 +12802,9 @@ function RFIDetailModal({ item, project, staff, clients, onAddClient, onSave, on
   const staffList = project.teamMembers || [];
   const subList = (project.subconsultants || []);
   const companyName = contactCompanyName(project) || "";
-  const companyOpts = React.useMemo(() => caCompanyOptions(project, clients), [project, clients]);
+  const primeChoices = React.useMemo(() => caCompanyChoices(project, isPrimeJob ? CA_GC_ROLES : CA_PRIME_ROLES), [project, isPrimeJob]);
+  const gcChoices = React.useMemo(() => caCompanyChoices(project, CA_GC_ROLES), [project]);
+  const subChoices = React.useMemo(() => caCompanyChoices(project, CA_SUB_ROLES), [project]);
   const company = (clients || []).find(c => c.name && c.name.toLowerCase() === companyName.toLowerCase());
   const clientContacts = company ? (company.contacts || []) : [];
 
@@ -13151,19 +13237,16 @@ function RFIDetailModal({ item, project, staff, clients, onAddClient, onSave, on
               The GC is not the prime: on a job where Setty is a sub to an
               architect, the architect is the prime and the GC is separate. */}
           <Field label={isPrimeJob ? "Received from" : "Received from (Prime)"}>
-            <CompanyTypeahead value={form.from || ""} onChange={v => setF("from", v)}
-              clients={companyOpts} filter="prime" onAddClient={onAddClient}
-              placeholder={isPrimeJob ? "Contractor (GC)…" : (project.prime || companyName || "Pick or type a company…")} />
+            <CaCompanySelect value={form.from} onChange={v => setF("from", v)} choices={primeChoices} ariaLabel="Received from" />
           </Field>
           <Field label="General Contractor">
-            <CompanyTypeahead value={form.fromGc || ""} onChange={v => setF("fromGc", v)}
-              clients={companyOpts} filter="gc" onAddClient={onAddClient}
-              placeholder="Pick or type the GC…" />
+            <CaCompanySelect value={form.fromGc} onChange={v => setF("fromGc", v)} choices={gcChoices} ariaLabel="General Contractor" />
+            {!form.fromGc && !caDefaultGc(project) && (
+              <div style={{ fontSize: 11, color: P.textDim, marginTop: 3 }}>Pick the GC once: it is saved to the project directory as the General Contractor and filled in on every new item.</div>
+            )}
           </Field>
           <Field label="Subcontractor (originated by)">
-            <CompanyTypeahead value={form.fromSub || ""} onChange={v => setF("fromSub", v)}
-              clients={companyOpts} filter="sub" onAddClient={onAddClient}
-              placeholder="e.g. the electrical sub (optional)" />
+            <CaCompanySelect value={form.fromSub} onChange={v => setF("fromSub", v)} choices={subChoices} ariaLabel="Subcontractor" emptyLabel={"— None / not known —"} />
           </Field>
 
           {/* Discipline */}
@@ -14852,7 +14935,7 @@ function CaInlineAssign({ item, staffList, onPatch, suggest }) {
 // Row click opens the item, except on the row's own buttons and links.
 function caRowClick(e, open) { if (!(e.target.closest && e.target.closest("button, a, input, select, label, [role=group]"))) open(); }
 
-function RFIsView({ project, onChange, staff, clients, onAddClient }) {
+function RFIsView({ project, onChange, staff, clients }) {
   const rfis = project.rfis || [];
   const [editing, setEditing] = useState(null);
   const [ls, patchLs, resetLs] = useCaListState("rfi", project.id);
@@ -14903,7 +14986,7 @@ function RFIsView({ project, onChange, staff, clients, onAddClient }) {
   }
 
   function saveRFI(updated) {
-    onChange({ ...project, rfis: rfis.map(r => r.id === updated.id ? updated : r) });
+    onChange(caRememberCompanies({ ...project, rfis: rfis.map(r => r.id === updated.id ? updated : r) }, updated));
   }
 
   function deleteRFI(id) {
@@ -15027,7 +15110,6 @@ function RFIsView({ project, onChange, staff, clients, onAddClient }) {
           project={project}
           staff={staff}
           clients={clients}
-          onAddClient={onAddClient}
           type="rfi"
           onSave={saveRFI}
           onClose={() => setEditing(null)}
@@ -15039,7 +15121,7 @@ function RFIsView({ project, onChange, staff, clients, onAddClient }) {
 
 // ─── SUBMITTALS VIEW ──────────────────────────────────────────────────────────
 
-function SubmittalsView({ project, onChange, staff, clients, onAddClient }) {
+function SubmittalsView({ project, onChange, staff, clients }) {
   const subs = project.submittals || [];
   const register = project.submittalRegister || [];
   const [editing, setEditing] = useState(null);
@@ -15093,7 +15175,7 @@ function SubmittalsView({ project, onChange, staff, clients, onAddClient }) {
   }
 
   function saveSubmittal(updated) {
-    onChange({ ...project, submittals: subs.map(s => s.id === updated.id ? updated : s) });
+    onChange(caRememberCompanies({ ...project, submittals: subs.map(s => s.id === updated.id ? updated : s) }, updated));
   }
 
   function deleteSubmittal(id) {
@@ -15276,7 +15358,6 @@ function SubmittalsView({ project, onChange, staff, clients, onAddClient }) {
           project={project}
           staff={staff}
           clients={clients}
-          onAddClient={onAddClient}
           type="submittal"
           onSave={saveSubmittal}
           onClose={() => setEditing(null)}
@@ -24515,8 +24596,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Projections" && <ProjectionsView project={project} />}
         {tab === "Financials" && <FinancialsView project={project} onChange={onUpdate} clients={clients} onUpdateClient={onUpdateClient} />}
         {tab === "Change Orders" && <ChangeOrdersView project={project} onChange={onUpdate} />}
-        {tab === "RFIs" && <RFIsView project={project} onChange={onUpdate} staff={staff} clients={clients} onAddClient={onAddClient} />}
-        {tab === "Submittals" && <SubmittalsView project={project} onChange={onUpdate} staff={staff} clients={clients} onAddClient={onAddClient} />}
+        {tab === "RFIs" && <RFIsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
+        {tab === "Submittals" && <SubmittalsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
         {tab === "Construction Changes" && <ConstructionChangesView project={project} onChange={onUpdate} />}
         {tab === "Closeout" && <CloseoutView project={project} onChange={onUpdate} />}
         {tab === "Contract" && <ContractView project={project} onChange={onUpdate} onEagerSave={onEagerSave} contractExpSyncState={contractExpSyncState} contractExpSyncMsg={contractExpSyncMsg} onSyncContractExp={syncContractExpiration} termContracts={termContracts} clients={clients} onUpdateClient={onUpdateClient} />}
@@ -28405,7 +28486,7 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
         type="rfi"
         onSave={updated => {
           const p = dashRfiModal.project;
-          onUpdateProject({ ...p, rfis: (p.rfis || []).map(r => r.id === updated.id ? updated : r) });
+          onUpdateProject(caRememberCompanies({ ...p, rfis: (p.rfis || []).map(r => r.id === updated.id ? updated : r) }, updated));
         }}
         onClose={() => setDashRfiModal(null)}
       />
@@ -28419,7 +28500,7 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
         type="submittal"
         onSave={updated => {
           const p = dashSubModal.project;
-          onUpdateProject({ ...p, submittals: (p.submittals || []).map(s => s.id === updated.id ? updated : s) });
+          onUpdateProject(caRememberCompanies({ ...p, submittals: (p.submittals || []).map(s => s.id === updated.id ? updated : s) }, updated));
         }}
         onClose={() => setDashSubModal(null)}
       />
@@ -36883,7 +36964,7 @@ function MyProjectsView({ projects, staff, onUpdateStaff, onUpdateProject, onNav
         type="rfi"
         onSave={updated => {
           const p = rfiModal.project;
-          onUpdateProject({ ...p, rfis: (p.rfis||[]).map(r => r.id===updated.id ? updated : r) });
+          onUpdateProject(caRememberCompanies({ ...p, rfis: (p.rfis||[]).map(r => r.id===updated.id ? updated : r) }, updated));
         }}
         onClose={() => setRfiModal(null)}
       />
@@ -36897,7 +36978,7 @@ function MyProjectsView({ projects, staff, onUpdateStaff, onUpdateProject, onNav
         type="submittal"
         onSave={updated => {
           const p = subModal.project;
-          onUpdateProject({ ...p, submittals: (p.submittals||[]).map(s => s.id===updated.id ? updated : s) });
+          onUpdateProject(caRememberCompanies({ ...p, submittals: (p.submittals||[]).map(s => s.id===updated.id ? updated : s) }, updated));
         }}
         onClose={() => setSubModal(null)}
       />
@@ -37371,7 +37452,7 @@ function StaffDirectoryView({ staff, onUpdateStaff, projects = [], onNavigateToP
         type="rfi"
         onSave={updated => {
           const p = staffRfiModal.project;
-          onUpdateProject && onUpdateProject({ ...p, rfis: (p.rfis||[]).map(r => r.id===updated.id ? updated : r) });
+          onUpdateProject && onUpdateProject(caRememberCompanies({ ...p, rfis: (p.rfis||[]).map(r => r.id===updated.id ? updated : r) }, updated));
         }}
         onClose={() => setStaffRfiModal(null)}
       />
@@ -37385,7 +37466,7 @@ function StaffDirectoryView({ staff, onUpdateStaff, projects = [], onNavigateToP
         type="submittal"
         onSave={updated => {
           const p = staffSubModal.project;
-          onUpdateProject && onUpdateProject({ ...p, submittals: (p.submittals||[]).map(s => s.id===updated.id ? updated : s) });
+          onUpdateProject && onUpdateProject(caRememberCompanies({ ...p, submittals: (p.submittals||[]).map(s => s.id===updated.id ? updated : s) }, updated));
         }}
         onClose={() => setStaffSubModal(null)}
       />
