@@ -703,7 +703,10 @@ function passFilter(r){
 // Unreviewed = appended by the connector's scheduled intake (intakeReviewed:false)
 // and not yet confirmed by a person. Same rule as the main PMS: badged, and not
 // counted as overdue until confirmed.
-function isUnreviewed(r){ return !!r && r.intakeReviewed===false; }
+// While UNREVIEWED_FILTER_ON is false the Tracker treats an auto-logged item like any
+// other: no badge, no Confirm bar, and it counts as overdue. The stored intakeReviewed
+// flag is left alone, so the PMS still shows it and switching this back on restores it.
+function isUnreviewed(r){ return UNREVIEWED_FILTER_ON && !!r && r.intakeReviewed===false; }
 function isOpenItem(kind, r){ return (kind==="rfi"?RFI_OPEN:SUB_OPEN).includes((r&&r.status)||""); }
 /* ---- Claude review status ----
    "Send for review" only opens a Claude tab, so nothing would otherwise tell
