@@ -856,9 +856,11 @@ function renderProject(){
 }
 /* The "To import from portal emails" panel is switched off for now (it
    confused people; to be reworked). Everything behind it is still here: set
-   this to true to bring the panel back. Items are logged with "+ Add" or
-   "Log from filed PDF/email", as in the PMS. */
+   this to true to bring the panel back. Items are logged with "+ Add". */
 const IMPORT_PANEL_ON=false;
+/* "Log from filed PDF/email" (opens a Claude seat that logs the item) is off
+   too for now, so everything is typed in with "+ Add". Set to true to show it. */
+const LOG_FROM_FILED_ON=false;
 function renderSection(kind, title, logged, inbox){
   if(!IMPORT_PANEL_ON) inbox=[];
   const sec=document.createElement("section"); sec.className="sec";
@@ -869,7 +871,7 @@ function renderSection(kind, title, logged, inbox){
   let html=`<div class="head"><h2>${title}</h2><span class="count">${shown.length===logged.length?logged.length:shown.length+" of "+logged.length} logged${late?` · <button type="button" class="countbtn late" onclick="toggleFlag('overdue')" title="Show only the overdue items (click again to clear)">${late} overdue</button>`:""}${unrev&&UNREVIEWED_FILTER_ON?` · <button type="button" class="countbtn unrev" onclick="toggleUnrev()" title="Show only the unreviewed items">${unrev} unreviewed</button>`:""}${ready?` · <button type="button" class="countbtn" style="color:var(--due-ok);font-weight:700" onclick="toggleReady()" title="Show only the items ready to issue">${ready} ready to issue</button>`:""}${unasg?` · <button type="button" class="countbtn" onclick="toggleFlag('unassigned')" title="Show only the open items with nobody assigned">${unasg} unassigned</button>`:""}${news.length?` · ${news.length} to import`:""}</span><span class="spacer"></span>`+
     `<button class="ghost" style="font-size:12px" onclick="exportCSV('${kind}')">⬇ CSV</button>`+
     (am?`<span class="muted" style="font-size:12px">pick one project to add ${IMPORT_PANEL_ON?"/ import":"an item"}</span>`:
-       `<a href="${esc(caBackloadSeatUrl(kind, CURRENT.proj.name||"", CURRENT.proj.number||""))}" target="_blank" rel="noreferrer" title="For items still in Newforma: open a Claude seat to find the filed PDF / notification email, log it here (backfill), then review it against the current set and specs." style="font-size:12px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;color:var(--accent);font-weight:600">🤖 Log from filed PDF/email</a>`+
+       (!LOG_FROM_FILED_ON?"":`<a href="${esc(caBackloadSeatUrl(kind, CURRENT.proj.name||"", CURRENT.proj.number||""))}" target="_blank" rel="noreferrer" title="For items still in Newforma: open a Claude seat to find the filed PDF / notification email, log it here (backfill), then review it against the current set and specs." style="font-size:12px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;padding:7px 12px;border:1px solid var(--line);border-radius:8px;color:var(--accent);font-weight:600">🤖 Log from filed PDF/email</a>`)+
        `<button class="primary" onclick="openEditor('${kind}',null)">+ Add ${kind==='rfi'?'RFI':'Submittal'}</button>`)+`</div>`;
   const updates=inbox.filter(i=>i.verdict==="update");
   if(news.length||updates.length){
