@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v255-rfi-company-pulldowns";
+    window.__appVersion = "2026-12-11-pms-v256-merge-fields-folder-names";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3927,7 +3927,18 @@ function encodeSpPath(p) {
 // error that says what actually went wrong. Note graphFetch turns a 404 into
 // null rather than throwing, so a POST against a missing parent comes back
 // null — that is caught by the recheck and reported as a missing parent.
+// A name SharePoint accepts: control characters (a tab pasted from Newforma
+// along with an RFI title made Graph answer 400 "invalid character '\t'")
+// become a space, and trailing dots/spaces go.
+function spCleanFolderName(name) {
+  // Ordinary spacing is left alone so an existing folder is still found by name.
+  return String(name == null ? "" : name).replace(/ *[\u0000-\u001f\u007f]+ */g, " ")
+    .replace(/[\\/:*?"<>|]/g, "-").trim().replace(/[. ]+$/, "");
+}
+
 async function ensureSpSubfolder(driveId, parentPath, folderName) {
+  folderName = spCleanFolderName(folderName);
+  if (!folderName) throw new Error("The folder name is empty once characters SharePoint does not allow are removed.");
   const childPath = parentPath + "/" + folderName;
   const childUrl = "/drives/" + driveId + "/root:/" + encodeSpPath(childPath);
   try {
@@ -5452,6 +5463,23 @@ function mergeProjectThreeWay(local, lastSaved, cloud) {
   return { merged, conflicts };
 }
 
+// One array item changed on both sides: each field takes whichever side
+// changed it. null when some field was changed differently on both sides.
+function mergeItemFieldsThreeWay(l, b, c) {
+  const out = {};
+  const keys = new Set([...Object.keys(l || {}), ...Object.keys(b || {}), ...Object.keys(c || {})]);
+  for (const k of keys) {
+    const lv = (l || {})[k], bv = (b || {})[k], cv = (c || {})[k];
+    const lc = !jsonEq(lv, bv), cc = !jsonEq(cv, bv);
+    let v;
+    if (!lc) v = cv;
+    else if (!cc || jsonEq(lv, cv)) v = lv;
+    else return null;
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
 function mergeArrayByIdThreeWay(localArr, baseArr, cloudArr) {
   // Items without an id can't be 3-way merged — fall back to local + cloud union.
   const indexBy = arr => Object.fromEntries(arr.filter(x => x?.id).map(x => [x.id, x]));
@@ -5483,8 +5511,16 @@ function mergeArrayByIdThreeWay(localArr, baseArr, cloudArr) {
       else if (jsonEq(l, b)) merged.push(c);    // we didn't touch
       else if (jsonEq(c, b)) merged.push(l);    // cloud didn't touch
       else {
-        merged.push(l);                          // tentatively keep local
-        conflicts.push({ id, kind: "modify-vs-modify", local: l, cloud: c });
+        // Both changed the item: merge it field by field. Claude's review
+        // writes aiReviewStarted / aiReview on an RFI the user still has open,
+        // and that used to raise a conflict on every newly logged RFI. Only a
+        // field both sides changed differently needs a person.
+        const f = mergeItemFieldsThreeWay(l, b, c);
+        if (f) merged.push(f);
+        else {
+          merged.push(l);                        // tentatively keep local
+          conflicts.push({ id, kind: "modify-vs-modify", local: l, cloud: c });
+        }
       }
     }
     else if ( inL && !inB &&  inC) {
