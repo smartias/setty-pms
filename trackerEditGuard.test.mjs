@@ -93,7 +93,7 @@ test("the editor uses the guard: close asks first, save is single-flight and wri
     assert.ok(!src.includes("Project changed since you opened it"));
     assert.equal(src.split("await patchProject(").length - 1, 3, "writeProject (twice: first try and the one re-read) and writeArray");
     assert.match(src, /impSet\('\$\{kind\}',this\.dataset\.ext,'pick',this\.checked\)/, "import ticks are kept in state");
-    assert.match(src, /saveAssignment\(kind\);/, "the assignment email records the assignment");
+    assert.match(src, /saveAssignment\(kind\)\.then\(\(\)=>markAssignEmailed\(kind, ticked\.map\(m=>m\.id\)\)\);/, "the assignment email records the assignment, then that it was emailed");
   });
 }
 

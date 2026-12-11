@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v260-cleaner-assignment-email";
+    window.__appVersion = "2026-12-11-pms-v262-ca-emails-and-tracker-in-step";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -6910,85 +6910,17 @@ async function createOutlookDraft({ subject, bodyHtml, bodyText, metadata = null
     throw new Error(err?.error?.message || "Failed to create draft");
   }
   const msg = await res.json();
-  msg.webLink = await outlookDraftComposeLink(msg, token);
+  msg.webLink = OUTLOOK_DRAFTS_URL;
   return msg;
 }
 
-// The link that opens a new draft ready to edit and send. Graph's own webLink
-// opens the READ view, and for a draft made a moment ago Outlook on the web
-// showed "(No subject) - This message might have been moved or deleted"
-// (RFI assignment email, 2026-12-11). So: wait until Graph can read the draft
-// back, take the link from that read (the create response omits it on some
-// tenants), and ask for the compose pop-out, as the Overview email button does.
-async function outlookDraftComposeLink(msg, token) {
-  if (!msg) return "";
-  let link = msg.webLink || "";
-  if (msg.id) {
-    for (let i = 0; i < 3; i++) {
-      try {
-        const fresh = await graphFetch("GET", "/me/messages/" + encodeURIComponent(msg.id) + "?$select=webLink", undefined, token);
-        if (fresh && fresh.webLink) { link = fresh.webLink; break; }
-      } catch (e) { /* not readable yet: wait and try again */ }
-      await new Promise(r => setTimeout(r, 600));
-    }
-  }
-  return outlookComposeUrl(link);
-}
-// ── Drafts in desktop Outlook ────────────────────────────────────────────────
-// A web page cannot open a Graph draft in desktop Outlook. Classic Outlook for
-// Windows does open an .eml file that carries "X-Unsent: 1" as a NEW unsent
-// message: formatted body, recipients filled in, ready for Send. So with the
-// per-browser preference on, the email is downloaded as such a file instead of
-// being created through Graph (no second copy is left in Drafts). The new
-// Outlook and Outlook for Mac may show the file read-only, so the default
-// stays Outlook on the web.
-function emailDraftsInDesktop() {
-  try { return localStorage.getItem("pmsEmailDraftMode") === "desktop"; } catch (e) { return false; }
-}
-function setEmailDraftsInDesktop(on) {
-  try { localStorage.setItem("pmsEmailDraftMode", on ? "desktop" : "web"); } catch (e) { /* private mode: stays web */ }
-}
-function buildUnsentEml({ subject, bodyHtml, to = [], cc = [] }) {
-  const b64 = str => { let bin = ""; new TextEncoder().encode(str).forEach(b => { bin += String.fromCharCode(b); }); return btoa(bin); };
-  // RFC 2047: non-ASCII header text as base64 "encoded words", each short
-  // enough for a 76-character line, split between characters.
-  const header = text => {
-    const t = String(text || "").replace(/[\r\n]+/g, " ");
-    if (/^[\x20-\x7e]*$/.test(t)) return t;
-    const words = []; let chunk = "";
-    for (const ch of t) {
-      if (new TextEncoder().encode(chunk + ch).length > 36) { words.push(chunk); chunk = ""; }
-      chunk += ch;
-    }
-    if (chunk) words.push(chunk);
-    return words.map(w => "=?UTF-8?B?" + b64(w) + "?=").join("\r\n ");
-  };
-  const addrs = list => (list || []).map(a => String(a || "").replace(/[\r\n<>,;\s]/g, "")).filter(a => /@/.test(a)).join(", ");
-  const html = "<html><head><meta charset=\"utf-8\"></head><body>" + (bodyHtml || "") + "</body></html>";
-  const lines = ["X-Unsent: 1"];
-  if (addrs(to)) lines.push("To: " + addrs(to));
-  if (addrs(cc)) lines.push("Cc: " + addrs(cc));
-  lines.push("Subject: " + header(subject), "MIME-Version: 1.0",
-    "Content-Type: text/html; charset=\"utf-8\"", "Content-Transfer-Encoding: base64", "",
-    b64(html).replace(/(.{76})/g, "$1\r\n"));
-  return lines.join("\r\n") + "\r\n";
-}
-// Downloads the unsent email; the person opens it from the browser's
-// downloads and it comes up in Outlook as a new message.
-function downloadUnsentEml(mail, fileLabel) {
-  const name = String(fileLabel || "Email").replace(/[\u0000-\u001f\\/:*?"<>|]/g, "-").replace(/\s+/g, " ").trim().slice(0, 90) || "Email";
-  const url = URL.createObjectURL(new Blob([buildUnsentEml(mail)], { type: "message/rfc822" }));
-  const a = document.createElement("a");
-  a.href = url; a.download = name + ".eml";
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
-const EML_OPENED_MSG = "downloaded. Open it from your browser's downloads: it comes up in desktop Outlook ready to send";
-
-function outlookComposeUrl(link) {
-  if (!link || /[?&]ispopout=1\b/.test(link)) return link || "";
-  return link + (link.includes("?") ? "&" : "?") + "ispopout=1";
-}
+// Where the tab goes after a draft is made: the Drafts folder in Outlook on
+// the web, where the new draft is the top one. It used to go to the draft
+// itself (Graph's webLink, then that link with ispopout=1), and for a draft
+// made a moment ago Outlook kept answering "(No subject) - This message might
+// have been moved or deleted" (RFI assignment email, 2026-12-11, twice). The
+// folder always opens, and the same draft is in desktop Outlook's Drafts.
+const OUTLOOK_DRAFTS_URL = "https://outlook.office.com/mail/drafts";
 
 // ─── FEE CALCULATOR ──────────────────────────────────────────────────────────
 
@@ -9549,7 +9481,7 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
       }
       setEmailStatus("done");
       setEmailMsg(opened
-        ? "✓ Draft opened in a new tab — add recipients and send"
+        ? "✓ Draft made: it is the top one in your Outlook Drafts folder, opened in a new tab. Add recipients and send"
         : "✓ Draft created — find it in your Outlook Drafts folder");
       setTimeout(() => { setEmailStatus("idle"); setEmailMsg(""); }, 8000);
     } catch(e) {
@@ -12547,7 +12479,7 @@ function isProcoreRfi(project, item) {
 }
 // ── end REPLY IN PROCORE helpers ──
 
-function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }) {
+function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, autoAssignEmail }) {
   // Empty company fields open filled from the project (caWithCompanyDefaults);
   // that alone is not an unsaved change.
   const initialForm = React.useMemo(() => caWithCompanyDefaults(item, project, caSettyIsPrime(project)), []);
@@ -12558,7 +12490,6 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
   // it. "Assign to the team" with no review → warning with the review link and
   // "Assign anyway"; the sub forward never carries the review.
   const [assignWarn, setAssignWarn] = useState(false);
-  const [desktopMail, setDesktopMail] = useState(emailDraftsInDesktop);
   const [spStatus, setSpStatus] = useState("idle");
   // Latest form for async handlers (createSpFolder persists after awaits).
   const formRef = React.useRef(form); formRef.current = form;
@@ -12839,6 +12770,21 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
   }
   // Small grey caption used above each block of an email.
   const caEmailLabel = t => "<div style='font-size:11px;color:#6B7280;letter-spacing:.6px;text-transform:uppercase;margin-bottom:6px'>" + t + "</div>";
+  // The plain top of an email: a grey line saying what it is, the item as the
+  // title, one line of dates, one grey line of project facts. "RFI-331"
+  // already says what it is; a bare "331" gets the word in front.
+  function caEmailHead(kicker, dateLine, metaLine) {
+    const word = isRFI ? "RFI" : "Submittal";
+    const label = new RegExp("^" + (isRFI ? "rfi" : "sub"), "i").test(String(form.number || "")) ? caNl(form.number || "") : word + " " + caNl(form.number || "");
+    return "<div style='font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#111827;max-width:680px'>"
+      + "<div style='font-size:12px;color:#6B7280;margin-bottom:4px'>" + kicker + "</div>"
+      + "<div style='font-size:20px;font-weight:600;color:#111827;line-height:1.3'>" + label + " &middot; " + caNl((isRFI ? form.title : form.description) || "") + "</div>"
+      + (dateLine ? "<div style='font-size:14px;color:#111827;margin:8px 0 2px'>" + dateLine + "</div>" : "")
+      + (metaLine ? "<div style='font-size:12px;color:#6B7280'>" + metaLine + "</div>" : "");
+  }
+  const caEmailProjectLine = () => caNl((project.name || "") + (project.projectNumber ? " (" + project.projectNumber + ")" : ""));
+  const caEmailFoot = note => "<div style='margin-top:18px;padding-top:12px;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280'>" + note + "</div>"
+    + "<div style='margin-top:12px;font-size:11px;color:#9CA3AF'>Setty &amp; Associates</div></div>";
   function questionEmailBlock() {
     if (!isRFI || !form.description) return "";
     return "<div style='margin:18px 0;background:#F6F7F9;padding:14px 16px'>"
@@ -12927,6 +12873,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     window.location.hash = "#project:" + project.id + ":" + (isRFI ? "rfi" : "submittal") + ":" + encodeURIComponent(form.number || "");
     window.location.reload();
   }
+  // Opened by the list's "Email reviewer" button: make the email straight away.
+  // done() clears the request, so reopening the item later does not repeat it.
+  React.useEffect(() => { if (autoAssignEmail) { if (autoAssignEmail.done) autoAssignEmail.done(); draftAssignEmail(false, autoAssignEmail.win); } }, []);
   const pullReplySeatUrl = "https://claude.ai/new?q=" + encodeURIComponent([
     "Pull the reviewer's emailed reply for " + (isRFI ? "RFI" : "submittal") + " " + (form.number || "") + " on " + projLabel + " into the PMS.",
     "",
@@ -12942,14 +12891,16 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
   const company = (clients || []).find(c => c.name && c.name.toLowerCase() === companyName.toLowerCase());
   const clientContacts = company ? (company.contacts || []) : [];
 
-  async function draftAssignEmail(force) {
+  // preWin: a blank tab the list's "Email reviewer" button opened at click
+  // time (pop-up blockers only allow a tab opened by the click itself).
+  async function draftAssignEmail(force, preWin) {
+    const dropPre = () => { try { if (preWin && !preWin.closed) preWin.close(); } catch (_) {} };
     const assignees = (staffList || []).filter(s => (form.assignedTo || []).includes(s.id));
-    if (!assignees.length) { setEmailMsg("Select at least one assignee first."); setEmailStatus("error"); return; }
-    if (!ai && force !== true) { setAssignWarn(true); return; }
+    if (!assignees.length) { dropPre(); setEmailMsg("Select at least one assignee first."); setEmailStatus("error"); return; }
+    if (!ai && force !== true) { dropPre(); setAssignWarn(true); return; }
     setAssignWarn(false);
     setEmailStatus("sending");
-    const desktop = emailDraftsInDesktop();
-    const draftWin = desktop ? null : window.open("", "_blank");
+    const draftWin = preWin && !preWin.closed ? preWin : window.open("", "_blank");
     const typLabel = isRFI ? "RFI" : "Submittal";
     const esc = v => String(v == null ? "" : v).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
     // Order: what it is and when it is due, the two links, the contractor's
@@ -12992,18 +12943,11 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
         const next = { ...formRef.current, assignEmailed: { at: new Date().toISOString(), by: caWhoName() || "(unknown)", to: assignees.map(s => s.id) } };
         setForm(next); persist(next);
       };
-      if (desktop) {
-        downloadUnsentEml({ subject, bodyHtml, to: toAddrs }, typLabel + " Assignment " + form.number);
-        markEmailed();
-        setEmailStatus("done");
-        setEmailMsg("✓ Assignment email " + EML_OPENED_MSG + (toAddrs.length ? "" : " (add the recipient there)"));
-        return;
-      }
       const msg = await createOutlookDraft({ subject, bodyHtml, to: toAddrs });
       const opened = openDraftTab(msg, draftWin);
       markEmailed();
       setEmailStatus("done");
-      setEmailMsg(opened ? "✓ Assignment email opened in Outlook on the web — check it and press Send" : "✓ Assignment draft created — it is in your Outlook Drafts folder" + (toAddrs.length ? "" : " (add the recipient there)"));
+      setEmailMsg((opened ? "✓ Assignment email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ Assignment email made. It is in your Outlook Drafts folder") + (toAddrs.length ? "" : " (add the recipient there)"));
     } catch(e) { if (draftWin && !draftWin.closed) draftWin.close(); setEmailStatus("error"); setEmailMsg("✗ " + e.message); }
   }
 
@@ -13011,33 +12955,20 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     if (!form.subAssigned) { setEmailMsg("Select a sub first."); setEmailStatus("error"); return; }
     setEmailStatus("sending");
     const typLabel = isRFI ? "RFI" : "Submittal";
-    const bodyHtml = "<div style='font-family:Segoe UI,sans-serif;font-size:13px;color:#1a1a1a'>"
-      + "<div style='border-bottom:3px solid #1F3864;padding-bottom:10px;margin-bottom:16px'>"
-        + "<div style='font-size:22px;font-weight:900;color:#C00000;letter-spacing:2px'>SETTY</div>"
-        + "<div style='font-size:8px;color:#44546A;letter-spacing:1px'>&amp; ASSOCIATES, LTD, PC</div></div>"
-      + "<p>Please review the attached " + typLabel + " and provide your response by the date indicated.</p>"
-      + "<table style='border-collapse:collapse;width:100%;font-size:13px;margin-bottom:16px'>"
-        + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700;width:160px'>Project</td><td style='padding:8px 12px'>" + (project.name || "—") + "</td></tr>"
-        + "<tr><td style='padding:8px 12px;font-weight:700'>" + typLabel + " #</td><td style='padding:8px 12px'>" + form.number + "</td></tr>"
-        + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700'>Description</td><td style='padding:8px 12px'>" + (isRFI ? form.title : form.description) + "</td></tr>"
-        + "<tr><td style='padding:8px 12px;font-weight:700;color:#C00000'>Response Needed By</td><td style='padding:8px 12px;font-weight:700;color:#C00000'>" + fmtDate(isPrimeJob ? subDueValue : form.dueDate) + "</td></tr>"
-      + "</table>"
+    const subDue = isPrimeJob ? subDueValue : form.dueDate;
+    const bodyHtml = caEmailHead("Your input is requested", subDue ? "Response needed by " + caNl(fmtDate(subDue)) : "", caEmailProjectLine())
+      + caEmailButtons()
       + questionEmailBlock()
-      + (form.spFolderUrl ? "<p style='margin-top:16px'><a href='" + form.spFolderUrl + "' style='background:#0078d4;color:#fff;padding:8px 16px;border-radius:5px;text-decoration:none;font-weight:600;font-size:13px'>📁 Open SharePoint Folder</a></p>" : "")
-      + caOpenInPmsBtn
-      + "<p style='font-size:11px;color:#44546A'>Please send your response to this email. Thank you.</p></div>";
-    const desktop = emailDraftsInDesktop();
-    const draftWin = desktop ? null : window.open("", "_blank");
+      + caEmailFoot("Please reply to this email with your response by the date above.");
+    const draftWin = window.open("", "_blank");
     try {
       const sub = subList.find(x => x.id === form.subAssigned) || null;
       const mail = { subject: typLabel + " — " + form.number + " — " + (isRFI ? form.title : form.description) + " · Sub Response Requested", bodyHtml, to: sub && sub.email ? [sub.email] : [] };
-      let opened = false;
-      if (desktop) downloadUnsentEml(mail, typLabel + " " + form.number + " to sub");
-      else opened = openDraftTab(await createOutlookDraft(mail), draftWin);
+      const opened = openDraftTab(await createOutlookDraft(mail), draftWin);
       setF("status", isRFI ? "Pending Sub Response" : "Pending Sub Review");
       if (isPrimeJob) setRouting({ subId: form.subAssigned, firm: (sub && (sub.firm || sub.name)) || "", sentAt: todayISO, dueDate: subDueValue, respondedAt: "" });
       setEmailStatus("done");
-      setEmailMsg((desktop ? "✓ Sub forwarding email " + EML_OPENED_MSG : opened ? "✓ Sub forwarding email opened in Outlook on the web" : "✓ Sub forwarding draft created in your Outlook Drafts folder") + (sub && sub.email ? " (to " + sub.email + ")" : ". No email on file for this sub (Subconsultants tab), so add the recipient in Outlook") + ". Save to keep the routing.");
+      setEmailMsg((opened ? "✓ Sub forwarding email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ Sub forwarding email made. It is in your Outlook Drafts folder") + (sub && sub.email ? " (to " + sub.email + ")" : ". No email on file for this sub (Subconsultants tab), so add the recipient in Outlook") + ". Save to keep the routing.");
     } catch(e) { if (draftWin && !draftWin.closed) draftWin.close(); setEmailStatus("error"); setEmailMsg("✗ " + e.message); }
   }
 
@@ -13090,7 +13021,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
       const marked = { ...cur, status: "Responded", dateResponded: cur.dateResponded || new Date().toISOString().slice(0, 10) };
       setForm(marked); persist(marked);
       setEmailStatus("done");
-      setEmailMsg("✓ Reply to the Procore email drafted" + (opened ? " (opened in Outlook on the web)" : ": open it from your Outlook Drafts folder") + ". Check it and press Send; Procore logs it as the response.");
+      setEmailMsg("✓ Reply to the Procore email drafted" + (opened ? ": it is the top one in your Outlook Drafts folder, opened in a new tab" : ": open it from your Outlook Drafts folder") + ". Check it and press Send; Procore logs it as the response.");
     } catch (e) { setEmailStatus("error"); setEmailMsg("✗ " + e.message + " (the response is copied to your clipboard)"); }
   }
 
@@ -13113,31 +13044,22 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     const draftWin = window.open("", "_blank");
     const typLabel = isRFI ? "RFI" : "Submittal";
     const responseText = isRFI ? form.response : form.comments;
-    const bodyHtml = "<div style='font-family:Segoe UI,sans-serif;font-size:13px;color:#1a1a1a'>"
-      + "<div style='border-bottom:3px solid #1F3864;padding-bottom:10px;margin-bottom:16px'>"
-        + "<div style='font-size:22px;font-weight:900;color:#C00000;letter-spacing:2px'>SETTY</div>"
-        + "<div style='font-size:8px;color:#44546A;letter-spacing:1px'>&amp; ASSOCIATES, LTD, PC</div></div>"
-      + "<table style='border-collapse:collapse;width:100%;font-size:13px;margin-bottom:16px'>"
-        + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700;width:160px'>Project</td><td style='padding:8px 12px'>" + (project.name || "—") + (project.projectNumber ? " (" + project.projectNumber + ")" : "") + "</td></tr>"
-        + "<tr><td style='padding:8px 12px;font-weight:700'>" + typLabel + " #</td><td style='padding:8px 12px'>" + form.number + "</td></tr>"
-        + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700'>" + (isRFI ? "Subject" : "Description") + "</td><td style='padding:8px 12px'>" + (isRFI ? form.title : form.description) + "</td></tr>"
-        + (!isRFI ? "<tr><td style='padding:8px 12px;font-weight:700'>Stamp</td><td style='padding:8px 12px;font-weight:700'>" + (form.stamp || "—") + "</td></tr>" : "")
-        + "<tr" + (!isRFI ? " style='background:#F1F5F9'" : "") + "><td style='padding:8px 12px;font-weight:700'>Date</td><td style='padding:8px 12px'>" + fmtDate(new Date().toISOString().slice(0,10)) + "</td></tr>"
-      + "</table>"
-      // The question and the response are the two texts that must never blur
-      // together: the question rides in its amber callout, the response in its
-      // own green-bannered block — never side by side in one table.
+    // The question and the response must never blur together: each has its
+    // own captioned block, the question first.
+    const bodyHtml = caEmailHead(isRFI ? "Response to your RFI" : "Submittal returned",
+        [(!isRFI && form.stamp && form.stamp !== "—") ? "Stamp: " + caNl(form.stamp) : "", caNl(fmtDate(new Date().toISOString().slice(0, 10)))].filter(Boolean).join(" &middot; "),
+        caEmailProjectLine())
       + questionEmailBlock()
       + (responseText
-        ? "<div style='margin:14px 0;border-left:4px solid #2E7D32;background:#F1F8F1;padding:10px 14px;border-radius:0 6px 6px 0'>"
-          + "<div style='font-size:11px;font-weight:700;color:#2E7D32;letter-spacing:1px;margin-bottom:4px'>SETTY " + (isRFI ? "RESPONSE" : "REVIEW COMMENTS") + "</div>"
-          + "<div style='font-size:13px'>" + caNl(responseText) + "</div></div>"
+        ? "<div style='margin:18px 0;border:1px solid #E5E7EB;padding:14px 16px'>"
+          + caEmailLabel("Setty " + (isRFI ? "response" : "review comments"))
+          + "<div style='font-size:14px;line-height:1.55;color:#111827'>" + caNl(responseText) + "</div></div>"
         : "")
       + (portal && portal.folderUrl
-        ? "<p style='font-size:12px'>This " + (isRFI ? "response" : "returned submittal") + " has been posted to the project portal: "
-          + "<a href='" + String(portal.fileUrl || portal.folderUrl).replace(/'/g, "%27") + "'>" + String(portal.folderUrl).replace(/</g, "&lt;") + "</a></p>"
+        ? "<div style='font-size:12px;color:#6B7280'>This " + (isRFI ? "response" : "returned submittal") + " has been posted to the project portal: "
+          + "<a href='" + String(portal.fileUrl || portal.folderUrl).replace(/'/g, "%27") + "' style='color:#1D4ED8'>" + String(portal.folderUrl).replace(/</g, "&lt;") + "</a></div>"
         : "")
-      + "<p style='font-size:11px;color:#44546A'>Please contact us if you have any questions regarding the above.</p></div>";
+      + caEmailFoot("Please contact us if you have any questions.");
     try {
       const prefix = isRFI ? "RFI Response" : ("Submittal Return — " + (form.stamp || ""));
       // Distribution list (project.caDistribution) plus, for an item logged
@@ -13163,7 +13085,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
       if (isPrimeJob && !cur.issuedAt) next.issuedAt = new Date().toISOString();
       setForm(next); persist(next);
       setEmailStatus("done");
-      setEmailMsg((opened ? "✓ " + (isRFI ? "Response" : "Return") + " email opened in Outlook on the web — check it and press Send" : "✓ " + (isRFI ? "Response" : "Return") + " draft created — it is in your Outlook Drafts folder") + (dist.to.length || dist.cc.length
+      setEmailMsg((opened ? "✓ " + (isRFI ? "Response" : "Return") + " email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ " + (isRFI ? "Response" : "Return") + " draft created — it is in your Outlook Drafts folder") + (dist.to.length || dist.cc.length
         ? " (To " + dist.to.length + ", Cc " + dist.cc.length + ")"
         : isPrimeJob ? ". No distribution list set: add recipients in Outlook, or set the list above the log" : "")
         + ". Marked " + next.status + " and saved.");
@@ -13771,11 +13693,6 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
                 ? { onClick: draftSubEmail, label: "Forward to sub",
                     hint: isPrimeJob ? "A draft to the sub picked above; records the date sent, and their deadline defaults to 2 working days before the contractor's." : "A draft to the subconsultant picked above. Internal notes and the Claude review are never included." }
                 : null,
-              { onClick: () => { setEmailDraftsInDesktop(!desktopMail); setDesktopMail(!desktopMail); },
-                label: desktopMail ? "✓ Opens in desktop Outlook" : "Open these in desktop Outlook",
-                hint: desktopMail
-                  ? "On for this browser. The two emails above download as a file that opens in classic Outlook for Windows as a new message, ready to send. Click to go back to Outlook on the web."
-                  : "For classic Outlook on Windows. The two emails above then download as a file; opening it brings up the message in desktop Outlook, ready to send. Remembered for this browser." },
             ]} />
             {isRFI && isProcoreRfi(project, form) && (
               <Btn small variant="primary" onClick={draftProcoreReply}
@@ -14969,7 +14886,13 @@ function caAssignEmailState(item, staffList) {
   };
 }
 // Under the assignee in the RFI / submittal list.
-function CaAssignEmailMark({ item, staffList, isRFI }) {
+// onEmail (optional): the list passes it so an item nobody has been emailed
+// about gets a button that makes the assignment email.
+function CaAssignEmailMark({ item, staffList, isRFI, onEmail }) {
+  const emailBtn = (label, title) => (
+    <button type="button" title={title} onClick={e => { e.stopPropagation(); onEmail(); }}
+      style={{ display: "table", marginTop: 3, marginLeft: 4, padding: "2px 8px", borderRadius: 4, fontSize: 10.5, fontWeight: 600, fontFamily: "inherit", cursor: "pointer", color: P.accent, background: "transparent", border: "1px solid " + P.border, whiteSpace: "nowrap" }}>{label}</button>
+  );
   const st = caAssignEmailState(item, staffList);
   const open = caIsOpenStatus(isRFI, item.status);
   const chip = (text, color, bg, title) => (
@@ -14978,10 +14901,14 @@ function CaAssignEmailMark({ item, staffList, isRFI }) {
   if (st.state === "none") {
     // Only open items with someone assigned: closed history would be all noise.
     if (!open || !(item.assignedTo || []).length) return null;
+    if (onEmail) return emailBtn("\u2709 Email reviewer", "No assignment email has been made for this item. Makes it now and opens the item.");
     return chip("Not emailed yet", P.textDim, "transparent", "No assignment email has been made for this item. Open it and use Email, Assign to the team.");
   }
   const made = "Assignment email made " + st.date + (st.by ? " by " + st.by : "") + (st.sentNames.length ? " to " + st.sentNames.join(", ") : "") + ". The PMS makes the email; it cannot see that Send was pressed.";
-  if (st.state === "partial") return chip("\u2709 Emailed " + st.date + " \u00b7 not " + (st.missingNames.join(", ") || "everyone"), P.yellow, P.yellowDim, made + " Added since: " + (st.missingNames.join(", ") || "someone") + ".");
+  if (st.state === "partial") return (<React.Fragment>
+    {chip("\u2709 Emailed " + st.date + " \u00b7 not " + (st.missingNames.join(", ") || "everyone"), P.yellow, P.yellowDim, made + " Added since: " + (st.missingNames.join(", ") || "someone") + ".")}
+    {onEmail && open && emailBtn("\u2709 Email again", "Makes a new assignment email to everyone now assigned and opens the item.")}
+  </React.Fragment>);
   return chip("\u2709 Emailed " + st.date, P.green, P.greenDim, made);
 }
 
@@ -15153,6 +15080,15 @@ function caRowClick(e, open) { if (!(e.target.closest && e.target.closest("butto
 function RFIsView({ project, onChange, staff, clients }) {
   const rfis = project.rfis || [];
   const [editing, setEditing] = useState(null);
+  // "Email reviewer" on a row: open the item and have it make the email. The
+  // blank tab is opened here, inside the click, when the draft goes to Outlook
+  // on the web and the item has a Claude review (without one the item asks first).
+  const [autoEmail, setAutoEmail] = useState(null);
+  const emailReviewer = it => {
+    const item = withFresh(it);
+    const win = (item.aiReview && (item.assignedTo || []).length) ? window.open("", "_blank") : null;
+    setAutoEmail({ id: it.id, win, done: () => setAutoEmail(null) }); setEditing(item);
+  };
   const [ls, patchLs, resetLs] = useCaListState("rfi", project.id);
   const [search, setSearch] = useState("");
   // Waiting-for-Claude watcher: while any item here was sent for review and
@@ -15299,7 +15235,7 @@ function RFIsView({ project, onChange, staff, clients }) {
                   <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}{(r.fromGc || r.fromSub) && <div style={{ fontSize: 11, color: P.textDim }}>{[r.fromGc && "GC: " + r.fromGc, r.fromSub && "sub: " + r.fromSub].filter(Boolean).join(" · ")}</div>}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={r} staffList={staffList} suggest={caAssignSuggestion(project, r.discipline)} onPatch={p => saveRFI(caInlinePatch(r, p, "rfi"))} />
-                    <CaAssignEmailMark item={r} staffList={staffList} isRFI={true} />
+                    <CaAssignEmailMark item={r} staffList={staffList} isRFI={true} onEmail={() => emailReviewer(r)} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{r.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
@@ -15328,7 +15264,8 @@ function RFIsView({ project, onChange, staff, clients }) {
           clients={clients}
           type="rfi"
           onSave={saveRFI}
-          onClose={() => setEditing(null)}
+          onClose={() => { setEditing(null); setAutoEmail(null); }}
+          autoAssignEmail={autoEmail && autoEmail.id === editing.id ? autoEmail : null}
         />
       )}
     </div>
@@ -15341,6 +15278,15 @@ function SubmittalsView({ project, onChange, staff, clients }) {
   const subs = project.submittals || [];
   const register = project.submittalRegister || [];
   const [editing, setEditing] = useState(null);
+  // "Email reviewer" on a row: open the item and have it make the email. The
+  // blank tab is opened here, inside the click, when the draft goes to Outlook
+  // on the web and the item has a Claude review (without one the item asks first).
+  const [autoEmail, setAutoEmail] = useState(null);
+  const emailReviewer = it => {
+    const item = withFresh(it);
+    const win = (item.aiReview && (item.assignedTo || []).length) ? window.open("", "_blank") : null;
+    setAutoEmail({ id: it.id, win, done: () => setAutoEmail(null) }); setEditing(item);
+  };
   const [ls, patchLs, resetLs] = useCaListState("submittal", project.id);
   const [search, setSearch] = useState("");
   // Waiting-for-Claude watcher: while any item here was sent for review and
@@ -15541,13 +15487,14 @@ function SubmittalsView({ project, onChange, staff, clients }) {
                   <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><AnswerReadyBadge item={s} isRFI={false} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{s.description || <span style={{ color: P.textDim }}>No description</span>}</div>
+                    {(s.from || s.fromGc || s.fromSub) && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{[s.from && "From: " + s.from, s.fromGc && "GC: " + s.fromGc, s.fromSub && "sub: " + s.fromSub].filter(Boolean).join(" · ")}</div>}
                     {s.registerItemId && <div style={{ fontSize: 10, color: P.green, marginTop: 2 }}>✓ From register</div>}
                   </td>
                   <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{s.specSection || "—"}</td>
                   <td style={{ fontSize: 12 }}>{s.discipline}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={s} staffList={staffList} suggest={caAssignSuggestion(project, s.discipline)} onPatch={p => saveSubmittal(caInlinePatch(s, p, "submittal"))} />
-                    <CaAssignEmailMark item={s} staffList={staffList} isRFI={false} />
+                    <CaAssignEmailMark item={s} staffList={staffList} isRFI={false} onEmail={() => emailReviewer(s)} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{s.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
@@ -15577,7 +15524,8 @@ function SubmittalsView({ project, onChange, staff, clients }) {
           clients={clients}
           type="submittal"
           onSave={saveSubmittal}
-          onClose={() => setEditing(null)}
+          onClose={() => { setEditing(null); setAutoEmail(null); }}
+          autoAssignEmail={autoEmail && autoEmail.id === editing.id ? autoEmail : null}
         />
       )}
     </div>
@@ -18203,7 +18151,7 @@ function ProjectQAReviewsView({ project, onChange }) {
         if (draftWin && !draftWin.closed) { draftWin.location = msg.webLink; opened = true; }
         else opened = !!window.open(msg.webLink, "_blank");
       } else if (draftWin && !draftWin.closed) draftWin.close();
-      setSendState({ status: "done", msg: opened ? "Draft opened in a new tab - add the team and send." : "Draft created - it is in your Outlook Drafts folder." });
+      setSendState({ status: "done", msg: opened ? "Draft made: it is the top one in your Outlook Drafts folder, opened in a new tab. Add the team and send." : "Draft created - it is in your Outlook Drafts folder." });
     } catch (e) {
       if (draftWin && !draftWin.closed) draftWin.close();
       setSendState({ status: "error", msg: "Could not create the draft: " + String(e.message || e) });

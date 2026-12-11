@@ -691,7 +691,7 @@ function passFilter(r){
   if(FILTER.status==="__open__"){ if(!OPEN_STATUSES.includes(r.status||"")) return false; }
   else if(FILTER.status==="__unreviewed__"){ if(!isUnreviewed(r)) return false; }
   else if(FILTER.status!=="all" && (r.status||"")!==FILTER.status) return false;
-  if(FILTER.text){ const hay=((r.number||"")+" "+(r.title||"")+" "+(r.description||"")+" "+(r.specSection||"")+" "+(r.from||"")+" "+(r.__projNum||"")+" "+(r.__projName||"")+" "+assigneeNames(r)+" "+(r.status||"")+" "+(r.discipline||"")).toLowerCase(); if(!hay.includes(FILTER.text)) return false; }
+  if(FILTER.text){ const hay=((r.number||"")+" "+(r.title||"")+" "+(r.description||"")+" "+(r.specSection||"")+" "+(r.from||"")+" "+(r.fromGc||"")+" "+(r.fromSub||"")+" "+(r.__projNum||"")+" "+(r.__projName||"")+" "+assigneeNames(r)+" "+(r.status||"")+" "+(r.discipline||"")).toLowerCase(); if(!hay.includes(FILTER.text)) return false; }
   return true;
 }
 
@@ -729,6 +729,42 @@ function findRec(kind,id){ return ((kind==="rfi"?CURRENT.rfis:CURRENT.submittals
    not yet issued"; it clears when the status moves on (Responded / Returned /
    Closed / Void), which is what issuing does. The PMS and the add-in read the
    same field. */
+/* Who else is behind an item: the general contractor and the trade sub that
+   asked (fromGc / fromSub, the same fields the PMS item window fills in). */
+function viaLine(r, withFrom){
+  const bits=[withFrom&&r.from&&"From: "+r.from, r.fromGc&&"GC: "+r.fromGc, r.fromSub&&"sub: "+r.fromSub].filter(Boolean);
+  return bits.length?`<div class="muted" style="font-size:11px">${esc(bits.join(" · "))}</div>`:"";
+}
+/* Has the assignment email been made? assignEmailed {at, by, to[]} is written
+   when the email is made here or in the PMS; neither can see Send pressed.
+   none → a button that makes it; partial → someone was assigned afterwards. */
+function assignEmailState(r){
+  const ids=(r&&r.assignedTo)||[]; const e=r&&r.assignEmailed;
+  if(!e||!e.at||!ids.length) return {state:"none"};
+  const to=e.to||[]; const team=teamOf(r);
+  const nm=id=>{ const m=team.find(t=>t.id===id); return m?(m.name||m.role||""):""; };
+  const missing=ids.filter(id=>!to.includes(id)); const d=String(e.at).slice(0,10).split("-");
+  return {state:missing.length?"partial":"sent", date:d.length===3?d[1]+"/"+d[2]:"", by:e.by||"", missingNames:missing.map(nm).filter(Boolean)};
+}
+function emailedMark(kind, r){
+  const st=assignEmailState(r); const open=OPEN_STATUSES.includes(r.status||""); const idArg=esc(JSON.stringify(String(r.id)));
+  const btn=label=>`<div><button type="button" class="rowasg" style="font-size:11px" title="Opens the item and makes the assignment email" onclick="event.stopPropagation();emailReviewer('${kind}',${idArg})">${label}</button></div>`;
+  if(st.state==="none") return (open&&(r.assignedTo||[]).length)?btn("✉ Email reviewer"):"";
+  const tip=`Assignment email made ${st.date}${st.by?" by "+st.by:""}. This records the email being made, not sent.`;
+  if(st.state==="partial") return `<div><span class="badge update" title="${esc(tip)}">✉ Emailed ${esc(st.date)} · not ${esc(st.missingNames.join(", ")||"everyone")}</span></div>${open?btn("✉ Email again"):""}`;
+  return `<div><span class="badge ready" title="${esc(tip)}">✉ Emailed ${esc(st.date)}</span></div>`;
+}
+async function emailReviewer(kind, id){ await openEditor(kind, id); if(EDIT&&EDIT.id===id) emailAction(kind, "assign"); }
+// Records that the assignment email was made, on the item and in the list.
+async function markAssignEmailed(kind, ids){
+  if(!EDIT||EDIT.isNew||!ids.length) return;
+  const id=EDIT.id, arrKey=kind==="rfi"?"rfis":"submittals"; const stamp={at:new Date().toISOString(), by:getWho()||"(unknown)", to:ids};
+  try{
+    await writeArray(arrKey, arr=>arr.map(r=>r.id===id?{...r, assignEmailed:stamp}:r), false, EDIT.projId);
+    const rec=findRec(kind,id); if(rec) rec.assignEmailed=stamp;
+    renderProject();
+  }catch(err){ toastErr(err); }
+}
 function isAnswerReady(r){ return !!(r&&r.answerReady&&r.answerReady.at)&&OPEN_STATUSES.includes(r.status||""); }
 function readyBadge(r){ return isAnswerReady(r)?` <span class="badge ready" title="Answered by ${esc(r.answerReady.by||"the engineer")} ${esc(agoLabel(Math.round((Date.now()-(Date.parse(r.answerReady.at)||Date.now()))/60000)))} — waiting to be issued to the contractor">Ready to issue</span>`:""; }
 /* How a response leaves the building depends on the job's CA platform. The
@@ -792,7 +828,7 @@ function csvCell(v){ v=String(v==null?"":v); if(/^[=+@]/.test(v)||(/^-/.test(v)&
 function exportCSV(kind){
   const rows=sortForDisplay(kind,(kind==="rfi"?CURRENT.rfis:CURRENT.submittals).filter(passFilter)); const am=CURRENT.allMode;
   const cols = kind==="rfi"
-    ? [["Project",r=>r.__projNum||r.__projName],["RFI #",r=>r.number],["Title",r=>r.title],["Discipline",r=>r.discipline],["From",r=>r.from],["Assigned",r=>assigneeNames(r)],["Received",r=>r.dateReceived],["Due",r=>r.dueDate],["Responded",r=>r.dateResponded],["Status",r=>r.status],["Response",r=>r.response],["Notes",r=>r.notes]]
+    ? [["Project",r=>r.__projNum||r.__projName],["RFI #",r=>r.number],["Title",r=>r.title],["Discipline",r=>r.discipline],["From",r=>r.from],["General contractor",r=>r.fromGc],["Subcontractor",r=>r.fromSub],["Assigned",r=>assigneeNames(r)],["Received",r=>r.dateReceived],["Due",r=>r.dueDate],["Responded",r=>r.dateResponded],["Status",r=>r.status],["Response",r=>r.response],["Notes",r=>r.notes]]
     : [["Project",r=>r.__projNum||r.__projName],["Submittal #",r=>r.number],["Spec",r=>r.specSection],["Description",r=>r.description],["Discipline",r=>r.discipline],["Assigned",r=>assigneeNames(r)],["Stamp",r=>r.stamp],["Received",r=>r.dateReceived],["Due",r=>r.dueDate],["Returned",r=>r.dateReturned],["Status",r=>r.status],["Comments",r=>r.comments],["Notes",r=>r.notes]];
   const use = am?cols:cols.filter(c=>c[0]!=="Project");
   const lines=[use.map(c=>csvCell(c[0])).join(",")];
@@ -875,8 +911,8 @@ function renderSection(kind, title, logged, inbox){
         :aiSt.state==="stalled"?` <span title="Claude started this review ${agoLabel(aiSt.mins)} and has not finished — open to re-send" style="font-size:11px" role="img" aria-label="Claude review stalled">⏳</span>`:"";
       const ds=dueState(kind,r); const lateRow=ds&&ds.cls==="late"?" late":"";
       const c = kind==="rfi"
-        ? `<td class="num">${numBtn}</td><td class="title">${esc(r.title||r.description||"—")}${aiMark}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${esc(r.from||"")}</td><td>${asgBtn}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`
-        : `<td class="num">${numBtn}</td><td class="title">${esc(r.description||r.title||"—")}${aiMark}<div class="muted" style="font-size:11px">${esc(r.specSection||"")}</div></td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${asgBtn}</td><td>${esc(r.stamp&&r.stamp!=="—"?r.stamp:"")}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`;
+        ? `<td class="num">${numBtn}</td><td class="title">${esc(r.title||r.description||"—")}${aiMark}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${esc(r.from||"")}${viaLine(r,false)}</td><td>${asgBtn}${emailedMark(kind,r)}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`
+        : `<td class="num">${numBtn}</td><td class="title">${esc(r.description||r.title||"—")}${aiMark}<div class="muted" style="font-size:11px">${esc(r.specSection||"")}</div>${viaLine(r,true)}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${asgBtn}${emailedMark(kind,r)}</td><td>${esc(r.stamp&&r.stamp!=="—"?r.stamp:"")}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`;
       const nw=JUST_IMPORTED.has(r.id)?" justnew":"";
       return pc+`<tr class="click${nw}${lateRow}" onclick='${open}'>${c}</tr>`; }).join("");
     if(news.length||updates.length) html+=`<div class="lhead">Logged — ${shown.length===logged.length?logged.length:shown.length+" of "+logged.length}</div>`;
@@ -899,10 +935,10 @@ function verdictBadge(it){ if(it.verdict==="new")return`<span class="badge new">
 
 /* =========================== EDITOR (add / edit / delete) =========================== */
 const RFI_FIELDS=[ {k:"number",l:"RFI #"},{k:"title",l:"Title",full:1},{k:"discipline",l:"Discipline",sel:RFI_DISC},{k:"status",l:"Status",sel:RFI_STATUSES},
-  {k:"from",l:"From / Asked by"},{k:"dateReceived",l:"Received",t:"date"},{k:"dueDate",l:"Due",t:"date"},{k:"dateResponded",l:"Responded",t:"date"},
+  {k:"from",l:"Received from (prime)"},{k:"fromGc",l:"General contractor"},{k:"fromSub",l:"Subcontractor (originated by)"},{k:"dateReceived",l:"Received",t:"date"},{k:"dueDate",l:"Due",t:"date"},{k:"dateResponded",l:"Responded",t:"date"},
   {k:"description",l:"Question / Description",full:1,ta:1},{k:"response",l:"Response",full:1,ta:1},{k:"notes",l:"Internal notes",full:1,ta:1} ];
 const SUB_FIELDS=[ {k:"number",l:"Submittal #"},{k:"specSection",l:"Spec Section"},{k:"discipline",l:"Discipline",sel:SUB_DISC},{k:"status",l:"Status",sel:SUB_STATUSES},
-  {k:"stamp",l:"Stamp",sel:SUB_STAMPS},{k:"resubNumber",l:"Resubmittal #",t:"number"},{k:"from",l:"From / Ball in court"},{k:"dateReceived",l:"Received",t:"date"},
+  {k:"stamp",l:"Stamp",sel:SUB_STAMPS},{k:"resubNumber",l:"Resubmittal #",t:"number"},{k:"from",l:"From / Ball in court"},{k:"fromGc",l:"General contractor"},{k:"fromSub",l:"Subcontractor (originated by)"},{k:"dateReceived",l:"Received",t:"date"},
   {k:"dueDate",l:"Due",t:"date"},{k:"dateReturned",l:"Returned",t:"date"},{k:"description",l:"Description",full:1,ta:1},{k:"comments",l:"Review comments",full:1,ta:1},{k:"notes",l:"Internal notes",full:1,ta:1} ];
 // Outcome fields that cannot apply to an item being logged for the first time
 // (they keep their blank defaults and appear once the item is saved).
@@ -1004,8 +1040,8 @@ function validateEditor(kind){
   if(bad.length){ box.textContent=bad.map(b=>b.msg).join(" · "); box.style.display="inline"; bad[0].el.focus(); return false; }
   box.textContent=""; box.style.display="none"; return true;
 }
-function blankRFI(){ const t=today(); return {id:"",number:"",title:"",description:"",from:"",discipline:"Mechanical",assignedTo:[],subAssigned:"",dateReceived:t,dueDate:addWD(t,5),dateResponded:"",response:"",status:"Open",notes:"",spFolderUrl:"",links:[]}; }
-function blankSub(){ const t=today(); return {id:"",number:"",specSection:"",description:"",from:"",discipline:"Mechanical",assignedTo:[],subAssigned:"",dateReceived:t,dueDate:addWD(t,10),dateReturned:"",comments:"",status:"Received",stamp:"—",resubNumber:0,notes:"",spFolderUrl:"",links:[],registerItemId:""}; }
+function blankRFI(){ const t=today(); return {id:"",number:"",title:"",description:"",from:"",fromGc:"",fromSub:"",discipline:"Mechanical",assignedTo:[],subAssigned:"",dateReceived:t,dueDate:addWD(t,5),dateResponded:"",response:"",status:"Open",notes:"",spFolderUrl:"",links:[]}; }
+function blankSub(){ const t=today(); return {id:"",number:"",specSection:"",description:"",from:"",fromGc:"",fromSub:"",discipline:"Mechanical",assignedTo:[],subAssigned:"",dateReceived:t,dueDate:addWD(t,10),dateReturned:"",comments:"",status:"Received",stamp:"—",resubNumber:0,notes:"",spFolderUrl:"",links:[],registerItemId:""}; }
 
 /* =========================== Claude review (submittal-rfi-review skill) =========================== */
 /* Mirrors the main PMS RFI/Submittal modal: a "Send to Claude" seat link, a
@@ -1270,7 +1306,7 @@ function resolveNewNumber(typed, auto, liveList, nextFn){
   return {error:`${typed} is already in the log. Change the number, or edit the existing item.`};
 }
 // ── EDIT GUARD (end) ─────────────────────────────────────────────────────────
-const EDIT_LABELS={number:"Number",title:"Title",discipline:"Discipline",status:"Status",from:"From",dateReceived:"Received",dueDate:"Due",dateResponded:"Responded",dateReturned:"Returned",
+const EDIT_LABELS={number:"Number",title:"Title",discipline:"Discipline",status:"Status",from:"From",fromGc:"General contractor",fromSub:"Subcontractor",dateReceived:"Received",dueDate:"Due",dateResponded:"Responded",dateReturned:"Returned",
   description:"Description",response:"Response",comments:"Review comments",notes:"Internal notes",specSection:"Spec section",stamp:"Stamp",resubNumber:"Resubmittal #",assignedTo:"Assigned to",subAssigned:"Subconsultant",spFolderUrl:"SharePoint folder"};
 // Has the person changed anything in the open editor? (fields, sheet chips, a dismissed review)
 function editorDirty(){
@@ -1309,8 +1345,8 @@ function mailto(to, subject, body){ window.location.href="mailto:"+(to||"")+"?su
 function caAiEmailText(includeInternal){
   const ai=EDIT&&EDIT.ai; if(!ai) return "";
   const links=Array.isArray(ai.docLinks)?ai.docLinks.filter(l=>l&&/^https:\/\//i.test(l.url)):[];
-  let t="\n--- Claude review (suggestions pending sign-off in the PMS) ---\n";
-  if(ai.reviewedAgainstSet) t+="Reviewed against: "+ai.reviewedAgainstSet+"\n";
+  let t="\n--- Claude's review (a suggestion to check, not an answer) ---\n";
+  if(ai.reviewedAgainstSet) t+="Checked against: "+ai.reviewedAgainstSet+"\n";
   if(ai.suggestedResponse) t+="\nSuggested "+(EDIT.kind==="rfi"?"response":"review comments")+":\n"+ai.suggestedResponse+"\n";
   if(EDIT.kind!=="rfi"&&ai.suggestedStamp) t+="\nSuggested stamp: "+ai.suggestedStamp+"\n";
   if(includeInternal&&ai.internalNotes) t+="\nInternal notes - verify before returning:\n"+ai.internalNotes+"\n";
@@ -1357,20 +1393,24 @@ function emailAction(kind, which){
     const to=ticked.map(m=>m.email).filter(Boolean).join(",");
     const noEmail=ticked.filter(m=>!m.email).map(m=>m.name||m.role);
     if(noEmail.length) toast(`No email on file for ${noEmail.join(", ")}: add ${noEmail.length>1?"them":"them"} to the draft by hand, and add the address on the project's Team tab.`, false);
-    saveAssignment(kind); // the draft is only a draft: record who it is assigned to now
-    // The reviewer gets the steps, not just the facts: where the item is, where
-    // the files are, where to write, how to issue it, and who to tell if it is
-    // not theirs. Plain text (mailto), so the structure is numbered lines.
-    const isRFI=kind==="rfi"; const pm=((PROJECTS.find(p=>p.id===(EDIT&&EDIT.projId))||{}).pm||"").trim(); const sp=g("spFolderUrl");
+    // The draft is only a draft: record who it is assigned to now, then that
+    // the email was made (one write after the other, so neither is lost).
+    saveAssignment(kind).then(()=>markAssignEmailed(kind, ticked.map(m=>m.id)));
+    // Plain text (mailto opens desktop Outlook). Order: what it is and when it
+    // is due, the two links, the contractor's question, Claude's review, and
+    // only then three short steps.
+    const isRFI=kind==="rfi"; const P0=PROJECTS.find(p=>p.id===(EDIT&&EDIT.projId))||{}; const pm=(P0.pm||"").trim(); const sp=g("spFolderUrl");
+    const via=[from&&"from "+from, g("fromGc")&&"GC "+g("fromGc"), g("fromSub")&&"sub "+g("fromSub")].filter(Boolean).join(" · ");
+    const hasAi=!!(EDIT&&EDIT.ai);
     const steps=[
-      `1. Open the item in the PMS: ${dl||"(open it from the RFI / Submittal Tracker)"}\n   Start with the Claude review box at the top: red flags first, then the suggested ${isRFI?"answer":"stamp and comments"} and the sheets it checked. Verify against the current set before you trust it.`,
-      `2. The contractor's ${isRFI?"question":"submittal"} and attachments are in the SharePoint folder: ${sp||"(no folder link on the item yet — ask the sender)"}`,
-      isRFI ? `3. Write your answer in the Response field. "Copy into Response" takes the Claude suggestion if it is right; edit it until it is yours. Anything internal goes in Internal notes, which never leave the office.`
-            : `3. Pick the Stamp and write the Review comments that go back to the contractor. When the return is sent the status follows the stamp (Revise and Resubmit or Rejected becomes Resubmittal Required). Anything internal goes in Internal notes, which never leave the office.`,
-      `4. When your answer is final, either issue it yourself — the item's "Issue it" panel shows how for this job (${(()=>{const p=PROJECTS.find(x=>x.id===(EDIT&&EDIT.projId))||{}; return caIssueGuide(p.platform||p.detected||"", kind).where;})()}) — or press "Answer ready — hand to CA" and ${pm||"the CA coordinator"} issues it. Issuing sets the status to ${isRFI?"Responded":"Returned"}.`,
-      `5. If this is not yours, or you cannot meet the date, tell ${pm||"the project manager"} today rather than on the due date.`
+      hasAi ? `1. Check Claude's suggestion above against the current set, red flags first.` : `1. Read the ${isRFI?"question":"submittal"} and its attachments in the SharePoint folder.`,
+      isRFI ? `2. Write your answer in the Response field in the PMS${hasAi?` ("Copy into Response" starts it from Claude's suggestion)`:""}. Internal notes never leave the office.`
+            : `2. Pick the stamp and write the review comments in the PMS. Internal notes never leave the office.`,
+      `3. When it is final, issue it yourself (the "Issue it" panel shows how; this job uses ${caIssueGuide(P0.platform||P0.detected||"", kind).where}), or press "Answer ready" and ${pm||"the CA coordinator"} issues it.`
     ].join("\n");
-    mailto(to, `[${lbl}] Assigned to you — ${title}${proj}`, `You've been assigned ${lbl}: ${title}${proj}.\nDue back to the contractor: ${due||"—"}. From: ${from||"—"}.\n\nWHAT TO DO\n${steps}\n${qBlock}${caAiEmailText(true)}`);
+    const head=[`${lbl} · ${title}`, `Due back to the contractor: ${due||"—"}`, [(EDIT&&EDIT.projName)||"", g("discipline"), via].filter(Boolean).join(" · ")].join("\n");
+    const linkLines=[dl&&`Open in the PMS: ${dl}`, `SharePoint folder: ${sp||"(no folder link on the item yet)"}`].filter(Boolean).join("\n");
+    mailto(to, `[${lbl}] Assigned to you — ${title}${proj}`, `${head}\n\n${linkLines}\n${qBlock}${caAiEmailText(true)}\nHOW TO ANSWER\n${steps}\n\nNot yours, or the date will not work? Tell ${pm||"the project manager"} today.`);
   } else if(which==="sub"){
     const sv=g("subAssigned"); const so=EDIT_SUBS.find(s=>((s&&s.name)||(s&&s.company)||String(s))===sv);
     mailto((so&&so.email)||"", `[${lbl}] For your input — ${title}${proj}`, `Please review and advise on ${lbl}: ${title}\n${qBlock}${dlLine}`);
