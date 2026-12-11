@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v256-merge-fields-folder-names";
+    window.__appVersion = "2026-12-11-pms-v257-draft-opens-in-compose";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -6910,7 +6910,33 @@ async function createOutlookDraft({ subject, bodyHtml, bodyText, metadata = null
     throw new Error(err?.error?.message || "Failed to create draft");
   }
   const msg = await res.json();
+  msg.webLink = await outlookDraftComposeLink(msg, token);
   return msg;
+}
+
+// The link that opens a new draft ready to edit and send. Graph's own webLink
+// opens the READ view, and for a draft made a moment ago Outlook on the web
+// showed "(No subject) - This message might have been moved or deleted"
+// (RFI assignment email, 2026-12-11). So: wait until Graph can read the draft
+// back, take the link from that read (the create response omits it on some
+// tenants), and ask for the compose pop-out, as the Overview email button does.
+async function outlookDraftComposeLink(msg, token) {
+  if (!msg) return "";
+  let link = msg.webLink || "";
+  if (msg.id) {
+    for (let i = 0; i < 3; i++) {
+      try {
+        const fresh = await graphFetch("GET", "/me/messages/" + encodeURIComponent(msg.id) + "?$select=webLink", undefined, token);
+        if (fresh && fresh.webLink) { link = fresh.webLink; break; }
+      } catch (e) { /* not readable yet: wait and try again */ }
+      await new Promise(r => setTimeout(r, 600));
+    }
+  }
+  return outlookComposeUrl(link);
+}
+function outlookComposeUrl(link) {
+  if (!link || /[?&]ispopout=1\b/.test(link)) return link || "";
+  return link + (link.includes("?") ? "&" : "?") + "ispopout=1";
 }
 
 // ─── FEE CALCULATOR ──────────────────────────────────────────────────────────
