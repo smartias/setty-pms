@@ -66,24 +66,9 @@ test("a new Outlook draft opens in the compose pop-out, not the read view", () =
   assert.match(pageFn("createOutlookDraft"), /msg\.webLink = await outlookDraftComposeLink\(msg, token\);/);
 });
 
-test("the desktop-Outlook file is an unsent, addressed HTML email", () => {
-  const buildUnsentEml = new Function(pageFn("buildUnsentEml") + "\nreturn buildUnsentEml;")();
-  const eml = buildUnsentEml({ subject: "RFI Assignment: RFI-332 — Elevator Smoke Curtains – Power and FA Connections (E-065) · SUNY Stony Brook Tabler Quad Red Hall",
-    bodyHtml: "<p>Due <b>12/18/2026</b> — é</p>" + "<p>x</p>".repeat(40), to: ["a@setty.com", "bad", "b@setty.com\r\nBcc: x@y.z"], cc: [] });
-  const [head, body] = eml.split("\r\n\r\n");
-  assert.match(head, /^X-Unsent: 1\r\n/);
-  assert.match(head, /\r\nTo: a@setty\.com, b@setty\.comBcc:x@y\.z\r\n/, "a line break in an address cannot add a header");
-  assert.doesNotMatch(head, /\r\nBcc:/);
-  assert.doesNotMatch(head, /\r\nCc:/);
-  assert.match(head, /Content-Type: text\/html; charset="utf-8"\r\nContent-Transfer-Encoding: base64$/);
-  for (const line of eml.split("\r\n")) assert.ok(line.length <= 76, "line too long: " + line.length);
-  // The subject decodes back to what was given.
-  const subj = head.split("\r\nSubject: ")[1].split("\r\nMIME-Version")[0];
-  const decoded = subj.split("\r\n ").map(w => Buffer.from(w.replace(/^=\?UTF-8\?B\?|\?=$/g, ""), "base64").toString("utf8")).join("");
-  assert.equal(decoded, "RFI Assignment: RFI-332 — Elevator Smoke Curtains – Power and FA Connections (E-065) · SUNY Stony Brook Tabler Quad Red Hall");
-  assert.match(Buffer.from(body.replace(/\r\n/g, ""), "base64").toString("utf8"), /<body><p>Due <b>12\/18\/2026<\/b> — é<\/p>/);
-  // Plain subjects are left readable.
-  assert.match(buildUnsentEml({ subject: "Plain subject", bodyHtml: "x" }), /\r\nSubject: Plain subject\r\n/);
+test("emails are made one way: an Outlook draft, opened ready to send", () => {
+  for (const gone of ["emailDraftsInDesktop", "buildUnsentEml", "downloadUnsentEml", "pmsEmailDraftMode", "Open these in desktop Outlook"])
+    assert.ok(!page.includes(gone), gone + " is gone");
 });
 
 test("the list knows whether the assignment email went to everyone assigned", () => {
@@ -98,7 +83,7 @@ test("the list knows whether the assignment email went to everyone assigned", ()
   assert.deepEqual(part.missingNames, ["Danny Kang"]);
   // Both ways of making the email record it.
   const fn = page.slice(page.indexOf("async function draftAssignEmail("), page.indexOf("async function draftSubEmail("));
-  assert.equal((fn.match(/markEmailed\(\);/g) || []).length, 2);
+  assert.equal((fn.match(/markEmailed\(\);/g) || []).length, 1);
 });
 
 test("the assignment email leads with the question, not a details table, and says RFI once", () => {
