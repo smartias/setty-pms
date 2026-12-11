@@ -56,14 +56,10 @@ test("ordinary spacing is kept, so a folder made before is found again", () => {
   assert.equal(spCleanFolderName("RFI-100 Foo  Bar"), "RFI-100 Foo  Bar");
 });
 
-test("a new Outlook draft opens in the compose pop-out, not the read view", () => {
-  const outlookComposeUrl = new Function(pageFn("outlookComposeUrl") + "\nreturn outlookComposeUrl;")();
-  assert.equal(outlookComposeUrl("https://outlook.office365.com/owa/?ItemID=AAA%3D&exvsurl=1&viewmodel=ReadMessageItem"),
-    "https://outlook.office365.com/owa/?ItemID=AAA%3D&exvsurl=1&viewmodel=ReadMessageItem&ispopout=1");
-  assert.equal(outlookComposeUrl("https://x/y"), "https://x/y?ispopout=1");
-  assert.equal(outlookComposeUrl("https://x/y?a=1&ispopout=1"), "https://x/y?a=1&ispopout=1");
-  assert.equal(outlookComposeUrl(""), "");
-  assert.match(pageFn("createOutlookDraft"), /msg\.webLink = await outlookDraftComposeLink\(msg, token\);/);
+test("a new draft sends the tab to the Drafts folder, never to a link for the draft itself", () => {
+  assert.match(pageFn("createOutlookDraft"), /msg\.webLink = OUTLOOK_DRAFTS_URL;/);
+  assert.ok(page.includes('const OUTLOOK_DRAFTS_URL = "https://outlook.office.com/mail/drafts";'));
+  for (const gone of ["outlookDraftComposeLink", "outlookComposeUrl"]) assert.ok(!page.includes(gone), gone + " is gone");
 });
 
 test("emails are made one way: an Outlook draft, opened ready to send", () => {

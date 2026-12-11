@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v262-one-email-path";
+    window.__appVersion = "2026-12-11-pms-v262-drafts-folder-not-broken-link";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -6910,34 +6910,17 @@ async function createOutlookDraft({ subject, bodyHtml, bodyText, metadata = null
     throw new Error(err?.error?.message || "Failed to create draft");
   }
   const msg = await res.json();
-  msg.webLink = await outlookDraftComposeLink(msg, token);
+  msg.webLink = OUTLOOK_DRAFTS_URL;
   return msg;
 }
 
-// The link that opens a new draft ready to edit and send. Graph's own webLink
-// opens the READ view, and for a draft made a moment ago Outlook on the web
-// showed "(No subject) - This message might have been moved or deleted"
-// (RFI assignment email, 2026-12-11). So: wait until Graph can read the draft
-// back, take the link from that read (the create response omits it on some
-// tenants), and ask for the compose pop-out, as the Overview email button does.
-async function outlookDraftComposeLink(msg, token) {
-  if (!msg) return "";
-  let link = msg.webLink || "";
-  if (msg.id) {
-    for (let i = 0; i < 3; i++) {
-      try {
-        const fresh = await graphFetch("GET", "/me/messages/" + encodeURIComponent(msg.id) + "?$select=webLink", undefined, token);
-        if (fresh && fresh.webLink) { link = fresh.webLink; break; }
-      } catch (e) { /* not readable yet: wait and try again */ }
-      await new Promise(r => setTimeout(r, 600));
-    }
-  }
-  return outlookComposeUrl(link);
-}
-function outlookComposeUrl(link) {
-  if (!link || /[?&]ispopout=1\b/.test(link)) return link || "";
-  return link + (link.includes("?") ? "&" : "?") + "ispopout=1";
-}
+// Where the tab goes after a draft is made: the Drafts folder in Outlook on
+// the web, where the new draft is the top one. It used to go to the draft
+// itself (Graph's webLink, then that link with ispopout=1), and for a draft
+// made a moment ago Outlook kept answering "(No subject) - This message might
+// have been moved or deleted" (RFI assignment email, 2026-12-11, twice). The
+// folder always opens, and the same draft is in desktop Outlook's Drafts.
+const OUTLOOK_DRAFTS_URL = "https://outlook.office.com/mail/drafts";
 
 // ─── FEE CALCULATOR ──────────────────────────────────────────────────────────
 
@@ -9498,7 +9481,7 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
       }
       setEmailStatus("done");
       setEmailMsg(opened
-        ? "✓ Draft opened in a new tab — add recipients and send"
+        ? "✓ Draft made: it is the top one in your Outlook Drafts folder, opened in a new tab. Add recipients and send"
         : "✓ Draft created — find it in your Outlook Drafts folder");
       setTimeout(() => { setEmailStatus("idle"); setEmailMsg(""); }, 8000);
     } catch(e) {
@@ -12949,7 +12932,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const opened = openDraftTab(msg, draftWin);
       markEmailed();
       setEmailStatus("done");
-      setEmailMsg((opened ? "✓ Assignment email opened in a new tab: check it and press Send. It is also in your Drafts folder in desktop Outlook" : "✓ Assignment email made. It is in your Outlook Drafts folder") + (toAddrs.length ? "" : " (add the recipient there)"));
+      setEmailMsg((opened ? "✓ Assignment email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ Assignment email made. It is in your Outlook Drafts folder") + (toAddrs.length ? "" : " (add the recipient there)"));
     } catch(e) { if (draftWin && !draftWin.closed) draftWin.close(); setEmailStatus("error"); setEmailMsg("✗ " + e.message); }
   }
 
@@ -12980,7 +12963,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       setF("status", isRFI ? "Pending Sub Response" : "Pending Sub Review");
       if (isPrimeJob) setRouting({ subId: form.subAssigned, firm: (sub && (sub.firm || sub.name)) || "", sentAt: todayISO, dueDate: subDueValue, respondedAt: "" });
       setEmailStatus("done");
-      setEmailMsg((opened ? "✓ Sub forwarding email opened in a new tab (also in your Drafts folder in desktop Outlook)" : "✓ Sub forwarding email made. It is in your Outlook Drafts folder") + (sub && sub.email ? " (to " + sub.email + ")" : ". No email on file for this sub (Subconsultants tab), so add the recipient in Outlook") + ". Save to keep the routing.");
+      setEmailMsg((opened ? "✓ Sub forwarding email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ Sub forwarding email made. It is in your Outlook Drafts folder") + (sub && sub.email ? " (to " + sub.email + ")" : ". No email on file for this sub (Subconsultants tab), so add the recipient in Outlook") + ". Save to keep the routing.");
     } catch(e) { if (draftWin && !draftWin.closed) draftWin.close(); setEmailStatus("error"); setEmailMsg("✗ " + e.message); }
   }
 
@@ -13033,7 +13016,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const marked = { ...cur, status: "Responded", dateResponded: cur.dateResponded || new Date().toISOString().slice(0, 10) };
       setForm(marked); persist(marked);
       setEmailStatus("done");
-      setEmailMsg("✓ Reply to the Procore email drafted" + (opened ? " (opened in Outlook on the web)" : ": open it from your Outlook Drafts folder") + ". Check it and press Send; Procore logs it as the response.");
+      setEmailMsg("✓ Reply to the Procore email drafted" + (opened ? ": it is the top one in your Outlook Drafts folder, opened in a new tab" : ": open it from your Outlook Drafts folder") + ". Check it and press Send; Procore logs it as the response.");
     } catch (e) { setEmailStatus("error"); setEmailMsg("✗ " + e.message + " (the response is copied to your clipboard)"); }
   }
 
@@ -13106,7 +13089,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       if (isPrimeJob && !cur.issuedAt) next.issuedAt = new Date().toISOString();
       setForm(next); persist(next);
       setEmailStatus("done");
-      setEmailMsg((opened ? "✓ " + (isRFI ? "Response" : "Return") + " email opened in Outlook on the web — check it and press Send" : "✓ " + (isRFI ? "Response" : "Return") + " draft created — it is in your Outlook Drafts folder") + (dist.to.length || dist.cc.length
+      setEmailMsg((opened ? "✓ " + (isRFI ? "Response" : "Return") + " email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ " + (isRFI ? "Response" : "Return") + " draft created — it is in your Outlook Drafts folder") + (dist.to.length || dist.cc.length
         ? " (To " + dist.to.length + ", Cc " + dist.cc.length + ")"
         : isPrimeJob ? ". No distribution list set: add recipients in Outlook, or set the list above the log" : "")
         + ". Marked " + next.status + " and saved.");
@@ -18171,7 +18154,7 @@ function ProjectQAReviewsView({ project, onChange }) {
         if (draftWin && !draftWin.closed) { draftWin.location = msg.webLink; opened = true; }
         else opened = !!window.open(msg.webLink, "_blank");
       } else if (draftWin && !draftWin.closed) draftWin.close();
-      setSendState({ status: "done", msg: opened ? "Draft opened in a new tab - add the team and send." : "Draft created - it is in your Outlook Drafts folder." });
+      setSendState({ status: "done", msg: opened ? "Draft made: it is the top one in your Outlook Drafts folder, opened in a new tab. Add the team and send." : "Draft created - it is in your Outlook Drafts folder." });
     } catch (e) {
       if (draftWin && !draftWin.closed) draftWin.close();
       setSendState({ status: "error", msg: "Could not create the draft: " + String(e.message || e) });
