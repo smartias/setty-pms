@@ -100,3 +100,13 @@ test("the list knows whether the assignment email went to everyone assigned", ()
   const fn = page.slice(page.indexOf("async function draftAssignEmail("), page.indexOf("async function draftSubEmail("));
   assert.equal((fn.match(/markEmailed\(\);/g) || []).length, 2);
 });
+
+test("the assignment email leads with the question, not a details table, and says RFI once", () => {
+  const fn = page.slice(page.indexOf("async function draftAssignEmail("), page.indexOf("async function draftSubEmail("));
+  assert.ok(!/<table style='border-collapse:collapse;width:100%/.test(fn), "no details table");
+  assert.ok(!/typLabel \+ " " \+ esc\(form\.number\) \+ "<\/b>"/.test(fn));
+  assert.ok(fn.includes("const itemLabel ="));
+  assert.ok(fn.indexOf("+ questionEmailBlock()") < fn.indexOf("+ aiEmailSection(true)"));
+  assert.ok(fn.indexOf("+ aiEmailSection(true)") < fn.indexOf("+ stepsHtml\n      + \"<div style='margin-top:16px"));
+  assert.ok(!/var\(--/.test(page.slice(page.indexOf("function questionEmailBlock()"), page.indexOf("function aiEmailSection("))), "no CSS variables in an email");
+});

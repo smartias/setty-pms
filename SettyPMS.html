@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v259-assignment-emailed-mark";
+    window.__appVersion = "2026-12-11-pms-v260-cleaner-assignment-email";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12820,22 +12820,42 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     return false;
   }
   const pmName = (((project.projectContacts || {}).pm || [])[0] || {}).displayName || project.projectManager || "";
+  // Questions pasted from Newforma or Procore arrive as one run of text with
+  // the list items glued on ("…shown for it.- T701 Det. 1…"). Give each item
+  // its own line; text that already has line breaks is left as typed.
+  function caQuestionHtml(text) {
+    return caNl(String(text || "").trim()).replace(/([.;:])[ \t]?[-\u2013\u2022][ \t]+(?=[A-Z0-9])/g, "$1<br>&bull; ");
+  }
+  // Two buttons that survive Outlook: it ignores padding on a link, so the
+  // colour and padding sit on a table cell.
+  function caEmailButtons() {
+    const cell = (href, primary, label) => "<td" + (primary ? " bgcolor='#111827'" : "") + " style='" + (primary ? "background:#111827;border:1px solid #111827" : "border:1px solid #D1D5DB") + ";padding:8px 16px'>"
+      + "<a href='" + String(href).replace(/'/g, "%27") + "' style='color:" + (primary ? "#ffffff" : "#111827") + ";text-decoration:none;font-size:13px'><span style='color:" + (primary ? "#ffffff" : "#111827") + "'>" + label + "</span></a></td>";
+    const cells = [];
+    if (caDeepLink) cells.push(cell(caDeepLink, true, "Open in the PMS"));
+    if (form.spFolderUrl) cells.push(cell(form.spFolderUrl, !caDeepLink, "SharePoint folder"));
+    if (!cells.length) return "";
+    return "<table cellspacing='0' cellpadding='0' border='0' style='border-collapse:separate;margin:18px 0'><tr>" + cells.join("<td width='8' style='width:8px'>&nbsp;</td>") + "</tr></table>";
+  }
+  // Small grey caption used above each block of an email.
+  const caEmailLabel = t => "<div style='font-size:11px;color:#6B7280;letter-spacing:.6px;text-transform:uppercase;margin-bottom:6px'>" + t + "</div>";
   function questionEmailBlock() {
     if (!isRFI || !form.description) return "";
-    return "<div style='margin:14px 0;border-left:4px solid var(--c-d4a72c);background:#FFFBEB;padding:10px 14px;border-radius:0 6px 6px 0'>"
-      + "<div style='font-size:11px;font-weight:700;color:#92600A;letter-spacing:1px;margin-bottom:4px'>CONTRACTOR'S QUESTION</div>"
-      + "<div style='font-size:13px'>" + caNl(form.description) + "</div></div>";
+    return "<div style='margin:18px 0;background:#F6F7F9;padding:14px 16px'>"
+      + caEmailLabel("Contractor's question")
+      + "<div style='font-size:14px;line-height:1.55;color:#111827'>" + caQuestionHtml(form.description) + "</div></div>";
   }
   function aiEmailSection(includeInternalNotes) {
     if (!ai) return "";
     const nl = caNl;
-    let h = "<div style='margin-top:16px;border:1px solid #1F3864;border-left:4px solid #1F3864;border-radius:0 8px 8px 0;background:#F5F8FC;padding:12px 14px'>"
-      + "<div style='font-size:11px;font-weight:700;color:#1F3864;letter-spacing:1px;margin-bottom:6px'>🤖 CLAUDE REVIEW — SUGGESTIONS PENDING SIGN-OFF IN THE PMS</div>";
-    if (ai.reviewedAgainstSet) h += "<div style='font-size:12px;color:#44546A;margin-bottom:8px'>Reviewed against: " + nl(ai.reviewedAgainstSet) + "</div>";
-    if (ai.suggestedResponse) h += "<div style='margin-bottom:8px'><b>Suggested " + (isRFI ? "response" : "review comments") + ":</b><br>" + nl(ai.suggestedResponse) + "</div>";
-    if (!isRFI && ai.suggestedStamp) h += "<div style='margin-bottom:8px'><b>Suggested stamp:</b> " + nl(ai.suggestedStamp) + "</div>";
-    if (includeInternalNotes && ai.internalNotes) h += "<div style='margin-bottom:8px'><b>Internal notes — verify before returning:</b><br>" + nl(ai.internalNotes) + "</div>";
-    if (aiLinks.length) h += "<div style='font-size:12px'><b>References:</b> " + aiLinks.map(l => "<a href='" + String(l.url).replace(/'/g, "%27") + "'>" + nl((l.kind === "spec" ? "Spec " : "") + l.label) + "</a>").join(" · ") + "</div>";
+    const sub = t => "<div style='font-size:12px;color:#6B7280;margin:12px 0 3px'>" + t + "</div>";
+    let h = "<div style='margin:18px 0;border:1px solid #E5E7EB;padding:14px 16px;font-size:13px;line-height:1.5;color:#111827'>"
+      + caEmailLabel("Claude's review &middot; a suggestion to check, not an answer");
+    if (ai.reviewedAgainstSet) h += "<div style='font-size:12px;color:#6B7280'>Checked against " + nl(ai.reviewedAgainstSet) + "</div>";
+    if (ai.suggestedResponse) h += sub("Suggested " + (isRFI ? "response" : "review comments")) + "<div>" + nl(ai.suggestedResponse) + "</div>";
+    if (!isRFI && ai.suggestedStamp) h += sub("Suggested stamp") + "<div>" + nl(ai.suggestedStamp) + "</div>";
+    if (includeInternalNotes && ai.internalNotes) h += sub("Internal notes &middot; verify before returning") + "<div>" + nl(ai.internalNotes) + "</div>";
+    if (aiLinks.length) h += sub("References") + "<div style='font-size:12px'>" + aiLinks.map(l => "<a href='" + String(l.url).replace(/'/g, "%27") + "' style='color:#1D4ED8'>" + nl((l.kind === "spec" ? "Spec " : "") + l.label) + "</a>").join(" &middot; ") + "</div>";
     h += "</div>";
     return h;
   }
@@ -12932,37 +12952,37 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     const draftWin = desktop ? null : window.open("", "_blank");
     const typLabel = isRFI ? "RFI" : "Submittal";
     const esc = v => String(v == null ? "" : v).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-    const li = t => "<li style='margin:0 0 8px'>" + t + "</li>";
-    const stepsHtml = "<div style='font-size:11px;font-weight:700;color:#1F3864;letter-spacing:1px;margin:14px 0 6px'>WHAT TO DO</div>"
-      + "<ol style='margin:0 0 14px 18px;padding:0;font-size:13px;line-height:1.45'>"
-      + li((caDeepLink ? "<a href='" + caDeepLink.replace(/'/g, "%27") + "'>Open the item in the PMS</a>" : "Open the item in the PMS")
-          + ". Start with the Claude review box at the top: red flags first, then the suggested " + (isRFI ? "answer" : "stamp and comments") + " and the sheets it checked. Verify against the current set before you trust it.")
-      + li("The contractor's " + (isRFI ? "question" : "submittal") + " and attachments are in "
-          + (form.spFolderUrl ? "<a href='" + String(form.spFolderUrl).replace(/'/g, "%27") + "'>the SharePoint folder</a>" : "the SharePoint folder (no link on the item yet; ask " + (esc(pmName) || "the sender") + ")") + ".")
-      + li(isRFI ? "Write your answer in the <b>Response</b> field. <i>Copy into Response</i> takes the Claude suggestion if it is right; edit it until it is yours. Anything internal goes in <b>Internal notes</b>, which never leave the office."
-                 : "Pick the <b>Stamp</b> and write the <b>Review comments</b> that go back to the contractor. When the return is sent the status follows the stamp (Revise and Resubmit or Rejected becomes Resubmittal Required). Anything internal goes in <b>Internal notes</b>, which never leave the office.")
-      + li("When your answer is final, either issue it yourself — the item's <b>Issue it</b> panel shows how for this job (" + esc(issueGuide.where) + ") — or press <b>Answer ready — hand to CA</b> and " + (esc(pmName) || "the CA coordinator") + " issues it. Issuing sets the status to " + (isRFI ? "Responded" : "Returned") + ".")
-      + li("If this is not yours, or you cannot meet the date, tell " + (esc(pmName) || "the project manager") + " today rather than on the due date.")
-      + "</ol>";
-    const bodyHtml = "<div style='font-family:Segoe UI,sans-serif;font-size:13px;color:#1a1a1a'>"
-      + "<div style='border-bottom:3px solid #1F3864;padding-bottom:10px;margin-bottom:16px'>"
-        + "<div style='font-size:22px;font-weight:900;color:#C00000;letter-spacing:2px'>SETTY</div>"
-        + "<div style='font-size:8px;color:#44546A;letter-spacing:1px'>&amp; ASSOCIATES, LTD, PC</div></div>"
-      + "<p>You have been assigned <b>" + typLabel + " " + esc(form.number) + "</b> — " + esc(isRFI ? form.title : form.description) + " on " + esc(project.name || "this project") + ". Due back to the contractor <b>" + esc(fmtDate(form.dueDate)) + "</b>.</p>"
-      + stepsHtml
-      + "<table style='border-collapse:collapse;width:100%;font-size:13px;margin-bottom:16px'>"
-        + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700;width:160px'>Project</td><td style='padding:8px 12px'>" + (project.name || "—") + (project.projectNumber ? " (" + project.projectNumber + ")" : "") + "</td></tr>"
-        + "<tr><td style='padding:8px 12px;font-weight:700'>" + typLabel + " #</td><td style='padding:8px 12px'>" + form.number + "</td></tr>"
-        + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700'>Title</td><td style='padding:8px 12px'>" + (isRFI ? form.title : form.description) + "</td></tr>"
-        + "<tr><td style='padding:8px 12px;font-weight:700'>Discipline</td><td style='padding:8px 12px'>" + form.discipline + "</td></tr>"
-        + "<tr style='background:#F1F5F9'><td style='padding:8px 12px;font-weight:700'>Date Received</td><td style='padding:8px 12px'>" + fmtDate(form.dateReceived) + "</td></tr>"
-        + "<tr><td style='padding:8px 12px;font-weight:700;color:#C00000'>Due Date</td><td style='padding:8px 12px;font-weight:700;color:#C00000'>" + fmtDate(form.dueDate) + "</td></tr>"
-      + "</table>"
+    // Order: what it is and when it is due, the two links, the contractor's
+    // question, Claude's review, and only then the how-to (three short steps).
+    const who = esc(pmName) || "the project manager";
+    const li = t => "<li style='margin:0 0 4px'>" + t + "</li>";
+    // "RFI-331" already says what it is; a bare "331" gets the word in front.
+    const itemLabel = new RegExp("^" + typLabel, "i").test(String(form.number || "")) ? esc(form.number) : typLabel + " " + esc(form.number);
+    const dot = " &middot; ";
+    const fromBits = [form.from && "from " + esc(form.from), form.fromGc && "GC " + esc(form.fromGc), form.fromSub && "sub " + esc(form.fromSub)].filter(Boolean).join(dot);
+    const metaLine = [esc(project.name || "") + (project.projectNumber ? " (" + esc(project.projectNumber) + ")" : ""), esc(form.discipline || ""), fromBits].filter(Boolean).join(dot);
+    const dateLine = [form.dueDate ? "Due back to the contractor " + esc(fmtDate(form.dueDate)) : "", form.dateReceived ? "received " + esc(fmtDate(form.dateReceived)) : ""].filter(Boolean).join(dot);
+    const stepsHtml = "<div style='margin-top:20px;padding-top:14px;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280;line-height:1.5'>"
+      + caEmailLabel("How to answer")
+      + "<ol style='margin:0 0 8px 18px;padding:0'>"
+      + li(ai ? "Check Claude's suggestion against the current set, red flags first."
+              : "Read the " + (isRFI ? "question" : "submittal") + " and its attachments in the SharePoint folder" + (form.spFolderUrl ? "" : " (no link on the item yet; ask " + who + ")") + ".")
+      + li(isRFI ? "Write your answer in the Response field in the PMS" + (ai ? "; Copy into Response starts it from Claude's suggestion" : "") + ". Internal notes never leave the office."
+                 : "Pick the stamp and write the review comments in the PMS. Internal notes never leave the office.")
+      + li("When it is final, issue it yourself (the Issue it panel shows how; this job uses " + esc(issueGuide.where) + "), or press Answer ready and " + (esc(pmName) || "the CA coordinator") + " issues it.")
+      + "</ol>"
+      + "Not yours, or the date will not work? Tell " + who + " today.</div>";
+    const bodyHtml = "<div style='font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#111827;max-width:680px'>"
+      + "<div style='font-size:12px;color:#6B7280;margin-bottom:4px'>Assigned to you for review</div>"
+      + "<div style='font-size:20px;font-weight:600;color:#111827;line-height:1.3'>" + itemLabel + " &middot; " + esc(isRFI ? form.title : form.description) + "</div>"
+      + (dateLine ? "<div style='font-size:14px;color:#111827;margin:8px 0 2px'>" + dateLine + "</div>" : "")
+      + "<div style='font-size:12px;color:#6B7280'>" + metaLine + "</div>"
+      + caEmailButtons()
       + questionEmailBlock()
-      + (form.spFolderUrl ? "<p style='margin-top:16px'><a href='" + form.spFolderUrl + "' style='background:#0078d4;color:#fff;padding:8px 16px;border-radius:5px;text-decoration:none;font-weight:600;font-size:13px'>📁 Open SharePoint Folder</a></p>" : "")
-      + caOpenInPmsBtn
       + aiEmailSection(true)
-      + "<p style='font-size:11px;color:#44546A'>Please respond by the due date above. Contact the Project Manager if you have questions.</p></div>";
+      + stepsHtml
+      + "<div style='margin-top:16px;font-size:11px;color:#9CA3AF'>Setty &amp; Associates &middot; sent from the PMS</div>"
+      + "</div>";
     try {
       const toAddrs = assignees.map(s => s.email).filter(a => a && /@/.test(a));
       const subject = typLabel + " Assignment: " + form.number + " — " + (isRFI ? form.title : form.description) + " · " + (project.name || "Project");
