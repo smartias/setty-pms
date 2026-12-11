@@ -121,3 +121,10 @@ test("the sub-forward and response emails use the plain head, not the red banner
   assert.ok(!modal.includes("color:#C00000") && !modal.includes("border-collapse:collapse;width:100%"));
   assert.equal((modal.match(/const bodyHtml = caEmailHead\(/g) || []).length, 2);
 });
+
+test("the Tracker's import panel is off, and GC / sub suggest the project's companies", () => {
+  const tr = readFileSync(new URL("./RFISubmittalSync_Preview.html", import.meta.url), "utf8");
+  assert.ok(tr.includes("const IMPORT_PANEL_ON=false;"));
+  assert.ok(tr.includes("if(!IMPORT_PANEL_ON) inbox=[];"), "nothing to import is ever drawn");
+  assert.ok(tr.includes('list="caCompanyList"') && tr.includes('<datalist id="caCompanyList">'));
+});
