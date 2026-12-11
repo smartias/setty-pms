@@ -161,3 +161,10 @@ test("the Tracker's 'Log from filed PDF/email' link is off behind one switch; + 
   assert.equal(tr.split("Log from filed PDF/email</a>").length - 1, 1, "and it is drawn in one place");
   assert.ok(tr.includes("onclick=\"openEditor('${kind}',null)\">+ Add "));
 });
+
+test("the PMS 'Backload from PDF/email' button is off behind one switch on both lists", () => {
+  const pms = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.ok(pms.includes("var CA_BACKLOAD_BUTTON_ON = false;"));
+  assert.equal(pms.split("{CA_BACKLOAD_BUTTON_ON && <a href={caBackloadSeatUrl(project,").length - 1, 2, "RFI list and Submittal list");
+  assert.equal(pms.split("<a href={caBackloadSeatUrl(project,").length - 1, 2, "no ungated copy");
+});
