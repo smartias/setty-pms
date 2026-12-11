@@ -138,3 +138,26 @@ test("the Tracker's Unreviewed filter is hidden with one switch, and a saved vie
   assert.ok(tr.includes("${unrev&&UNREVIEWED_FILTER_ON?"), "no 'N unreviewed' link in the section head");
   assert.ok(tr.includes('if(!UNREVIEWED_FILTER_ON&&FILTER.status==="__unreviewed__") FILTER.status="__open__";'));
 });
+
+test("with the Unreviewed switch off the Tracker shows no badge or Confirm bar and leaves the stored flag alone", () => {
+  const tr = readFileSync(new URL("./RFISubmittalSync_Preview.html", import.meta.url), "utf8");
+  const m = tr.match(/function isUnreviewed\(r\)\{[^\n]*\}/);
+  assert.ok(m, "isUnreviewed is one line");
+  const make = on => new Function("UNREVIEWED_FILTER_ON", m[0] + "; return isUnreviewed;")(on);
+  const auto = { intakeReviewed: false }, typed = {};
+  assert.equal(make(false)(auto), false, "off: an auto-logged item is an ordinary item");
+  assert.equal(make(true)(auto), true, "on: it is unreviewed again");
+  assert.equal(make(true)(typed), false);
+  // the badge, the Confirm bar and the overdue rule all ask isUnreviewed
+  assert.ok(tr.includes("function unrevBadge(r){ return isUnreviewed(r)?"));
+  assert.ok(tr.includes("const intakeBar = isUnreviewed(rec)"));
+  assert.ok(tr.includes("if(EDIT.confirmIntake&&isUnreviewed(m)){ m.intakeReviewed=true;"), "only Confirm writes the flag");
+});
+
+test("the Tracker's 'Log from filed PDF/email' link is off behind one switch; + Add stays", () => {
+  const tr = readFileSync(new URL("./RFISubmittalSync_Preview.html", import.meta.url), "utf8");
+  assert.ok(tr.includes("const LOG_FROM_FILED_ON=false;"));
+  assert.ok(tr.includes('(!LOG_FROM_FILED_ON?"":`<a href="${esc(caBackloadSeatUrl(kind,'), "the link is only drawn when the switch is on");
+  assert.equal(tr.split("Log from filed PDF/email</a>").length - 1, 1, "and it is drawn in one place");
+  assert.ok(tr.includes("onclick=\"openEditor('${kind}',null)\">+ Add "));
+});
