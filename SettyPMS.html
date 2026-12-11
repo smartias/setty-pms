@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty PMS</title>
   <script>
-    window.__appVersion = "2026-12-11-pms-v258-draft-in-desktop-outlook";
+    window.__appVersion = "2026-12-11-pms-v259-assignment-emailed-mark";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12966,14 +12966,22 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
     try {
       const toAddrs = assignees.map(s => s.email).filter(a => a && /@/.test(a));
       const subject = typLabel + " Assignment: " + form.number + " — " + (isRFI ? form.title : form.description) + " · " + (project.name || "Project");
+      // Record it on the item at once (same as the review request), so the
+      // list and this window show the reviewer has been emailed.
+      const markEmailed = () => {
+        const next = { ...formRef.current, assignEmailed: { at: new Date().toISOString(), by: caWhoName() || "(unknown)", to: assignees.map(s => s.id) } };
+        setForm(next); persist(next);
+      };
       if (desktop) {
         downloadUnsentEml({ subject, bodyHtml, to: toAddrs }, typLabel + " Assignment " + form.number);
+        markEmailed();
         setEmailStatus("done");
         setEmailMsg("✓ Assignment email " + EML_OPENED_MSG + (toAddrs.length ? "" : " (add the recipient there)"));
         return;
       }
       const msg = await createOutlookDraft({ subject, bodyHtml, to: toAddrs });
       const opened = openDraftTab(msg, draftWin);
+      markEmailed();
       setEmailStatus("done");
       setEmailMsg(opened ? "✓ Assignment email opened in Outlook on the web — check it and press Send" : "✓ Assignment draft created — it is in your Outlook Drafts folder" + (toAddrs.length ? "" : " (add the recipient there)"));
     } catch(e) { if (draftWin && !draftWin.closed) draftWin.close(); setEmailStatus("error"); setEmailMsg("✗ " + e.message); }
@@ -13432,6 +13440,23 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type }
               })}
               {staffList.length === 0 && <span style={{ fontSize: 12, color: P.textDim }}>No team members — add staff in the Team tab</span>}
             </div>
+            {(() => {
+              // Has the assignment email gone to the people ticked above?
+              const st = caAssignEmailState(form, staffList);
+              if (!(form.assignedTo || []).length) return null;
+              const box = (color, bg, border, children) => (
+                <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, padding: "6px 10px", marginBottom: 6, borderRadius: 6, color, background: bg, border: "1px solid " + border }}>{children}</div>
+              );
+              const clear = <button type="button" onClick={() => { const next = { ...formRef.current }; delete next.assignEmailed; setForm(next); persist(next); }}
+                title="Use this if the email was never sent" style={{ background: "none", border: "none", padding: 0, font: "inherit", fontSize: 11, color: P.textDim, textDecoration: "underline", cursor: "pointer" }}>Not sent? Clear</button>;
+              if (st.state === "none") return box(P.textMuted, "transparent", P.border,
+                <span>✉ <b>Not emailed yet.</b> Use <b>Email → Assign to the team</b> below to send {caAssigneeNames(form, staffList).join(", ") || "the assignee"} this item.</span>);
+              const who = st.sentNames.join(", ") || "the assignee";
+              if (st.state === "partial") return box(P.text, P.yellowDim, P.yellow,
+                <><span>✉ <b>Emailed to {who}</b> on {st.date}{st.by ? " by " + st.by : ""}. <b>Not yet emailed: {st.missingNames.join(", ") || "someone added since"}.</b> Use Email → Assign to the team again.</span>{clear}</>);
+              return box(P.text, P.greenDim, P.green,
+                <><span>✉ <b>Emailed to {who}</b> on {st.date}{st.by ? " by " + st.by : ""}. The PMS makes the email; you press Send in Outlook.</span>{clear}</>);
+            })()}
             {(() => {
               // Nobody assigned yet: say who the discipline points to, one click to take it.
               if ((form.assignedTo || []).length || !staffList.length) return null;
@@ -14900,6 +14925,46 @@ function caMyMemberIds(project) {
     (name && String(m.name || "").trim().toLowerCase() === name) || (mail && String(m.email || "").trim().toLowerCase() === mail)
   )).map(m => m.id);
 }
+// Has the assignment email gone to the people assigned? item.assignEmailed =
+// { at, by, to: [staff ids] } is written when "Assign to the team" makes the
+// email. The PMS makes the email and cannot see Send being pressed, so the
+// wording is "emailed", with that caveat in the tooltip.
+//   state "none"    nobody assigned, or no email made yet
+//         "sent"    everyone assigned now was on the email
+//         "partial" someone was added after the email
+function caAssignEmailState(item, staffList) {
+  const ids = (item && item.assignedTo) || [];
+  const e = item && item.assignEmailed;
+  const name = id => { const m = (staffList || []).find(x => x.id === id); return m ? (m.name || m.role || "") : ""; };
+  if (!e || !e.at || !ids.length) return { state: "none", date: "", by: "", sentNames: [], missingNames: [] };
+  const to = e.to || [];
+  const missing = ids.filter(id => !to.includes(id));
+  const d = String(e.at).slice(0, 10).split("-");
+  return {
+    state: missing.length ? "partial" : "sent",
+    date: d.length === 3 ? d[1] + "/" + d[2] : "",
+    by: e.by || "",
+    sentNames: ids.filter(id => to.includes(id)).map(name).filter(Boolean),
+    missingNames: missing.map(name).filter(Boolean),
+  };
+}
+// Under the assignee in the RFI / submittal list.
+function CaAssignEmailMark({ item, staffList, isRFI }) {
+  const st = caAssignEmailState(item, staffList);
+  const open = caIsOpenStatus(isRFI, item.status);
+  const chip = (text, color, bg, title) => (
+    <div title={title} style={{ display: "table", marginTop: 3, marginLeft: 4, padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700, color, background: bg, whiteSpace: "nowrap" }}>{text}</div>
+  );
+  if (st.state === "none") {
+    // Only open items with someone assigned: closed history would be all noise.
+    if (!open || !(item.assignedTo || []).length) return null;
+    return chip("Not emailed yet", P.textDim, "transparent", "No assignment email has been made for this item. Open it and use Email, Assign to the team.");
+  }
+  const made = "Assignment email made " + st.date + (st.by ? " by " + st.by : "") + (st.sentNames.length ? " to " + st.sentNames.join(", ") : "") + ". The PMS makes the email; it cannot see that Send was pressed.";
+  if (st.state === "partial") return chip("\u2709 Emailed " + st.date + " \u00b7 not " + (st.missingNames.join(", ") || "everyone"), P.yellow, P.yellowDim, made + " Added since: " + (st.missingNames.join(", ") || "someone") + ".");
+  return chip("\u2709 Emailed " + st.date, P.green, P.greenDim, made);
+}
+
 function caAssigneeNames(item, staffList) {
   return (item.assignedTo || []).map(id => { const m = staffList.find(x => x.id === id); return m ? (m.name || m.role) : null; }).filter(Boolean);
 }
@@ -15214,6 +15279,7 @@ function RFIsView({ project, onChange, staff, clients }) {
                   <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}{(r.fromGc || r.fromSub) && <div style={{ fontSize: 11, color: P.textDim }}>{[r.fromGc && "GC: " + r.fromGc, r.fromSub && "sub: " + r.fromSub].filter(Boolean).join(" · ")}</div>}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={r} staffList={staffList} suggest={caAssignSuggestion(project, r.discipline)} onPatch={p => saveRFI(caInlinePatch(r, p, "rfi"))} />
+                    <CaAssignEmailMark item={r} staffList={staffList} isRFI={true} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{r.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
@@ -15461,6 +15527,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
                   <td style={{ fontSize: 12 }}>{s.discipline}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={s} staffList={staffList} suggest={caAssignSuggestion(project, s.discipline)} onPatch={p => saveSubmittal(caInlinePatch(s, p, "submittal"))} />
+                    <CaAssignEmailMark item={s} staffList={staffList} isRFI={false} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{s.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>

@@ -85,3 +85,18 @@ test("the desktop-Outlook file is an unsent, addressed HTML email", () => {
   // Plain subjects are left readable.
   assert.match(buildUnsentEml({ subject: "Plain subject", bodyHtml: "x" }), /\r\nSubject: Plain subject\r\n/);
 });
+
+test("the list knows whether the assignment email went to everyone assigned", () => {
+  const caAssignEmailState = new Function(pageFn("caAssignEmailState") + "\nreturn caAssignEmailState;")();
+  const staff = [{ id: "p", name: "Paul Dumitrescu" }, { id: "d", name: "Danny Kang" }];
+  assert.equal(caAssignEmailState({ assignedTo: ["p"] }, staff).state, "none");
+  assert.equal(caAssignEmailState({ assignedTo: [], assignEmailed: { at: "2026-12-11T21:00:00Z", to: ["p"] } }, staff).state, "none");
+  const sent = caAssignEmailState({ assignedTo: ["p"], assignEmailed: { at: "2026-12-11T21:00:00Z", by: "Sara Arias", to: ["p"] } }, staff);
+  assert.deepEqual(sent, { state: "sent", date: "12/11", by: "Sara Arias", sentNames: ["Paul Dumitrescu"], missingNames: [] });
+  const part = caAssignEmailState({ assignedTo: ["p", "d"], assignEmailed: { at: "2026-12-11T21:00:00Z", to: ["p"] } }, staff);
+  assert.equal(part.state, "partial");
+  assert.deepEqual(part.missingNames, ["Danny Kang"]);
+  // Both ways of making the email record it.
+  const fn = page.slice(page.indexOf("async function draftAssignEmail("), page.indexOf("async function draftSubEmail("));
+  assert.equal((fn.match(/markEmailed\(\);/g) || []).length, 2);
+});
