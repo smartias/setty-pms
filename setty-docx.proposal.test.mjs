@@ -575,6 +575,30 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         "the blank line between them goes, bookmark pair with it");
 }
 
+// 10. A bullet with a bold run-in lead ("<strong>50% Design Submission:</strong>
+// One (1) ...", the Deliverables table) printed all plain in Word: blocks
+// carried plain text only. The lead now rides as `lead` and is written as its
+// own bold run, keeping the prototype run's font.
+{
+  eq(sd.htmlToBlocks('<ul><li data-phase="SD"><strong>50% Design Submission:</strong> One (1) package.</li><li><b>Title only</b></li><li><strong>Bid Set:</strong> One.</li><li>Plain item.</li></ul>'),
+     [{ kind: "p", text: "50% Design Submission: One (1) package.", li: true, lead: "50% Design Submission:" },
+      { kind: "h", text: "Title only", li: true },
+      { kind: "p", text: "Bid Set: One.", li: true, lead: "Bid Set:" },
+      { kind: "p", text: "Plain item.", li: true }],
+     "htmlToBlocks keeps a bold run-in lead; a short list item with one is still a bullet, not a heading");
+  const body = `<w:r><w:rPr><w:rFonts w:ascii="Calibri"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">{{SCOPE_BODY}}</w:t></w:r>`;
+  const xml = P("", R("{{SCOPE_HEADING}}")) + P("", body);
+  const out = sd.expandBlocks(xml, "{{SCOPE_HEADING}}", "{{SCOPE_BODY}}", [
+    { kind: "p", text: "50% Design Submission: One (1) package.", lead: "50% Design Submission:", bullet: true },
+    { kind: "p", text: "Plain & simple.", lead: "Other:" },
+  ]).xml;
+  check(out.includes('<w:r><w:rPr><w:rFonts w:ascii="Calibri"/><w:b/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">50% Design Submission:</w:t></w:r>' +
+    '<w:r><w:rPr><w:rFonts w:ascii="Calibri"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve"> One (1) package.</w:t></w:r>'),
+    "lead: a bold copy of the run in front, the rest plain with a leading space");
+  check(out.includes(">Plain &amp; simple.</w:t>") && (out.match(/<w:b\/>/g) || []).length === 1,
+    "a lead the text does not start with is ignored");
+}
+
 // DUMP_DIR=<dir> writes the rendered parts out for external well-formedness
 // checks (see the python xml.dom.minidom pass in the PR notes).
 if (process.env.DUMP_DIR) {

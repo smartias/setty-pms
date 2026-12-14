@@ -14,11 +14,14 @@ export const DOCS_RUN_BUDGET_MS = 40000;
 // walk, is "big": 50-85 s on its own.
 export const DOCS_BIG_SCOPE_FILES = 1500;
 
-export type DocsScopeHistory = { fileCount?: number | null; complete?: boolean | null } | undefined;
+// inProgress: a project whose walk is part-way through (docsWalkCursor.ts). Its
+// first segment already hit a cap, so it is big whatever its last count says.
+export type DocsScopeHistory = { fileCount?: number | null; complete?: boolean | null; inProgress?: boolean | null } | undefined;
 
 export function isBigDocsScope(h: DocsScopeHistory): boolean {
   if (!h) return false; // never synced: size unknown, treat as small
   if (h.complete === false) return true; // last walk hit its cap
+  if (h.inProgress === true) return true;
   return (Number(h.fileCount) || 0) >= DOCS_BIG_SCOPE_FILES;
 }
 

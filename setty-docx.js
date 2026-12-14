@@ -492,12 +492,24 @@ export function htmlToBlocks(html) {
     if (kind === "p" && startsBold) {
       const afterLead = inner.replace(/^(?:\s*<(?:b|strong)\b[^>]*>[\s\S]*?<\/(?:b|strong)>)+/i, "");
       const tail = decodeEntities(afterLead.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-      if (tail.length <= 60) kind = "h";
+      // A LIST ITEM with text after its bold lead is a bullet with a run-in
+      // name ("<li><strong>Bid Set:</strong> One (1) set.</li>"), however
+      // short: as a heading it would start a new numbered Included item.
+      if (tail.length <= 60 && !(name === "li" && tail)) kind = "h";
     }
     // Remember which blocks were list items: Excluded/Additional open with a
     // lead-in sentence ("Services excluded … include, but are not limited
     // to:") that must not be lettered like the items under it.
-    blocks.push(name === "li" ? { kind, text, li: true } : { kind, text });
+    const block = name === "li" ? { kind, text, li: true } : { kind, text };
+    // A body paragraph with a bold run-in lead ("<strong>Bid Phase:</strong>
+    // One (1) …", the Deliverables table's submission names) keeps that lead
+    // bold in Word: expandBlocks writes it as its own bold run.
+    if (kind === "p" && startsBold) {
+      const m = inner.match(/^(?:\s*<(?:b|strong)\b[^>]*>[\s\S]*?<\/(?:b|strong)>)+/i);
+      const lead = m ? decodeEntities(m[0].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : "";
+      if (lead && lead.length < text.length && text.startsWith(lead)) block.lead = lead;
+    }
+    blocks.push(block);
   };
   // Text with no block tag over it at all: hand-typed box content often has
   // no wrapper (contenteditable emits bare text and <span>/<b> for short
@@ -585,6 +597,19 @@ function unboldRuns(para) {
   });
 }
 
+// Put a bold copy of the paragraph's first text run, holding `text`, in front
+// of it. The copy keeps that run's font and size; <w:b> goes after
+// <w:rStyle>/<w:rFonts> (schema order), replacing any <w:b w:val="0"/>.
+function prependBoldRun(para, text) {
+  const first = matchAll(RUN_RE, para).find((r) => new RegExp(TEXT_RE.source).test(r[0]));
+  if (!first) return para;
+  let run = setRunText(first[0], text);
+  if (/<w:b(?:\s[^>]*)?\/>/.test(run)) run = run.replace(/<w:b(?:\s[^>]*)?\/>/, "<w:b/>");
+  else if (run.includes("<w:rPr>")) run = run.replace(/<w:rPr>((?:<w:rStyle[^>]*\/>)?(?:<w:rFonts[^>]*\/>)?)/, "<w:rPr>$1<w:b/>");
+  else run = run.replace(/^(<w:r(?:\s[^>]*)?>)/, "$1<w:rPr><w:b/></w:rPr>");
+  return para.slice(0, first.index) + run + para.slice(first.index);
+}
+
 // Apply fn to the paragraph's pPr CONTENT, creating the pPr when missing.
 // Everything that edits paragraph properties goes through here: inserting at
 // the paragraph level risks landing after the pPr's trailing <w:rPr>
@@ -666,13 +691,19 @@ export function expandBlocks(xml, headingToken, bodyToken, blocks, opts = {}) {
     const isH = b.kind === "h";
     const proto = isH ? ph[0] : pb[0];
     const tok = isH ? headingToken : bodyToken;
-    let para = replaceInParagraph(proto, tok, xmlEscape(b.text));
+    // A bold run-in lead (htmlToBlocks' `lead`) is written as its own run
+    // after the text is in place; the rest of the text keeps the prototype's
+    // formatting. stripEnum may have changed the text, so check it still
+    // starts with the lead.
+    const lead = !isH && b.lead && b.text.startsWith(b.lead) ? b.lead : "";
+    let para = replaceInParagraph(proto, tok, xmlEscape(lead ? b.text.slice(lead.length) : b.text));
     // A prototype lifted from hidden example text keeps <w:vanish/>, and
     // every clone of it is then invisible in Word: the Additional Services
     // prototype is exactly that, so its whole section printed empty.
     // lastRenderedPageBreak is a stale layout hint from the example.
     para = para.replace(/<w:vanish(?:\s[^>]*)?\/>/g, "").replace(/<w:lastRenderedPageBreak\/>/g, "");
     if (b.plain) para = unboldRuns(para);
+    if (lead) para = prependBoldRun(para, xmlEscape(lead));
     const numId = isH ? opts.headingNumId : opts.bodyNumId;
     if (numId) para = setParaNumId(para, numId);
     if (isH && opts.tightHeadings) para = patchSpacing(para, { after: 0 });
