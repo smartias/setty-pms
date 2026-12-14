@@ -8,9 +8,11 @@
 //                      landscape fit-to-width print setup.
 //   registerHtml(...)  a print-ready page for "Save as PDF" in the browser.
 //
-// The rows are built in SettyPMS.html (qaResponseRegisterRows) from the
-// ACCEPTED responses only. Nothing here reads the database or knows about
-// drafts. Tests: responseRegister.test.mjs.
+// The rows are built in SettyPMS.html (qaResponseRegisterRows): the final
+// register from the ACCEPTED responses only; with draft: true, an internal
+// copy for the team (Claude's drafts where nothing is accepted yet, a Status
+// and a "Verify before it goes back" column, DRAFT marked on every page).
+// Nothing here reads the database. Tests: responseRegister.test.mjs.
 //
 // Loaded as a module and hung on window.ResponseRegister by SettyPMS.html.
 // The zip writer is passed in (SettyDocx.zip) so this file has no imports.
@@ -23,14 +25,24 @@ const GRID = "BFBFBF";
 // Column widths (Excel character units) and PDF widths (percent), by header.
 // An unknown header gets a middling width.
 const COLS = {
-  "Comment #":       { xl: 11, pct: 7,  center: true },
+  "Comment #":       { xl: 11, pct: 9,  center: true },
   "Reviewer":        { xl: 14, pct: 9,  center: true },
   "Sheet / Section": { xl: 18, pct: 11 },
-  "Comment":         { xl: 58, pct: 31 },
+  "Comment":         { xl: 58, pct: 30 },
   "Disposition":     { xl: 17, pct: 11, center: true },
-  "Setty Response":  { xl: 66, pct: 31 },
+  "Setty Response":  { xl: 66, pct: 30 },
+  // Internal draft register only (draft: true).
+  "Response":        { xl: 60, pct: 26 },
+  "Status":          { xl: 13, pct: 9,  center: true },
+  "Verify before it goes back": { xl: 40, pct: 17 },
 };
 const colOf = (h) => COLS[h] || { xl: 20, pct: 12 };
+// PDF widths scaled so the chosen columns always add up to 100%.
+const pctOf = (headers) => {
+  const total = headers.reduce((n, h) => n + colOf(h).pct, 0) || 1;
+  return headers.map((h) => Math.round((colOf(h).pct / total) * 1000) / 10);
+};
+export const DRAFT_NOTE = "DRAFT for internal review. Not for the reviewer: responses marked \"Claude draft\" have not been accepted.";
 
 const xmlEsc = (v) => String(v == null ? "" : v)
   // Characters XML 1.0 cannot carry at all (pasted control codes) are dropped.
@@ -71,7 +83,7 @@ export function registerMeta({ projectLabel, logName, received, setName, issued,
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<fonts count="7">
+<fonts count="8">
 <font><sz val="10"/><name val="Calibri"/><family val="2"/></font>
 <font><b/><sz val="16"/><color rgb="FF${NAVY}"/><name val="Calibri"/><family val="2"/></font>
 <font><b/><sz val="13"/><color rgb="FF44546A"/><name val="Calibri"/><family val="2"/></font>
@@ -79,6 +91,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <font><sz val="10"/><color rgb="FF000000"/><name val="Calibri"/><family val="2"/></font>
 <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>
 <font><i/><sz val="9"/><color rgb="FF7F7F7F"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="10"/><color rgb="FFC00000"/><name val="Calibri"/><family val="2"/></font>
 </fonts>
 <fills count="4">
 <fill><patternFill patternType="none"/></fill>
@@ -92,7 +105,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <border><left/><right/><top/><bottom style="medium"><color rgb="FF${NAVY}"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="12">
+<cellXfs count="13">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1"/>
@@ -105,17 +118,18 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="0" fontId="4" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="7" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 // Style ids used below.
-const S = { firm: 1, title: 2, label: 3, value: 4, head: 5, body: 6, bodyC: 7, zebra: 8, zebraC: 9, note: 10 };
+const S = { firm: 1, title: 2, label: 3, value: 4, head: 5, body: 6, bodyC: 7, zebra: 8, zebraC: 9, note: 10, warn: 12 };
 
 /**
  * The worksheet XML. Exported for the tests; registerXlsx zips it.
  * meta: [label, value] pairs (registerMeta). headers / rows: the table.
  */
-export function registerSheetXml({ meta, headers, rows, title }) {
+export function registerSheetXml({ meta, headers, rows, title, draft }) {
   const n = headers.length;
   const last = colLetter(n - 1);
   const widths = headers.map((h) => colOf(h).xl);
@@ -132,7 +146,13 @@ export function registerSheetXml({ meta, headers, rows, title }) {
   r = 2;
   out.push(`<row r="2" ht="22" customHeight="1">${headers.map((_, c) => cell(c, c === 0 ? (title || "Comments & Responses") : "", S.title)).join("")}</row>`);
   merges.push(`A2:${last}2`);
-  r = 3; out.push(`<row r="3" ht="6" customHeight="1"/>`);
+  r = 3;
+  if (draft) {
+    out.push(`<row r="3" ht="18" customHeight="1">${cell(0, DRAFT_NOTE, S.warn)}</row>`);
+    merges.push(`A3:${last}3`);
+  } else {
+    out.push(`<row r="3" ht="6" customHeight="1"/>`);
+  }
   meta.forEach(([label, value]) => {
     r += 1;
     // The label spans A:B (column A alone is the narrow Comment # column) and
@@ -183,9 +203,9 @@ ${rows.length ? `<autoFilter ref="A${headRow}:${last}${lastData}"/>` : ""}
 /**
  * The .xlsx file bytes. `zip` is SettyDocx.zip (Map of name -> bytes).
  */
-export async function registerXlsx({ meta, headers, rows, title, sheetName, zip }) {
+export async function registerXlsx({ meta, headers, rows, title, sheetName, zip, draft }) {
   if (typeof zip !== "function") throw new Error("registerXlsx needs the zip writer (SettyDocx.zip)");
-  const sheet = registerSheetXml({ meta, headers, rows, title });
+  const sheet = registerSheetXml({ meta, headers, rows, title, draft });
   // Sheet names: 31 characters, none of []:*?/\
   const name = String(sheetName || "Comments & Responses").replace(/[\[\]:*?\/\\]/g, " ").slice(0, 31);
   const enc = new TextEncoder();
@@ -224,19 +244,22 @@ const DISP_TONE = {
   "Comply": ["#1E6B34", "#E6F4EA"], "Partial": ["#7A5A00", "#FFF4D6"], "Clarify": ["#1F4E8C", "#E7EFFA"],
   "No change": ["#444", "#EEEEEE"], "Already addressed": ["#1E6B34", "#E6F4EA"],
   "Not in scope": ["#444", "#EEEEEE"], "Defer": ["#7A5A00", "#FFF4D6"],
+  // Status column of the draft register.
+  "Accepted": ["#1E6B34", "#E6F4EA"], "Claude draft": ["#7A5A00", "#FFF4D6"], "No response yet": ["#A61B1B", "#FBE9E9"],
 };
 
 /**
  * The print-ready page (Save as PDF). logoUrl is an absolute URL: the page is
  * written into a blank window, where a relative path resolves to nothing.
  */
-export function registerHtml({ meta, headers, rows, title, logoUrl, docTitle }) {
+export function registerHtml({ meta, headers, rows, title, logoUrl, docTitle, draft }) {
   const ttl = title || "Comments & Responses";
-  const colgroup = headers.map((h) => `<col style="width:${colOf(h).pct}%">`).join("");
-  const dispIdx = headers.indexOf("Disposition");
+  const pct = pctOf(headers);
+  const colgroup = headers.map((h, i) => `<col style="width:${pct[i]}%">`).join("");
+  const pillIdx = new Set([headers.indexOf("Disposition"), headers.indexOf("Status")].filter((i) => i >= 0));
   const td = (h, v, i) => {
     const c = colOf(h);
-    if (i === dispIdx && v) {
+    if (pillIdx.has(i) && v) {
       const [fg, bg] = DISP_TONE[v] || ["#333", "#EEE"];
       return `<td class="c"><span class="pill" style="color:${fg};background:${bg}">${htmlEsc(v)}</span></td>`;
     }
@@ -262,10 +285,13 @@ tbody tr:nth-child(even) td{background:#${ZEBRA}}
 tr{page-break-inside:avoid;break-inside:avoid}
 .c{text-align:center}
 th.c{text-align:center}
+.draft{border:1.5px solid #C00000;color:#C00000;font-weight:700;padding:5px 9px;margin:-4px 0 12px;border-radius:4px;font-size:9pt}
+.wm{position:fixed;top:42%;left:0;right:0;text-align:center;font-size:120pt;font-weight:800;color:rgba(192,0,0,.07);transform:rotate(-24deg);z-index:-1;pointer-events:none}
 .pill{display:inline-block;padding:1px 7px;border-radius:9px;font-size:8pt;font-weight:600;line-height:1.3}
 </style></head><body>
 <div class="top">${logoUrl ? `<img src="${htmlEsc(logoUrl)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div class="firm" style="display:none">${htmlEsc(FIRM)}</div>` : `<div class="firm">${htmlEsc(FIRM)}</div>`}
 <div class="doc"><h1>${htmlEsc(ttl)}</h1><div>${htmlEsc(FIRM)}</div></div></div>
+${draft ? `<div class="wm">DRAFT</div><div class="draft">${htmlEsc(DRAFT_NOTE)}</div>` : ""}
 <div class="meta">${meta.map(([k, v]) => `<b>${htmlEsc(k)}</b><span>${htmlEsc(v)}</span>`).join("")}</div>
 <table><colgroup>${colgroup}</colgroup><thead><tr>${headers.map((h) => `<th${colOf(h).center ? ' class="c"' : ""}>${htmlEsc(h)}</th>`).join("")}</tr></thead>
 <tbody>${rows.map((row) => `<tr>${headers.map((h, i) => td(h, row[i], i)).join("")}</tr>`).join("")}</tbody></table>
