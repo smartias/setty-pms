@@ -206,9 +206,10 @@ browser (PMS pages) or from the connector (app permissions).
   `POST /pms-mcp/admin/ca-items-intake` (pg_cron `pms-ca-items-intake`, every
   15 minutes; `caIntake.js` + `caIntakeRun.ts`; README "Portal email intake").
   It is a dry run until the `CA_INTAKE_LIVE=1` function secret is set, and was
-  still a dry run on 2026-12-14. The older `rfi-submittal-autosync` edge
-  function (nightly, 06:00 UTC, its own cruder parsers) is still live and
-  should be switched off once the connector intake is on.
+  still a dry run on 2026-12-14 until that evening, when production was set to
+  `CA_INTAKE_LIVE=updates`. The older `rfi-submittal-autosync` edge function
+  (its own cruder parsers) lost its nightly schedule the same day (migration
+  20261214130000); it is still deployed but nothing calls it.
 - `PortalIntake.html` is the read-only status page for the connector intake:
   it calls the route with `{"dryRun":true}` (admins only), lists items a sync
   already added from `pms_ca_items.raw`, and shows which portal each CA project
