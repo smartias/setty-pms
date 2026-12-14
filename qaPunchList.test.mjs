@@ -430,3 +430,20 @@ test("the 'Send draft responses to team' email lists every comment with its draf
   const branch = view.slice(view.indexOf('if (fmtKind === "email") {'), view.indexOf('if (fmtKind === "xlsx") {'));
   assert.ok(!/attachments/.test(branch), "the team email carries no attachment");
 });
+
+test("a QA Reviews link can carry the comment log, which the punch list filter opens on", () => {
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const s = page.indexOf("function pmsParseTabLink(");
+  const src = page.slice(s, page.indexOf("\n}\n", s) + 3);
+  const parse = new Function(src + "; return pmsParseTabLink;")();
+  assert.deepEqual(parse("project:0mjpk417:tab:QA%20Reviews:log:90"), { projectId: "0mjpk417", tab: "QA Reviews", log: "90" });
+  assert.deepEqual(parse("project:0mjpk417:tab:QA%20Reviews"), { projectId: "0mjpk417", tab: "QA Reviews", log: "" }, "old links still work");
+  assert.deepEqual(parse("project:p1:tab:Notes"), { projectId: "p1", tab: "Notes", log: "" });
+  assert.equal(parse("project:p1:rfi:12"), null);
+  assert.equal(parse("dashboard"), null);
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /const \[fSrc, setFSrc\] = React\.useState\(\(\) => \{[\s\S]*?window\.__pmsOpenQaLog[\s\S]*?return "log:" \+ ql\.reviewId;/);
+  assert.match(view, /encodeURIComponent\("QA Reviews"\) \+ ":log:" \+ rv\.id \}\);\n\s*const msg = await createOutlookDraft/, "the team email links to its log");
+  const stash = page.match(/pmsStashTabLink\(tl\)/g) || [];
+  assert.equal(stash.length, 2, "both the first load and an already-open tab read the log");
+});
