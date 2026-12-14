@@ -381,5 +381,26 @@ test("the response register export uses accepted responses only, in the reviewer
   const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
   assert.match(view, /exportResponseRegister\("xlsx"\)/);
   assert.match(view, /exportResponseRegister\("pdf"\)/);
-  assert.match(view, /if \(reg\.missing \|\| !reg\.rows\.length\)/, "the export refuses a log with unanswered comments");
+  assert.match(view, /if \(!draft && reg\.missing\)/, "the export refuses a log with unanswered comments");
+});
+
+test("the DRAFT register for the team shows accepted responses, else Claude's draft, with status and what to verify", () => {
+  const review = { id: 90, kind: "comment-log", source_doc: "90% QAQC.pdf" };
+  const rows = [
+    { id: 1, review_id: 90, source: "architect", external_ref: "E002-6", title: "Pole footing", response: "Accepted text", response_disposition: "comply", ai_response: { responseText: "old draft", disposition: "clarify", needsVerify: "ignored once accepted" } },
+    { id: 2, review_id: 90, source: "architect", external_ref: "E002-10", title: "Panel", ai_response: { responseText: "Draft text", disposition: "partial", needsVerify: "Confirm with DOT" } },
+    { id: 3, review_id: 90, source: "architect", external_ref: "E002-2", title: "Nothing yet" },
+  ];
+  const reg = api.qaResponseRegisterRows(review, rows, { comply: "Comply", partial: "Partial" }, { draft: true });
+  assert.deepEqual([...reg.headers], ["Comment #", "Reviewer", "Sheet / Section", "Comment", "Disposition", "Response", "Status", "Verify before it goes back"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(reg.rows)), [
+    ["E002-2", "Architect", "", "Nothing yet", "", "", "No response yet", ""],
+    ["E002-6", "Architect", "", "Pole footing", "Comply", "Accepted text", "Accepted", ""],
+    ["E002-10", "Architect", "", "Panel", "Partial", "Draft text", "Claude draft", "Confirm with DOT"],
+  ]);
+  assert.equal(reg.missing, 1);
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /fSrc\.startsWith\("log:"\) && \(\s*<span[\s\S]*?exportResponseRegister\("xlsx", \{ draft: true, reviewId: fSrc\.slice\(4\) \}\)/, "draft buttons show when one comment log is picked in the filter");
+  assert.match(view, /if \(!draft && reg\.missing\)/, "only the final register refuses unanswered comments");
 });

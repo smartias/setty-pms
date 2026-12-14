@@ -65,3 +65,19 @@ test("the page loads the module and uses it for the QA Reviews export", () => {
   assert.match(page, /RR\.registerXlsx\(/);
   assert.match(page, /RR\.registerHtml\(/);
 });
+
+test("the draft register is marked DRAFT in both files and colours the status", async () => {
+  const dh = ["Comment #", "Reviewer", "Sheet / Section", "Comment", "Disposition", "Response", "Status", "Verify before it goes back"];
+  const dr = [["1", "Owner", "", "c", "Comply", "r", "Claude draft", "check it"]];
+  const html = RR.registerHtml({ meta, headers: dh, rows: dr, draft: true, title: "DRAFT - Comments & Responses" });
+  assert.match(html, /class="wm">DRAFT</);
+  assert.match(html, /Not for the reviewer/);
+  assert.match(html, /class="pill"[^>]*>Claude draft</);
+  const widths = [...html.matchAll(/<col style="width:([\d.]+)%">/g)].map((m) => +m[1]);
+  assert.ok(Math.abs(widths.reduce((a, b) => a + b, 0) - 100) < 1, "column widths add up to the page");
+  const { xml } = RR.registerSheetXml({ meta, headers: dh, rows: dr, draft: true, title: "DRAFT - Comments & Responses" });
+  assert.match(xml, /Not for the reviewer/);
+  assert.match(xml, /DRAFT - Comments &amp; Responses/);
+  const plain = RR.registerHtml({ meta, headers, rows });
+  assert.ok(!/class="wm"/.test(plain) && !/Not for the reviewer/.test(plain), "the final register carries no DRAFT marking");
+});

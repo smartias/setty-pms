@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v270-qa-response-register-export";
+    window.__appVersion = "2026-12-14-pms-v271-qa-draft-response-export";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17957,7 +17957,12 @@ function qaPunchListEmailHtml(opts) {
 // `labels` is QA_DISPOSITION_LABEL (passed in so the tests can load this
 // without it). Rows without an accepted response come back in `missing`;
 // the button only offers logs where that is empty (qaRegisterReadyLogs).
-function qaResponseRegisterRows(review, rows, labels) {
+// opts.draft: the INTERNAL copy for the team before the responses are
+// accepted. Each row shows the accepted response, else Claude's draft
+// (ai_response), with a Status column and the draft's "verify" note.
+// `missing` then counts comments with neither.
+function qaResponseRegisterRows(review, rows, labels, opts) {
+  const draft = !!(opts && opts.draft);
   const lab = labels || {};
   const mine = (rows || []).filter(f => review && f.review_id === review.id && QA_EXTERNAL_SRC[f.source]);
   const ref = f => String(f.external_ref == null ? "" : f.external_ref).trim();
@@ -17967,6 +17972,24 @@ function qaResponseRegisterRows(review, rows, labels) {
     else if (ra || rb) return ra ? -1 : 1;
     return (a.id || 0) - (b.id || 0);
   });
+  const disp = v => v ? (lab[v] || v) : "";
+  if (draft) {
+    const dHeaders = ["Comment #", "Reviewer", "Sheet / Section", "Comment", "Disposition", "Response", "Status", "Verify before it goes back"];
+    let missing = 0;
+    const dRows = mine.map(f => {
+      const accepted = String(f.response || "").trim();
+      const ai = f.ai_response && typeof f.ai_response === "object" ? f.ai_response : null;
+      const aiText = ai ? String(ai.responseText || "").trim() : "";
+      if (!accepted && !aiText) missing++;
+      return [
+        ref(f), QA_EXTERNAL_SRC[f.source] || "", Array.isArray(f.sheets) ? f.sheets.join(", ") : (f.sheets || ""),
+        f.title || "", accepted ? disp(f.response_disposition) : disp(ai && ai.disposition),
+        accepted || aiText, accepted ? "Accepted" : aiText ? "Claude draft" : "No response yet",
+        accepted ? "" : String((ai && ai.needsVerify) || "").trim(),
+      ];
+    });
+    return { headers: dHeaders, rows: dRows, missing };
+  }
   const headers = ["Comment #", "Reviewer", "Sheet / Section", "Comment", "Disposition", "Setty Response"];
   const out = mine.map(f => [
     ref(f), QA_EXTERNAL_SRC[f.source] || "", Array.isArray(f.sheets) ? f.sheets.join(", ") : (f.sheets || ""),
@@ -18417,12 +18440,16 @@ function ProjectQAReviewsView({ project, onChange }) {
 
   // Client-ready Comments & Responses register for the chosen log, from the
   // accepted responses. Unlike the punch-list export it is meant to be sent.
-  async function exportResponseRegister(fmtKind) {
-    if (!registerLog) return;
-    const rv = (reviews || []).find(r => r.id === registerLog.reviewId);
+  // draft: the internal copy for the team (any log, drafts included, marked
+  // DRAFT); otherwise the final register, accepted responses only.
+  async function exportResponseRegister(fmtKind, opts) {
+    const draft = !!(opts && opts.draft);
+    const reviewId = draft ? opts.reviewId : registerLog && registerLog.reviewId;
+    const rv = (reviews || []).find(r => String(r.id) === String(reviewId));
     if (!rv) return;
-    const reg = qaResponseRegisterRows(rv, findings, QA_DISPOSITION_LABEL);
-    if (reg.missing || !reg.rows.length) {
+    const reg = qaResponseRegisterRows(rv, findings, QA_DISPOSITION_LABEL, { draft });
+    if (!reg.rows.length) { window.alert("This comment log has no reviewer comments to export."); return; }
+    if (!draft && reg.missing) {
       window.alert("Every comment in this log needs an accepted response before the register can go out.");
       return;
     }
@@ -18437,11 +18464,16 @@ function ProjectQAReviewsView({ project, onChange }) {
     const meta = RR.registerMeta({ projectLabel, logName, received: day(rv.run_at),
       setName: rv.set_name && rv.set_name !== rv.source_doc ? rv.set_name : "",
       issued: day(new Date().toISOString()), count: reg.rows.length });
-    const fileBase = ((project.projectNumber || project.name || "project") + " Comments and Responses - " + logName)
+    if (draft) {
+      const n = s => reg.rows.filter(r => r[6] === s).length;
+      meta.push(["Response status", n("Accepted") + " accepted, " + n("Claude draft") + " Claude draft" + (reg.missing ? ", " + reg.missing + " with no response yet" : "")]);
+    }
+    const title = draft ? "DRAFT - Comments & Responses" : undefined;
+    const fileBase = ((project.projectNumber || project.name || "project") + (draft ? " DRAFT" : "") + " Comments and Responses - " + logName)
       .replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
     try {
       if (fmtKind === "xlsx") {
-        const bytes = await RR.registerXlsx({ meta, headers: reg.headers, rows: reg.rows, zip: window.SettyDocx.zip });
+        const bytes = await RR.registerXlsx({ meta, headers: reg.headers, rows: reg.rows, zip: window.SettyDocx.zip, draft, title, sheetName: draft ? "DRAFT Comments & Responses" : undefined });
         const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
         const a = document.createElement("a");
         a.href = url; a.download = fileBase + ".xlsx"; a.click();
@@ -18450,7 +18482,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       }
       const w = window.open("", "_blank");
       if (!w) { window.alert("Your browser blocked the print window. Allow pop-ups for this site, then try again."); return; }
-      w.document.write(RR.registerHtml({ meta, headers: reg.headers, rows: reg.rows, docTitle: fileBase,
+      w.document.write(RR.registerHtml({ meta, headers: reg.headers, rows: reg.rows, docTitle: fileBase, draft, title,
         logoUrl: new URL("setty-logo.png", window.location.href).href }));
       w.document.close(); w.focus();
       // Print once the logo has loaded (or failed), so it is on the page.
@@ -19178,6 +19210,14 @@ function ProjectQAReviewsView({ project, onChange }) {
                   {filtersOn && <Btn small variant="ghost" onClick={() => { setFDisc(""); setFSev(""); setFWho(""); setFSrc(""); }}>Clear</Btn>}
                   <Btn small variant="ghost" disabled={!shownOpen.length} onClick={() => exportPunchList("csv")} title="Download the punch list as shown (filters applied) as a spreadsheet that opens in Excel">{"\u2b07"} Excel</Btn>
                   <Btn small variant="ghost" disabled={!shownOpen.length} onClick={() => exportPunchList("pdf")} title="Open a print-ready copy of the punch list as shown (choose Save as PDF)">{"\ud83d\udda8"} PDF</Btn>
+                  {fSrc.startsWith("log:") && (
+                    <span style={{ display: "inline-flex", gap: 6 }}>
+                      <Btn small variant="ghost" onClick={() => exportResponseRegister("xlsx", { draft: true, reviewId: fSrc.slice(4) })}
+                        title="For the team, before the responses are accepted: every comment in this log with its response (accepted, else Claude's draft), its status and what to verify. Marked DRAFT - not for the reviewer.">{"\ud83d\udcdd"} Draft responses Excel</Btn>
+                      <Btn small variant="ghost" onClick={() => exportResponseRegister("pdf", { draft: true, reviewId: fSrc.slice(4) })}
+                        title="Print-ready copy (choose Save as PDF) of every comment in this log with its response (accepted, else Claude's draft), status and what to verify. Marked DRAFT - not for the reviewer.">{"\ud83d\udcdd"} Draft responses PDF</Btn>
+                    </span>
+                  )}
                   <Btn small variant="primary" disabled={!shownOpen.length || sendState.status === "sending"} onClick={sendPunchListToTeam}
                     title="Creates an Outlook draft with the punch list as shown, grouped by discipline, with a link back to this tab. You add the recipients and press Send.">
                     {sendState.status === "sending" ? "Creating draft..." : "\u2709 Send to team"}
