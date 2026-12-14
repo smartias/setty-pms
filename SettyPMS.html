@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v271-qa-draft-response-export";
+    window.__appVersion = "2026-12-14-pms-v272-qa-send-draft-responses";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17998,6 +17998,39 @@ function qaResponseRegisterRows(review, rows, labels, opts) {
   ]);
   return { headers, rows: out, missing: mine.filter(f => !String(f.response || "").trim()).length };
 }
+// Body of the "Send draft responses to team" email. The DRAFT register goes
+// as an .xlsx attachment; the body says what is in it and lists the comments
+// whose draft carries a "verify before it goes back" note, so the team sees
+// what to check without opening the file. rows/headers are the DRAFT rows of
+// qaResponseRegisterRows(..., { draft: true }).
+function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUrl, fileName }) {
+  const h = v => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const col = name => headers.indexOf(name);
+  const st = col("Status"), vf = col("Verify before it goes back"), rf = col("Comment #"), cm = col("Comment");
+  const n = s => rows.filter(r => r[st] === s).length;
+  const toVerify = rows.filter(r => String(r[vf] || "").trim());
+  const font = "font-family:Segoe UI,Calibri,Arial,sans-serif;font-size:13px;color:#1a1a1a;";
+  const cell = "padding:5px 8px;border:1px solid #d0d5dd;vertical-align:top;";
+  return '<div style="' + font + '">'
+    + '<p>Hi team,</p>'
+    + '<p>Attached are the <b>draft</b> responses to <b>' + h(logName) + '</b> for ' + h(projectLabel) + ', for review before they are accepted in the PMS'
+    + (fileName ? ' (<i>' + h(fileName) + '</i>)' : '') + '.</p>'
+    + '<p style="color:#C00000;font-weight:600;">Internal draft. Not for the reviewer.</p>'
+    + '<p>' + rows.length + ' comment' + (rows.length === 1 ? '' : 's') + ': ' + n("Accepted") + ' accepted, ' + n("Claude draft") + ' Claude draft'
+    + (n("No response yet") ? ', ' + n("No response yet") + ' with no response yet' : '') + '.</p>'
+    + (toVerify.length
+      ? '<p><b>To verify before these go back (' + toVerify.length + '):</b></p>'
+        + '<table style="border-collapse:collapse;' + font + '"><tr>'
+        + '<th style="' + cell + 'background:#1F3864;color:#fff;text-align:left;white-space:nowrap;">Comment #</th>'
+        + '<th style="' + cell + 'background:#1F3864;color:#fff;text-align:left;">Comment</th>'
+        + '<th style="' + cell + 'background:#1F3864;color:#fff;text-align:left;">Verify</th></tr>'
+        + toVerify.map(r => '<tr><td style="' + cell + 'white-space:nowrap;">' + h(r[rf]) + '</td><td style="' + cell + '">' + h(r[cm]) + '</td><td style="' + cell + '">' + h(r[vf]) + '</td></tr>').join("")
+        + '</table>'
+      : '')
+    + '<p>Please send changes to the responses back to me, or make them in the PMS: QA Reviews'
+    + (tabUrl ? ' (<a href="' + h(tabUrl) + '">open the tab</a>)' : '') + ', where each response is accepted or edited.</p>'
+    + '</div>';
+}
 function QAChip({ text, color, solid }) {
   return (
     <span style={{ display: "inline-block", padding: "1px 7px", borderRadius: 9, fontSize: 10, fontWeight: 700,
@@ -18454,7 +18487,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       return;
     }
     const RR = window.ResponseRegister;
-    if (!RR || (fmtKind === "xlsx" && !(window.SettyDocx && window.SettyDocx.zip))) {
+    if (!RR || (fmtKind !== "pdf" && !(window.SettyDocx && window.SettyDocx.zip))) {
       window.alert("The register export did not load. Reload the page and try again.");
       return;
     }
@@ -18471,6 +18504,37 @@ function ProjectQAReviewsView({ project, onChange }) {
     const title = draft ? "DRAFT - Comments & Responses" : undefined;
     const fileBase = ((project.projectNumber || project.name || "project") + (draft ? " DRAFT" : "") + " Comments and Responses - " + logName)
       .replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (fmtKind === "email") {
+      // Opened inside the click so pop-up blockers allow it; sent to the
+      // Drafts folder once the draft exists (see OUTLOOK_DRAFTS_URL).
+      const win = window.open("about:blank", "_blank");
+      setSendState({ status: "sending", msg: "" });
+      try {
+        const bytes = await RR.registerXlsx({ meta, headers: reg.headers, rows: reg.rows, zip: window.SettyDocx.zip, draft: true, title, sheetName: "DRAFT Comments & Responses" });
+        const bodyHtml = qaDraftResponsesEmailHtml({ projectLabel, logName, headers: reg.headers, rows: reg.rows, fileName: fileBase + ".xlsx",
+          tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id + ":tab:" + encodeURIComponent("QA Reviews") });
+        const msg = await graphFetch("POST", "/me/messages", {
+          subject: "DRAFT comment responses for review - " + projectLabel + " - " + logName,
+          body: { contentType: "HTML", content: bodyHtml }, toRecipients: [],
+        });
+        if (!msg || !msg.id) throw new Error("Outlook didn't return a draft. Check that you're signed in, then try again.");
+        const att = await graphFetch("POST", "/me/messages/" + msg.id + "/attachments", {
+          "@odata.type": "#microsoft.graph.fileAttachment", name: fileBase + ".xlsx",
+          contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", contentBytes: bytesToBase64(bytes),
+        });
+        if (!att || !att.id) throw new Error("The draft was made but the spreadsheet did not attach. Delete it from your Drafts folder and try again.");
+        let opened = false;
+        if (win && !win.closed) { win.opener = null; win.location.href = OUTLOOK_DRAFTS_URL; opened = true; }
+        setSendState({ status: "done", msg: opened
+          ? "Draft made with the DRAFT register attached: it is the top one in your Outlook Drafts folder, opened in a new tab. Add the team and send."
+          : "Draft made with the DRAFT register attached - it is in your Outlook Drafts folder. Add the team and send." });
+      } catch (e) {
+        if (win && !win.closed) win.close();
+        window.settyReportError?.(e, "send draft comment responses to team");
+        setSendState({ status: "error", msg: "Could not create the draft: " + String(e.message || e) });
+      }
+      return;
+    }
     try {
       if (fmtKind === "xlsx") {
         const bytes = await RR.registerXlsx({ meta, headers: reg.headers, rows: reg.rows, zip: window.SettyDocx.zip, draft, title, sheetName: draft ? "DRAFT Comments & Responses" : undefined });
@@ -19216,6 +19280,10 @@ function ProjectQAReviewsView({ project, onChange }) {
                         title="For the team, before the responses are accepted: every comment in this log with its response (accepted, else Claude's draft), its status and what to verify. Marked DRAFT - not for the reviewer.">{"\ud83d\udcdd"} Draft responses Excel</Btn>
                       <Btn small variant="ghost" onClick={() => exportResponseRegister("pdf", { draft: true, reviewId: fSrc.slice(4) })}
                         title="Print-ready copy (choose Save as PDF) of every comment in this log with its response (accepted, else Claude's draft), status and what to verify. Marked DRAFT - not for the reviewer.">{"\ud83d\udcdd"} Draft responses PDF</Btn>
+                      <Btn small variant="primary" disabled={sendState.status === "sending"} onClick={() => exportResponseRegister("email", { draft: true, reviewId: fSrc.slice(4) })}
+                        title="Creates an Outlook draft to the team with the DRAFT register attached as Excel and the comments to verify listed in the email. You add the recipients and press Send.">
+                        {sendState.status === "sending" ? "Creating draft..." : "\u2709 Send draft responses to team"}
+                      </Btn>
                     </span>
                   )}
                   <Btn small variant="primary" disabled={!shownOpen.length || sendState.status === "sending"} onClick={sendPunchListToTeam}
