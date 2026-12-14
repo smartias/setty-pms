@@ -8,8 +8,10 @@
   <meta http-equiv="Pragma" content="no-cache"/>
   <meta http-equiv="Expires" content="0"/>
   <title>Setty — Site Report</title>
+  <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
+  <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-11-19-sitereport-v4-cdn-integrity";
+    window.__appVersion = "2026-12-14-sitereport-v6-error-reporting";
 
     // Auto-update banner — same pattern as transmittal.html / SettyFieldPhotos.
     async function _checkForUpdate() {
@@ -1130,7 +1132,7 @@ document.getElementById("addPlanFile").onchange = async (e) => {
 async function renderPdfPageToDataUrl(file) {
   if (!window.pdfjsLib) throw new Error("PDF library not loaded — refresh and retry.");
   const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise;
   let pageNum = 1;
   if (pdf.numPages > 1) {
     const input = window.prompt(`This PDF has ${pdf.numPages} pages. Which page is the plan?`, "1");

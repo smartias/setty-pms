@@ -59,6 +59,24 @@ browser (PMS pages) or from the connector (app permissions).
   `SettyPMS.html`, `transmittal.html` and `Newsletter.html` load it, and the
   test fails if a page keeps its own copy.
 
+## Browser error reporting (all pages)
+
+- `errorReport.js` (`errorReport.test.mjs`) is the FIRST `<script>` of every
+  page that loads `setty-auth.js`; the test fails a page that puts anything
+  ahead of it. It writes one row to `pms_client_errors` for an uncaught error,
+  an unhandled promise rejection, or a `<script>`/stylesheet that failed to
+  load: at most 10 per page load, one per distinct error, signed-in users only
+  (errors before sign-in wait and go out once the session exists).
+- It strips tokens, email addresses and URL queries before sending. Do not add
+  a field that carries what the user typed or a project's content.
+- From a `catch` that would otherwise hide a failure:
+  `window.settyReportError?.(err, "what failed")`.
+- `pms-cron-alert` emails `CRON_ALERT_TO` when a page fails for 3 or more
+  people in an hour, or a library fails to load for 2 or more (check 5 of
+  `pms_cron_problems()`). One person's error is only in the table; the
+  migration that creates it carries the queries to run first. Rows are kept
+  30 days (`pms-client-errors-prune`).
+
 ## CDN libraries (all pages)
 
 - Every `<script src>` from jsdelivr, cdnjs or unpkg names an exact version
