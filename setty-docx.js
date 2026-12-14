@@ -1207,6 +1207,37 @@ export function trimTrailingBlanks(xml) {
   return out;
 }
 
+/**
+ * A manual page break followed (through blank paragraphs only) by a section
+ * break that itself starts a new page turns the page in between into an
+ * empty one: the template has this after "END OF ATTACHMENT A", which left a
+ * page holding only the header and footer. Drop the manual break and the
+ * blanks after it; the section break alone starts the next page. A section
+ * that starts "continuous" keeps the manual break, which is then needed.
+ */
+export function dropPageBreakBeforeSectionBreak(xml) {
+  const kids = topLevelChildren(xml);
+  const slice = (k) => xml.slice(k.start, k.end);
+  const textOf = (s) => matchAll(TEXT_RE, s).map((m) => m[2]).join("").trim();
+  const isBlank = (s) => !/<w:sectPr\b|<w:drawing\b|<w:pict\b|<w:br\b/.test(s) && !textOf(s);
+  const isBreakOnly = (s) => /<w:br w:type="page"\/>/.test(s) && !/<w:sectPr\b|<w:drawing\b|<w:pict\b/.test(s) && !textOf(s);
+  const cuts = [];
+  kids.forEach((k, i) => {
+    if (k.kind !== "p" || !/<w:pPr>[\s\S]*?<w:sectPr\b/.test(slice(k))) return;
+    // The NEXT section's own w:type says how it starts (default: new page).
+    const after = xml.slice(k.end);
+    const nx = after.match(/<w:sectPr\b[\s\S]*?(?:<\/w:sectPr>|\/>)/);
+    if (nx && /<w:type w:val="continuous"\/>/.test(nx[0])) return;
+    let j = i - 1;
+    const blanks = [];
+    while (j >= 0 && kids[j].kind === "p" && isBlank(slice(kids[j]))) blanks.push(kids[j--]);
+    if (j >= 0 && kids[j].kind === "p" && isBreakOnly(slice(kids[j]))) cuts.push(kids[j], ...blanks);
+  });
+  let out = xml;
+  for (const k of cuts.sort((a, b) => b.start - a.start)) out = out.slice(0, k.start) + out.slice(k.end);
+  return out;
+}
+
 // Remove a template heading outright — the body's "TERMS AND CONDITIONS AS
 // OUTLINED IN ATTACHMENT A." line lives in the proposal body section, so
 // omitting the attachment leaves it pointing at nothing.
@@ -1664,6 +1695,7 @@ export async function buildDocx(
       xml = normalizeProposalSpacing(xml, numFix ? numFix.bulletNumId : 0);
       // Last: strip the template's trailing blank paragraphs, page break and
       // empty final section — otherwise every proposal ends on blank pages.
+      xml = dropPageBreakBeforeSectionBreak(xml);
       xml = trimTrailingBlanks(xml);
     }
     if (blank.length) {

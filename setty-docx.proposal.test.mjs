@@ -673,6 +673,23 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         "ListParagraph style loses contextualSpacing; other styles keep theirs");
 }
 
+// 13. A manual page break that runs (through blank paragraphs) into a
+// new-page section break made an empty page after Attachment A: the break
+// and the blanks go; a break before a continuous section stays.
+{
+  const wrap = (b) => `<w:document><w:body>${b}</w:body></w:document>`;
+  const BR = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+  const SECT = (t) => `<w:p><w:pPr><w:sectPr>${t ? `<w:type w:val="${t}"/>` : ""}</w:sectPr></w:pPr></w:p>`;
+  const doc = wrap(P("", R("END OF ATTACHMENT A")) + P("", "") + BR + P("", "") + SECT("") + P("", R("Firm page")) + "<w:sectPr/>");
+  const out = sd.dropPageBreakBeforeSectionBreak(doc);
+  check(!out.includes('w:type="page"'), "page break before a new-page section break is removed");
+  eq((out.match(/<w:p>/g) || []).length, 4, "the blank after the break goes; the one before it stays");
+  const doc2 = wrap(P("", R("x")) + BR + SECT("") + P("", R("y")) + '<w:sectPr><w:type w:val="continuous"/></w:sectPr>');
+  eq(sd.dropPageBreakBeforeSectionBreak(doc2), doc2, "kept when the next section starts continuous");
+  const doc3 = wrap(P("", R("x")) + BR + P("", R("text")) + SECT("") + "<w:sectPr/>");
+  eq(sd.dropPageBreakBeforeSectionBreak(doc3), doc3, "kept when text sits between the break and the section break");
+}
+
 // DUMP_DIR=<dir> writes the rendered parts out for external well-formedness
 // checks (see the python xml.dom.minidom pass in the PR notes).
 if (process.env.DUMP_DIR) {
