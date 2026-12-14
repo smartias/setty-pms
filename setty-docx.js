@@ -675,16 +675,17 @@ function setIndent(para, attrsStr) {
 }
 
 // Point a paragraph at a numbering definition: rewrite an existing
-// <w:numPr>, else insert one (after <w:pStyle>, which schema order requires;
-// a numId of 0 turns numbering OFF, which is Word's own convention).
+// <w:numPr>, else insert one in schema order (after <w:pStyle> and the keep
+// settings); a numId of 0 turns numbering OFF, which is Word's own convention.
 function setParaNumId(para, numId) {
   if (/<w:numPr>/.test(para)) {
     return para.replace(/(<w:numPr>[\s\S]*?<w:numId w:val=")\d+("\/>)/, "$1" + numId + "$2");
   }
   const numPr = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="' + numId + '"/></w:numPr>';
-  if (/<w:pStyle[^>]*\/>/.test(para)) return para.replace(/(<w:pStyle[^>]*\/>)/, "$1" + numPr);
-  if (para.includes("<w:pPr>")) return para.replace("<w:pPr>", "<w:pPr>" + numPr);
-  return para.replace(/^(<w:p(?:\s[^>]*)?>)/, "$1<w:pPr>" + numPr + "</w:pPr>");
+  // numPr follows pStyle, keepNext, keepLines, pageBreakBefore, framePr and
+  // widowControl; Word ignores pPr elements that are out of order.
+  return withPPr(para, (inner) => pPrInsert(inner, numPr,
+    /<w:(?!pStyle\b|keepNext\b|keepLines\b|pageBreakBefore\b|framePr\b|widowControl\b)[A-Za-z]+\b/));
 }
 
 /**
@@ -1051,7 +1052,9 @@ export function termsHtmlToBlocks(html) {
     if (b.kind === "h") {
       flush();
       if (out.length) out.push({ kind: "p", text: "" });
-      out.push({ kind: "h", text: b.text.replace(/^\d+\.\s+/, "") });
+      // keepNext: a heading never sits alone at a page bottom with its
+      // paragraph on the next page ("E. Standard of Care" did).
+      out.push({ kind: "h", text: b.text.replace(/^\d+\.\s+/, ""), keepNext: true });
     } else if (b.text.trim()) {
       body.push(b.text);
     }

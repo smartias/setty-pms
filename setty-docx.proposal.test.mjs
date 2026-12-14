@@ -308,6 +308,7 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         "numbering: Attachment A restart definition added");
   const basis = paraWith("Basis of Proposal");
   check(basis.includes('<w:numId w:val="30"/>'), "terms: headings repointed at the restart definition");
+  check(/<w:pStyle w:val="Heading1"\/><w:keepNext\/>/.test(basis), "terms: a heading is kept with its paragraph (never alone at a page bottom)");
   const tTitle = paraWith(">TERMS AND CONDITIONS<");
   check(tTitle.includes('<w:numId w:val="0"/>'), "terms: attachment title carries no letter");
 
