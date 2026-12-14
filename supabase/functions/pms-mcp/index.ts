@@ -146,6 +146,11 @@ import {
   normaliseDiscipline, normaliseDocType, DOC_TYPES,
 } from "./documentMeta.ts";
 import { docsScopeDecision, isBigDocsScope, type DocsScopeHistory } from "./docsSyncPlan.ts";
+// The project walk that stops at a cap and resumes on the next run. Pure; see its tests.
+import {
+  type WalkCursor, type WalkRoot, type WalkNode, type WalkListing,
+  newWalkCursor, parseWalkCursor, runWalkSegment, advanceWalkCursor, walkVerdict, walkAfterFailure,
+} from "./docsWalkCursor.ts";
 // The newest drawing set per discipline (file index + a live read of the check-set folders). Pure; see its tests.
 import { type SetCandidate, pickLatestSets, newestDatedFolders, SET_DISCIPLINES } from "./latestDrawingSets.ts";
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
@@ -9301,13 +9306,23 @@ async function crossSiteDeliverables(numPrefix: string): Promise<{
 // folder is "99-<number>_OUTGOING", which still contains "outgoing"). The
 // link is the UNC path. Bounded like the SharePoint walks.
 const AZ_WALK_MAX_LISTINGS = 120;
+// One drive file as a TreeFile row. `dir` is the folder that holds it, as a
+// path on the share; `projectRel` the project folder it is shown relative to.
+function azTreeFileRow(ctx: AzureCtx, projectRel: string, dir: string, e: AzEntry): TreeFile {
+  const full = joinRel(dir, e.name);
+  const rel = dir.startsWith(projectRel + "/") ? dir.slice(projectRel.length + 1) : (dir === projectRel ? "" : dir);
+  return {
+    itemId: encodeAzId(ctx.team, full, ctx.label), name: e.name, library: ctx.label + ":",
+    folderPath: rel || "/", webUrl: sharePathOf(ctx.share, full),
+    modified: e.modified ?? null, size: e.size ?? 0, ext: extOf(e.name),
+  };
+}
 async function azureWalkFiles(
   ctx: AzureCtx, projectRel: string, startRel: string,
   maxListings = AZ_WALK_MAX_LISTINGS, maxFiles = TREE_MAX_FILES,
 ): Promise<{ files: TreeFile[]; truncated: boolean; started: boolean }> {
   const files: TreeFile[] = [];
   let listings = 0, truncated = false, started = false;
-  const relOf = (full: string) => full.startsWith(projectRel + "/") ? full.slice(projectRel.length + 1) : (full === projectRel ? "" : full);
   const queue: string[] = [startRel];
   while (queue.length) {
     if (listings >= maxListings || files.length >= maxFiles) { truncated = true; break; }
@@ -9319,13 +9334,8 @@ async function azureWalkFiles(
     for (const e of r.entries) {
       const full = joinRel(dir, e.name);
       if (e.type === "folder") queue.push(full);
-      else if (files.length < maxFiles) {
-        files.push({
-          itemId: encodeAzId(ctx.team, full, ctx.label), name: e.name, library: ctx.label + ":",
-          folderPath: relOf(dir) || "/", webUrl: sharePathOf(ctx.share, full),
-          modified: e.modified ?? null, size: e.size ?? 0, ext: extOf(e.name),
-        });
-      } else truncated = true;
+      else if (files.length < maxFiles) files.push(azTreeFileRow(ctx, projectRel, dir, e));
+      else truncated = true;
     }
   }
   return { files, truncated, started };
@@ -17940,6 +17950,9 @@ app.post("/pms-mcp/admin/meeting-minutes-sweep", async (c) => {
 // Safety rules that matter more than speed:
 //   * A walk that hit its cap is INCOMPLETE. It upserts what it saw but never
 //     tombstones, or every file it did not reach would look deleted.
+//   * A PROJECT walk that hits its cap saves the folders still to read and the
+//     next run continues from them (docsWalkCursor.ts, 2026-12-14). Files are
+//     tombstoned only when a whole pass has ended with no folder unreadable.
 //   * The upsert never names `overrides`, so a human correction survives.
 //   * One scope failing records its error and moves on; it never tombstones.
 const DOCS_SYNC_SECRET = Deno.env.get("DOCUMENTS_SYNC_CRON_SECRET");
@@ -17950,6 +17963,19 @@ const DOCS_SYNC_CORS = {
 };
 const DOCS_WALK_MAX_REQUESTS = 600;
 const DOCS_WALK_MAX_FILES = 20000;
+// One segment of a project walk: what one run reads before it saves its place.
+// 600 folders is the cap the single walk had and is known to be safe for the
+// worker; the function secret DOCS_WALK_SEGMENT_REQUESTS (100-2400) changes it
+// without a redeploy. Rows and time are capped too, so a segment is smaller
+// than the capped walk it replaces (that stored up to 13,754 rows in one run).
+const DOCS_WALK_SEGMENT_REQUESTS = (() => {
+  const n = Number(Deno.env.get("DOCS_WALK_SEGMENT_REQUESTS"));
+  return Number.isFinite(n) && n >= 100 && n <= 2400 ? Math.floor(n) : DOCS_WALK_MAX_REQUESTS;
+})();
+const DOCS_WALK_SEGMENT_FILES = 6000;
+const DOCS_WALK_SEGMENT_MS = 45000;
+// Drive folders read at once. The capped walk read them one at a time.
+const DOCS_WALK_AZ_CONCURRENCY = 4;
 const DOCS_MAX_SCOPES_PER_RUN = 6;
 // The per-run time budget and the "big scope runs alone" rule live in
 // docsSyncPlan.ts (DOCS_RUN_BUDGET_MS, DOCS_BIG_SCOPE_FILES).
@@ -17959,6 +17985,9 @@ const DOCS_LIBRARY_RE = /proposal|contract/i;
 type DocsScopeResult = {
   scope: string; files: number; skippedImages: number; complete: boolean;
   tombstoned: number; linkedTo?: string | null; error?: string; costDocsFlagged?: number;
+  // Project scopes: a pass still in flight (this run stored one segment of it).
+  inProgress?: boolean; segment?: number; foldersLeft?: number; stoppedBy?: string;
+  walkErrors?: number; // folders that could not be read in the pass that just ended
 };
 
 async function writeDocsSyncState(scope: string, patch: Record<string, unknown>) {
@@ -18001,13 +18030,133 @@ async function tombstoneUnseen(scope: string, runStart: string): Promise<number>
   return Number.isFinite(n) ? n : 0;
 }
 
+// The saved place of a project's walk. `resumable` is false when the cursor
+// columns are not there (the function deployed ahead of its migration): the
+// walk then behaves as it did before, one capped attempt per run.
+async function loadDocsWalkState(scope: string): Promise<{ resumable: boolean; cursor: WalkCursor | null }> {
+  try {
+    const rows = await sbGet("pms_documents_sync?select=walk_cursor&scope=eq." + encodeURIComponent(scope) + "&limit=1");
+    return { resumable: true, cursor: parseWalkCursor(Array.isArray(rows) ? rows[0]?.walk_cursor : null) };
+  } catch (e) {
+    console.warn("[documents-sync] walk cursor not read for", scope, String((e as any)?.message ?? e));
+    return { resumable: false, cursor: null };
+  }
+}
+
+// Start a pass: find the project's folder in each library and on each drive
+// share, the way projectTree does. SharePoint roots are read before the drive
+// (the queue is taken from its end). A library or share that could not be
+// looked in counts as an error, so its files are not tombstoned as "unseen".
+async function startDocsWalk(scope: string, passStartedAt: string): Promise<WalkCursor> {
+  const team = await teamForProject(scope);
+  const region = await effectiveRegionForTeam(team, scope);
+  const plan = storageWalkPlan(await fileStorageFor(scope), region.kind, region.shares.length > 0);
+  const sp: Array<{ root: WalkRoot; id: string }> = [];
+  const az: Array<{ root: WalkRoot; id: string }> = [];
+  let errors = 0;
+
+  let drives: Array<{ id: string; name: string }> = [];
+  if (plan.sharepoint) {
+    try { drives = await siteDrives(team, scope); }
+    catch (e) {
+      if (!plan.drive) throw e;
+      errors++;
+      console.warn("[documents-sync] SharePoint not read for", scope, String((e as any)?.message ?? e));
+    }
+  }
+  for (const dr of drives) {
+    try {
+      const folder = await findProjectFolderInDrive(dr.id, scope);
+      if (folder) sp.push({ root: { k: "sp", d: dr.id, dn: dr.name }, id: String(folder.id) });
+    } catch (e) {
+      errors++;
+      console.warn("[documents-sync] library", dr.name, "not searched for", scope, String((e as any)?.message ?? e));
+    }
+  }
+  if (plan.drive && team) {
+    const { hits, problems } = await azureProjectHits(String(team).toUpperCase().trim(), scope);
+    if (problems.length) {
+      errors += problems.length;
+      console.warn("[documents-sync] drive problems for", scope, problems.join("; ").slice(0, 300));
+    }
+    for (const h of hits) az.push({ root: { k: "az", l: h.ctx.label, pf: h.folder }, id: h.folder });
+  }
+  const all = [...sp, ...az];
+  const start: WalkNode[] = [];
+  for (let i = all.length - 1; i >= 0; i--) start.push([i, all[i].id, ""]);
+  const cursor = newWalkCursor(passStartedAt, all.map((x) => x.root), start);
+  cursor.errors = errors;
+  return cursor;
+}
+
+// Reads one folder for runWalkSegment. A SharePoint folder is read to its last
+// page; any Graph error fails the folder (it is retried), where the capped walk
+// kept the pages it had and carried on as if the folder were whole.
+function docsWalkLister(team: string | null) {
+  const ctxs = new Map<string, AzureCtx>();
+  return async (root: WalkRoot, node: WalkNode): Promise<WalkListing<TreeFile>> => {
+    const files: TreeFile[] = [];
+    const folders: Array<{ id: string; path: string }> = [];
+    if (root.k === "sp") {
+      let requests = 1;
+      let url = `/drives/${root.d}/items/${node[1]}/children` +
+        "?$select=id,name,folder,file,webUrl,lastModifiedDateTime,size&$top=200";
+      while (url) {
+        const page = await graphGet(url);
+        for (const it of (page?.value || [])) {
+          if (it.folder) folders.push({ id: String(it.id), path: node[2] ? node[2] + "/" + it.name : it.name });
+          else files.push(treeFileRow(root.d, root.dn, it, node[2]));
+        }
+        const next = page?.["@odata.nextLink"];
+        url = next ? String(next).replace("https://graph.microsoft.com/v1.0", "") : "";
+        if (url) requests++;
+      }
+      return { files, folders, requests };
+    }
+    let ctx = ctxs.get(root.l);
+    if (!ctx) {
+      const az = await azureCtxForTeam(team, root.l);
+      if (!az.ok) throw new Error(az.error);
+      ctx = az.ctx;
+      ctxs.set(root.l, ctx);
+    }
+    // Straight from the share, not through azureDirEntries: that keeps every
+    // listing for 300 s, which is thousands of folders on a big project.
+    const r = await listDirectory(ctx.share, node[1], ctx.sas);
+    for (const e of r.entries) {
+      if (e.type === "folder") folders.push({ id: joinRel(node[1], e.name), path: "" });
+      else files.push(azTreeFileRow(ctx, root.pf, node[1], e));
+    }
+    return { files, folders, requests: 1, truncated: r.truncated };
+  };
+}
+// The folder was deleted after it was queued: nothing to read, not a failure.
+function docsWalkGone(e: unknown): boolean {
+  return (e as any)?.status === 404 || /^Graph 404\b/.test(String((e as any)?.message ?? ""));
+}
+
+// One run's share of a project: one SEGMENT of its walk. A project that fits in
+// a segment is done in one run, as before. A bigger one saves the folders still
+// to read; its last_completed_at does not move, so it stays at the head of the
+// rotation and the next run goes on (README, "Rotation").
 async function syncProjectDocuments(p: any): Promise<DocsScopeResult> {
   const num = String(p.projectNumber).trim();
   const scope = num.toLowerCase();
   const runStart = new Date().toISOString();
   await writeDocsSyncState(scope, { last_started_at: runStart });
+  const state = await loadDocsWalkState(scope);
+  let cursor: WalkCursor | null = state.cursor;
   try {
-    const tree = await projectTree(scope, { fresh: true, maxRequests: DOCS_WALK_MAX_REQUESTS, maxFiles: DOCS_WALK_MAX_FILES });
+    if (!cursor) cursor = await startDocsWalk(scope, runStart);
+    const seg = await runWalkSegment<TreeFile>(cursor, {
+      list: docsWalkLister(await teamForProject(scope)),
+      isGone: docsWalkGone,
+      concurrency: (root) => root.k === "sp" ? TREE_CONCURRENCY : DOCS_WALK_AZ_CONCURRENCY,
+      maxRequests: DOCS_WALK_SEGMENT_REQUESTS,
+      maxFiles: DOCS_WALK_SEGMENT_FILES,
+      budgetMs: DOCS_WALK_SEGMENT_MS,
+      now: () => Date.now(),
+    });
 
     // The register gives sheet number, revision, discipline and supersession for
     // files issued through the transmittal tool. A read failure must not stop
@@ -18035,7 +18184,7 @@ async function syncProjectDocuments(p: any): Promise<DocsScopeResult> {
     const now = new Date().toISOString();
     let skippedImages = 0;
     const rows: Record<string, unknown>[] = [];
-    for (const f of tree.files as DocFile[]) {
+    for (const f of seg.files as unknown as DocFile[]) {
       if (!isIndexable(f)) { skippedImages++; continue; }
       const v: any = idx ? fileSupersessionStatus(f.name, f.folderPath, idx) : null;
       rows.push(deriveDocumentRow(f, {
@@ -18047,17 +18196,56 @@ async function syncProjectDocuments(p: any): Promise<DocsScopeResult> {
       }) as unknown as Record<string, unknown>);
     }
     await upsertDocumentRows(rows);
-    const complete = !tree.truncated;
-    const tombstoned = complete ? await tombstoneUnseen(scope, runStart) : 0;
+
+    // The segment is stored. Go on next run, or end the pass.
+    const next = advanceWalkCursor(cursor, seg, { files: rows.length, skippedImages });
+    let verdict = walkVerdict(next, { resumable: state.resumable });
+    if (verdict.action === "continue") {
+      try {
+        // Not writeDocsSyncState: that one swallows a failed write, and a place
+        // that was not saved must end the pass, not repeat this segment for ever.
+        await sbUpsert("pms_documents_sync", "scope", [{
+          scope, updated_at: new Date().toISOString(),
+          walk_cursor: next, pass_started_at: next.passStartedAt, error: null,
+        }]);
+        return {
+          scope, files: rows.length, skippedImages, complete: false, tombstoned: 0,
+          inProgress: true, segment: next.segments, foldersLeft: next.queue.length, stoppedBy: seg.stoppedBy,
+        };
+      } catch (e) {
+        console.warn("[documents-sync] walk cursor not saved for", scope, String((e as any)?.message ?? e));
+        verdict = { action: "abandon" };
+      }
+    }
+    const complete = verdict.action === "finish" && verdict.complete;
+    // Since the PASS started, not this run: a file stored by an earlier segment
+    // of this pass was seen.
+    const tombstoned = verdict.action === "finish" && verdict.tombstone ? await tombstoneUnseen(scope, next.passStartedAt) : 0;
+    if (next.errors) console.warn("[documents-sync]", scope, "pass ended with", next.errors, "unreadable folder(s); nothing tombstoned");
     await writeDocsSyncState(scope, {
-      last_completed_at: new Date().toISOString(), complete, file_count: rows.length,
-      skipped_images: skippedImages, error: null,
+      last_completed_at: new Date().toISOString(), complete, file_count: next.files,
+      skipped_images: next.skippedImages, error: null,
+      ...(state.resumable ? { walk_cursor: null, pass_started_at: null, walk_errors: next.errors } : {}),
     });
     const costDocsFlagged = await flagNewCostDocuments(p, scope);
-    return { scope, files: rows.length, skippedImages, complete, tombstoned, ...(costDocsFlagged ? { costDocsFlagged } : {}) };
+    return {
+      scope, files: next.files, skippedImages: next.skippedImages, complete, tombstoned,
+      ...(next.segments > 1 ? { segment: next.segments } : {}),
+      ...(next.errors ? { walkErrors: next.errors } : {}),
+      ...(costDocsFlagged ? { costDocsFlagged } : {}),
+    };
   } catch (e) {
     const msg = String((e as any)?.message ?? e).slice(0, 500);
-    await writeDocsSyncState(scope, { error: msg });
+    if (cursor && state.resumable) {
+      // Keep the pass so the same segment runs again, unless it keeps failing:
+      // then give the pass up and send the project to the back of the rotation.
+      const f = walkAfterFailure(cursor);
+      await writeDocsSyncState(scope, f.abandon
+        ? { error: msg, last_completed_at: new Date().toISOString(), complete: false, walk_cursor: null, pass_started_at: null }
+        : { error: msg, walk_cursor: f.cursor, pass_started_at: f.cursor.passStartedAt });
+    } else {
+      await writeDocsSyncState(scope, { error: msg });
+    }
     return { scope, files: 0, skippedImages: 0, complete: false, tombstoned: 0, error: msg };
   }
 }
@@ -18197,10 +18385,17 @@ app.post("/pms-mcp/admin/documents-sync", async (c) => {
     }
   }
   // Least recently completed first; never-synced scopes ahead of everything.
-  const stateRows = await sbGetAll("pms_documents_sync?select=scope,last_completed_at,file_count,complete");
+  // pass_started_at marks a project whose walk is part-way through; it is read
+  // on its own terms so a database without the column still syncs.
+  let stateRows: any[];
+  try {
+    stateRows = await sbGetAll("pms_documents_sync?select=scope,last_completed_at,file_count,complete,pass_started_at");
+  } catch {
+    stateRows = await sbGetAll("pms_documents_sync?select=scope,last_completed_at,file_count,complete");
+  }
   const last = new Map<string, string>(stateRows.map((r: any) => [r.scope, r.last_completed_at || ""]));
   const history = new Map<string, DocsScopeHistory>(
-    stateRows.map((r: any) => [r.scope, { fileCount: r.file_count, complete: r.complete }]),
+    stateRows.map((r: any) => [r.scope, { fileCount: r.file_count, complete: r.complete, inProgress: !!r.pass_started_at }]),
   );
   cands.sort((a, b) => (last.get(a.scope) || "").localeCompare(last.get(b.scope) || ""));
 

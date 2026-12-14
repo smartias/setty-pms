@@ -9,6 +9,9 @@ test("a scope is big when its last walk was large or incomplete", () => {
   assert.equal(isBigDocsScope({ fileCount: DOCS_BIG_SCOPE_FILES, complete: true }), true);
   assert.equal(isBigDocsScope({ fileCount: 200, complete: false }), true);
   assert.equal(isBigDocsScope({ fileCount: null, complete: null }), false);
+  // A walk part-way through runs alone too, even when the last full count was small.
+  assert.equal(isBigDocsScope({ fileCount: 10, complete: true, inProgress: true }), true);
+  assert.equal(isBigDocsScope({ fileCount: 10, complete: true, inProgress: false }), false);
 });
 
 test("a big scope runs only first, and nothing starts after it", () => {

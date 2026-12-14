@@ -186,8 +186,8 @@ has("const entries: Array<[string | null, RegionSite]> = [[null, DEFAULT_REGION]
 // kind; the refusal is remembered 300 s; other failures keep the declared kind.
 has("async function effectiveRegionForTeam(team: string | null | undefined, projectNumber?: string | null): Promise<EffectiveRegion> {", "the effective-storage resolver exists");
 has("return effectiveRegionForTeam(await teamForProject(projectNumber), projectNumber);", "storageFor resolves the EFFECTIVE kind");
-check((shipped.match(/const region = await effectiveRegionForTeam\(team, \w+\);/g) || []).length === 5,
-  "list_project_documents, projectTree, subtreeFiles, drawingScopeWalk, and driveFieldPhotoRows (1.20.0) gate on the effective kind");
+check((shipped.match(/const region = await effectiveRegionForTeam\(team, \w+\);/g) || []).length === 6,
+  "list_project_documents, projectTree, subtreeFiles, drawingScopeWalk, driveFieldPhotoRows (1.20.0) and the documents-sync walk (startDocsWalk) gate on the effective kind");
 check(!/const region = await siteForTeam\(team\);\n\s*if \(region\.kind !== "sharepoint"(\)| &&)/.test(shipped), "no storage-kind gate still reads the DECLARED kind (only the resolver itself does)");
 has('if (region.kind !== "sharepoint" || !region.shares.length) return region;', "a region without drive shares never falls back (its SharePoint error stands)");
 has("if (!(e instanceof RegionAccessError)) return region;", "a network/token failure keeps the declared kind");
