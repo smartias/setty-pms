@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Autodesk connection test</title>
+<!--
+  A one-off experiment, not part of the PMS: can a Setty person's own Autodesk
+  sign-in read RFIs and submittals on a contractor's Autodesk Construction
+  Cloud / BIM 360 project?
+
+  - Sign-in is Autodesk's PKCE flow for a "Desktop, Mobile, Single-Page App"
+    registration, so there is no client secret; the Client ID below is public.
+  - The callback registered with Autodesk is REDIRECT_URI, exactly. The page
+    only works at that address (not on a Vercel preview).
+  - Read-only scopes. The Autodesk token lives in this tab's memory and is gone
+    on reload. Nothing is saved, and nothing is sent anywhere but Autodesk.
+  - It does not load setty-auth.js, so errorReport.js is not needed here.
+-->
+<style>
+  body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1c2430; background: #f5f6f8; margin: 0; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 26px 0 8px; }
+  p.lead { color: #4b5563; margin: 0 0 16px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid #1d4ed8; background: #1d4ed8; color: #fff; cursor: pointer; }
+  button.small { padding: 3px 10px; font-size: 13px; background: #fff; color: #1d4ed8; }
+  button:disabled { opacity: .5; cursor: default; }
+  .card { background: #fff; border: 1px solid #d9dde3; border-radius: 8px; padding: 12px 14px; margin: 8px 0; }
+  .step { display: flex; gap: 10px; align-items: baseline; padding: 5px 0; border-top: 1px solid #eef0f3; }
+  .step:first-child { border-top: 0; }
+  .tag { flex: none; width: 74px; font-size: 12px; font-weight: 600; text-align: center; border-radius: 4px; padding: 1px 0; }
+  .ok { background: #dcfce7; color: #166534; }
+  .refused { background: #fee2e2; color: #991b1b; }
+  .warn { background: #fef3c7; color: #92400e; }
+  .detail { color: #4b5563; font-size: 13px; overflow-wrap: anywhere; }
+  .proj { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 5px 0; border-top: 1px solid #eef0f3; }
+  .proj:first-child { border-top: 0; }
+  .muted { color: #6b7280; font-size: 13px; }
+  textarea { width: 100%; box-sizing: border-box; height: 170px; font: 12px/1.4 ui-monospace, Consolas, monospace; }
+  #note { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 8px; padding: 10px 14px; margin: 0 0 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Autodesk connection test</h1>
+  <p class="lead">Checks whether your own Autodesk sign-in can read RFIs and submittals on a
+  project. Read-only: it changes nothing in Autodesk and saves nothing.</p>
+  <div id="note" hidden></div>
+  <button id="signin">Sign in with Autodesk</button>
+  <div id="out"></div>
+  <div id="summaryBox" hidden>
+    <h2>Summary to send back</h2>
+    <p class="muted">Status codes and Autodesk's error text only, plus hub names. No RFI or submittal content.</p>
+    <textarea id="summary" readonly></textarea>
+    <p><button id="copy" class="small">Copy summary</button></p>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var CLIENT_ID = "w09XGV2Az6L1KbAKjGKhhjbKjG7ZYd9l7WPl8v7qIsxtBJAM";
+  var REDIRECT_URI = "https://smartias.github.io/setty-pms/AutodeskTest.html";
+  var SCOPES = "data:read account:read";
+  var API = "https://developer.api.autodesk.com";
+  var MAX_PROJECTS_PER_HUB = 200;
+
+  var out = document.getElementById("out");
+  var token = null;
+  var lines = [];
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text; // textContent only: Autodesk data is never parsed as HTML
+    return n;
+  }
+  function card(title) {
+    out.appendChild(el("h2", null, title));
+    var c = el("div", "card");
+    out.appendChild(c);
+    return c;
+  }
+  // One result row. `log` is what goes in the summary; pass null to leave a row out of it.
+  function step(parent, kind, label, detail, log) {
+    var row = el("div", "step");
+    row.appendChild(el("span", "tag " + kind, kind === "ok" ? "OK" : kind === "refused" ? "REFUSED" : "NOTE"));
+    var body = el("div");
+    body.appendChild(el("div", null, label));
+    if (detail) body.appendChild(el("div", "detail", detail));
+    row.appendChild(body);
+    parent.appendChild(row);
+    if (log !== null) {
+      lines.push("[" + kind.toUpperCase() + "] " + (log || label + (detail ? " :: " + detail : "")));
+      document.getElementById("summary").value = lines.join("\n");
+      document.getElementById("summaryBox").hidden = false;
+    }
+  }
+
+  function b64url(bytes) {
+    var s = "";
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function randomString(n) {
+    var a = new Uint8Array(n);
+    crypto.getRandomValues(a);
+    return b64url(a);
+  }
+
+  // Autodesk's own words for a failure, trimmed. Bodies differ per API.
+  function errorText(body) {
+    if (!body) return "";
+    if (typeof body === "string") return body.slice(0, 300);
+    var parts = [];
+    ["error", "error_description", "developerMessage", "message", "detail", "title", "errorCode", "reason"].forEach(function (k) {
+      if (typeof body[k] === "string") parts.push(body[k]);
+    });
+    if (Array.isArray(body.errors)) body.errors.forEach(function (e) {
+      parts.push([e.status, e.code, e.title, e.detail].filter(Boolean).join(" "));
+    });
+    return (parts.join(" | ") || JSON.stringify(body)).slice(0, 300);
+  }
+
+  // Never throws: { ok, status, body, network }. `network` means the browser got no
+  // answer at all (offline, or Autodesk does not allow calls from a web page here).
+  function call(path, opts) {
+    opts = opts || {};
+    var headers = { Authorization: "Bearer " + token };
+    if (opts.body) headers["Content-Type"] = "application/json";
+    return fetch(API + path, { method: opts.method || "GET", headers: headers, body: opts.body })
+      .then(function (r) {
+        return r.text().then(function (t) {
+          var body = t;
+          try { body = JSON.parse(t); } catch (e) { /* not JSON: keep the text */ }
+          return { ok: r.ok, status: r.status, body: body };
+        });
+      })
+      .catch(function (e) { return { ok: false, status: 0, network: true, body: String(e && e.message || e) }; });
+  }
+  function describe(r) {
+    if (r.network) return "No answer reached the browser (" + r.body + "). Either the network is down or Autodesk does not accept this call from a web page.";
+    return "HTTP " + r.status + (r.ok ? "" : " " + errorText(r.body));
+  }
+
+  function startSignIn() {
+    var verifier = randomString(48);
+    var state = randomString(16);
+    sessionStorage.setItem("adsk_pkce", JSON.stringify({ verifier: verifier, state: state }));
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)).then(function (hash) {
+      var q = new URLSearchParams({
+        response_type: "code", client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: SCOPES,
+        state: state, code_challenge: b64url(new Uint8Array(hash)), code_challenge_method: "S256"
+      });
+      location.assign(API + "/authentication/v2/authorize?" + q.toString());
+    });
+  }
+
+  function finishSignIn(params) {
+    var c = card("1. Sign-in");
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem("adsk_pkce") || "null"); } catch (e) { saved = null; }
+    sessionStorage.removeItem("adsk_pkce");
+    history.replaceState(null, "", location.pathname); // take the one-time code out of the address bar
+
+    if (params.get("error")) {
+      step(c, "refused", "Autodesk refused the sign-in", params.get("error") + " " + (params.get("error_description") || ""));
+      return Promise.resolve(false);
+    }
+    if (!saved || saved.state !== params.get("state")) {
+      step(c, "refused", "This sign-in did not start in this tab", "Press the button to start again.");
+      return Promise.resolve(false);
+    }
+    var form = new URLSearchParams({
+      grant_type: "authorization_code", client_id: CLIENT_ID, code: params.get("code"),
+      code_verifier: saved.verifier, redirect_uri: REDIRECT_URI
+    });
+    return fetch(API + "/authentication/v2/token", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString()
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        if (!r.ok || !body.access_token) {
+          step(c, "refused", "Autodesk would not issue a token", "HTTP " + r.status + " " + errorText(body));
+          return false;
+        }
+        token = body.access_token;
+        step(c, "ok", "Signed in to Autodesk", "Read-only access (" + SCOPES + ")");
+        return true;
+      });
+    }).catch(function (e) {
+      step(c, "refused", "Could not reach Autodesk's token service from the browser", String(e && e.message || e));
+      return false;
+    });
+  }
+
+  function listHubs() {
+    var c = card("2. Accounts (hubs) your sign-in can see");
+    return call("/project/v1/hubs").then(function (r) {
+      if (!r.ok) { step(c, "refused", "Listing accounts failed", describe(r)); return []; }
+      var hubs = (r.body && r.body.data) || [];
+      // Autodesk answers 200 and puts accounts it would not open in meta.warnings.
+      var warnings = (r.body && r.body.meta && r.body.meta.warnings) || [];
+      warnings.forEach(function (w) {
+        step(c, "refused", "An account was held back by Autodesk", [w.HttpStatusCode, w.ErrorCode, w.Title, w.Detail].filter(Boolean).join(" "));
+      });
+      if (!hubs.length) step(c, warnings.length ? "note" : "refused", "No accounts were returned", "Autodesk listed nothing this sign-in and this app may open.");
+      hubs.forEach(function (h) {
+        var a = h.attributes || {};
+        step(c, "ok", a.name || h.id, ((a.extension && a.extension.type) || "") + (a.region ? " · " + a.region : ""));
+      });
+      return hubs;
+    });
+  }
+
+  function listProjects(hubs) {
+    var c = card("3. Projects");
+    var chain = Promise.resolve();
+    hubs.forEach(function (h) {
+      chain = chain.then(function () {
+        var hubName = (h.attributes && h.attributes.name) || h.id;
+        var all = [];
+        function page(path) {
+          return call(path).then(function (r) {
+            if (!r.ok) { step(c, "refused", "Listing projects in " + hubName + " failed", describe(r)); return; }
+            all = all.concat((r.body && r.body.data) || []);
+            var next = r.body && r.body.links && r.body.links.next && r.body.links.next.href;
+            if (next && all.length < MAX_PROJECTS_PER_HUB && next.indexOf(API) === 0) return page(next.slice(API.length));
+          });
+        }
+        return page("/project/v1/hubs/" + encodeURIComponent(h.id) + "/projects?page%5Blimit%5D=100").then(function () {
+          step(c, all.length ? "ok" : "note", hubName + ": " + all.length + " project(s)", null);
+          all.sort(function (x, y) { return String(x.attributes && x.attributes.name).localeCompare(String(y.attributes && y.attributes.name)); });
+          all.forEach(function (p) {
+            var row = el("div", "proj");
+            var kind = (p.attributes && p.attributes.extension && p.attributes.extension.data && p.attributes.extension.data.projectType) || "";
+            var left = el("div");
+            left.appendChild(el("span", null, (p.attributes && p.attributes.name) || p.id));
+            left.appendChild(el("span", "muted", kind ? "  " + kind : ""));
+            var btn = el("button", "small", "Try RFIs and submittals");
+            btn.addEventListener("click", function () { btn.disabled = true; tryProject(p, kind, hubName); });
+            row.appendChild(left); row.appendChild(btn);
+            c.appendChild(row);
+          });
+        });
+      });
+    });
+    return chain;
+  }
+
+  function rowsOf(body) {
+    if (Array.isArray(body)) return body;
+    if (!body || typeof body !== "object") return [];
+    return body.results || body.data || body.rfis || body.items || [];
+  }
+  function totalOf(body, rows) {
+    var p = body && (body.pagination || body.page || body.meta);
+    var t = p && (p.totalResults != null ? p.totalResults : p.total);
+    return t != null ? t : rows.length;
+  }
+
+  function tryProject(p, kind, hubName) {
+    var name = (p.attributes && p.attributes.name) || p.id;
+    var c = card("4. " + name);
+    var pid = String(p.id).replace(/^b\./, ""); // the construction APIs take the id without the "b." prefix
+    lines.push("--- project in " + hubName + " (" + (kind || "type unknown") + ")"); // name left out on purpose
+
+    function report(what, r, pick) {
+      if (!r.ok) { step(c, "refused", what + ": refused", describe(r), what + " :: " + describe(r)); return; }
+      var rows = rowsOf(r.body);
+      var sample = rows.slice(0, 3).map(pick).filter(Boolean).join("; ");
+      step(c, "ok", what + ": readable, " + totalOf(r.body, rows) + " found", null, what + " :: HTTP " + r.status + ", " + totalOf(r.body, rows) + " found");
+      if (sample) step(c, "note", "First few (shown here only)", sample, null);
+    }
+    function rfiLabel(x) { return [x.customIdentifier || x.number || x.identifier, x.title, x.status].filter(Boolean).join(" · "); }
+    function subLabel(x) { return [x.customIdentifier || x.identifier || x.number, x.title, x.stateId || x.status].filter(Boolean).join(" · "); }
+
+    var base = "/construction/rfis/v3/projects/" + encodeURIComponent(pid);
+    // Autodesk's pages write the search path two ways; try the second only when the first does not exist.
+    return call(base + "/search:rfis", { method: "POST", body: JSON.stringify({ limit: 5 }) })
+      .then(function (r) {
+        if (r.status !== 404) return r;
+        return call(base + "/rfis:search", { method: "POST", body: JSON.stringify({ limit: 5 }) });
+      })
+      .then(function (r) { report("RFIs (Autodesk Build / Forma)", r, rfiLabel); })
+      .then(function () { return call("/construction/submittals/v2/projects/" + encodeURIComponent(pid) + "/items?limit=5"); })
+      .then(function (r) { report("Submittals (Autodesk Build / Forma)", r, subLabel); })
+      .then(function () {
+        var container = p.relationships && p.relationships.rfis && p.relationships.rfis.data && p.relationships.rfis.data.id;
+        if (!container) return;
+        return call("/bim360/rfis/v2/containers/" + encodeURIComponent(container) + "/rfis?limit=5")
+          .then(function (r) { report("RFIs (BIM 360)", r, rfiLabel); });
+      });
+  }
+
+  // ---- start ----
+  var note = document.getElementById("note");
+  var here = location.origin + location.pathname;
+  if (here !== REDIRECT_URI) {
+    note.hidden = false;
+    note.textContent = "Sign-in only works at " + REDIRECT_URI + " because that is the address registered with Autodesk. You are at " + here + ".";
+  }
+  document.getElementById("signin").addEventListener("click", startSignIn);
+  document.getElementById("copy").addEventListener("click", function () {
+    var t = document.getElementById("summary");
+    t.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(t.value).catch(function () { /* the text is selected: Ctrl+C still works */ });
+  });
+
+  var params = new URLSearchParams(location.search);
+  if (params.get("code") || params.get("error")) {
+    finishSignIn(params).then(function (ok) {
+      if (!ok) return;
+      document.getElementById("signin").textContent = "Sign in again";
+      return listHubs().then(function (hubs) { if (hubs.length) return listProjects(hubs); });
+    });
+  }
+})();
+</script>
+</body>
+</html>
