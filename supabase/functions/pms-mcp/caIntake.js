@@ -500,7 +500,9 @@ export function statusUpdateFor(it, kind, logged, opts = {}) {
 //     run does not backfill years of closed items. The item's FULL history is
 //     still used to build it (status, question, received date);
 //   - never an id already in the log;
-//   - never another trade's submittal (isOtherTradeSubmittal).
+//   - never another trade's submittal (isOtherTradeSubmittal);
+//   - never an item a person marked "Not ours" in the Portal Intake queue
+//     (project.caPortalDismissed holds the record ids).
 // Each record is marked intakeReviewed:false; the PMS shows it as Unreviewed
 // until a person confirms the discipline and assignee.
 // Which portals the unattended intake reads for one project. A confirmed CA
@@ -524,8 +526,9 @@ export function planIntake(emails, project, pid, opts = {}) {
   const rfis = Array.isArray(project && project.rfis) ? project.rfis : [];
   const subs = Array.isArray(project && project.submittals) ? project.submittals : [];
   const inbox = buildInbox(emails, rfis, subs, pid, VENDORS.filter((v) => vendorNames.includes(v.vendor)));
-  const out = { rfis: [], submittals: [], updates: [], skipped: { matched: 0, update: 0, old: 0, otherTrade: 0 } };
+  const out = { rfis: [], submittals: [], updates: [], skipped: { matched: 0, update: 0, old: 0, otherTrade: 0, dismissed: 0 } };
   const have = new Set([...rfis, ...subs].map((r) => r && r.id));
+  const dismissed = new Set(((project && project.caPortalDismissed) || []).map(String));
   for (const kind of ["rfi", "submittal"]) {
     for (const it of inbox[kind]) {
       if (it.verdict !== "new") {
@@ -541,6 +544,7 @@ export function planIntake(emails, project, pid, opts = {}) {
       }
       if (since && (it.lastDate || "") < since) { out.skipped.old++; continue; }
       if (have.has(it.record.id)) { out.skipped.matched++; continue; }
+      if (dismissed.has(String(it.record.id))) { out.skipped.dismissed++; continue; }
       if (kind === "submittal" && isOtherTradeSubmittal(it)) { out.skipped.otherTrade++; continue; }
       have.add(it.record.id);
       const rec = { ...it.record, intakeReviewed: false, intake: { at, by: "ca-items-intake", vendor: it.vendor } };

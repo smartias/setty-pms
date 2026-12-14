@@ -2012,6 +2012,18 @@ submittals from the filed email log to each Construction-Administration
 project's CA log, so nobody has to open the RFI / Submittal Tracker and press
 Import.
 
+- **Queue mode (2026-12-14).** `CA_INTAKE_LIVE=updates` writes only the status
+  updates below; new items are not appended but returned in `queue` (each with
+  `projectId` and the record `id`). `PortalIntake.html` reads the queue with
+  `{"dryRun":true,"queue":true}` and an admin decides each item with
+  `{"action":"accept"|"dismiss"|"restore","projectId":"…","ids":["…"]}`
+  (admin session only, never the cron secret; `acceptQueued` /
+  `dismissQueued` in `caIntakeRun.ts`). Accept re-plans against the project as
+  it is now and appends only the chosen ids, without `intakeReviewed:false`
+  and with `intake.acceptedBy`. Dismiss stores the ids in
+  `project.caPortalDismissed`, which `planIntake` then skips
+  (`skipped.dismissed`). `CA_INTAKE_LIVE=1` is unchanged: everything is added
+  unattended. The response carries `mode`: `off`, `updates` or `all`.
 - **Same decisions as the tracker.** Parsing and matching are `caIntake.js`, a
   byte-identical copy of the repo-root module the tracker loads
   (`caIntakeDrift.test.mjs` fails if they diverge: fix with

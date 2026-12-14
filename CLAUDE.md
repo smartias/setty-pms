@@ -212,8 +212,14 @@ browser (PMS pages) or from the connector (app permissions).
 - `PortalIntake.html` is the read-only status page for the connector intake:
   it calls the route with `{"dryRun":true}` (admins only), lists items a sync
   already added from `pms_ca_items.raw`, and shows which portal each CA project
-  reads (`project.caPortal.platform`). Keep it read-only; importing and
-  editing belong to the Tracker (`RFISubmittalSync_Preview.html`).
+  reads (`project.caPortal.platform`). Since 2026-12-14 it is also the queue
+  for NEW items: the page asks the route for `{"dryRun":true,"queue":true}`
+  and an admin presses "Add to log" (`{"action":"accept"}`) or "Not ours"
+  (`"dismiss"`, remembered in `project.caPortalDismissed`; `"restore"` undoes
+  it). `CA_INTAKE_LIVE=updates` makes the 15-minute job write only status
+  updates on logged items and leave new items for that queue; `=1` still adds
+  everything unattended. Editing an item belongs to the Tracker
+  (`RFISubmittalSync_Preview.html`).
 - The unattended intake logs only submittals in Setty's scope
   (`isOtherTradeSubmittal` in `caIntake.js`: spec divisions 01, 21, 22, 23, 25,
   26, 27, 28; no division known = only a confident Architectural / Structural /

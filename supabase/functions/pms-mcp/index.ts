@@ -33,7 +33,7 @@ import {
 } from "./azureFiles.ts";
 // The firm Knowledgebase share (team KB): firm-wide read-only, no project gate. Pure; see knowledgebase.ts.
 import { KB_TEAM, isKbTeam, parseKbExclude, kbExcluded, walkKb, kbSearch } from "./knowledgebase.ts";
-import { runIntakePass, intakeSince } from "./caIntakeRun.ts";
+import { runIntakePass, intakeSince, acceptQueued, dismissQueued } from "./caIntakeRun.ts";
 import { runPortalIntakePass, type PortalFile, type PortalFolderRef } from "./portalIntakeRun.ts";
 import { runPortalLogsPass } from "./portalLogsRun.ts";
 // Plain JS shared with the PMS page (a drift-tested copy, like caIntake.js).
@@ -18622,6 +18622,12 @@ app.post("/pms-mcp/admin/unrostered-alert", async (c) => {
 // (reports, writes nothing) unless the function secret CA_INTAKE_LIVE=1 is
 // set, so it can be scheduled and watched in the logs before it writes;
 // removing the secret is the off switch, no redeploy.
+// CA_INTAKE_LIVE=updates (2026-12-14) writes ONLY the status updates on items
+// already logged; new items are held in the response's `queue` for a person.
+// PortalIntake.html shows that queue (body {"dryRun":true,"queue":true}) and
+// an admin decides each item: {"action":"accept"|"dismiss"|"restore",
+// "projectId":"…","ids":["…"]}. Those three need an admin session (never the
+// cron secret) and write whatever CA_INTAKE_LIVE says: a person pressed it.
 // What the route may import; each project's confirmed CA platform narrows it
 // to ONE portal (caIntake.intakeVendorsFor), and an unconfirmed project stays
 // Procore-only, so turning Forma/Newforma on changes nothing for a job until
@@ -18638,35 +18644,62 @@ app.options("/pms-mcp/admin/ca-items-intake", (c) => c.body(null, 204, DOCS_SYNC
 app.post("/pms-mcp/admin/ca-items-intake", async (c) => {
   const cronGiven = c.req.header("x-pms-cron") || "";
   const isCron = !!DOCS_SYNC_SECRET && cronGiven === DOCS_SYNC_SECRET;
+  const auth = c.req.header("Authorization") || "";
+  const jwt = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!isCron) {
-    const auth = c.req.header("Authorization") || "";
-    const jwt = auth.startsWith("Bearer ") ? auth.slice(7) : "";
     if (!(await isAdminSupabaseJwt(jwt))) {
       return c.json({ error: "Admins only (Supabase session required), or a valid x-pms-cron secret." }, 403, DOCS_SYNC_CORS);
     }
   }
-  const live = Deno.env.get("CA_INTAKE_LIVE") === "1";
+  const liveSetting = (Deno.env.get("CA_INTAKE_LIVE") || "").trim().toLowerCase();
+  const mode = liveSetting === "1" ? "all" : liveSetting === "updates" ? "updates" : "off";
+  const live = mode !== "off";
   let body: any = {};
   try { body = await c.req.json(); } catch { /* cron sends an empty body */ }
   const days = Math.max(1, Math.min(Number(body?.days) || 14, 90));
   const maxProjects = Math.max(1, Math.min(Number(body?.maxProjects) || 40, 200));
   const sel = "record_id,subject,from_name,from_address,email_date,body_text,sp_folder_url";
+  const emailsFor = (pid: string) => sbGetAll(`pms_project_emails?select=${sel}&project_id=eq.${encodeURIComponent(pid)}&${CA_INTAKE_EMAIL_FILTER}&order=email_date.asc`);
+  const writeProject = (pid: string, mutate: (proj: any) => any) => updateProjectRecord(pid, mutate);
+  const action = String(body?.action || "");
+  if (action) {
+    // A person's decision on queued items: admin session only.
+    if (isCron) return c.json({ error: "Queue actions need an admin session, not the cron secret." }, 403, DOCS_SYNC_CORS);
+    const pid = String(body?.projectId || "");
+    const ids = Array.isArray(body?.ids) ? body.ids.map(String).filter(Boolean).slice(0, 200) : [];
+    if (!["accept", "dismiss", "restore"].includes(action) || !pid || !ids.length) {
+      return c.json({ error: 'Send {"action":"accept"|"dismiss"|"restore","projectId":"…","ids":["…"]}.' }, 400, DOCS_SYNC_CORS);
+    }
+    try {
+      let who = "";
+      try { who = String(JSON.parse(atob(jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))?.email || ""); } catch { /* name only; the admin check above is what authorizes */ }
+      const result = action === "accept"
+        ? await acceptQueued({ at: new Date().toISOString(), vendors: CA_INTAKE_VENDORS, emailsFor, writeProject }, pid, ids, who)
+        : await dismissQueued({ writeProject }, pid, ids, action === "restore");
+      console.warn(`[ca-items-intake] ${action} by ${who || "an admin"}`, JSON.stringify(result));
+      return c.json({ action, ...result }, 200, DOCS_SYNC_CORS);
+    } catch (e) {
+      const error = String((e as any)?.message ?? e);
+      console.warn(`[ca-items-intake] ${action} failed:`, error);
+      return c.json({ error }, 500, DOCS_SYNC_CORS);
+    }
+  }
   try {
     const summary = await runIntakePass({
       since: intakeSince(Date.now(), days), at: new Date().toISOString(), vendors: CA_INTAKE_VENDORS,
-      dryRun: !live || body?.dryRun === true, budgetMs: CA_INTAKE_BUDGET_MS, maxProjects, now: () => Date.now(),
+      dryRun: !live || body?.dryRun === true, addNew: mode !== "updates" && body?.queue !== true,
+      budgetMs: CA_INTAKE_BUDGET_MS, maxProjects, now: () => Date.now(),
       recentProjectIds: async (sinceIso) =>
         (await sbGetAll(`pms_project_emails?select=project_id&${CA_INTAKE_EMAIL_FILTER}&email_date=gte.${encodeURIComponent(sinceIso)}&order=project_id.asc`))
           .map((r: any) => String(r.project_id)),
-      emailsFor: (pid) => sbGetAll(`pms_project_emails?select=${sel}&project_id=eq.${encodeURIComponent(pid)}&${CA_INTAKE_EMAIL_FILTER}&order=email_date.asc`),
-      writeProject: (pid, mutate) => updateProjectRecord(pid, mutate),
+      emailsFor, writeProject,
       log: (msg) => console.warn("[ca-items-intake]", msg),
     });
     // Logged whenever it found something, so a dry run can be read in the logs.
     if (summary.created.rfi || summary.created.submittal || summary.updated.rfi || summary.updated.submittal || summary.failed.length) {
       console.warn(`[ca-items-intake]${summary.dryRun ? " DRY RUN (would add)" : ""}`, JSON.stringify(summary));
     }
-    return c.json({ ...summary, live }, 200, DOCS_SYNC_CORS);
+    return c.json({ ...summary, live, mode }, 200, DOCS_SYNC_CORS);
   } catch (e) {
     const error = String((e as any)?.message ?? e);
     console.warn("[ca-items-intake] failed:", error);

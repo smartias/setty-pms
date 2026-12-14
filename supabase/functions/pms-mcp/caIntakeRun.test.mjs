@@ -2,7 +2,7 @@
 // what it leaves alone, and how it fails.
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { runIntakePass, intakeSince, CA_STATUS } from "./caIntakeRun.ts";
+import { runIntakePass, intakeSince, CA_STATUS, acceptQueued, dismissQueued } from "./caIntakeRun.ts";
 
 const mail = (subject, date, body = "", from = "x@procoretech.com") =>
   ({ record_id: "r-" + subject.length + date, subject, body_text: body, from_name: "GC", from_address: from, email_date: date, sp_folder_url: "" });
@@ -196,4 +196,75 @@ test("status updates through the loop: written once, reported, idempotent; dry r
   const off = harness({ projects: { p1: logged() }, emails: { p1: emails } });
   off.deps.statusUpdates = false;
   assert.deepEqual((await runIntakePass(off.deps)).updated, { rfi: 0, submittal: 0 });
+});
+
+// ── the Portal Intake queue (addNew:false, acceptQueued, dismissQueued) ──────
+const RFI17 = "sync-procore-p1-17";
+const logged17 = () => ({ ...P1(), rfis: [{ id: "r16", number: "RFI-016", title: "Duct clash", status: "Open" }] });
+const EM_Q = [
+  ...EM,
+  mail("21417-215, NVCC: New RFI #16, Duct clash", "2026-10-21T10:00:00Z"),
+  mail("21417-215, NVCC: RFI Closed, #16, Duct clash", "2026-10-29T10:00:00Z"),
+];
+
+test("addNew:false holds new items in the queue and still writes status updates", async () => {
+  const h = harness({ projects: { p1: logged17() }, emails: { p1: EM_Q } });
+  h.deps.addNew = false;
+  const s = await runIntakePass(h.deps);
+  assert.deepEqual([s.created, s.items], [{ rfi: 0, submittal: 0 }, []]);
+  assert.deepEqual(s.updated, { rfi: 1, submittal: 0 });
+  assert.deepEqual(s.queue.map((q) => [q.projectId, q.project, q.kind, q.id, q.number, q.vendor]), [
+    ["p1", "21417-215", "rfi", RFI17, "RFI-017", "Procore"],
+    ["p1", "21417-215", "submittal", s.queue[1].id, "262416-001-0", "Procore"],
+  ]);
+  const p = h.projects.p1;
+  assert.deepEqual([p.rfis.length, p.rfis[0].status, p.submittals.length], [1, "Closed", 0], "only the status moved");
+  const again = await runIntakePass(h.deps);
+  assert.equal(again.queue.length, 2, "held items stay in the queue until a person decides");
+  assert.deepEqual(h.writes, ["p1"]);
+});
+
+test("acceptQueued appends only the chosen item, as a person's import, and is idempotent", async () => {
+  const h = harness({ projects: { p1: P1() }, emails: { p1: EM } });
+  const r = await acceptQueued(h.deps, "p1", [RFI17, "sync-procore-p1-999"], "pm@setty.com");
+  assert.deepEqual(r.added, [{ kind: "rfi", id: RFI17, number: "RFI-017" }]);
+  assert.deepEqual(r.notAdded, ["sync-procore-p1-999"]);
+  assert.match(r.reason, /Already in the log/);
+  const p = h.projects.p1;
+  assert.deepEqual([p.rfis.length, p.submittals.length], [1, 0]);
+  assert.equal("intakeReviewed" in p.rfis[0], false, "a person chose it: not Unreviewed");
+  assert.deepEqual([p.rfis[0].intake.by, p.rfis[0].intake.vendor, p.rfis[0].intake.acceptedBy], ["ca-items-intake", "Procore", "pm@setty.com"]);
+  const twice = await acceptQueued(h.deps, "p1", [RFI17], "pm@setty.com");
+  assert.deepEqual([twice.added, twice.notAdded], [[], [RFI17]]);
+  assert.deepEqual(h.writes, ["p1"], "the second press wrote nothing");
+  // An item older than the pass's window can still be added: the person chose it.
+  const old = harness({ projects: { p1: P1() }, emails: { p1: EM } });
+  old.deps.since = "2027-01-01";
+  assert.equal((await acceptQueued(old.deps, "p1", [RFI17], "")).added.length, 1);
+});
+
+test("acceptQueued refuses a project that left Construction Administration", async () => {
+  const h = harness({ projects: { p1: { ...P1(), status: "Closed" } }, emails: { p1: EM } });
+  const r = await acceptQueued(h.deps, "p1", [RFI17], "");
+  assert.deepEqual([r.added, h.writes], [[], []]);
+  assert.match(r.reason, /not in Construction Administration/);
+});
+
+test("Not ours is remembered: the item leaves the queue, cannot be added, and can be put back", async () => {
+  const h = harness({ projects: { p1: P1() }, emails: { p1: EM } });
+  h.deps.addNew = false;
+  const d = await dismissQueued(h.deps, "p1", [RFI17, RFI17]);
+  assert.deepEqual([d.project, d.dismissed, h.projects.p1.caPortalDismissed], ["21417-215", 1, [RFI17]]);
+  const s = await runIntakePass(h.deps);
+  assert.deepEqual([s.queue.map((q) => q.kind), s.skipped.dismissed], [["submittal"], 1]);
+  assert.deepEqual((await acceptQueued(h.deps, "p1", [RFI17], "")).added, []);
+  await dismissQueued(h.deps, "p1", [RFI17]);
+  assert.deepEqual(h.writes, ["p1"], "dismissing twice writes once");
+  // A fully live pass (addNew default) does not append it either.
+  h.deps.addNew = true;
+  const live = await runIntakePass(h.deps);
+  assert.deepEqual([live.created, h.projects.p1.rfis.length], [{ rfi: 0, submittal: 1 }, 0]);
+  const back = await dismissQueued(h.deps, "p1", [RFI17], true);
+  assert.deepEqual([back.dismissed, h.projects.p1.caPortalDismissed], [0, []]);
+  assert.deepEqual((await runIntakePass(h.deps)).created, { rfi: 1, submittal: 0 });
 });
