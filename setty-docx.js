@@ -1211,6 +1211,35 @@ export function trimTrailingBlanks(xml) {
 }
 
 /**
+ * The signature block's blank line above "(Title)" holds four plain tabs and
+ * then one underlined tab, where the "(Printed Name)" line above it holds one
+ * of each. The extra tabs push the underlined tab past the right margin: no
+ * line printed above "(Title)", and a short stray underline wrapped onto the
+ * next line beside it. Keep one plain tab (to the 3.5" column) and the
+ * underlined tab, like the Printed Name line.
+ */
+export function fixSignatureTitleLine(xml) {
+  const paras = matchAll(PARA_RE, xml);
+  const textOf = (p) => matchAll(RUN_RE, p).map((r) => runText(r[0])).join("").trim();
+  const t = paras.findIndex((pm) => textOf(pm[0]) === "(Title)");
+  if (t < 1) return xml;
+  const line = paras[t - 1];
+  const p = line[0];
+  if (textOf(p)) return xml;
+  const runs = matchAll(RUN_RE, p).map((r) => r[0]);
+  const isTab = (r) => /^<w:r\b[^>]*>(?:<w:rPr>[\s\S]*?<\/w:rPr>)?<w:tab\/><\/w:r>$/.test(r);
+  if (runs.length < 3 || !runs.every(isTab)) return xml;
+  const under = runs.filter((r) => /<w:u w:val="(?!none)/.test(r));
+  const plain = runs.filter((r) => !/<w:u w:val="(?!none)/.test(r));
+  if (under.length !== 1 || !plain.length) return xml;
+  const first = p.indexOf(runs[0]);
+  const lastRun = runs[runs.length - 1];
+  const end = p.lastIndexOf(lastRun) + lastRun.length;
+  const fixed = p.slice(0, first) + plain[0] + under[0] + p.slice(end);
+  return xml.slice(0, line.index) + fixed + xml.slice(line.index + p.length);
+}
+
+/**
  * A manual page break followed (through blank paragraphs only) by a section
  * break that itself starts a new page turns the page in between into an
  * empty one: the template has this after "END OF ATTACHMENT A", which left a
@@ -1698,6 +1727,7 @@ export async function buildDocx(
       xml = normalizeProposalSpacing(xml, numFix ? numFix.bulletNumId : 0);
       // Last: strip the template's trailing blank paragraphs, page break and
       // empty final section — otherwise every proposal ends on blank pages.
+      xml = fixSignatureTitleLine(xml);
       xml = dropPageBreakBeforeSectionBreak(xml);
       xml = trimTrailingBlanks(xml);
     }

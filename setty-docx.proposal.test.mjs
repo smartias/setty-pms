@@ -691,6 +691,21 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   eq(sd.dropPageBreakBeforeSectionBreak(doc3), doc3, "kept when text sits between the break and the section break");
 }
 
+// 14. Signature block: the blank line above "(Title)" had four plain tabs
+// before its underlined tab, so the underline wrapped past the margin as a
+// stray dash. It keeps one plain tab and the underlined tab.
+{
+  const TAB = '<w:r><w:tab/></w:r>';
+  const UTAB = '<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:tab/></w:r>';
+  const line = (runs) => `<w:p><w:pPr><w:jc w:val="left"/></w:pPr>${runs}</w:p>`;
+  const title = P("", '<w:r><w:tab/><w:t>(Title)</w:t></w:r>');
+  const xml = line(TAB + UTAB) + P("", '<w:r><w:tab/><w:t>(Printed Name)</w:t></w:r>') + line(TAB + TAB + TAB + TAB + UTAB) + title;
+  const out = sd.fixSignatureTitleLine(xml);
+  eq(out, line(TAB + UTAB) + P("", '<w:r><w:tab/><w:t>(Printed Name)</w:t></w:r>') + line(TAB + UTAB) + title,
+     "the Title line keeps one plain tab and its underlined tab; the Printed Name line is untouched");
+  eq(sd.fixSignatureTitleLine(out), out, "running it again changes nothing");
+}
+
 // DUMP_DIR=<dir> writes the rendered parts out for external well-formedness
 // checks (see the python xml.dom.minidom pass in the PR notes).
 if (process.env.DUMP_DIR) {
