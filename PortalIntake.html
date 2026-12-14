@@ -6,7 +6,7 @@
 <title>Portal Intake — Setty</title>
 <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
 <script src="errorReport.js"></script>
-<script>window.__appVersion = "2026-12-14-intake-v3-queue";</script>
+<script>window.__appVersion = "2026-12-14-intake-v4-project-names";</script>
 <style>
   :root { --bg:#f4f6f9; --card:#fff; --line:#d5dbe5; --txt:#111827; --muted:#4b5563; --accent:#0b5cad;
           --ok:#0a6b45; --ok-bg:#e3f5ec; --warn:#8a4b00; --warn-bg:#fdf1dc; --bad:#a11d1d; --bad-bg:#fde8e8; --chip:#e8edf5; }
@@ -163,6 +163,18 @@ async function intake(body) {
   return j;
 }
 let QUEUE = [], CAN_ACT = false, BUSY = false, SUMMARY = null;
+// Project names for the headings: the sync's answer carries only the number.
+// Loaded once; the lists show the number alone until (or unless) it arrives.
+let NAMES = { byId: new Map(), byNumber: new Map() };
+async function loadNames() {
+  try {
+    const rows = await rest("pms_projects?select=" + encodeURIComponent("id,number:project_number,name:project->>name") + "&project->>status=eq." + encodeURIComponent(CA_STATUS));
+    for (const r of rows) { if (!r.name) continue; NAMES.byId.set(String(r.id), r.name); if (r.number) NAMES.byNumber.set(String(r.number).toLowerCase(), r.name); }
+    if (SUMMARY) { renderQueue(); renderChanges(); }
+  } catch (e) { window.settyReportError?.(e, "portal intake: project names"); }
+}
+const nameOf = (label, pid) => NAMES.byId.get(String(pid || "")) || NAMES.byNumber.get(String(label || "").trim().toLowerCase()) || "";
+const withName = (label, pid) => { const n = nameOf(label, pid); return esc(label) + (n && n !== label ? " · " + esc(n) : ""); };
 async function checkNow() {
   $("refreshBtn").disabled = true;
   $("checkErr").innerHTML = "";
@@ -203,11 +215,16 @@ function showSummary(s) {
     (CAN_ACT ? "" : " The sync has not been updated yet, so the buttons are missing. Check again in a few minutes.");
   $("queueNote").innerHTML = "";
   renderQueue();
-  $("changesList").innerHTML = !chg ? "" : "<h3>Status changes " + (mode === "off" ? "it would make if it were on" : "the next run will make") + "</h3>" +
-    table(["Type", "Number", "Project", "Change"], (s.statusChanges || []).map((c) => [esc(KIND[c.kind] || c.kind), esc(c.number), esc(c.project), esc(c.from || "(none)") + " → " + esc(c.to)]), "items");
+  renderChanges();
   $("failedList").innerHTML = !(s.failed || []).length ? "" : "<h3>Could not check</h3>" +
     table(["Project", "", "Reason"], s.failed.map((f) => [esc(f.project), "", esc(f.error)]));
   $("pendingBox").hidden = false;
+}
+function renderChanges() {
+  const s = SUMMARY || {}, mode = s.mode || (s.live ? "all" : "off");
+  const chg = (s.updated?.rfi || 0) + (s.updated?.submittal || 0);
+  $("changesList").innerHTML = !chg ? "" : "<h3>Status changes " + (mode === "off" ? "it would make if it were on" : "the next run will make") + "</h3>" +
+    table(["Type", "Number", "Project", "Change"], (s.statusChanges || []).map((c) => [esc(KIND[c.kind] || c.kind), esc(c.number), withName(c.project), esc(c.from || "(none)") + " → " + esc(c.to)]), "items");
 }
 function renderQueue() {
   const s = SUMMARY || {};
@@ -221,7 +238,7 @@ function renderQueue() {
     tile(s.skipped?.dismissed || 0, "marked not ours earlier") + tile(s.notInCA || 0, "projects skipped: not in CA") + tile((s.failed || []).length, "projects it could not check");
   const dis = BUSY ? " disabled" : "";
   $("pendingList").innerHTML = !QUEUE.length ? '<p class="empty">Nothing is waiting right now.</p>' :
-    byProject(QUEUE, (i) => i.project).map(([p, items]) => "<h3>" + esc(p) + ' <span class="small">· ' + plural(items.length, "item", "items") + "</span>" +
+    byProject(QUEUE, (i) => i.project).map(([p, items]) => "<h3>" + withName(p, items[0].projectId) + ' <span class="small">· ' + plural(items.length, "item", "items") + "</span>" +
       (CAN_ACT && items.length > 1 ? ` <button type="button" class="quiet" data-act="accept" data-pid="${esc(items[0].projectId)}" data-all="1"${dis}>Add all ${items.length}</button>` : "") + "</h3>" +
       table(CAN_ACT ? ["Type", "Number", "Title", "Status", ""] : ["Type", "Number", "Title", "Status"], items.map((i) => {
         const cells = [esc(KIND[i.kind] || i.kind), esc(i.number), esc(i.title), `<span class="chip">${esc(i.status)}</span>`];
@@ -244,12 +261,12 @@ async function decide(action, pid, ids) {
       const added = new Set((j.added || []).map((a) => a.id)), left = new Set(j.notAdded || []);
       const done = rows.filter((i) => added.has(i.id));
       QUEUE = QUEUE.filter((i) => !(i.projectId === pid && (added.has(i.id) || left.has(i.id))));
-      note = (done.length ? "Added to the " + esc(j.project || "") + " log: " + esc(names(done)) + "." : "Nothing was added.") +
+      note = (done.length ? "Added to the " + withName(j.project || "", pid) + " log: " + esc(names(done)) + "." : "Nothing was added.") +
         (left.size ? " Not added: " + esc(names(rows.filter((i) => left.has(i.id)))) + ". " + esc(j.reason || "") : "");
       if (!done.length) cls = "err";
     } else if (action === "dismiss") {
       QUEUE = QUEUE.filter((i) => !(i.projectId === pid && ids.includes(i.id)));
-      note = "Marked not ours on " + esc(j.project || "") + ": " + esc(names(rows)) + ". It will not be listed again.";
+      note = "Marked not ours on " + withName(j.project || "", pid) + ": " + esc(names(rows)) + ". It will not be listed again.";
       undo = { pid, ids };
     } else note = "Put back. Press Check again to see it in the list.";
   } catch (e) {
@@ -338,7 +355,7 @@ function start() {
   if (!signedIn || loaded) return;
   loaded = true;
   $("stateBox").hidden = false;
-  checkNow(); loadAdded(); loadPortals();
+  checkNow(); loadNames(); loadAdded(); loadPortals();
 }
 $("signinBtn").onclick = () => settyAuth.signInPopup({});
 $("refreshBtn").onclick = checkNow;
