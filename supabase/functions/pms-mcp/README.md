@@ -1726,6 +1726,30 @@ the bottom of `index.ts`; the schema is migration `20261002120010_pms_documents.
 - **Truncated walks never delete.** A scope whose walk hit its cap upserts what it
   saw and leaves `pms_documents_sync.complete = false`. Only a complete walk
   tombstones (`deleted_at`) the files it did not see.
+- **A big project's walk resumes (2026-12-14, `docsWalkCursor.ts`).** One run
+  reads one SEGMENT of a project: up to 600 folders (function secret
+  `DOCS_WALK_SEGMENT_REQUESTS`, 100-2400), 6,000 files or 45 s. Folders still to
+  read are saved in `pms_documents_sync.walk_cursor`; the project's
+  `last_completed_at` does not move, so it stays at the head of the rotation and
+  the next run continues. When nothing is left the PASS ends: `complete`,
+  `file_count` and `last_completed_at` are written, and files not seen since
+  `pass_started_at` are tombstoned. Before this, 69 projects restarted from the
+  top every time, stopped at the same folder and never completed. Rules:
+  - A folder that fails to list is retried once in a later run. If it fails again
+    the pass still ends, but tombstones NOTHING (`walk_errors` holds the count):
+    the files under it were not seen only because it could not be read. A
+    library or drive share that could not be searched at the start counts the
+    same way. A folder deleted since it was queued (404) is not an error.
+  - A run that throws keeps the saved place; three in a row, or 60 segments,
+    ends the pass as incomplete and sends the project to the back.
+  - `{"projectNumber":"..."}` runs ONE segment, so a big project needs the call
+    repeated until the result no longer says `inProgress`.
+  - The walk is depth-first (the saved list stays short) and reads SharePoint
+    before the drive. `find_document`'s own live walk (`projectTree`) is
+    unchanged. The migration that adds the columns carries two progress queries.
+  - Cost: a big project now takes several runs per rotation, not one, so a
+    full rotation is longer. `find_document` stops trusting a project's rows
+    3 days after its last finished pass and walks live instead.
 - **Proposals / Contract Library** folders are named by client, so each top folder
   is its own scope (`lib:<library>/<folder>`). It links to a project
   (`project_prefix`, `link_basis`) only on a project number in the name, an exact
