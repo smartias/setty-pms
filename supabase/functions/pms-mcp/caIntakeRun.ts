@@ -18,7 +18,7 @@ import { planIntake as planIntakeJs, applyStatusUpdates as applyStatusUpdatesJs 
 // caIntake.js is plain JS shared with the browser; give its result a shape here.
 type IntakeRecord = { id: string; number: string; title?: string; description?: string; status: string; [k: string]: unknown };
 type IntakeUpdate = { kind: "rfi" | "submittal"; id: string; number: string; from: string; to: string; patch: Record<string, unknown>; intakeStatus: Record<string, unknown> };
-type IntakePlan = { rfis: IntakeRecord[]; submittals: IntakeRecord[]; updates: IntakeUpdate[]; skipped: { matched: number; update: number; old: number } };
+type IntakePlan = { rfis: IntakeRecord[]; submittals: IntakeRecord[]; updates: IntakeUpdate[]; skipped: { matched: number; update: number; old: number; otherTrade: number } };
 const planIntake = planIntakeJs as (emails: any[], project: any, pid: string, opts: { vendors: string[]; since: string; at: string; updates?: boolean }) => IntakePlan;
 const applyStatusUpdates = applyStatusUpdatesJs as (project: any, updates: IntakeUpdate[]) => { rfis: any[]; submittals: any[]; applied: number };
 
@@ -46,7 +46,7 @@ export type IntakeSummary = {
   since: string; dryRun: boolean; projectsWithMail: number; projectsChecked: number;
   notInCA: number; created: { rfi: number; submittal: number }; items: IntakeItem[];
   updated: { rfi: number; submittal: number }; statusChanges: IntakeStatusChange[];
-  skipped: { matched: number; update: number; old: number }; failed: { project: string; error: string }[];
+  skipped: { matched: number; update: number; old: number; otherTrade: number }; failed: { project: string; error: string }[];
   stoppedEarly?: boolean; ms: number;
 };
 
@@ -55,7 +55,7 @@ export async function runIntakePass(d: IntakeDeps): Promise<IntakeSummary> {
   const s: IntakeSummary = {
     since: d.since, dryRun: d.dryRun, projectsWithMail: 0, projectsChecked: 0, notInCA: 0,
     created: { rfi: 0, submittal: 0 }, items: [], updated: { rfi: 0, submittal: 0 }, statusChanges: [],
-    skipped: { matched: 0, update: 0, old: 0 }, failed: [], ms: 0,
+    skipped: { matched: 0, update: 0, old: 0, otherTrade: 0 }, failed: [], ms: 0,
   };
   const pids = [...new Set(await d.recentProjectIds(d.since + "T00:00:00Z"))].sort();
   s.projectsWithMail = pids.length;
@@ -77,7 +77,7 @@ export async function runIntakePass(d: IntakeDeps): Promise<IntakeSummary> {
       });
       const p = plan as IntakePlan | null;
       if (!p) continue;
-      for (const k of ["matched", "update", "old"] as const) s.skipped[k] += p.skipped[k];
+      for (const k of ["matched", "update", "old", "otherTrade"] as const) s.skipped[k] += p.skipped[k] || 0;
       for (const [kind, recs] of [["rfi", p.rfis], ["submittal", p.submittals]] as const) {
         s.created[kind] += recs.length;
         for (const r of recs) s.items.push({ project: label, kind, number: r.number, title: r.title || r.description || "", status: r.status });

@@ -6,7 +6,7 @@
 <title>Portal Intake — Setty</title>
 <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
 <script src="errorReport.js"></script>
-<script>window.__appVersion = "2026-12-14-intake-v1-status-page";</script>
+<script>window.__appVersion = "2026-12-14-intake-v2-trades-portals";</script>
 <style>
   :root { --bg:#f4f6f9; --card:#fff; --line:#d5dbe5; --txt:#111827; --muted:#4b5563; --accent:#0b5cad;
           --ok:#0a6b45; --ok-bg:#e3f5ec; --warn:#8a4b00; --warn-bg:#fdf1dc; --bad:#a11d1d; --bad-bg:#fde8e8; --chip:#e8edf5; }
@@ -25,6 +25,7 @@
   .badge.test { background:var(--warn-bg); color:var(--warn); }
   .badge.on { background:var(--ok-bg); color:var(--ok); }
   .badge.bad { background:var(--bad-bg); color:var(--bad); }
+  .flag { background:var(--warn-bg); color:var(--warn); border-radius:5px; padding:1px 7px; font-size:13px; font-weight:700; }
   .badge.info { background:var(--chip); color:var(--muted); }
   .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-top:6px; }
   .tile { border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
@@ -94,7 +95,7 @@
 
   <section id="portalsBox" hidden>
     <h2>Which portal each project reads</h2>
-    <p class="lead">The sync reads one portal per project, so the same RFI arriving from two portals is not logged twice. The portal is confirmed on the project in the RFI / Submittal Tracker. A project with nothing confirmed reads Procore only.</p>
+    <p class="lead">The sync reads one portal per project, so the same RFI arriving from two portals is not logged twice. The portal is confirmed on the project in the <a href="RFISubmittalSync_Preview.html">RFI / Submittal Tracker</a>. A project with nothing confirmed reads Procore only, so its Autodesk, Newforma or Kahua emails are ignored until someone confirms.</p>
     <div id="portalsList"></div>
   </section>
 
@@ -106,10 +107,17 @@
       <li>It adds only items the log does not have yet, and only when the item's latest email is from the last 14 days. It never deletes an item or changes the text a person entered.</li>
       <li>On an item already logged the only change it makes is to move the status forward (for example Open to Responded) when the portal says so.</li>
       <li>A newer revision of a submittal already logged is left for a person to handle in the Tracker.</li>
+      <li>It logs only submittals in Setty's scope: spec divisions 01, 21, 22, 23, 25, 26, 27 and 28. Another trade's submittal (carpet, plywood) is counted above and not added. RFIs are not filtered.</li>
     </ol>
   </section>
 </main>
 
+<!-- The intake's own rules (which portal an email is from), shared with the Tracker and the connector. -->
+<script type="module">
+  import * as CaIntake from "./caIntake.js";
+  window.CaIntake = CaIntake;
+  window.dispatchEvent(new Event("caintake-ready"));
+</script>
 <script src="setty-auth.js"></script>
 <script>
 "use strict";
@@ -180,7 +188,7 @@ function showSummary(s) {
   $("tiles").innerHTML =
     tile(s.created?.rfi || 0, s.created?.rfi === 1 ? "RFI to add" : "RFIs to add") + tile(s.created?.submittal || 0, s.created?.submittal === 1 ? "submittal to add" : "submittals to add") +
     tile(chg, chg === 1 ? "status change on a logged item" : "status changes on logged items") + tile(s.skipped?.matched || 0, "already in the log") +
-    tile(s.skipped?.update || 0, "newer revisions left for a person") + tile(s.skipped?.old || 0, "older than 14 days, not added") +
+    tile(s.skipped?.update || 0, "newer revisions left for a person") + tile(s.skipped?.old || 0, "older than 14 days, not added") + tile(s.skipped?.otherTrade || 0, "other trades' submittals, not added") +
     tile(s.notInCA || 0, "projects skipped: not in CA") + tile((s.failed || []).length, "projects it could not check");
   $("pendingList").innerHTML = !add ? '<p class="empty">Nothing new to add right now.</p>' :
     byProject(s.items || [], (i) => i.project).map(([p, items]) => "<h3>" + esc(p) + " <span class=\"small\">· " + plural(items.length, "item", "items") + "</span></h3>" +
@@ -215,17 +223,41 @@ async function loadAdded() {
 
 // ── 3. Which portal each CA project reads ────────────────────────────────────
 // Same rule as caIntake.js intakeVendorsFor: a confirmed platform names the
-// one portal; nothing confirmed means Procore only.
-const READS = { "Procore": "Procore", "Autodesk Build": "Autodesk", "Newforma": "Newforma", "Kahua": "Kahua", "PMWeb": "Nothing (PMWeb is not read)", "Email only": "Nothing (email only)" };
+// one portal; nothing confirmed means Procore only. Only projects that had
+// portal email in the last 60 days are listed, with the portal that mail
+// actually came from (caIntake.platformOfEmail), so a project the sync is
+// reading the wrong portal for stands out.
+const READS = { "Procore": "Procore", "Autodesk Build": "Autodesk Build", "Newforma": "Newforma", "Kahua": "Kahua", "PMWeb": "", "Email only": "" };
+const PORTAL_FILTER = "(" + ["from_address.ilike.*procoretech*", "from_address.ilike.*autodesk*", "from_address.ilike.*kahua*", "from_address.ilike.*newforma*", "from_address.ilike.*pmweb*",
+  "subject.ilike.*RFI Forwarded*", "subject.ilike.*Submittal Forwarded*", "subject.ilike.*Responded to and Closed*", "subject.ilike.*Sent and Closed*", "subject.ilike.*PMWeb*"].join(",") + ")";
 async function loadPortals() {
   $("portalsBox").hidden = false;
   try {
-    const rows = await rest("pms_projects?select=" + encodeURIComponent("number:project->>projectNumber,name:project->>name,archived:project->>archived,platform:project->caPortal->>platform") +
+    const CI = window.CaIntake; if (!CI) throw new Error("caIntake.js did not load. Reload the page.");
+    const since = new Date(Date.now() - 60 * 86400000).toISOString();
+    const mail = [];
+    for (let off = 0; off < 10000; off += 1000) {
+      const page = await rest("pms_project_emails?select=project_id,from_address,subject&email_date=gte." + encodeURIComponent(since) + "&or=" + encodeURIComponent(PORTAL_FILTER) + "&order=record_id.asc&limit=1000&offset=" + off);
+      mail.push(...page); if (page.length < 1000) break;
+    }
+    const counts = new Map();   // project id -> { platform: n }
+    for (const e of mail) { const p = CI.platformOfEmail(e); if (!p) continue; const c = counts.get(e.project_id) || {}; c[p] = (c[p] || 0) + 1; counts.set(e.project_id, c); }
+    const rows = await rest("pms_projects?select=" + encodeURIComponent("id,number:project->>projectNumber,name:project->>name,archived:project->>archived,platform:project->caPortal->>platform") +
       "&project->>status=eq." + encodeURIComponent(CA_STATUS) + "&order=id.asc");
-    const live = rows.filter((r) => r.archived !== "true").sort((a, b) => String(a.number || "").localeCompare(String(b.number || "")));
-    $("portalsList").innerHTML = !live.length ? '<p class="empty">No projects are in Construction Administration.</p>' :
-      table(["Project", "", "Name", "Confirmed portal", "The sync reads"], live.map((r) => [esc(r.number || "—"), "", esc(r.name),
-        r.platform ? esc(r.platform) : '<span class="small">Not confirmed</span>', esc(r.platform && READS[r.platform] ? READS[r.platform] : "Procore")]));
+    const list = rows.filter((r) => r.archived !== "true" && counts.has(r.id)).map((r) => {
+      const c = Object.entries(counts.get(r.id)).sort((a, b) => b[1] - a[1]);
+      const reads = r.platform && r.platform in READS ? READS[r.platform] : "Procore";
+      const gets = c.find(([p]) => p === reads);
+      // Worth a look: most of the project's portal mail is from a portal the sync does not read.
+      const wrong = reads !== "" && c[0][0] !== reads && (!gets || gets[1] < c[0][1]);
+      return { ...r, mail: c, reads, wrong };
+    }).sort((a, b) => (b.wrong - a.wrong) || String(a.number || "").localeCompare(String(b.number || "")));
+    const wrongN = list.filter((r) => r.wrong).length;
+    $("portalsList").innerHTML = !list.length ? '<p class="empty">No project in Construction Administration had portal email in the last 60 days.</p>' :
+      `<p class="small">${plural(list.length, "project", "projects")} with portal email in the last 60 days, of ${rows.filter((r) => r.archived !== "true").length} in Construction Administration.` +
+      (wrongN ? ` <b>${wrongN === 1 ? "1 project gets most of its" : wrongN + " projects get most of their"} portal email from a portal the sync is not reading</b>; confirm the portal in the Tracker.` : "") + "</p>" +
+      table(["Project", "", "Name", "Portal email, last 60 days", "Confirmed portal", "The sync reads"], list.map((r) => [esc(r.number || "—"), r.wrong ? '<span class="flag">Check</span>' : "", esc(r.name),
+        esc(r.mail.map(([p, n]) => p + " " + n).join(", ")), r.platform ? esc(r.platform) : '<span class="small">Not confirmed</span>', esc(r.reads || "Nothing")]));
   } catch (e) {
     $("portalsList").innerHTML = '<p class="err">Could not load this list. ' + esc((e && e.message) || e) + "</p>";
     window.settyReportError?.(e, "portal intake: portals list");
@@ -233,7 +265,7 @@ async function loadPortals() {
 }
 
 // ── boot ─────────────────────────────────────────────────────────────────────
-let loaded = false;
+let loaded = false, ready = false;
 function start() {
   const signedIn = settyAuth.isSignedIn();
   $("signin").hidden = signedIn;
@@ -244,8 +276,10 @@ function start() {
 }
 $("signinBtn").onclick = () => settyAuth.signInPopup({});
 $("refreshBtn").onclick = checkNow;
-settyAuth.onChange(start);
-settyAuth.init().catch((e) => window.settyReportError?.(e, "portal intake: sign-in")).then(start);
+settyAuth.onChange(() => { if (ready) start(); });
+// caIntake.js is a module, so it runs after this script: wait for it (5 s at most).
+const caIntakeReady = new Promise((res) => { if (window.CaIntake) return res(); window.addEventListener("caintake-ready", res, { once: true }); setTimeout(res, 5000); });
+Promise.all([settyAuth.init().catch((e) => window.settyReportError?.(e, "portal intake: sign-in")), caIntakeReady]).then(() => { ready = true; start(); });
 </script>
 </body>
 </html>

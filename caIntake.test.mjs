@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import {
   parseProcore, parseProcoreSub, parseForma, parseNewformaFwdRfi, parseNewformaFwdSub,
   collapse, normDate, VENDORS, vendorPool, planIntake, RFI_DISC, SUB_DISC,
+  isOtherTradeSubmittal, SETTY_DIVISIONS, buildInbox,
 } from "./caIntake.js";
 
 const mail = (subject, body, extra = {}) => ({
@@ -443,4 +444,33 @@ test("Kahua against the Q119 log: matched by number, returned submittal moves fo
   assert.deepEqual(plan.rfis.map((r) => [r.number, r.title, r.intake.vendor]), [["RFI-035", "Ceiling Grid", "Kahua"]], "only the new RFI is created");
   assert.deepEqual(plan.updates.map((u) => [u.number, u.from, u.to, u.patch.stamp]), [["16730-003-1", "Under Review", "Returned", "Revise and Resubmit"]]);
   assert.equal(planIntake(emails, { ...proj, caPortal: null }, "p1", { vendors: ["Procore", "Autodesk Forma", "Newforma", "Kahua"], since: "2026-10-20" }).rfis.length, 0, "unconfirmed: Procore only");
+});
+
+test("isOtherTradeSubmittal: the spec division decides; with none, only a confident other-trade guess is left out", () => {
+  const other = (it) => isOtherTradeSubmittal(it);
+  // Division known, from the spec section or from a spec-based number.
+  assert.equal(other({ specSection: "233423", extNum: "233423-002" }), false);
+  assert.equal(other({ specSection: "23 34 23 - Fans" }), false);
+  assert.equal(other({ specSection: "096813", title: "Classroom Carpet" }), true);
+  assert.equal(other({ extNum: "061000-001", title: "Plywood" }), true);
+  assert.equal(other({ extNum: "017800-001", title: "Closeout Submittal" }), false, "general requirements stay");
+  assert.equal(other({ specSection: "110000", title: "Storage Container, duct connection" }), true, "the division outranks a keyword");
+  for (const d of SETTY_DIVISIONS) assert.equal(other({ specSection: d + "0500" }), false);
+  // No division: a Forma item number says nothing about the trade.
+  assert.equal(other({ extNum: "56", title: "Exhaust fan EF-1" }), false);
+  assert.equal(other({ extNum: "56", title: "Something nobody can place" }), false, "unknown is logged for a person");
+  assert.equal(other({ extNum: "7", title: "" }), false);
+});
+
+test("planIntake leaves another trade's submittal out and counts it; RFIs are not filtered", () => {
+  const sub = (id, title) => mail(`Submittal Forwarded: ${title} - Submittal:${id}:u5vTT`, "", { from_address: "a@b.com", email_date: "2026-12-10T10:00:00Z" });
+  const emails = [sub("096813-001-0", "Classroom Carpet"), sub("233423-002-0", "Exhaust Fans"),
+    mail("P: New RFI #7, Carpet transition at door", "", { email_date: "2026-12-10T10:00:00Z" })];
+  const nf = planIntake(emails, { rfis: [], submittals: [], caPortal: { platform: "Newforma" } }, "p1", { vendors: ["Procore", "Newforma"], since: "2026-12-01", at: "T" });
+  assert.deepEqual(nf.submittals.map((s) => s.number), ["233423-002-0"]);
+  assert.equal(nf.skipped.otherTrade, 1);
+  const pc = planIntake(emails, { rfis: [], submittals: [] }, "p1", { since: "2026-12-01", at: "T" });
+  assert.deepEqual(pc.rfis.map((r) => r.number), ["RFI-007"]);
+  // The tracker's manual inbox still offers every trade.
+  assert.equal(buildInbox(emails, [], [], "p1").submittal.length, 2);
 });

@@ -377,6 +377,25 @@ export function inferDiscipline(it, kind) {
   return "";
 }
 
+/* ---------- whose submittal is it: Setty's trades or someone else's ---------- */
+// The unattended intake logs only submittals in Setty's own scope (decided
+// 2026-12-14: a contractor's portal sends every trade's submittals, and the
+// carpet and plywood ones only clutter an MEP log). A submittal is another
+// trade's when its spec DIVISION is known and is not one of these: 01 general
+// requirements (closeout, O&M), 21 fire suppression, 22 plumbing, 23 HVAC,
+// 25 integrated automation, 26 electrical, 27 communications, 28 electronic
+// safety. With no division on the item, the keyword guess decides, and only a
+// confident Architectural / Structural / Civil is left out: an item the rules
+// cannot place is still logged for a person to look at.
+// The tracker's manual import does not use this: a person can import anything.
+export const SETTY_DIVISIONS = ["01", "21", "22", "23", "25", "26", "27", "28"];
+const OTHER_TRADE_DISC = ["Architectural", "Structural", "Civil"];
+export function isOtherTradeSubmittal(it) {
+  const div = (String((it && it.specSection) || "").trim().match(/^(\d{2})/) || String((it && it.extNum) || "").match(/^(\d{2})\d{3,4}(?=[-.])/) || [])[1];
+  if (div) return !SETTY_DIVISIONS.includes(div);
+  return OTHER_TRADE_DISC.includes(inferDiscipline(it || {}, "submittal"));
+}
+
 /* ---------- log records ---------- */
 export function toRfiRecord(it, pid, vendor) {
   return { id: `sync-procore-${pid}-${it.extNum}`, number: `RFI-${rfiDisplay(it.extNum)}`, title: it.title || "",
@@ -480,7 +499,8 @@ export function statusUpdateFor(it, kind, logged, opts = {}) {
 //   - only items with an email on or after `since` (YYYY-MM-DD), so the first
 //     run does not backfill years of closed items. The item's FULL history is
 //     still used to build it (status, question, received date);
-//   - never an id already in the log.
+//   - never an id already in the log;
+//   - never another trade's submittal (isOtherTradeSubmittal).
 // Each record is marked intakeReviewed:false; the PMS shows it as Unreviewed
 // until a person confirms the discipline and assignee.
 // Which portals the unattended intake reads for one project. A confirmed CA
@@ -504,7 +524,7 @@ export function planIntake(emails, project, pid, opts = {}) {
   const rfis = Array.isArray(project && project.rfis) ? project.rfis : [];
   const subs = Array.isArray(project && project.submittals) ? project.submittals : [];
   const inbox = buildInbox(emails, rfis, subs, pid, VENDORS.filter((v) => vendorNames.includes(v.vendor)));
-  const out = { rfis: [], submittals: [], updates: [], skipped: { matched: 0, update: 0, old: 0 } };
+  const out = { rfis: [], submittals: [], updates: [], skipped: { matched: 0, update: 0, old: 0, otherTrade: 0 } };
   const have = new Set([...rfis, ...subs].map((r) => r && r.id));
   for (const kind of ["rfi", "submittal"]) {
     for (const it of inbox[kind]) {
@@ -521,6 +541,7 @@ export function planIntake(emails, project, pid, opts = {}) {
       }
       if (since && (it.lastDate || "") < since) { out.skipped.old++; continue; }
       if (have.has(it.record.id)) { out.skipped.matched++; continue; }
+      if (kind === "submittal" && isOtherTradeSubmittal(it)) { out.skipped.otherTrade++; continue; }
       have.add(it.record.id);
       const rec = { ...it.record, intakeReviewed: false, intake: { at, by: "ca-items-intake", vendor: it.vendor } };
       (kind === "rfi" ? out.rfis : out.submittals).push(rec);
