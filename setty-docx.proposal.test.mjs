@@ -322,32 +322,50 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   check(/PC<\/w:t><w:tab\/><w:t[^>]*>Zambrano Architects</.test(doc),
         "Accepted By: real client firm in place, right of the column tab");
 
-  // description: leading heading gone, blank line between paragraphs
+  // description: leading heading gone; paragraphs are spaced by spacing-after
+  // (one rule for the page, normalizeProposalSpacing), not blank paragraphs
   check(!doc.includes("Project Understanding"), "description: leading heading dropped");
   const introIdx = doc.indexOf("library conversion.");
   const apprHeadIdx = doc.indexOf(">Project Approach<");
   check(introIdx !== -1 && apprHeadIdx > introIdx &&
-        /<w:t xml:space="preserve"><\/w:t>/.test(doc.slice(introIdx, apprHeadIdx)),
-        "description: blank paragraph between blocks");
+        !/<w:t xml:space="preserve"><\/w:t>/.test(doc.slice(doc.indexOf("</w:p>", introIdx), doc.lastIndexOf("<w:p", apprHeadIdx))),
+        "description: no blank paragraph between blocks");
+  check(/w:after="160"/.test(paraWith("library conversion.")), "description paragraph: 8pt after");
+  check(/w:after="40"/.test(paraWith(">Project Approach<")), "description sub-heading: 2pt after, sits on its text");
 
-  // a blank paragraph separates the included list from ADDITIONAL SERVICES
+  // no blank paragraph between the included list and ADDITIONAL SERVICES:
+  // the section title's own spacing-before makes the gap
   {
     const lastItemEnd = doc.indexOf("</w:p>", doc.indexOf("Design Development / Design Manual"));
     const addIdx = doc.indexOf(">ADDITIONAL SERVICES:<");
     check(lastItemEnd !== -1 && addIdx > lastItemEnd &&
-          doc.slice(lastItemEnd, addIdx).includes('<w:t xml:space="preserve"></w:t>'),
-          "included: trailing blank before ADDITIONAL SERVICES");
+          !doc.slice(lastItemEnd, addIdx).includes('<w:t xml:space="preserve"></w:t>'),
+          "included: no trailing blank before ADDITIONAL SERVICES");
   }
 
-  // the tight section headings carry spacing-after 0
-  for (const t of ["ADDITIONAL SERVICES:", "EXCLUDED SERVICES:", "ASSUMPTIONS", "FEES"]) {
-    check((paraWith(">" + t + "<") || "").includes('<w:spacing w:after="0"'),
-          `chrome heading "${t}" tightened`);
+  // every section title: 6pt before and after, kept with its first line
+  for (const t of ["INCLUDED SERVICES:", "ADDITIONAL SERVICES:", "EXCLUDED SERVICES:", "ASSUMPTIONS", "FEES"]) {
+    const ph = paraWith(">" + t + "<") || "";
+    check(/w:before="120"/.test(ph) && /w:after="120"/.test(ph) && ph.includes("<w:keepNext/>"),
+          `section title "${t}": one spacing rule, keeps with next`);
   }
-  // the ASSUMPTIONS heading has a paragraph-mark rPr: the spacing must land
-  // BEFORE it (schema order), where Word honors it — the first fix did not
-  check(/<w:spacing w:after="0"\/><w:rPr><w:szCs w:val="20"\/><\/w:rPr><\/w:pPr>[^]*?>ASSUMPTIONS</.test(paraWith(">ASSUMPTIONS<")),
-        "chrome heading: spacing precedes the paragraph-mark rPr");
+  // Word ignores pPr elements out of schema order (the first spacing fix
+  // landed after the paragraph-mark rPr and did nothing). Check the order in
+  // every paragraph of the document, not one heading.
+  {
+    const ORDER = ["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr",
+      "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct",
+      "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind",
+      "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment",
+      "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"];
+    const bad = [];
+    for (const m of doc.matchAll(/<w:pPr>([\s\S]*?)<\/w:pPr>/g)) {
+      const top = m[1].replace(/<w:(rPr|numPr|tabs|pBdr|sectPr|pPrChange)\b[^>]*>[\s\S]*?<\/w:\1>/g, "<w:$1/>");
+      const idx = [...top.matchAll(/<w:([A-Za-z]+)\b/g)].map((x) => ORDER.indexOf(x[1])).filter((n) => n >= 0);
+      if (idx.some((n, i) => i && n < idx[i - 1])) bad.push(m[1].slice(0, 160));
+    }
+    check(!bad.length, "every <w:pPr> in schema order" + (bad.length ? ": " + bad[0] : ""));
+  }
 
   // provisions: intro paragraph pulled back to the section margin, no gap
   const provIntro = paraWith("based on the following provisions");
@@ -597,6 +615,62 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     "lead: a bold copy of the run in front, the rest plain with a leading space");
   check(out.includes(">Plain &amp; simple.</w:t>") && (out.match(/<w:b\/>/g) || []).length === 1,
     "a lead the text does not start with is ignored");
+}
+
+// 11. "A. INCLUDED SERVICES:" sat alone at the foot of the cover page: section
+// titles now keep with the next paragraph. And the Assumptions box's own
+// sub-heading ("Open items requiring owner direction") printed plain, its
+// items lettering on from the assumptions above (g., h., i.): it is bold now,
+// keeps with its first item, and its items restart at a.
+{
+  const enc = new TextEncoder();
+  const bytes = await sd.zip(new Map([
+    ["[Content_Types].xml", enc.encode(CT)],
+    ["word/document.xml", enc.encode(DOC)],
+    ["word/numbering.xml", enc.encode(NUM)],
+  ]));
+  const built = await sd.buildDocx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), {
+    scopeSections: {
+      included: "<h3>1. Visit</h3><p>One visit.</p>",
+      assumptions: "<p>Access is provided.</p><p>No testing.</p><h3>Open items requiring owner direction</h3><ul><li>Confirm gas.</li><li>Confirm FP.</li></ul>",
+    },
+  });
+  const out = await sd.unzip(built.bytes.buffer.slice(built.bytes.byteOffset, built.bytes.byteOffset + built.bytes.byteLength));
+  const doc = new TextDecoder().decode(out.get("word/document.xml"));
+  const paraWith = (needle) => (doc.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) || []).find((p) => p.includes(needle)) || "";
+  const numIdOf = (p) => { const m = p.match(/<w:numId w:val="(\d+)"\/>/); return m ? +m[1] : null; };
+  check(/<w:pPr><w:pStyle w:val="Heading1"\/><w:keepNext\/>/.test(paraWith(">INCLUDED SERVICES:<")), "section title keeps with next (right after pStyle)");
+  const open = paraWith("Open items requiring owner direction");
+  check(/<w:keepNext\/>/.test(open) && /<w:b\/>/.test(open) && !/<w:b w:val="0"\/>/.test(open), "assumptions sub-heading: bold, keeps with next");
+  const first = numIdOf(paraWith("Access is provided")), gas = numIdOf(paraWith("Confirm gas")), fp = numIdOf(paraWith("Confirm FP"));
+  check(gas > 0 && gas === fp && gas !== first, "items under the sub-heading letter on their own list");
+  const num = new TextDecoder().decode(out.get("word/numbering.xml"));
+  check(new RegExp('<w:num w:numId="' + gas + '"><w:abstractNumId w:val="\\d+"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/>').test(num), "and restart at a.");
+}
+
+// 12. normalizeProposalSpacing: list lines 3pt apart, the last one 8pt (like
+// a paragraph); contextualSpacing removed so the gap shows; blank paragraphs dropped; nothing before "Project Description:"
+// touched.
+{
+  const LP = (num, t) => P(`<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${num}"/></w:numPr><w:spacing w:before="100" w:beforeAutospacing="1" w:after="100" w:afterAutospacing="1"/>`, R(t));
+  const xml = P("", R("Dear Client,")) + P("", R("")) + P("", R("Project Description: text")) + P("", R("")) +
+    LP(45, "one") + LP(45, "two") + P("", R("after list"));
+  const out = sd.normalizeProposalSpacing(xml, 0);
+  const ps = out.match(/<w:p>[\s\S]*?<\/w:p>/g);
+  eq(ps.length, 6, "the blank paragraph after the description goes, the one before it stays");
+  check(/w:after="60"/.test(ps[3]) && /w:after="160"/.test(ps[4]), "list: 3pt between lines, 8pt after the last");
+  check(!ps[3].includes('contextualSpacing') && /w:beforeAutospacing="0"/.test(ps[3]) && /w:afterAutospacing="0"/.test(ps[3]),
+        "list line: contextual spacing and HTML auto-spacing off");
+  eq(ps[0], P("", R("Dear Client,")), "letter text before the proposal page is untouched");
+  const H = (t) => P('<w:pStyle w:val="Heading1"/>', R(t));
+  const xml3 = P("", R("Project Description: x")) + H("SCHEDULE OF HOURLY RATES") + P("", R("rates")) +
+    "<w:tbl><w:tr><w:tc>" + P("", R("")) + "</w:tc></w:tr></w:tbl>" + P("", R("")) + P("", R("")) + H("FEES");
+  const out3 = sd.normalizeProposalSpacing(xml3, 0);
+  eq((out3.match(/<w:p>/g) || []).length, 5, "blank lines above a section title go; a table cell's paragraph stays");
+  const sty = '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:pPr><w:contextualSpacing/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Other"><w:pPr><w:contextualSpacing/></w:pPr></w:style>';
+  const out2 = sd.dropListContextualSpacing(sty);
+  check(!/ListParagraph"><w:pPr><w:contextualSpacing/.test(out2) && /Other"><w:pPr><w:contextualSpacing\/>/.test(out2),
+        "ListParagraph style loses contextualSpacing; other styles keep theirs");
 }
 
 // DUMP_DIR=<dir> writes the rendered parts out for external well-formedness
