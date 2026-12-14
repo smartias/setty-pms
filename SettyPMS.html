@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v274-qa-link-selects-comment-log";
+    window.__appVersion = "2026-12-14-pms-v275-qa-draft-email-links-comment-log-file";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -18005,7 +18005,39 @@ function qaResponseRegisterRows(review, rows, labels, opts) {
 // Reviews, and issue the register to the client with the Responses Excel /
 // PDF buttons. rows/headers are the DRAFT rows of
 // qaResponseRegisterRows(..., { draft: true }).
-function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUrl }) {
+// Which file in a folder listing or search is the comment log a review was
+// taken in from: the file whose name equals source_doc (case ignored, and
+// with the characters the Outlook pane swaps for "-" when it saves an
+// attachment: \ / : * ? " < > |), else one whose name contains it; the
+// newest when several match. Folders and files without a link are ignored.
+function qaPickCommentLogFile(items, sourceDoc) {
+  const norm = n => String(n || "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/[\\/:*?"<>|]/g, "-").trim().toLowerCase();
+  const want = norm(sourceDoc);
+  if (!want) return null;
+  const files = (items || []).filter(i => i && i.file && i.name && /^https:\/\//i.test(String(i.webUrl || "")));
+  const newest = list => list.slice().sort((a, b) => String(b.lastModifiedDateTime || "").localeCompare(String(a.lastModifiedDateTime || "")))[0] || null;
+  return newest(files.filter(f => norm(f.name) === want))
+    || newest(files.filter(f => norm(f.name).includes(want.replace(/\.[a-z0-9]{2,5}$/i, ""))));
+}
+// Which filed email (pms_project_emails rows) brought the comment log in: the
+// newest one with an attachment of the same name (qaCommentLogKey) and a
+// SharePoint folder. -> { folderUrl, attachment, date } or null.
+function qaPickCommentLogEmail(emails, sourceDoc) {
+  const want = qaCommentLogKey(sourceDoc);
+  if (!want) return null;
+  const sorted = [...(emails || [])].sort((a, b) => String(b.email_date || "").localeCompare(String(a.email_date || "")));
+  for (const e of sorted) {
+    if (!/^https:\/\//i.test(String(e.sp_folder_url || ""))) continue;
+    const names = Array.isArray(e.attachment_names) ? e.attachment_names.map(String) : [];
+    const hit = names.find(n => qaCommentLogKey(n) === want);
+    if (hit) return { folderUrl: e.sp_folder_url, attachment: hit, date: e.email_date ? String(e.email_date).slice(0, 10) : "" };
+  }
+  return null;
+}
+// sourceFile: { name, url } of the reviewer's comment log in SharePoint, when
+// it was found. emailFolder: { url, date } of the filed email's folder, when
+// the file itself was not. folderUrl: the project's folder, the last fallback.
+function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUrl, sourceFile, emailFolder, folderUrl, sourceDoc }) {
   const h = v => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const br = v => h(v).replace(/\r?\n/g, "<br>");
   const col = name => headers.indexOf(name);
@@ -18023,6 +18055,15 @@ function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUr
     + '<p>Hi team,</p>'
     + '<p>Below are the <b>draft</b> responses to <b>' + h(logName) + '</b> for ' + h(projectLabel) + '. Please review them before they go back.</p>'
     + '<p style="color:#C00000;font-weight:600;">Internal draft. Not for the reviewer.</p>'
+    + (sourceFile && sourceFile.url
+      ? '<p><b>Reviewer\u2019s comments and markups:</b> <a href="' + h(sourceFile.url) + '">' + h(sourceFile.name || sourceDoc || logName) + '</a> (SharePoint'
+        + (sourceFile.date ? ', saved with the reviewer\u2019s email of ' + h(sourceFile.date) : '') + ')</p>'
+      : emailFolder && /^https:\/\//i.test(String(emailFolder.url || ""))
+      ? '<p><b>Reviewer\u2019s comments and markups:</b> ' + h(sourceDoc || logName) + ', saved with the reviewer\u2019s email' + (emailFolder.date ? ' of ' + h(emailFolder.date) : '')
+        + ' (<a href="' + h(emailFolder.url) + '">open the email\u2019s SharePoint folder</a>).</p>'
+      : /^https:\/\//i.test(String(folderUrl || ""))
+        ? '<p><b>Reviewer\u2019s comments and markups:</b> ' + h(sourceDoc || logName) + ', in the <a href="' + h(folderUrl) + '">project\u2019s SharePoint folder</a>.</p>'
+        : '')
     + '<p><b>Send changes to the responses back to me, or make them in the PMS:</b></p>'
     + '<ol style="margin-top:0;">'
     + '<li>Open the ' + link + ' in the PMS. It opens on this comment log (<b>' + h(logName) + '</b>); if it does not, pick it in the punch list\u2019s source filter.</li>'
@@ -18529,7 +18570,46 @@ function ProjectQAReviewsView({ project, onChange }) {
       const win = window.open("about:blank", "_blank");
       setSendState({ status: "sending", msg: "" });
       try {
-        const bodyHtml = qaDraftResponsesEmailHtml({ projectLabel, logName, headers: reg.headers, rows: reg.rows,
+        // Where the reviewer's file is in SharePoint. First choice: the copy
+        // saved with the filed email that brought it in (pms_project_emails.
+        // sp_folder_url). Else a search of the project folder by name. Only
+        // the name is stored on the review, so this is a lookup; if it finds
+        // nothing the email points at a folder instead. Never blocks the draft.
+        let sourceFile = null, emailFolder = null;
+        const folderUrl = String(project.projectFolderUrl || "");
+        if (rv.source_doc) {
+          try {
+            const mails = await sbFetch("GET", "/rest/v1/pms_project_emails?select=email_date,sp_folder_url,attachment_names&project_id=eq." + encodeURIComponent(project.id) + "&has_attachments=is.true&order=email_date.desc&limit=400");
+            const em = qaPickCommentLogEmail(mails, rv.source_doc);
+            if (em) {
+              emailFolder = { url: em.folderUrl, date: em.date };
+              const b64 = btoa(unescape(encodeURIComponent(em.folderUrl))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+              const folder = await graphFetch("GET", "/shares/u!" + b64 + "/driveItem?$select=id,webUrl,parentReference");
+              const fDrive = folder && folder.parentReference && folder.parentReference.driveId;
+              if (folder && folder.id && fDrive) {
+                if (/^https:\/\//i.test(String(folder.webUrl || ""))) emailFolder.url = folder.webUrl;
+                const kids = await graphFetch("GET", "/drives/" + fDrive + "/items/" + folder.id + "/children?$top=200&$select=name,webUrl,file,lastModifiedDateTime");
+                const hit = qaPickCommentLogFile(kids && kids.value, em.attachment);
+                if (hit) sourceFile = { name: hit.name, url: hit.webUrl, date: em.date };
+              }
+            }
+          } catch (e) {
+            window.settyReportError?.(e, "find comment log in filed email for draft responses email");
+          }
+        }
+        if (!sourceFile && !emailFolder && rv.source_doc && folderUrl) {
+          try {
+            const { driveId } = await resolveSpIdsFor(project);
+            const folderPath = safeDecodeFolderUrl(folderUrl).replace(/\/+$/, "").split("/").pop();
+            const q = String(rv.source_doc).replace(/\.[a-z0-9]{2,5}$/i, "").replace(/'/g, "''");
+            const res = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(folderPath) + ":/search(q='" + encodeURIComponent(q) + "')?$top=50&$select=name,webUrl,file,lastModifiedDateTime");
+            const hit = qaPickCommentLogFile(res && res.value, rv.source_doc);
+            if (hit) sourceFile = { name: hit.name, url: hit.webUrl };
+          } catch (e) {
+            window.settyReportError?.(e, "find comment log file for draft responses email");
+          }
+        }
+        const bodyHtml = qaDraftResponsesEmailHtml({ projectLabel, logName, headers: reg.headers, rows: reg.rows, sourceFile, emailFolder, folderUrl, sourceDoc: rv.source_doc,
           tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id + ":tab:" + encodeURIComponent("QA Reviews") + ":log:" + rv.id });
         const msg = await createOutlookDraft({ subject: "DRAFT comment responses for review - " + projectLabel + " - " + logName, bodyHtml });
         if (!msg || !msg.id) throw new Error("Outlook didn't return a draft. Check that you're signed in, then try again.");

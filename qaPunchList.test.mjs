@@ -18,8 +18,11 @@ assert.ok(start > 0 && end > start, "punch-list helpers not found in SettyPMS.ht
 // The email builder reads two lookups defined just above the helpers.
 const QA_EXTERNAL_SRC_COPY = 'const QA_EXTERNAL_SRC = { drchecks: "Dr.Checks", owner: "Owner", architect: "Architect", agency: "Agency" };\n';
 assert.ok(html.includes(QA_EXTERNAL_SRC_COPY.trim()), "QA_EXTERNAL_SRC changed in SettyPMS.html");
-const api = new Function(QA_EXTERNAL_SRC_COPY + html.slice(start, end) +
-  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs, qaResponseRegisterRows, qaDraftResponsesEmailHtml };")();
+// qaPickCommentLogEmail matches names with qaCommentLogKey, defined above them too.
+const QA_LOG_KEY_COPY = 'const qaCommentLogKey = (n) => String(n || "").toLowerCase().replace(/\\.[a-z0-9]{2,5}$/i, "").replace(/[\\s_.\\-]+/g, " ").trim();\n';
+assert.ok(html.includes(QA_LOG_KEY_COPY.trim()), "qaCommentLogKey changed in SettyPMS.html");
+const api = new Function(QA_EXTERNAL_SRC_COPY + QA_LOG_KEY_COPY + html.slice(start, end) +
+  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs, qaResponseRegisterRows, qaDraftResponsesEmailHtml, qaPickCommentLogFile, qaPickCommentLogEmail };")();
 
 test("discipline spellings fold to one name", () => {
   assert.equal(api.qaNormalizeDiscipline(" m "), "Mechanical");
@@ -428,7 +431,7 @@ test("the 'Send draft responses to team' email lists every comment with its draf
   const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
   assert.match(view, /exportResponseRegister\("email", \{ draft: true, reviewId: fSrc\.slice\(4\) \}\)/);
   const branch = view.slice(view.indexOf('if (fmtKind === "email") {'), view.indexOf('if (fmtKind === "xlsx") {'));
-  assert.ok(!/attachments/.test(branch), "the team email carries no attachment");
+  assert.ok(!/attachments\s*:|fileAttachment/.test(branch), "the team email carries no attachment");
 });
 
 test("a QA Reviews link can carry the comment log, which the punch list filter opens on", () => {
@@ -446,4 +449,42 @@ test("a QA Reviews link can carry the comment log, which the punch list filter o
   assert.match(view, /encodeURIComponent\("QA Reviews"\) \+ ":log:" \+ rv\.id \}\);\n\s*const msg = await createOutlookDraft/, "the team email links to its log");
   const stash = page.match(/pmsStashTabLink\(tl\)/g) || [];
   assert.equal(stash.length, 2, "both the first load and an already-open tab read the log");
+});
+
+test("the comment log is found in the folder of the filed email that brought it in", () => {
+  const doc = "Pages from 261208-River Run PG_90%QAQC.pdf";
+  const emails = [
+    { email_date: "2026-12-01T10:00:00Z", sp_folder_url: "", attachment_names: [doc] },
+    { email_date: "2026-12-14T21:59:13Z", sp_folder_url: "https://x.sharepoint.com/Emails/2026_12_14", attachment_names: ["Pages from 261208-River Run PG_90%QAQC.PDF"] },
+    { email_date: "2026-12-10T10:00:00Z", sp_folder_url: "https://x.sharepoint.com/Emails/2026_12_10", attachment_names: ["other.pdf"] },
+  ];
+  assert.deepEqual(api.qaPickCommentLogEmail(emails, doc), { folderUrl: "https://x.sharepoint.com/Emails/2026_12_14", attachment: "Pages from 261208-River Run PG_90%QAQC.PDF", date: "2026-12-14" });
+  assert.equal(api.qaPickCommentLogEmail(emails, "nothing.pdf"), null);
+  assert.equal(api.qaPickCommentLogEmail(emails, ""), null);
+
+  const kids = [
+    { name: "email.html", file: {}, webUrl: "https://x/email.html" },
+    { name: "Pages from 261208-River Run PG_90%QAQC.pdf", file: {}, webUrl: "https://x/log.pdf" },
+    { name: "Pages from 261208-River Run PG_90%QAQC.pdf", folder: {}, webUrl: "https://x/folder" },
+  ];
+  assert.equal(api.qaPickCommentLogFile(kids, doc).webUrl, "https://x/log.pdf");
+  // The Outlook pane saves "a:b?.pdf" as "a-b-.pdf".
+  assert.equal(api.qaPickCommentLogFile([{ name: "SL Comments 12-11-26 a-b-.pdf", file: {}, webUrl: "https://x/sl.pdf" }], "SL Comments 12/11/26 a:b?.pdf").webUrl, "https://x/sl.pdf");
+  assert.equal(api.qaPickCommentLogFile([{ name: doc, file: {}, webUrl: "javascript:alert(1)" }], doc), null);
+});
+
+test("the team email links the reviewer's file, else the email's folder, else the project folder", () => {
+  const base = { projectLabel: "P", logName: "L.pdf", headers: ["Comment #", "Comment", "Response", "Status", "Verify before it goes back", "Sheet / Section", "Disposition", "Reviewer"], rows: [], tabUrl: "https://t", sourceDoc: "L.pdf" };
+  let html = api.qaDraftResponsesEmailHtml({ ...base, sourceFile: { name: "L.pdf", url: "https://f/L.pdf", date: "2026-12-14" } });
+  assert.match(html, /comments and markups:<\/b> <a href="https:\/\/f\/L\.pdf">L\.pdf<\/a> \(SharePoint, saved with the reviewer\u2019s email of 2026-12-14\)/);
+  html = api.qaDraftResponsesEmailHtml({ ...base, emailFolder: { url: "https://f/Emails/x", date: "2026-12-14" }, folderUrl: "https://f/proj" });
+  assert.match(html, /<a href="https:\/\/f\/Emails\/x">open the email\u2019s SharePoint folder<\/a>/);
+  assert.ok(!html.includes("https://f/proj"));
+  html = api.qaDraftResponsesEmailHtml({ ...base, folderUrl: "https://f/proj" });
+  assert.match(html, /project\u2019s SharePoint folder/);
+  html = api.qaDraftResponsesEmailHtml({ ...base });
+  assert.ok(!html.includes("comments and markups"));
+  // The markups line sits above the directions.
+  html = api.qaDraftResponsesEmailHtml({ ...base, folderUrl: "https://f/proj" });
+  assert.ok(html.indexOf("comments and markups") < html.indexOf("Send changes to the responses"));
 });
