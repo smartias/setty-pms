@@ -126,6 +126,7 @@ test("the Tracker's import panel is off, and GC / sub suggest the project's comp
   const tr = readFileSync(new URL("./RFISubmittalSync_Preview.html", import.meta.url), "utf8");
   assert.ok(tr.includes("const IMPORT_PANEL_ON=false;"));
   assert.ok(tr.includes("if(!IMPORT_PANEL_ON) inbox=[];"), "nothing to import is ever drawn");
+  assert.ok(tr.includes("!IMPORT_PANEL_ON ? [] : fetchAll(`pms_project_emails?"), "the portal emails are not downloaded while the panel is off");
   assert.ok(tr.includes('list="caCompanyList"') && tr.includes('<datalist id="caCompanyList">'));
 });
 
