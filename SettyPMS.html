@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v273-qa-draft-responses-email-table";
+    window.__appVersion = "2026-12-14-pms-v274-qa-link-selects-comment-log";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -18025,7 +18025,7 @@ function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUr
     + '<p style="color:#C00000;font-weight:600;">Internal draft. Not for the reviewer.</p>'
     + '<p><b>Send changes to the responses back to me, or make them in the PMS:</b></p>'
     + '<ol style="margin-top:0;">'
-    + '<li>Open the project\u2019s ' + link + ' in the PMS. In the punch list\u2019s source filter, pick <b>' + h(logName) + '</b>.</li>'
+    + '<li>Open the ' + link + ' in the PMS. It opens on this comment log (<b>' + h(logName) + '</b>); if it does not, pick it in the punch list\u2019s source filter.</li>'
     + '<li>Go through each comment: read the <i>Verify</i> note, then press <b>Accept response</b>, or <b>Edit &amp; accept</b> to revise it.</li>'
     + '<li>When every comment is accepted, <b>\u2b07 Responses Excel</b> and <b>\ud83d\udda8 Responses PDF</b> appear at the top of the tab, next to \u201cBuild response register\u201d. Use one of them to issue the responses to the client.</li>'
     + '</ol>'
@@ -18170,7 +18170,13 @@ function ProjectQAReviewsView({ project, onChange }) {
   const [fDisc, setFDisc] = React.useState("");            // punch list filters ("" = all)
   const [fSev, setFSev] = React.useState("");
   const [fWho, setFWho] = React.useState("");
-  const [fSrc, setFSrc] = React.useState("");              // "" | "__internal__" | "__external__" | "__unanswered__" | "log:<review id>"
+  const [fSrc, setFSrc] = React.useState(() => {
+    // A link with :log:<review id> (the draft-responses email) opens on that
+    // comment log. Consumed once.
+    const ql = window.__pmsOpenQaLog;
+    if (ql && String(ql.projectId) === String(project.id)) { delete window.__pmsOpenQaLog; return "log:" + ql.reviewId; }
+    return "";
+  });              // "" | "__internal__" | "__external__" | "__unanswered__" | "log:<review id>"
   const [keyErr, setKeyErr] = React.useState(null);        // { id, msg } when marking a key item failed
   const [openReview, setOpenReview] = React.useState(null); // { id, view: "checklist" | "narrative" } - the review whose record is shown
   const [itemInfo, setItemInfo] = React.useState(null);    // { itemId: { text, section, sort } } for the checklist table, loaded on first open
@@ -18524,7 +18530,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       setSendState({ status: "sending", msg: "" });
       try {
         const bodyHtml = qaDraftResponsesEmailHtml({ projectLabel, logName, headers: reg.headers, rows: reg.rows,
-          tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id + ":tab:" + encodeURIComponent("QA Reviews") });
+          tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id + ":tab:" + encodeURIComponent("QA Reviews") + ":log:" + rv.id });
         const msg = await createOutlookDraft({ subject: "DRAFT comment responses for review - " + projectLabel + " - " + logName, bodyHtml });
         if (!msg || !msg.id) throw new Error("Outlook didn't return a draft. Check that you're signed in, then try again.");
         let opened = false;
@@ -39312,6 +39318,26 @@ function ThemeToggle() {
   );
 }
 
+// #project:<id>:tab:<Tab name>[:log:<review id>] -> { projectId, tab, log }.
+// The optional log (QA Reviews only) picks that comment log in the punch
+// list's source filter; the "Send draft responses to team" email links with
+// it. Tab names are URL-encoded, so a raw ":" only separates parts.
+function pmsParseTabLink(hash) {
+  const parts = String(hash || "").split(":");
+  if (parts[0] !== "project" || parts.length < 4 || parts[2] !== "tab") return null;
+  let rest = parts.slice(3), log = "";
+  if (rest.length >= 3 && rest[rest.length - 2] === "log" && /^\d+$/.test(rest[rest.length - 1])) {
+    log = rest[rest.length - 1];
+    rest = rest.slice(0, -2);
+  }
+  let tab = rest.join(":");
+  try { tab = decodeURIComponent(tab); } catch (e) { /* keep as typed */ }
+  return { projectId: parts[1], tab, log };
+}
+function pmsStashTabLink(link) {
+  window.__pmsOpenTab = { projectId: link.projectId, tab: link.tab };
+  if (link.log) window.__pmsOpenQaLog = { projectId: link.projectId, reviewId: link.log };
+}
 function App() {
   const [projects, setProjects] = useState([]);
   const [termContracts, setTermContracts] = useState([]);
@@ -39334,7 +39360,8 @@ function App() {
         return "project:" + parts[1];
       }
       if (parts.length >= 4 && parts[2] === "tab") {
-        try { window.__pmsOpenTab = { projectId: parts[1], tab: decodeURIComponent(parts.slice(3).join(":")) }; } catch (e) {}
+        const tl = pmsParseTabLink(hash);
+        if (tl) pmsStashTabLink(tl);
         return "project:" + parts[1];
       }
       return hash;
@@ -40318,7 +40345,8 @@ function renameCompanyAcrossProjects(oldName, newName) {
           return;
         }
         if (parts.length >= 4 && parts[2] === "tab") {
-          try { window.__pmsOpenTab = { projectId: parts[1], tab: decodeURIComponent(parts.slice(3).join(":")) }; } catch (e) {}
+          const tl = pmsParseTabLink(hash);
+          if (tl) pmsStashTabLink(tl);
           setCaLinkTick(t => t + 1); // remount ProjectDetail so its tab initializer reads the stash
           const short = "project:" + parts[1];
           setView(v => v === short ? v : short);
