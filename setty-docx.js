@@ -1315,6 +1315,24 @@ function setParaSpacing(para, before, after) {
   return withPPr(para, (inner) => inner.replace(/<w:contextualSpacing\b[^>]*\/>/g, ""));
 }
 
+// The cover page's title and date styles (Cover1, Cover2 and their Char
+// twins) colour their text white ONLY through w14:textFill, a Word 2010
+// extension. Word shows white text with a shadow over the cover photo; a
+// viewer that ignores w14 (LibreOffice, some previewers and converters)
+// shows black text on the photo. Give each such style the same colour as a
+// plain <w:color>, which Word's textFill still overrides.
+export function addTextFillColorFallback(styles) {
+  return styles.replace(/<w:style\b[^>]*>[\s\S]*?<\/w:style>/g, (st) =>
+    st.replace(/<w:rPr>([\s\S]*?)<\/w:rPr>/, (rpr, inner) => {
+      if (/<w:color\b/.test(inner)) return rpr;
+      const m = inner.match(/<w14:textFill>\s*<w14:solidFill>\s*<w14:srgbClr w14:val="([0-9A-Fa-f]{6})"/);
+      if (!m) return rpr;
+      const el = '<w:color w:val="' + m[1].toUpperCase() + '"/>';
+      const later = inner.search(/<w:(?:spacing|w|kern|position|sz|szCs|highlight|u|effect|bdr|shd|fitText|vertAlign|rtl|cs|em|lang|eastAsianLayout|specVanish|oMath)\b|<w14:/);
+      return "<w:rPr>" + (later === -1 ? inner + el : inner.slice(0, later) + el + inner.slice(later)) + "</w:rPr>";
+    }));
+}
+
 // ListParagraph switches contextualSpacing on at the style level, so every
 // list line (and the numbered Heading1 items based on it) lost its after
 // spacing. Remove it from that one style; spacing is set per paragraph.
@@ -1523,7 +1541,7 @@ export async function buildDocx(
   // needs the same correction.
   if (parts.has("word/styles.xml")) {
     const st0 = dec.decode(parts.get("word/styles.xml"));
-    const st = dropListContextualSpacing(st0.split('<w:jc w:val="both"/>').join('<w:jc w:val="left"/>'));
+    const st = addTextFillColorFallback(dropListContextualSpacing(st0.split('<w:jc w:val="both"/>').join('<w:jc w:val="left"/>')));
     if (st !== st0) parts.set("word/styles.xml", enc.encode(st));
   }
 

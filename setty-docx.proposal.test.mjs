@@ -706,6 +706,21 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   eq(sd.fixSignatureTitleLine(out), out, "running it again changes nothing");
 }
 
+// 15. Cover title/date styles colour their text only through w14:textFill
+// (white): a plain <w:color> copy is added, in rPr schema order, so viewers
+// without w14 do not print black text on the photo. Styles that already
+// carry <w:color>, or have no textFill, are untouched.
+{
+  const fill = '<w14:textFill><w14:solidFill><w14:srgbClr w14:val="ffffff"/></w14:solidFill></w14:textFill>';
+  const st = (id, rpr) => `<w:style w:type="paragraph" w:styleId="${id}"><w:pPr><w:ind w:left="220"/></w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
+  const src = st("Cover1", '<w:b/><w:spacing w:val="-2"/><w:sz w:val="56"/>' + fill) +
+    st("Kept", '<w:color w:val="000000"/>' + fill) + st("Plain", '<w:b/><w:sz w:val="20"/>');
+  const out = sd.addTextFillColorFallback(src);
+  check(out.includes('<w:rPr><w:b/><w:color w:val="FFFFFF"/><w:spacing w:val="-2"/>'), "Cover1 gets white <w:color> after <w:b/>, before <w:spacing>");
+  check(out.includes(st("Kept", '<w:color w:val="000000"/>' + fill)) && out.includes(st("Plain", '<w:b/><w:sz w:val="20"/>')),
+        "a style with its own colour, or without textFill, is unchanged");
+}
+
 // DUMP_DIR=<dir> writes the rendered parts out for external well-formedness
 // checks (see the python xml.dom.minidom pass in the PR notes).
 if (process.env.DUMP_DIR) {
