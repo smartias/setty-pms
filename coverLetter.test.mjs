@@ -65,3 +65,26 @@ test("buildLetterPrompt names signer, facts and the paste-back contract", () => 
   assert.match(p, /My current draft, to improve rather than replace:\nOld text\./);
   assert.doesNotMatch(p, /\u2014/, "no em dash in the prompt itself");
 });
+
+test("briefDescription drops headings and run-in titles and ends on a whole sentence", () => {
+  const html = "<h3>Project Understanding</h3><p>The city will build a new 620 square foot restroom. It is vandal resistant.</p><p><strong>Approach</strong></p><p>Setty will design &amp; coordinate the work in phases over the coming year.</p>";
+  assert.equal(C.briefDescription(html), "The city will build a new 620 square foot restroom. It is vandal resistant. Setty will design & coordinate the work in phases over the coming year.");
+  assert.equal(C.briefDescription(html, 90), "The city will build a new 620 square foot restroom. It is vandal resistant.");
+  assert.equal(C.briefDescription("<p>" + "word ".repeat(40) + "</p>", 50), "word ".repeat(10).trim() + "\u2026");
+  assert.equal(C.briefDescription(""), "");
+});
+
+test("rememberSigner / recallSigner keep a person's name and title per email", () => {
+  const store = new Map();
+  const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
+  const dir = { fromEmail: "pat@setty.com", signerName: "Pat Example", signerTitle: "Director" };
+  assert.deepEqual(plain(C.recallSigner(storage, dir)), dir, "nothing remembered: the directory's");
+  C.rememberSigner(storage, { fromEmail: "PAT@setty.com", signerName: "Pat Example, P.E.", signerTitle: "Director of New York Operations" });
+  assert.deepEqual(plain(C.recallSigner(storage, dir)),
+    { fromEmail: "pat@setty.com", signerName: "Pat Example, P.E.", signerTitle: "Director of New York Operations" });
+  assert.deepEqual(plain(C.recallSigner(storage, { fromEmail: "other@setty.com", signerName: "O", signerTitle: "PM" })),
+    { fromEmail: "other@setty.com", signerName: "O", signerTitle: "PM" }, "another person is unaffected");
+  C.rememberSigner(storage, { fromEmail: "", signerName: "X" });
+  C.rememberSigner(null, dir);
+  assert.equal(store.size, 1, "no email or no storage: nothing stored");
+});
