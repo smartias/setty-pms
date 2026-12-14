@@ -1,7 +1,24 @@
-// RFI/Submittal auto-sync — scans filed Procore/Forma/Kahua notification emails for
-// "In Construction Administration" projects and appends NEW, deduped, slim records.
-// DRY-RUN BY DEFAULT (reports only). Pass ?apply=1 to actually write.
+// RFI/Submittal auto-sync: reads the Procore / Forma / Kahua notification emails
+// filed on projects "In Construction Administration" and appends NEW, deduped,
+// slim RFI and submittal records to the project document.
+// DRY-RUN BY DEFAULT (reports only). Pass ?apply=1 to actually write records.
+//
+// Each email is read ONCE and the result kept in pms_vendor_notices: first by
+// the fixed text rules, and when those cannot read it, by Claude (notices.ts).
+// Reading and storing notices happens in a dry run too; only the project
+// records wait for ?apply=1. With no ANTHROPIC_API_KEY secret the function
+// works as it did before 2026-12-14: rules only.
+//
+// ?limit=N caps how many emails Claude reads in one call (default 40, most
+// 120), so a backlog is worked off over a few nights. A project gets new
+// records only once none of its emails are waiting to be read, because a
+// record is written once and never updated.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import Anthropic from "npm:@anthropic-ai/sdk@1.20.0";
+import {
+  claudeInput, BODY_LIMIT, NOTICE_SCHEMA, noticeFromClaude, planProject, READER_VERSION,
+  readWithRules, SYSTEM_PROMPT, vendorOf,
+} from "./notices.ts";
 
 const URL_ = Deno.env.get("SUPABASE_URL");
 const KEY  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -9,114 +26,154 @@ const H = { apikey: KEY, Authorization: "Bearer " + KEY };
 const CA_STATUS = "In Construction Administration";
 const NOW = () => new Date().toISOString();
 
-const RFI_STATUS = { "New RFI":"Open", "Response to RFI":"Responded", "Status Update on RFI":"Responded", "RFI Closed":"Closed" };
-const SUB_STATUS = { "open":"Received", "required":"Received", "closed":"Returned", "void":"Void" };
-const SUB_REVISION_STATUS = "Resubmittal Required";
-
-function normDate(s){ if(!s) return ""; const m=s.match(/([A-Za-z]{3,9})\s+(\d{1,2}),\s*(\d{4})/); if(!m) return ""; const mo=["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[1].slice(0,3).toLowerCase()); return mo<0?"":`${m[3]}-${String(mo+1).padStart(2,"0")}-${m[2].padStart(2,"0")}`; }
-const dayOf = (iso)=> (iso||"").slice(0,10);
-function between(body,a,b){ const i=body.indexOf(a); if(i<0) return ""; let j=b.map(x=>{const k=body.indexOf(x,i+a.length); return k<0?Infinity:k;}).reduce((m,x)=>Math.min(m,x),Infinity); return body.slice(i+a.length, j===Infinity?i+a.length+800:j).replace(/\s+\n/g,"\n").trim(); }
-function label(body,name){ const re=new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\s*:?\\s*\\n+\\s*([^\\n]+)","i"); const m=body.match(re); return m?m[1].trim():""; }
-
-function parseProcore(email){ const subj=email.subject||"", body=(email.body_text||"").replace(/\r/g,""); if(/overdue RFI/i.test(subj)) return null;
-  const sm=subj.match(/(New RFI|Response to RFI|Status Update on RFI|RFI Closed)\s*,?\s*#?(\d+)/i); if(!sm) return null;
-  const event=sm[1].replace(/\b\w/g,c=>c.toUpperCase()).replace(/Rfi/g,"RFI"); const titleM=body.match(/RFI\s+\d+:\s*(.+)/)||subj.match(/#\d+,\s*(.+)$/);
-  return { extNum:String(+sm[2]), date:email.email_date, event, title:(titleM?titleM[1]:"").trim(), dueDate:normDate(label(body,"Due Date")), askedBy:label(body,"Asked by"), question:between(body,"Question:",["Attachments","Additional Information","Official Responses"]), dateInit:normDate(label(body,"Date Initiated")), recordId:email.record_id, spFolder:email.sp_folder_url||"" }; }
-
-function parseForma(email){ const subj=email.subject||"", body=(email.body_text||"").replace(/\r/g,""); const sm=subj.match(/Submittal\s*#(\d+)/i); if(!sm) return null;
-  const isRev=/new revision/i.test(subj); const im=body.match(/item\s*#\d+\s*(?:\(Rev\s*(\d+)\))?\s*(.+)/i); const details=body.slice(Math.max(0,body.indexOf("Item Details")));
-  return { extNum:String(+sm[1]), date:email.email_date, isRev, rev:im&&im[1]?+im[1]:0, title:(im?im[2]:"").trim(), specSection:label(details,"Sub Spec Section")||label(details,"Spec Section"), formaStatus:(label(details,"Status")||"").trim(), dueDate:normDate(label(details,"Due Date")), ballInCourt:label(details,"Ball in court"), recordId:email.record_id, spFolder:email.sp_folder_url||"" }; }
-
-function parseKahua(email){ const subj=email.subject||""; if(/weekly summary/i.test(subj)) return null;
-  const m=subj.match(/\bRFI\s+(CI\d+|\d+)\s*[-–]\s*(.+?)(?:\s+(opened|created|response received|responded|received|closed|due)\b.*)?$/i);
-  if(!m) return null;
-  const ev=(m[3]||"").toLowerCase(); const status=/closed/.test(ev)?"Closed":(/respond|response/.test(ev)?"Responded":"Open");
-  const raw=m[1]; const kahuaId=/^CI/i.test(raw)?raw.toUpperCase():("CI"+String(+raw).padStart(5,"0"));
-  const title=(m[2]||"").trim().slice(0,140); const hm=title.match(/\(RFI#?\s*(\d+)\)/i);
-  return { extNum:kahuaId, kahuaId, humanNum:hm?hm[1]:null, status, title, event:ev, date:email.email_date, recordId:email.record_id, spFolder:email.sp_folder_url||"" }; }
-
-function collapse(events, kind){ const by={}; for(const e of events){ (by[e.extNum]=by[e.extNum]||[]).push(e); }
-  return Object.entries(by).map(([num,evs])=>{ evs.sort((a,b)=>new Date(a.date)-new Date(b.date)); const last=evs[evs.length-1], first=evs[0];
-    if(kind==="rfi"){
-      const status = (last.event && RFI_STATUS[last.event]) || last.status || "Open";
-      return { extNum:num, title:last.title||first.title, status, dueDate:last.dueDate||first.dueDate, from:first.askedBy||"", question:first.question||last.question||"", dateReceived:first.dateInit||"", lastDate:dayOf(last.date), recordId:first.recordId, spFolder:first.spFolder, humanNum:first.humanNum, kahuaId:first.kahuaId };
-    }
-    const rev=Math.max(...evs.map(e=>e.rev||0));
-    return { extNum:num, title:last.title, specSection:last.specSection, rev, status:last.isRev?SUB_REVISION_STATUS:(SUB_STATUS[(last.formaStatus||"").toLowerCase()]||"Received"), dueDate:last.dueDate, ballInCourt:last.ballInCourt, lastDate:dayOf(last.date), recordId:last.recordId, spFolder:last.spFolder };
-  }).sort((a,b)=> String(a.extNum).localeCompare(String(b.extNum), undefined, {numeric:true})); }
-
-const digits  = s => (String(s||"").match(/\d+/)||[""])[0].replace(/^0+/,"")||"0";
-const itemSeg = s => { const m=String(s||"").match(/-(\d+)-\d+$/); return m?String(+m[1]):null; };
-const revSeg  = s => { const m=String(s||"").match(/-(\d+)$/); return m?+m[1]:0; };
-function matchRFI(extNum,title,logged){ const t=(title||"").toLowerCase().trim(); return logged.find(r=>digits(r.number)===digits(extNum))||logged.find(r=>t&&(r.title||"").toLowerCase().includes(t))||null; }
-function matchSub(extNum,logged){ const h=logged.filter(s=>itemSeg(s.number)===extNum); return h.length?{row:h[0],maxRev:Math.max(...h.map(s=>revSeg(s.number)))}:null; }
-
-function toRfiRecord(it, pid, vendor, vendorKey){
-  let num, xref;
-  if(vendorKey==="kahua"){ xref=it.kahuaId||String(it.extNum); num=it.humanNum?`RFI-${String(it.humanNum).padStart(3,"0")}`:xref; }
-  else { num=`RFI-${String(it.extNum).padStart(3,"0")}`; xref=String(it.extNum); }
-  return { id:`sync-${vendorKey}-${pid}-${it.extNum}`, number:num, title:it.title||"",
-    description:(it.question||"").replace(/\s+/g," ").trim().slice(0,200), from:it.from||"", discipline:"Mechanical", assignedTo:[], subAssigned:"",
-    dateReceived:it.dateReceived||"", dueDate:it.dueDate||"", dateResponded:(it.status==="Responded"||it.status==="Closed")?it.lastDate:"", response:"",
-    status:it.status, notes:`Auto-synced from ${vendor} · ${xref}`, spFolderUrl:it.spFolder||"", links:[],
-    source:vendorKey, extNumber:xref, sourceEmailId:it.recordId||"", autoSynced:true, autoSyncedAt:NOW() }; }
-function toSubRecord(it, pid, vendor, vendorKey){
-  return { id:`sync-${vendorKey}-${pid}-${it.extNum}`, number:`SUB-${String(it.extNum).padStart(3,"0")}`, specSection:it.specSection||"",
-    description:(it.title||"").slice(0,200), from:it.ballInCourt||"", discipline:"Mechanical", assignedTo:[], subAssigned:"", dateReceived:"", dueDate:it.dueDate||"",
-    dateReturned:it.status==="Returned"?it.lastDate:"", comments:"", status:it.status, stamp:"—", resubNumber:it.rev||0,
-    notes:`Auto-synced from ${vendor} · Submittal #${it.extNum}${it.rev?` (Rev ${it.rev})`:""}`, spFolderUrl:it.spFolder||"", links:[], registerItemId:"",
-    source:vendorKey, extNumber:String(it.extNum), sourceEmailId:it.recordId||"", autoSynced:true, autoSyncedAt:NOW() }; }
-
-const VENDORS = [
-  { match:/procoretech/i, vendor:"Procore",        vendorKey:"procore", kind:"rfi",       parse:parseProcore, build:toRfiRecord },
-  { match:/forma/i,       vendor:"Autodesk Forma", vendorKey:"forma",   kind:"submittal", parse:parseForma,   build:toSubRecord },
-  { match:/kahua/i,       vendor:"Kahua",          vendorKey:"kahua",   kind:"rfi",       parse:parseKahua,   build:toRfiRecord },
-];
+const MODEL = "claude-opus-5-5";
+const CLAUDE_DEFAULT = 40, CLAUDE_MOST = 120, CLAUDE_AT_ONCE = 4;
+// Stop starting new reads after this long, so the call ends well inside the
+// platform's time limit with what it has.
+const READ_BUDGET_MS = 90_000;
 
 async function getJson(path){ const r=await fetch(URL_+"/rest/v1/"+path,{headers:H}); if(!r.ok) throw new Error(path.slice(0,80)+" -> "+r.status+" "+(await r.text()).slice(0,180)); return r.json(); }
+// PostgREST returns at most 1000 rows per request.
+async function getAll(path){ const out=[]; for(let off=0;;off+=1000){ const page=await getJson(`${path}&limit=1000&offset=${off}`); out.push(...page); if(page.length<1000) return out; } }
+const inList = (ids) => ids.map((id) => `"${String(id).replace(/"/g, '\\"')}"`).join(",");
+
+// One email through Claude. Returns a notice, or { failed, fatal? } when the
+// email should be tried again on a later run.
+async function readWithClaude(client, vendor, email) {
+  try {
+    const resp = await client.messages.create({
+      model: MODEL,
+      max_tokens: 4000,
+      system: SYSTEM_PROMPT,
+      output_config: { effort: "low", format: { type: "json_schema", schema: NOTICE_SCHEMA } },
+      messages: [{ role: "user", content: claudeInput(vendor, email) }],
+    });
+    // A refusal or a cut-off reply will not change on a retry: keep a notice
+    // that says so, so the email is not sent again every night.
+    if (resp.stop_reason === "refusal" || resp.stop_reason === "max_tokens") {
+      return { ...noticeFromClaude(vendor, null, resp.model), error: "claude: " + resp.stop_reason };
+    }
+    const text = resp.content.find((b) => b.type === "text")?.text ?? "";
+    const notice = noticeFromClaude(vendor, JSON.parse(text), resp.model);
+    if ((email.body_text || "").length > BODY_LIMIT && !notice.error) notice.error = "body cut at " + BODY_LIMIT + " characters";
+    return notice;
+  } catch (e) {
+    // A bad key or no permission fails every email the same way: stop the batch.
+    if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
+      return { failed: "claude refused the API key (" + e.status + ")", fatal: true };
+    }
+    if (e instanceof Anthropic.RateLimitError) return { failed: "claude rate limit", fatal: true };
+    if (e instanceof Anthropic.APIError) return { failed: "claude " + (e.status ?? "connection") + ": " + String(e.message).slice(0, 160) };
+    return { failed: String((e && e.message) || e).slice(0, 160) };
+  }
+}
 
 Deno.serve(async (req) => {
   try {
-    const apply = new URL(req.url).searchParams.get("apply") === "1";
+    const q = new URL(req.url).searchParams;
+    const apply = q.get("apply") === "1";
+    const asked = parseInt(q.get("limit") ?? "", 10);
+    const claudeLimit = Number.isFinite(asked) ? Math.max(0, Math.min(CLAUDE_MOST, asked)) : CLAUDE_DEFAULT;
+    const started = Date.now();
+
     const all = await getJson(`pms_projects?select=id,name:project->>name,number:project->>projectNumber,status:project->>status&order=id.asc`);
     const ca = (all||[]).filter(p => (p.status||"") === CA_STATUS);
     const caIds = ca.map(p => p.id);
     if (!caIds.length) return Response.json({ dryRun: !apply, caProjects: 0, note: "no CA projects" });
     const meta = {}; for (const p of ca) meta[p.id] = p;
-    const inList = caIds.join(",");
-    const emails = await getJson(`pms_project_emails?project_id=in.(${inList})&or=(from_address.ilike.*procoretech*,from_address.ilike.*forma*,from_address.ilike.*kahua*)&select=record_id,project_id,subject,from_address,email_date,body_text,sp_folder_url&order=email_date.asc`);
-    const logged = await getJson(`pms_projects?id=in.(${inList})&select=id,rfis:project->rfis,submittals:project->submittals`);
-    const loggedById = {}; for (const r of (logged||[])) loggedById[r.id] = r;
-    const byProj = {}; for (const e of (emails||[])) (byProj[e.project_id] = byProj[e.project_id]||[]).push(e);
+    const projIn = caIds.join(",");
 
-    const report = []; const toWrite = {}; let totalNew = 0;
-    for (const pid of caIds) {
-      const pe = byProj[pid]; if (!pe || !pe.length) continue;
-      const lg = loggedById[pid] || {}; const loggedRFIs = lg.rfis || [], loggedSubs = lg.submittals || [];
-      const newRfis = [], newSubs = [];
-      for (const v of VENDORS) {
-        const parsed = pe.filter(e => v.match.test(e.from_address||"")).map(v.parse).filter(Boolean);
-        if (!parsed.length) continue;
-        for (const it of collapse(parsed, v.kind)) {
-          const rec = v.build(it, pid, v.vendor, v.vendorKey);
-          if (v.kind === "rfi") {
-            if (loggedRFIs.some(r => r.id === rec.id)) continue;
-            if (matchRFI(it.extNum, it.title, loggedRFIs)) continue;
-            if (newRfis.some(r => r.id === rec.id)) continue;
-            newRfis.push(rec);
-          } else {
-            if (loggedSubs.some(s => s.id === rec.id)) continue;
-            if (matchSub(it.extNum, loggedSubs)) continue;
-            if (newSubs.some(s => s.id === rec.id)) continue;
-            newSubs.push(rec);
-          }
-        }
+    // Every vendor email of those projects, without the body.
+    const emails = (await getAll(`pms_project_emails?project_id=in.(${projIn})&or=(from_address.ilike.*procoretech*,from_address.ilike.*forma*,from_address.ilike.*kahua*)&select=record_id,project_id,subject,from_address,email_date,sp_folder_url&order=email_date.asc`))
+      .map((e) => ({ ...e, vendor: vendorOf(e.from_address) })).filter((e) => e.vendor);
+    const emailById = new Map(emails.map((e) => [e.record_id, e]));
+
+    // What earlier runs already read.
+    const stored = await getAll(`pms_vendor_notices?project_id=in.(${projIn})&reader_version=eq.${READER_VERSION}&select=*&order=record_id.asc`);
+    const noticeById = new Map(stored.filter((n) => emailById.has(n.record_id)).map((n) => [n.record_id, n]));
+
+    // Read what is new: rules first, Claude for the rest.
+    const unread = emails.filter((e) => !noticeById.has(e.record_id));
+    const fresh = []; const forClaude = [];
+    for (let i = 0; i < unread.length; i += 40) {
+      const chunk = unread.slice(i, i + 40);
+      const bodies = await getJson(`pms_project_emails?record_id=in.(${encodeURIComponent(inList(chunk.map((e) => e.record_id)))})&select=record_id,body_text`);
+      const bodyById = new Map(bodies.map((b) => [b.record_id, b.body_text]));
+      for (const e of chunk) {
+        const email = { ...e, body_text: bodyById.get(e.record_id) || "" };
+        const n = readWithRules(e.vendor, email);
+        if (n) fresh.push({ email: e, notice: n }); else forClaude.push(email);
       }
+    }
+
+    const apiKey = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+    const claude = { configured: !!apiKey, model: apiKey ? MODEL : null, waiting: forClaude.length, read: 0, failed: 0, stopped: "", keyRefused: false, failures: [] };
+    if (apiKey && claudeLimit > 0 && forClaude.length) {
+      const client = new Anthropic({ apiKey, maxRetries: 2, timeout: 45_000 });
+      // One project's emails together, so a project is finished before the next starts.
+      forClaude.sort((a, b) => String(a.project_id).localeCompare(String(b.project_id)) || new Date(a.email_date) - new Date(b.email_date));
+      const queue = forClaude.slice(0, claudeLimit);
+      let next = 0;
+      const worker = async () => {
+        while (next < queue.length && !claude.stopped) {
+          if (Date.now() - started > READ_BUDGET_MS) { claude.stopped = "time budget reached"; break; }
+          const email = queue[next++];
+          const r = await readWithClaude(client, email.vendor, email);
+          if (r.failed) {
+            claude.failed++; if (claude.failures.length < 5) claude.failures.push(r.failed);
+            if (r.fatal) { claude.stopped = r.failed; claude.keyRefused = !/rate limit/.test(r.failed); }
+          } else { claude.read++; fresh.push({ email, notice: r }); }
+        }
+      };
+      await Promise.all(Array.from({ length: CLAUDE_AT_ONCE }, worker));
+      if (claude.failed) console.error("rfi-submittal-autosync: claude failed on", claude.failed, "email(s):", claude.failures.join(" | "));
+    }
+
+    // Keep what was read, whatever happens to the project records below.
+    if (fresh.length) {
+      const rows = fresh.map(({ email, notice }) => ({ ...notice, record_id: email.record_id, project_id: email.project_id,
+        vendor: email.vendor, reader_version: READER_VERSION, read_at: NOW() }));
+      const r = await fetch(`${URL_}/rest/v1/pms_vendor_notices?on_conflict=record_id`, {
+        method: "POST", headers: { ...H, "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(rows) });
+      if (!r.ok) throw new Error("saving notices -> " + r.status + " " + (await r.text()).slice(0, 180));
+      for (const row of rows) noticeById.set(row.record_id, row);
+    }
+    claude.waiting = emails.filter((e) => !noticeById.has(e.record_id)).length;
+
+    const logged = await getJson(`pms_projects?id=in.(${projIn})&select=id,rfis:project->rfis,submittals:project->submittals`);
+    const loggedById = {}; for (const r of (logged||[])) loggedById[r.id] = r;
+    const byProj = {}; const waitingByProj = {};
+    for (const e of emails) {
+      const n = noticeById.get(e.record_id);
+      if (!n) { waitingByProj[e.project_id] = (waitingByProj[e.project_id] || 0) + 1; continue; }
+      (byProj[e.project_id] = byProj[e.project_id] || []).push({ ...n, vendor: e.vendor, email_date: e.email_date, sp_folder_url: e.sp_folder_url });
+    }
+
+    // Emails still waiting hold a project's records back only while Claude can
+    // actually read them. With no key (or a refused one) nothing would ever
+    // clear the wait, so the sync writes what the rules read, as it always did.
+    const holdForWaiting = claude.configured && !claude.keyRefused;
+    const report = []; const toWrite = {}; let totalNew = 0; let totalHeld = 0;
+    for (const pid of caIds) {
+      const notices = byProj[pid]; const waiting = waitingByProj[pid] || 0;
+      if ((!notices || !notices.length) && !waiting) continue;
+      const lg = loggedById[pid] || {};
+      const { newRfis, newSubs, held } = planProject(pid, notices || [], lg.rfis || [], lg.submittals || [], NOW());
+      if (!newRfis.length && !newSubs.length && !held.length && !waiting) continue;
+      totalHeld += held.length;
+      const entry = { project: meta[pid]?.number || meta[pid]?.name || pid, projectId: pid,
+        newRfis: newRfis.map(r => ({ number: r.number, xref: r.extNumber, title: r.title, status: r.status, source: r.source })),
+        newSubs: newSubs.map(s => ({ number: s.number, spec: s.specSection, status: s.status })),
+        held };
+      if (waiting && holdForWaiting) {
+        // Not all of this project's emails are read yet: write nothing for it this run.
+        report.push({ ...entry, emailsWaiting: waiting, note: "records wait until every email is read" });
+        continue;
+      }
+      report.push(waiting ? { ...entry, emailsUnread: waiting } : entry);
       if (newRfis.length || newSubs.length) {
         totalNew += newRfis.length + newSubs.length;
-        report.push({ project: meta[pid]?.number || meta[pid]?.name || pid, projectId: pid,
-          newRfis: newRfis.map(r => ({ number: r.number, xref: r.extNumber, title: r.title, status: r.status, source: r.source })),
-          newSubs: newSubs.map(s => ({ number: s.number, spec: s.specSection, status: s.status })) });
         toWrite[pid] = { rfis: newRfis, submittals: newSubs };
       }
     }
@@ -144,8 +201,10 @@ Deno.serve(async (req) => {
       }
     }
 
-    return Response.json({ dryRun: !apply, ranAt: NOW(), caProjects: caIds.length, vendorEmails: (emails||[]).length,
-      projectsWithNew: report.length, totalNew, totalApplied, report, writeResults });
+    const readBy = { rules: 0, claude: 0 };
+    for (const n of noticeById.values()) if (n.reader in readBy) readBy[n.reader]++;
+    return Response.json({ dryRun: !apply, ranAt: NOW(), caProjects: caIds.length, vendorEmails: emails.length,
+      emailsRead: readBy, claude, projectsWithNew: Object.keys(toWrite).length, totalNew, totalHeld, totalApplied, report, writeResults });
   } catch (e) {
     return Response.json({ stage: "handler", error: String((e && e.message) || e) }, { status: 500 });
   }

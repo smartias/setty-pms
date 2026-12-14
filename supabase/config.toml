@@ -55,8 +55,12 @@ verify_jwt = false
 # 06:00 UTC, ?apply=1): reads filed Procore / Forma / Kahua notification emails
 # of projects "In Construction Administration" and appends new RFI and
 # submittal records to the project document. Deployed from the dashboard until
-# 2026-12-01; this copy is the source deployed then (version 8). Keeps the JWT
-# gate: the cron job sends the service key.
+# 2026-12-01. Since 2026-12-14 each email is read once into pms_vendor_notices:
+# the fixed text rules first, Claude (ANTHROPIC_API_KEY secret) for what they
+# cannot read; with no key it runs on the rules alone (see CLAUDE.md, "Nightly
+# RFI/submittal sync"). Keeps the JWT gate. The cron job's token carries the
+# anon role, not the service role (checked 2026-12-14), so the function cannot
+# refuse anon callers without the cron job being changed first.
 [functions.rfi-submittal-autosync]
 verify_jwt = true
 

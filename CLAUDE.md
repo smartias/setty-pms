@@ -200,6 +200,35 @@ browser (PMS pages) or from the connector (app permissions).
   pane save: `total_ms`, `steps`, per-request `calls`). The migration that
   creates it carries the two queries worth running first.
 
+## Nightly RFI/submittal sync (`rfi-submittal-autosync`)
+
+- It reads the Procore / Autodesk Forma / Kahua notification emails filed on
+  projects "In Construction Administration" and adds new RFI and submittal
+  records to the project document. Each email is read ONCE and kept as a row in
+  `pms_vendor_notices`: `reader` is `rules` (the fixed text patterns in
+  `notices.ts`) or `claude` (the patterns could not read it). `kind = 'other'`
+  means the email is not about one RFI or submittal; `error` says why an email
+  could not be used. The migration that creates the table carries the two
+  queries worth running first.
+- Claude reading needs the `ANTHROPIC_API_KEY` edge function secret. Without it
+  (or with a refused key) the sync runs on the rules alone, as it did before
+  2026-12-14, and the call's JSON says so (`claude.configured`, `claude.stopped`).
+  At most 40 emails go to Claude per call (`?limit=N`, most 120), so a backlog
+  clears over several nights. While a project has emails waiting for Claude it
+  gets no new records, because a record is written once and never updated.
+- `WRITE_KINDS` in `notices.ts` says which kinds become project records per
+  portal (Procore RFIs, Forma submittals, Kahua RFIs: what the sync wrote
+  before). Other kinds Claude reads (Procore and Kahua submittals) are "held":
+  listed in the call's report, written nowhere, until someone decides they
+  should be logged.
+- `newforma@setty.com` is Newforma Project Center, not Autodesk Forma;
+  `vendorOf` leaves it out.
+- Changing a parser or the prompt in a way that should re-read old emails:
+  raise `READER_VERSION`. Tests: `rfiAutosync.test.mjs`, with made-up emails.
+  Never paste a real notification email into a test.
+- A dry run (no `?apply=1`) still reads emails and stores notices, and so can
+  spend Claude calls; only the project records wait for `?apply=1`.
+
 ## OneNote (the connector reads the file, not the API)
 
 - Graph's OneNote API refuses the connector's app-only token, so pms-mcp reads
