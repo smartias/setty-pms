@@ -14,10 +14,18 @@
 --
 -- To bring it back, add a new migration that calls cron.schedule for
 -- '0 6 * * *' with a net.http_post to the function's URL plus ?apply=1.
-do $$
+-- A preview branch has no pg_cron. The check and the unschedule are separate
+-- statements on purpose: one "if A and exists (select ... from cron.job)" is
+-- parsed whole, and fails there on the missing table.
+do $cron$
 begin
-  if to_regclass('cron.job') is not null
-     and exists (select 1 from cron.job where jobname = 'rfi-submittal-autosync-nightly') then
+  if not exists (select 1 from pg_extension where extname = 'pg_cron') then
+    raise notice 'pg_cron not installed: nothing to unschedule.';
+    return;
+  end if;
+
+  if exists (select 1 from cron.job where jobname = 'rfi-submittal-autosync-nightly') then
     perform cron.unschedule('rfi-submittal-autosync-nightly');
   end if;
-end $$;
+end
+$cron$;
