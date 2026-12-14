@@ -214,6 +214,13 @@ browser (PMS pages) or from the connector (app permissions).
   already added from `pms_ca_items.raw`, and shows which portal each CA project
   reads (`project.caPortal.platform`). Keep it read-only; importing and
   editing belong to the Tracker (`RFISubmittalSync_Preview.html`).
+- The unattended intake logs only submittals in Setty's scope
+  (`isOtherTradeSubmittal` in `caIntake.js`: spec divisions 01, 21, 22, 23, 25,
+  26, 27, 28; no division known = only a confident Architectural / Structural /
+  Civil guess is left out). Others are counted in `skipped.otherTrade`. RFIs
+  are not filtered, and the Tracker's manual import still offers every trade.
+  `caIntake.js` exists twice (repo root and `supabase/functions/pms-mcp/`) and
+  the two must be byte-identical (`caIntakeDrift.test.mjs`).
 - A Claude fallback for emails the rules cannot read was built against the
   OLD nightly function and not merged (closed PR #710). If the connector
   intake's rules miss too much, port that idea to `caIntake.js`.
