@@ -116,7 +116,59 @@
     return out.join("\n");
   }
 
+  // The proposal's description, for the prompt: plain text without its
+  // headings ("Project Understanding") or bold run-in titles, cut at the last
+  // whole sentence before `max` characters. No DOM: tags are stripped by
+  // pattern, so this also runs in node.
+  function briefDescription(html, max) {
+    max = max || 600;
+    var t = str(html)
+      .replace(/<h[1-6][^>]*>[\s\S]*?<\/h[1-6]>/gi, " ")
+      .replace(/<p[^>]*>\s*<(strong|b)>[^<]*<\/\1>\s*<\/p>/gi, " ")
+      .replace(/<br\s*\/?>|<\/(p|div|li)>/gi, " ")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"').replace(/&#39;|&rsquo;/g, "'")
+      .replace(/\s+/g, " ").trim();
+    if (t.length <= max) return t;
+    var cut = t.slice(0, max);
+    var end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "));
+    if (end >= max * 0.4) return cut.slice(0, end + 1);
+    var sp = cut.lastIndexOf(" ");
+    return (sp > 0 ? cut.slice(0, sp) : cut) + "\u2026";
+  }
+
+  // The name and title someone last signed with, remembered per person in
+  // this browser (`storage` = localStorage), so a title typed once ("Director
+  // of New York Operations") is offered on the next proposal.
+  var SIGNER_KEY = "pms.coverLetter.signer:";
+  function rememberSigner(storage, signer) {
+    var mail = str(signer && signer.fromEmail).trim().toLowerCase();
+    if (!storage || !mail || !str(signer.signerName).trim()) return;
+    try {
+      storage.setItem(SIGNER_KEY + mail, JSON.stringify({ signerName: str(signer.signerName).trim(), signerTitle: str(signer.signerTitle).trim() }));
+    } catch (e) { /* storage full or blocked: just not remembered */ }
+  }
+  // `signer` as defaultSigner returns it, with the remembered name and title
+  // laid over the directory's when there are any.
+  function recallSigner(storage, signer) {
+    var out = { fromEmail: str(signer && signer.fromEmail), signerName: str(signer && signer.signerName), signerTitle: str(signer && signer.signerTitle) };
+    var mail = out.fromEmail.trim().toLowerCase();
+    if (!storage || !mail) return out;
+    try {
+      var saved = JSON.parse(storage.getItem(SIGNER_KEY + mail) || "null");
+      if (saved && str(saved.signerName).trim()) {
+        out.signerName = str(saved.signerName);
+        out.signerTitle = str(saved.signerTitle);
+      }
+    } catch (e) { /* unreadable entry: use the directory's */ }
+    return out;
+  }
+
   root.CoverLetter = {
+    briefDescription: briefDescription,
+    rememberSigner: rememberSigner,
+    recallSigner: recallSigner,
     defaultSigner: defaultSigner,
     letterSigner: letterSigner,
     letterParagraphs: letterParagraphs,

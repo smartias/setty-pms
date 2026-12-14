@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v267-nonbillable-modal";
+    window.__appVersion = "2026-12-14-pms-v268-cover-letter-signer";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -30972,18 +30972,20 @@ function DeliverablesEditor({ initial, phaseOptions, activeCodes, loadStandard, 
 // back here and cleaned of its salutation and sign-off.
 function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClose }) {
   const CL = window.CoverLetter;
+  // Remembers the name and title each person last signed with (this browser).
+  const signerStore = () => { try { return window.localStorage; } catch (_) { return null; } };
   const active = (staff || []).filter(s => s && !s.inactive && s.email && s.name)
     .slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const [draft, setDraft] = React.useState(() => {
     if (initial && (initial.signerName || initial.text)) return { fromEmail: initial.fromEmail || "", signerName: initial.signerName || "", signerTitle: initial.signerTitle || "", text: initial.text || "" };
     const me = CL.defaultSigner(staff, (typeof settyAuth !== "undefined" && settyAuth.email && settyAuth.email()) || "");
-    return { ...me, text: "" };
+    return { ...CL.recallSigner(signerStore(), me), text: "" };
   });
   const [note, setNote] = React.useState("");
   const set = (k, v) => setDraft(d => ({ ...d, [k]: v }));
   function pick(email) {
     if (!email) { setDraft(d => ({ ...d, fromEmail: "", signerName: "", signerTitle: "" })); return; }
-    const s = CL.defaultSigner(staff, email);
+    const s = CL.recallSigner(signerStore(), CL.defaultSigner(staff, email));
     setDraft(d => ({ ...d, ...s }));
   }
   const URL_MAX = 15000;
@@ -31031,7 +31033,7 @@ function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClos
         </Field>
       </div>
       <div style={{ fontSize: 12, color: P.textDim, marginBottom: 12 }}>
-        Signs as: <b style={{ color: P.text }}>{signerShown}</b>. Add credentials to the name the way they should print (P.E., LEED AP).
+        Signs as: <b style={{ color: P.text }}>{signerShown}</b>. Add credentials to the name the way they should print (P.E., LEED AP); the name and title you save are offered again on your next proposal.
       </div>
       <Field label={"Letter" + (paras.length ? " · " + paras.length + " paragraph" + (paras.length > 1 ? "s" : "") + ", " + words + " words" : " (empty: the template's standard text prints)")}>
         <textarea value={draft.text} onChange={e => set("text", e.target.value)} rows={14}
@@ -31045,7 +31047,7 @@ function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClos
         {note && <span style={{ fontSize: 12, color: P.textDim }}>{note}</span>}
       </div>
       <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
-        <Btn variant="primary" onClick={() => onSave(draft)}>Save</Btn>
+        <Btn variant="primary" onClick={() => { CL.rememberSigner(signerStore(), draft); onSave(draft); }}>Save</Btn>
         <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
       </div>
     </Modal>
@@ -31907,7 +31909,7 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
       role: settyRoleLabel,
       disciplines: discOn.join(", "),
       phases: phases.join(", "),
-      description: scopeHtmlToText(scopeSectionHtml(project, "description") || "").replace(/\s+/g, " ").trim().slice(0, 600),
+      description: window.CoverLetter.briefDescription(scopeSectionHtml(project, "description"), 600),
       signerName: draft.signerName,
       signerTitle: draft.signerTitle,
       current: draft.text,
