@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v267-cover-letter-signer";
+    window.__appVersion = "2026-12-14-pms-v268-cover-letter-signer";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -7443,6 +7443,40 @@ function CommitInput({ value, onCommit, inputProps }) {
   );
 }
 
+// Multi-line sibling of CommitInput: keeps the text locally while the user
+// types and commits once on blur, so a keystroke doesn't re-render the whole
+// project. Enter makes a new line (notes are multi-line); Escape reverts.
+// Grows to fit its content.
+function CommitTextarea({ value, onCommit, textareaProps }) {
+  const canonical = value == null ? "" : String(value);
+  const [draft, setDraft] = useState(canonical);
+  const [editing, setEditing] = useState(false);
+  const elRef = React.useRef(null);
+  const revertRef = React.useRef(false);
+  useEffect(() => { if (!editing) setDraft(canonical); }, [canonical, editing]);
+  useEffect(() => {
+    const el = elRef.current;
+    if (el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; }
+  }, [draft]);
+  return (
+    <textarea
+      {...textareaProps}
+      ref={elRef}
+      value={draft}
+      onFocus={() => setEditing(true)}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={() => {
+        setEditing(false);
+        if (revertRef.current) { revertRef.current = false; setDraft(canonical); return; }
+        if (draft !== canonical) onCommit(draft);
+      }}
+      onKeyDown={e => {
+        if (e.key === "Escape") { revertRef.current = true; e.target.blur(); }
+      }}
+    />
+  );
+}
+
 function FeeCalculator({ project, onChange }) {
   const constructionCost = calcConstructionCost(project.squareFootage, project.buildingCategory, project.manualConstructionCost, project.manualRSMeansCostPerSF);
   const effectiveDiscs = getEffectiveDisciplines(project);
@@ -9055,6 +9089,13 @@ function ScheduleView({ project, onChange, onEagerSave }) {
   const [expandedLinks, setExpandedLinks] = useState(null); // milestone id with links panel open
   const [showStartOverride, setShowStartOverride] = useState(false);
   const [overrideDateInput, setOverrideDateInput] = useState(project.startDate || "");
+  // "+ Add Non-Billable" modal: name, due date, notes, and an optional push to
+  // the NYC shared calendar. The milestone is only created on Save, so typing
+  // in the modal never touches the project (no per-keystroke re-render).
+  const [showAddNB, setShowAddNB] = useState(false);
+  const [nbForm, setNbForm] = useState({ name: "", dueDate: "", notes: "", syncCal: true });
+  const [nbMsg, setNbMsg] = useState("");
+  const [nbSaving, setNbSaving] = useState(false);
 
   // Freeze the sorted order while a due-date input is focused so the row
   // doesn't jump around mid-edit. Snapshot ids on focus, release on blur.
@@ -9360,15 +9401,58 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
     onChange({ ...project, phases: newPhases });
   }
 
-  function addNonBillable() {
-    // Suppress Teams on add — card fires via the debounced onChange once the user
-    // renames the milestone and/or sets a real due date (default values aren't meaningful)
-    onChange({ ...project, milestones: [...milestones, {
-      id: uid(), type: "non-billable", phase: "NB", name: "Comment Response", fee: 0,
-      startDate: new Date().toISOString().slice(0, 10),
-      dueDate: new Date().toISOString().slice(0, 10),
-      pctComplete: 0, status: "Not Started", notes: "",
-    }]}, { notifyTeams: false });
+  function openAddNonBillable() {
+    setNbForm({ name: "", dueDate: "", notes: "", syncCal: true });
+    setNbMsg("");
+    setShowAddNB(true);
+  }
+
+  async function submitAddNonBillable() {
+    const name = nbForm.name.trim();
+    if (!name) { setNbMsg("Please enter a milestone name."); return; }
+    const d = new Date();
+    const today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    const newM = {
+      id: uid(), type: "non-billable", phase: "NB", name, fee: 0,
+      startDate: today,
+      dueDate: nbForm.dueDate || "",
+      pctComplete: 0, status: "Not Started", notes: nbForm.notes.trim(),
+    };
+    // Real name and date are in hand now, so the (debounced) Teams card can go.
+    onChange({ ...project, milestones: [...milestones, newM] });
+    if (!(nbForm.syncCal && newM.dueDate)) {
+      setShowAddNB(false);
+      setSyncMsg(`✓ "${name}" added`);
+      return;
+    }
+    setNbSaving(true);
+    setNbMsg("Adding to the calendar…");
+    setCalState(s => ({ ...s, [newM.id]: "syncing" }));
+    const result = await createOrUpdateCalendarEvent(newM, project.name || "Project", project.projectNumber, null, project.projectManager);
+    setNbSaving(false);
+    if (result.success) {
+      // Build on the latest project (projectRef), not this render's closure:
+      // the add above has landed by now, and spreading the old `project`
+      // would drop the new milestone.
+      const latest = projectRef.current;
+      onChange({
+        ...latest,
+        milestones: (latest.milestones || []).map(m => m.id === newM.id
+          ? { ...m, calendarEventId: result.eventId, ...(result.eventUid ? { calendarEventUid: result.eventUid } : {}) }
+          : m),
+      }, { notifyTeams: false });
+      setCalState(s => ({ ...s, [newM.id]: "synced" }));
+      setSyncMsg(result.warning
+        ? `⚠ "${name}" added — ${result.warning}`
+        : `✓ "${name}" added and synced to "${result.calName || NYC_CAL_NAME}"`);
+      setShowAddNB(false);
+    } else {
+      // The milestone is saved either way; only the calendar push failed.
+      // The row's 📅 button can retry it.
+      setCalState(s => ({ ...s, [newM.id]: "error", [`${newM.id}_err`]: result.error }));
+      setSyncMsg(`✗ "${name}" was added, but the calendar sync failed — ${result.error}`);
+      setShowAddNB(false);
+    }
   }
 
   const syncableCount = milestones.filter(m => m.dueDate).length;
@@ -9566,6 +9650,59 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
   return (
     <>
     <div>
+      {showAddNB && (
+        <div role="dialog" aria-modal="true" aria-label="Add Non-Billable Milestone"
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center" }}
+          onClick={e => { if (e.target === e.currentTarget && !nbSaving) setShowAddNB(false); }}
+          onKeyDown={e => { if (e.key === "Escape" && !nbSaving) setShowAddNB(false); }}>
+          <div style={{ background: P.card, border: `1px solid ${P.border}`, borderRadius: 14, padding: 28, width: 480, maxWidth: "90vw" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>+ Non-Billable Milestone</div>
+              <button onClick={() => setShowAddNB(false)} aria-label="Close" disabled={nbSaving}
+                style={{ background: "none", border: "none", color: P.textMuted, cursor: "pointer", fontSize: 18, lineHeight: 1 }}>✕</button>
+            </div>
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 12, color: P.textMuted, marginBottom: 6, fontWeight: 600 }}>Milestone Name *</div>
+              <input value={nbForm.name} autoFocus
+                onChange={e => setNbForm(f => ({ ...f, name: e.target.value }))}
+                onKeyDown={e => { if (e.key === "Enter" && !nbSaving) submitAddNonBillable(); }}
+                placeholder="e.g. Comment Response, City Submission…" style={{ width: "100%" }} />
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 14 }}>
+              <div>
+                <div style={{ fontSize: 12, color: P.textMuted, marginBottom: 6, fontWeight: 600 }}>Due Date</div>
+                <input type="date" value={nbForm.dueDate} onChange={e => setNbForm(f => ({ ...f, dueDate: e.target.value }))} style={{ width: "100%" }} />
+              </div>
+              <div>
+                <div style={{ fontSize: 12, color: P.textMuted, marginBottom: 6, fontWeight: 600 }}>Notes</div>
+                <input value={nbForm.notes} onChange={e => setNbForm(f => ({ ...f, notes: e.target.value }))}
+                  placeholder="Optional…" style={{ width: "100%" }} />
+              </div>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 6, cursor: nbForm.dueDate ? "pointer" : "default", color: nbForm.dueDate ? P.text : P.textDim }}>
+              <input type="checkbox" checked={nbForm.syncCal && !!nbForm.dueDate} disabled={!nbForm.dueDate}
+                onChange={e => setNbForm(f => ({ ...f, syncCal: e.target.checked }))} />
+              📅 Add to the {NYC_CAL_NAME}
+            </label>
+            {!nbForm.dueDate && (
+              <div style={{ fontSize: 11, color: P.textDim, marginBottom: 14, marginLeft: 24 }}>Pick a due date to put it on the calendar.</div>
+            )}
+            {nbMsg && (
+              <div role="status" style={{ fontSize: 13, margin: "10px 0 0", padding: "8px 12px", borderRadius: 6,
+                background: nbSaving ? P.accentDim : P.redDim, color: nbSaving ? P.accentLight : P.red,
+                border: `1px solid ${nbSaving ? P.accentLight : P.red}` }}>
+                {nbMsg}
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+              <Btn small variant="ghost" disabled={nbSaving} onClick={() => setShowAddNB(false)}>Cancel</Btn>
+              <Btn small variant="primary" disabled={nbSaving} onClick={submitAddNonBillable}>
+                {nbSaving ? "⏳ Saving…" : (nbForm.syncCal && nbForm.dueDate ? "Add & Sync" : "Add Milestone")}
+              </Btn>
+            </div>
+          </div>
+        </div>
+      )}
       <SectionTitle>Project Schedule</SectionTitle>
       <div style={{ fontSize: 12, color: P.textDim, marginBottom: 14 }}>
         Phase % complete is automatically calculated from its associated Milestone below. Update the milestone % to track progress.
@@ -9729,7 +9866,7 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
           {syncedCount > 0 && <span style={{ marginLeft: 10, fontSize: 11, color: P.green, fontWeight: 400 }}>{syncedCount}/{syncableCount} in Outlook</span>}
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <Btn small onClick={addNonBillable} variant="ghost">+ Add Non-Billable</Btn>
+          <Btn small onClick={openAddNonBillable} variant="ghost">+ Add Non-Billable</Btn>
           <Btn small variant="ghost" disabled={emailStatus === "sending"}
             onClick={emailSchedule}>
             {emailStatus === "sending" ? "⏳ Drafting…" : "✉ Email Schedule"}
@@ -9867,11 +10004,10 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
                     ? <span style={{ fontSize: 12, color: P.textDim, fontWeight: 400 }}>{m.name}</span>
                     : m.type === "billable" && project.feeScheduleFinalized
                     ? <span title="Unlock Fee Calculator to rename" style={{ fontSize: 13, color: P.accentLight, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}>🔒 {m.name}</span>
-                    : <input
+                    : <CommitInput
   value={m.name}
-  onChange={e => updateMilestone(m.id, "name", e.target.value, false, { notifyTeams: false })}
-  onBlur={e => updateMilestone(m.id, "name", e.target.value, false, { debounceTeams: true, teamsDelay: 2000 })}
-  style={{ width: 190, ...(m.type === "billable" ? { color: P.accentLight, fontWeight: 700 } : {}) }}
+  onCommit={v => { if (v !== m.name) updateMilestone(m.id, "name", v, false, { debounceTeams: true, teamsDelay: 2000 }); }}
+  inputProps={{ style: { width: 190, ...(m.type === "billable" ? { color: P.accentLight, fontWeight: 700 } : {}) } }}
 />}
                 </td>
                 <td>
@@ -9949,15 +10085,13 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
                 <td style={{ verticalAlign: "top" }}>
                   {isComplete
                     ? <span style={{ color: P.textMuted, fontSize: 12, display: "inline-block", maxWidth: 240, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{m.notes || "—"}</span>
-                    : <textarea
+                    : <CommitTextarea
   value={m.notes || ""}
-  onChange={e => updateMilestone(m.id, "notes", e.target.value, false, { notifyTeams: false })}
-  onBlur={e => updateMilestone(m.id, "notes", e.target.value, false, { debounceTeams: true, teamsDelay: 2000 })}
-  onInput={e => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; }}
-  ref={el => { if (el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; } }}
-  placeholder="Notes…"
-  rows={1}
-  style={{ width: 220, minHeight: 26, resize: "vertical", overflow: "hidden", fontFamily: "inherit", fontSize: 13, padding: "4px 6px", lineHeight: 1.4, boxSizing: "border-box" }}
+  onCommit={v => updateMilestone(m.id, "notes", v, false, { debounceTeams: true, teamsDelay: 2000 })}
+  textareaProps={{
+  placeholder: "Notes…",
+  rows: 1,
+  style: { width: 220, minHeight: 26, resize: "vertical", overflow: "hidden", fontFamily: "inherit", fontSize: 13, padding: "4px 6px", lineHeight: 1.4, boxSizing: "border-box" }}}
 />}
                 </td>
                 <td>
