@@ -19,7 +19,7 @@ assert.ok(start > 0 && end > start, "punch-list helpers not found in SettyPMS.ht
 const QA_EXTERNAL_SRC_COPY = 'const QA_EXTERNAL_SRC = { drchecks: "Dr.Checks", owner: "Owner", architect: "Architect", agency: "Agency" };\n';
 assert.ok(html.includes(QA_EXTERNAL_SRC_COPY.trim()), "QA_EXTERNAL_SRC changed in SettyPMS.html");
 const api = new Function(QA_EXTERNAL_SRC_COPY + html.slice(start, end) +
-  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs };")();
+  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs, qaResponseRegisterRows };")();
 
 test("discipline spellings fold to one name", () => {
   assert.equal(api.qaNormalizeDiscipline(" m "), "Mechanical");
@@ -357,4 +357,29 @@ test("the punch list filters by source: reviewer comments, unanswered ones, inte
   assert.match(view, /const filterParts = \[[^\]]*srcLabel\]/);
   assert.match(view, /"This list is filtered: " \+ filterParts\.join/);
   assert.match(view, /setFWho\(""\); setFSrc\(""\); \}\}>Clear/);
+});
+
+test("the response register export uses accepted responses only, in the reviewer's numbering, with no internal columns", () => {
+  const review = { id: 90, kind: "comment-log", source_doc: "CD Comments.xlsx" };
+  const rows = [
+    { id: 5, review_id: 90, source: "owner", external_ref: "10", title: "Add VFD", sheets: ["M-101"], response: " Added on M-101 rev 2. ", response_disposition: "comply", severity: "cost", assignee: "x@setty.com", ai_response: { responseText: "draft" } },
+    { id: 3, review_id: 90, source: "agency", external_ref: "2", title: "Egress", sheets: null, response: "No change.", response_disposition: "no-change" },
+    { id: 4, review_id: 90, source: "qa", external_ref: "1", title: "internal", response: "x" },
+    { id: 6, review_id: 91, source: "owner", external_ref: "1", title: "other log", response: "y" },
+  ];
+  const labels = { comply: "Comply", "no-change": "No change" };
+  const reg = api.qaResponseRegisterRows(review, rows, labels);
+  assert.deepEqual([...reg.headers], ["Comment #", "Reviewer", "Sheet / Section", "Comment", "Disposition", "Setty Response"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(reg.rows)), [
+    ["2", "Agency", "", "Egress", "No change", "No change."],
+    ["10", "Owner", "M-101", "Add VFD", "Comply", "Added on M-101 rev 2."],
+  ], "numeric order (2 before 10); internal QA rows and other logs left out; never the draft");
+  assert.equal(reg.missing, 0);
+  const pending = api.qaResponseRegisterRows(review, [...rows, { id: 7, review_id: 90, source: "owner", external_ref: "11", title: "t", ai_response: { responseText: "draft" } }], labels);
+  assert.equal(pending.missing, 1, "a comment with only Claude's draft counts as unanswered");
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /exportResponseRegister\("xlsx"\)/);
+  assert.match(view, /exportResponseRegister\("pdf"\)/);
+  assert.match(view, /if \(reg\.missing \|\| !reg\.rows\.length\)/, "the export refuses a log with unanswered comments");
 });

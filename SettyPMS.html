@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v269-dashboard-nonbillable-modal";
+    window.__appVersion = "2026-12-14-pms-v270-qa-response-register-export";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -97,6 +97,12 @@
 <script type="module">
   import * as OneNoteImport from "./onenote-import.js";
   window.OneNoteImport = OneNoteImport;
+</script>
+<!-- Comments & Responses register (QA Reviews tab): formatted .xlsx and
+     print page. Its own block so a failed load only disables that export. -->
+<script type="module">
+  import * as ResponseRegister from "./responseRegister.js";
+  window.ResponseRegister = ResponseRegister;
 </script>
 <!-- Construction administration when Setty is PRIME (RFI / submittal numbering,
      routing to subs, intake from contractor emails). Own block so a missing
@@ -17944,6 +17950,31 @@ function qaPunchListEmailHtml(opts) {
   return html;
 }
 
+// The register that goes back to a reviewer, built straight from the
+// ACCEPTED responses (response / response_disposition, never Claude's
+// ai_response). Client-facing: no ledger numbers, severities or assignees.
+// One row per comment of the log, in the reviewer's numbering order.
+// `labels` is QA_DISPOSITION_LABEL (passed in so the tests can load this
+// without it). Rows without an accepted response come back in `missing`;
+// the button only offers logs where that is empty (qaRegisterReadyLogs).
+function qaResponseRegisterRows(review, rows, labels) {
+  const lab = labels || {};
+  const mine = (rows || []).filter(f => review && f.review_id === review.id && QA_EXTERNAL_SRC[f.source]);
+  const ref = f => String(f.external_ref == null ? "" : f.external_ref).trim();
+  mine.sort((a, b) => {
+    const ra = ref(a), rb = ref(b);
+    if (ra && rb) { const c = ra.localeCompare(rb, "en", { numeric: true, sensitivity: "base" }); if (c) return c; }
+    else if (ra || rb) return ra ? -1 : 1;
+    return (a.id || 0) - (b.id || 0);
+  });
+  const headers = ["Comment #", "Reviewer", "Sheet / Section", "Comment", "Disposition", "Setty Response"];
+  const out = mine.map(f => [
+    ref(f), QA_EXTERNAL_SRC[f.source] || "", Array.isArray(f.sheets) ? f.sheets.join(", ") : (f.sheets || ""),
+    f.title || "", f.response_disposition ? (lab[f.response_disposition] || f.response_disposition) : "",
+    String(f.response || "").trim(),
+  ]);
+  return { headers, rows: out, missing: mine.filter(f => !String(f.response || "").trim()).length };
+}
 function QAChip({ text, color, solid }) {
   return (
     <span style={{ display: "inline-block", padding: "1px 7px", borderRadius: 9, fontSize: 10, fontWeight: 700,
@@ -18384,6 +18415,54 @@ function ProjectQAReviewsView({ project, onChange }) {
     }
   }
 
+  // Client-ready Comments & Responses register for the chosen log, from the
+  // accepted responses. Unlike the punch-list export it is meant to be sent.
+  async function exportResponseRegister(fmtKind) {
+    if (!registerLog) return;
+    const rv = (reviews || []).find(r => r.id === registerLog.reviewId);
+    if (!rv) return;
+    const reg = qaResponseRegisterRows(rv, findings, QA_DISPOSITION_LABEL);
+    if (reg.missing || !reg.rows.length) {
+      window.alert("Every comment in this log needs an accepted response before the register can go out.");
+      return;
+    }
+    const RR = window.ResponseRegister;
+    if (!RR || (fmtKind === "xlsx" && !(window.SettyDocx && window.SettyDocx.zip))) {
+      window.alert("The register export did not load. Reload the page and try again.");
+      return;
+    }
+    const day = v => { const d = new Date(String(v || "").slice(0, 10) + "T12:00:00"); return isNaN(d) ? "" : d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }); };
+    const logName = String(rv.source_doc || rv.set_name || "Comment log").replace(/\.[a-z0-9]{2,5}$/i, "");
+    const projectLabel = (project.projectNumber ? project.projectNumber + " - " : "") + (project.name || "Project");
+    const meta = RR.registerMeta({ projectLabel, logName, received: day(rv.run_at),
+      setName: rv.set_name && rv.set_name !== rv.source_doc ? rv.set_name : "",
+      issued: day(new Date().toISOString()), count: reg.rows.length });
+    const fileBase = ((project.projectNumber || project.name || "project") + " Comments and Responses - " + logName)
+      .replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    try {
+      if (fmtKind === "xlsx") {
+        const bytes = await RR.registerXlsx({ meta, headers: reg.headers, rows: reg.rows, zip: window.SettyDocx.zip });
+        const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+        const a = document.createElement("a");
+        a.href = url; a.download = fileBase + ".xlsx"; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      }
+      const w = window.open("", "_blank");
+      if (!w) { window.alert("Your browser blocked the print window. Allow pop-ups for this site, then try again."); return; }
+      w.document.write(RR.registerHtml({ meta, headers: reg.headers, rows: reg.rows, docTitle: fileBase,
+        logoUrl: new URL("setty-logo.png", window.location.href).href }));
+      w.document.close(); w.focus();
+      // Print once the logo has loaded (or failed), so it is on the page.
+      const img = w.document.querySelector("img");
+      const go = () => setTimeout(() => { try { w.print(); } catch (e) { /* the page stays open to print by hand */ } }, 150);
+      if (!img || img.complete) go(); else { img.addEventListener("load", go); img.addEventListener("error", go); }
+    } catch (e) {
+      window.settyReportError?.(e, "comment response register export");
+      window.alert("Could not build the register: " + String(e.message || e));
+    }
+  }
+
   function exportPunchList(fmtKind) {
     const headers = ["Ledger #", "Discipline", "Severity", "Finding", "Sheets", "Action", "Source", "Checklist item", "Status", "Assigned to", "Raised", "Key item"];
     const rows = [];
@@ -18692,6 +18771,14 @@ function ProjectQAReviewsView({ project, onChange }) {
             title={"Every comment in " + registerLog.label + " has an accepted response: builds the register that goes back to the reviewer from your accepted responses, and files it"}>
             {"\u2462 \ud83d\udcc4"} Build response register{registerLogs.length === 1 ? " - " + registerLog.label : ""}
           </a>
+        )}
+        {registerLog && (
+          <span style={{ display: "inline-flex", gap: 6 }}>
+            <Btn small variant="ghost" onClick={() => exportResponseRegister("xlsx")}
+              title={"Download the comments and your accepted responses for " + registerLog.label + " as a spreadsheet to send to the reviewer (opens in Excel)"}>{"\u2b07"} Responses Excel</Btn>
+            <Btn small variant="ghost" onClick={() => exportResponseRegister("pdf")}
+              title={"Open a print-ready copy of the comments and your accepted responses for " + registerLog.label + " (choose Save as PDF) to send to the reviewer"}>{"\ud83d\udda8"} Responses PDF</Btn>
+          </span>
         )}
         </div>
       </div>
