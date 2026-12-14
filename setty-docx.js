@@ -597,6 +597,26 @@ function unboldRuns(para) {
   });
 }
 
+// Bold every text run (the Assumptions sub-heading prototype is set to
+// <w:b w:val="0"/> in the template).
+function boldRuns(para) {
+  return para.replace(new RegExp(RUN_RE.source, "g"), (run) => {
+    if (!new RegExp(TEXT_RE.source).test(run)) return run;
+    if (/<w:b(?:\s[^>]*)?\/>/.test(run)) return run.replace(/<w:b(?:\s[^>]*)?\/>/, "<w:b/>");
+    if (run.includes("<w:rPr>")) return run.replace(/<w:rPr>((?:<w:rStyle[^>]*\/>)?(?:<w:rFonts[^>]*\/>)?)/, "<w:rPr>$1<w:b/>");
+    return run.replace(/^(<w:r(?:\s[^>]*)?>)/, "$1<w:rPr><w:b/></w:rPr>");
+  });
+}
+
+// Word's "keep with next": a heading never ends a page alone. In <w:pPr>
+// keepNext comes right after pStyle, before everything else.
+function setKeepNext(para) {
+  const ppr = para.match(/<w:pPr>[\s\S]*?<\/w:pPr>/);
+  if (ppr && /<w:keepNext(?:\s[^>]*)?\/>/.test(ppr[0])) return para;
+  return withPPr(para, (inner) => pPrInsert(inner, "<w:keepNext/>",
+    /<w:(?!pStyle\b)[A-Za-z]+\b/));
+}
+
 // Put a bold copy of the paragraph's first text run, holding `text`, in front
 // of it. The copy keeps that run's font and size; <w:b> goes after
 // <w:rStyle>/<w:rFonts> (schema order), replacing any <w:b w:val="0"/>.
@@ -703,6 +723,8 @@ export function expandBlocks(xml, headingToken, bodyToken, blocks, opts = {}) {
     // lastRenderedPageBreak is a stale layout hint from the example.
     para = para.replace(/<w:vanish(?:\s[^>]*)?\/>/g, "").replace(/<w:lastRenderedPageBreak\/>/g, "");
     if (b.plain) para = unboldRuns(para);
+    if (b.bold) para = boldRuns(para);
+    if (b.keepNext) para = setKeepNext(para);
     if (lead) para = prependBoldRun(para, xmlEscape(lead));
     const numId = isH ? opts.headingNumId : opts.bodyNumId;
     if (numId) para = setParaNumId(para, numId);
@@ -1121,7 +1143,11 @@ export function prepareProposalNumbering(numXml, docXml) {
   // it carries on at d./e./f.
   const additionalNumId = restart(aList);
   const excludedNumId = restart(aList);
-  return { xml: numXml, assumptionsNumId, termsNumId, bulletNumId, additionalNumId, excludedNumId };
+  // A sub-heading inside Assumptions ("Open items requiring owner
+  // direction") starts its own list at a.; one restart per group, up to four
+  // (a fifth group carries on the fourth's letters).
+  const assumptionsGroupNumIds = [restart(aList), restart(aList), restart(aList), restart(aList)];
+  return { xml: numXml, assumptionsNumId, termsNumId, bulletNumId, additionalNumId, excludedNumId, assumptionsGroupNumIds };
 }
 
 // Attachment A's own title ("TERMS AND CONDITIONS") reads as a title, not as
@@ -1197,6 +1223,104 @@ function removeHeading(xml, title) {
 // Kill the 12pt gap under a section heading whose list hugs it (Excluded,
 // Assumptions, Proposal Provisions). Matches the template's own heading by
 // its exact text.
+/**
+ * One spacing rule for the proposal page, from "Project Description:" to the
+ * fee page's section titles. The template's sections each spaced themselves
+ * their own way (blank paragraphs in the description, 12pt Heading1 spacing
+ * on included items, HTML auto-spacing collapsed by contextualSpacing in the
+ * lettered lists, 12pt between each provision title and its own text), so
+ * the page read as uneven. Every paragraph now gets explicit spacing:
+ *   body paragraphs and numbered items  0 before, 8pt after
+ *   list lines (bullets, a./b./c.)      0 before, 3pt after; the last line
+ *                                       of a list 8pt, like a paragraph
+ *   sub-headings (bold-only lines,      0 before, 2pt after, kept with the
+ *     provision titles)                 text under them
+ *   section titles (A. … H.)            6pt before, 6pt after
+ * Blank paragraphs in the range go. The rate list, the fee table and
+ * Attachment A keep their own layout.
+ */
+const SP = { para: 160, list: 60, sub: 40, headBefore: 120, headAfter: 120 };
+const SECTION_TITLES = ["INCLUDED SERVICES:", "ADDITIONAL SERVICES:", "EXCLUDED SERVICES:", "ASSUMPTIONS",
+  "PROPOSAL PROVISIONS", "SCHEDULE OF HOURLY RATES", "TERMS AND CONDITIONS AS OUTLINED IN ATTACHMENT A.", "FEES"];
+
+function setParaSpacing(para, before, after) {
+  para = patchSpacing(para, { before, after, line: 240, lineRule: "auto", beforeAutospacing: 0, afterAutospacing: 0 });
+  // contextualSpacing drops the gap between lines of the same style. The
+  // style sheet's copy goes in buildDocx (ListParagraph); a paragraph's own
+  // copy goes here. Not overridden with w:val="0": LibreOffice reads that
+  // as on, so the element is removed outright.
+  return withPPr(para, (inner) => inner.replace(/<w:contextualSpacing\b[^>]*\/>/g, ""));
+}
+
+// ListParagraph switches contextualSpacing on at the style level, so every
+// list line (and the numbered Heading1 items based on it) lost its after
+// spacing. Remove it from that one style; spacing is set per paragraph.
+export function dropListContextualSpacing(styles) {
+  return styles.replace(/<w:style\b[^>]*w:styleId="ListParagraph"[^>]*>[\s\S]*?<\/w:style>/,
+    (st) => st.replace(/<w:contextualSpacing\b[^>]*\/>/g, ""));
+}
+
+export function normalizeProposalSpacing(xml, bulletNumId) {
+  const paras = matchAll(PARA_RE, xml);
+  // A paragraph inside a table cell (a cell needs at least one) is never dropped.
+  const inTable = (pm) => { const pre = xml.slice(0, pm.index); return (pre.match(/<w:tbl>/g) || []).length > (pre.match(/<\/w:tbl>/g) || []).length; };
+  const textOf = (p) => matchAll(RUN_RE, p).map((r) => runText(r[0])).join("").trim();
+  let from = paras.findIndex((p) => textOf(p[0]).startsWith("Project Description:"));
+  if (from === -1) from = paras.findIndex((p) => textOf(p[0]) === "INCLUDED SERVICES:");
+  if (from === -1) return xml;
+  const to = paras.findIndex((p, i) => i > from && textOf(p[0]) === "SCHEDULE OF HOURLY RATES");
+  const kinds = paras.map((pm, i) => {
+    const p = pm[0], t = textOf(p);
+    if (/<w:sectPr|<w:drawing|<w:pict|<w:br w:type="page"/.test(p)) return "keep";
+    if (SECTION_TITLES.includes(t) && /<w:pStyle w:val="Heading1"\/>/.test(p)) return "head";
+    if (i < from || (to !== -1 && i > to)) return "keep";
+    if (!t) return "blank";
+    const style = (p.match(/<w:pStyle w:val="([^"]+)"\/>/) || [])[1] || "";
+    const num = +((p.match(/<w:numId w:val="(\d+)"\/>/) || [])[1] || 0);
+    if (style === "Heading2" && num) return "sub";
+    const textRuns = matchAll(RUN_RE, p).map((r) => r[0]).filter((r) => runText(r).trim());
+    if (t.length <= 90 && textRuns.length && textRuns.every((r) => /<w:b\/>|<w:b w:val="(?:1|true)"\/>/.test(r))) return "sub";
+    if (num && (style !== "Heading1" || num === bulletNumId)) return "list:" + num;
+    return "para";
+  });
+  // Blank paragraphs right above a section title (after the rate list, the
+  // template has two above G.) go too, so every title sits 6pt below the
+  // text before it.
+  kinds.forEach((k, h) => {
+    if (k !== "head" || h <= from) return;
+    for (let j = h - 1; j > from && kinds[j] === "keep" && !textOf(paras[j][0]) &&
+      !/<w:sectPr|<w:drawing|<w:pict|<w:br\b/.test(paras[j][0]) && !inTable(paras[j]); j--) kinds[j] = "blank";
+  });
+  let out = "", cursor = 0;
+  paras.forEach((pm, i) => {
+    out += xml.slice(cursor, pm.index);
+    cursor = pm.index + pm[0].length;
+    const k = kinds[i];
+    let p = pm[0];
+    if (k === "blank") return;
+    if (k === "head") p = setKeepNext(setParaSpacing(p, SP.headBefore, SP.headAfter));
+    else if (k === "sub") p = setKeepNext(setParaSpacing(p, 0, SP.sub));
+    else if (k === "para") p = setParaSpacing(p, 0, SP.para);
+    else if (k.startsWith("list:")) {
+      let j = i + 1;
+      while (j < kinds.length && kinds[j] === "blank") j++;
+      p = setParaSpacing(p, 0, kinds[j] && kinds[j].startsWith("list:") ? SP.list : SP.para);
+    }
+    out += p;
+  });
+  return out + xml.slice(cursor);
+}
+
+function keepHeadingWithNext(xml, title) {
+  for (const pm of matchAll(PARA_RE, xml)) {
+    const para = pm[0];
+    if (!/<w:pStyle w:val="Heading1"\/>/.test(para)) continue;
+    if (matchAll(RUN_RE, para).map((r) => runText(r[0])).join("").trim() !== title) continue;
+    return xml.slice(0, pm.index) + setKeepNext(para) + xml.slice(pm.index + para.length);
+  }
+  return xml;
+}
+
 function tightenHeading(xml, title) {
   for (const pm of matchAll(PARA_RE, xml)) {
     const para = pm[0];
@@ -1335,10 +1459,9 @@ export async function buildDocx(
   // provisions layout) justifies at the STYLE level, so the style sheet
   // needs the same correction.
   if (parts.has("word/styles.xml")) {
-    const st = dec.decode(parts.get("word/styles.xml"));
-    if (st.includes('<w:jc w:val="both"/>')) {
-      parts.set("word/styles.xml", enc.encode(st.split('<w:jc w:val="both"/>').join('<w:jc w:val="left"/>')));
-    }
+    const st0 = dec.decode(parts.get("word/styles.xml"));
+    const st = dropListContextualSpacing(st0.split('<w:jc w:val="both"/>').join('<w:jc w:val="left"/>'));
+    if (st !== st0) parts.set("word/styles.xml", enc.encode(st));
   }
 
   const logoHeaders = []; // header parts that got the logo, for their .rels
@@ -1408,7 +1531,7 @@ export async function buildDocx(
         // SERVICES — Heading1's own spacing is suppressed between paragraphs
         // of the same style (contextualSpacing via ListParagraph).
         if (key === "included" && blocks.length) {
-          blocks = mergeItemBlocks(blocks).concat([{ kind: "p", text: "" }]);
+          blocks = mergeItemBlocks(blocks);
         }
         // Excluded/Assumptions items auto-letter; a typed "1. " would double.
         if (key === "excluded" || key === "assumptions" || key === "additional") {
@@ -1431,6 +1554,18 @@ export async function buildDocx(
             if (firstItem === -1) return key === "additional" ? { ...x, ...intro } : x;
             if (i < firstItem) return { ...x, ...intro };
             return item ? { ...x, ...item } : x;
+          });
+        }
+        // Assumptions: a sub-heading ("Open items requiring owner direction")
+        // prints bold, stays with its first item, and the items under it
+        // letter from a. again.
+        if (key === "assumptions") {
+          let group = -1;
+          const ids = (numFix && numFix.assumptionsGroupNumIds) || [];
+          blocks = blocks.map((x) => {
+            if (x.kind === "h") { group++; return { ...x, bold: true, keepNext: true }; }
+            if (group >= 0 && ids.length && x.text.trim()) return { ...x, numId: ids[Math.min(group, ids.length - 1)] };
+            return x;
           });
         }
         const opts = {};
@@ -1465,6 +1600,12 @@ export async function buildDocx(
                        "PROPOSAL PROVISIONS", "FEES",
                        "TERMS AND CONDITIONS AS OUTLINED IN ATTACHMENT A."]) {
         xml = tightenHeading(xml, t);
+      }
+      // A section title must not end a page with its content on the next one
+      // ("A. INCLUDED SERVICES:" stranded at the foot of the cover page).
+      for (const t of ["INCLUDED SERVICES:", "ADDITIONAL SERVICES:", "EXCLUDED SERVICES:", "ASSUMPTIONS",
+                       "PROPOSAL PROVISIONS", "FEES"]) {
+        xml = keepHeadingWithNext(xml, t);
       }
       // House preference: body text left-aligned, not justified.
       xml = xml.split('<w:jc w:val="both"/>').join('<w:jc w:val="left"/>');
@@ -1504,7 +1645,8 @@ export async function buildDocx(
         // it. And a blank line between paragraphs, which the boxes' HTML
         // margins provided on screen but nothing provided in Word.
         while (blocks.length && blocks[0].kind === "h") blocks.shift();
-        blocks = blocks.flatMap((b, i) => (i ? [{ kind: "p", text: "" }, b] : [b]));
+        // The gap between paragraphs is spacing (normalizeProposalSpacing),
+        // not blank paragraphs.
         if (blocks.length) xml = expandParagraph(xml, "{{" + tok + "}}", blocks).xml;
       }
       // The template's example client survives UNTOKENIZED in one spot: the
@@ -1518,6 +1660,8 @@ export async function buildDocx(
         const firm = xmlEscape(fields.CLIENT_FIRM);
         xml = xml.replace(/>(?:212 ARCHITECTS|212 Architects)</g, ">" + firm + "<");
       }
+      // One spacing rule for the proposal page (see normalizeProposalSpacing).
+      xml = normalizeProposalSpacing(xml, numFix ? numFix.bulletNumId : 0);
       // Last: strip the template's trailing blank paragraphs, page break and
       // empty final section — otherwise every proposal ends on blank pages.
       xml = trimTrailingBlanks(xml);
