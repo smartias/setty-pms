@@ -7,10 +7,12 @@
   <meta http-equiv="Pragma" content="no-cache"/>
   <meta http-equiv="Expires" content="0"/>
   <title>Setty — Institutional Intelligence</title>
+  <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
+  <script src="errorReport.js"></script>
   <script>
     // Version marker + self-update banner — same pattern as SiteReport.html /
     // SettyFieldPhotos.html so the tab prompts a reload when a new build ships.
-    window.__appVersion = "2026-12-10-intel-v45-qa-open-items-step";
+    window.__appVersion = "2026-12-14-intel-v46-error-reporting";
     async function _checkForUpdate() {
       try {
         const res = await fetch(location.pathname + "?_v=" + Date.now(),
