@@ -9,7 +9,7 @@
   <meta http-equiv="Expires" content="0"/>
   <title>Setty — Sheet List & Transmittal Generator</title>
   <script>
-    window.__appVersion = "2026-11-25-transmittal-v37-lowercase-sheet-suffix";
+    window.__appVersion = "2026-12-14-transmittal-v38-pdfjs-no-eval";
 
     // Theme, applied before the stylesheet paints so there is no flash of the
     // other scheme. Remembered per browser; first visit follows the OS setting.
@@ -2864,7 +2864,7 @@ async function readTitleBlocksInner(pdfs) {
     try {
       const blob = await fileBytes(f, token);
       bytesRead += blob.size || 0;
-      const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise;
       let fileTb = 0, fileList = 0;
       for (let p = 1; p <= doc.numPages; p++) {
         const page = await doc.getPage(p);
