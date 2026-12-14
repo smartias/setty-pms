@@ -19,7 +19,7 @@ assert.ok(start > 0 && end > start, "punch-list helpers not found in SettyPMS.ht
 const QA_EXTERNAL_SRC_COPY = 'const QA_EXTERNAL_SRC = { drchecks: "Dr.Checks", owner: "Owner", architect: "Architect", agency: "Agency" };\n';
 assert.ok(html.includes(QA_EXTERNAL_SRC_COPY.trim()), "QA_EXTERNAL_SRC changed in SettyPMS.html");
 const api = new Function(QA_EXTERNAL_SRC_COPY + html.slice(start, end) +
-  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs, qaResponseRegisterRows };")();
+  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs, qaResponseRegisterRows, qaDraftResponsesEmailHtml };")();
 
 test("discipline spellings fold to one name", () => {
   assert.equal(api.qaNormalizeDiscipline(" m "), "Mechanical");
@@ -403,4 +403,24 @@ test("the DRAFT register for the team shows accepted responses, else Claude's dr
   const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
   assert.match(view, /fSrc\.startsWith\("log:"\) && \(\s*<span[\s\S]*?exportResponseRegister\("xlsx", \{ draft: true, reviewId: fSrc\.slice\(4\) \}\)/, "draft buttons show when one comment log is picked in the filter");
   assert.match(view, /if \(!draft && reg\.missing\)/, "only the final register refuses unanswered comments");
+});
+
+test("the 'Send draft responses to team' email says it is a draft and lists the comments to verify", () => {
+  const review = { id: 90, kind: "comment-log", source_doc: "90% QAQC.pdf" };
+  const rows = [
+    { id: 1, review_id: 90, source: "architect", external_ref: "E002-6", title: "Pole <footing>", ai_response: { responseText: "d", disposition: "comply", needsVerify: "Confirm DOT & sealing" } },
+    { id: 2, review_id: 90, source: "architect", external_ref: "E002-7", title: "Receptacle", response: "Done" },
+  ];
+  const reg = api.qaResponseRegisterRows(review, rows, {}, { draft: true });
+  const html = api.qaDraftResponsesEmailHtml({ projectLabel: "261208 - River Run", logName: "90% QAQC", headers: reg.headers, rows: reg.rows, tabUrl: "https://x.test/#project:1", fileName: "f.xlsx" });
+  assert.match(html, /Not for the reviewer/);
+  assert.match(html, /2 comments: 1 accepted, 1 Claude draft\./);
+  assert.match(html, /To verify before these go back \(1\)/);
+  assert.match(html, /Pole &lt;footing&gt;/, "escaped");
+  assert.match(html, /Confirm DOT &amp; sealing/);
+  assert.ok(!/Receptacle/.test(html), "only comments with something to verify are listed");
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /exportResponseRegister\("email", \{ draft: true, reviewId: fSrc\.slice\(4\) \}\)/);
+  assert.match(view, /if \(!att \|\| !att\.id\) throw/, "a draft whose attachment failed is reported, not passed off as done");
 });
