@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v272-qa-send-draft-responses";
+    window.__appVersion = "2026-12-14-pms-v273-qa-draft-responses-email-table";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17998,37 +17998,50 @@ function qaResponseRegisterRows(review, rows, labels, opts) {
   ]);
   return { headers, rows: out, missing: mine.filter(f => !String(f.response || "").trim()).length };
 }
-// Body of the "Send draft responses to team" email. The DRAFT register goes
-// as an .xlsx attachment; the body says what is in it and lists the comments
-// whose draft carries a "verify before it goes back" note, so the team sees
-// what to check without opening the file. rows/headers are the DRAFT rows of
+// Body of the "Send draft responses to team" email. Everything the team needs
+// is in the body (no attachment): every comment of the log with its response
+// (accepted, else Claude's draft) and the "verify before it goes back" note,
+// then how to finish in the PMS: accept or revise each response in QA
+// Reviews, and issue the register to the client with the Responses Excel /
+// PDF buttons. rows/headers are the DRAFT rows of
 // qaResponseRegisterRows(..., { draft: true }).
-function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUrl, fileName }) {
+function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUrl }) {
   const h = v => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const br = v => h(v).replace(/\r?\n/g, "<br>");
   const col = name => headers.indexOf(name);
-  const st = col("Status"), vf = col("Verify before it goes back"), rf = col("Comment #"), cm = col("Comment");
-  const n = s => rows.filter(r => r[st] === s).length;
-  const toVerify = rows.filter(r => String(r[vf] || "").trim());
+  const st = col("Status"), vf = col("Verify before it goes back"), rf = col("Comment #"), cm = col("Comment"),
+    rs = col("Response"), dp = col("Disposition"), sh = col("Sheet / Section");
+  const n = v => rows.filter(r => r[st] === v).length;
   const font = "font-family:Segoe UI,Calibri,Arial,sans-serif;font-size:13px;color:#1a1a1a;";
-  const cell = "padding:5px 8px;border:1px solid #d0d5dd;vertical-align:top;";
+  const cell = "padding:6px 8px;border:1px solid #d0d5dd;vertical-align:top;";
+  const head = cell + "background:#1F3864;color:#fff;text-align:left;font-weight:600;";
+  const tone = { "Accepted": "#1E6B34", "Claude draft": "#7A5A00", "No response yet": "#A61B1B" };
+  const statusLine = r => '<div style="font-size:11px;font-weight:600;color:' + (tone[r[st]] || "#555") + ';margin-bottom:3px;">'
+    + h(r[st]) + (r[dp] ? " \u00b7 " + h(r[dp]) : "") + '</div>';
+  const link = tabUrl ? '<a href="' + h(tabUrl) + '">QA Reviews tab</a>' : "QA Reviews tab";
   return '<div style="' + font + '">'
     + '<p>Hi team,</p>'
-    + '<p>Attached are the <b>draft</b> responses to <b>' + h(logName) + '</b> for ' + h(projectLabel) + ', for review before they are accepted in the PMS'
-    + (fileName ? ' (<i>' + h(fileName) + '</i>)' : '') + '.</p>'
+    + '<p>Below are the <b>draft</b> responses to <b>' + h(logName) + '</b> for ' + h(projectLabel) + '. Please review them before they go back.</p>'
     + '<p style="color:#C00000;font-weight:600;">Internal draft. Not for the reviewer.</p>'
+    + '<p><b>Send changes to the responses back to me, or make them in the PMS:</b></p>'
+    + '<ol style="margin-top:0;">'
+    + '<li>Open the project\u2019s ' + link + ' in the PMS. In the punch list\u2019s source filter, pick <b>' + h(logName) + '</b>.</li>'
+    + '<li>Go through each comment: read the <i>Verify</i> note, then press <b>Accept response</b>, or <b>Edit &amp; accept</b> to revise it.</li>'
+    + '<li>When every comment is accepted, <b>\u2b07 Responses Excel</b> and <b>\ud83d\udda8 Responses PDF</b> appear at the top of the tab, next to \u201cBuild response register\u201d. Use one of them to issue the responses to the client.</li>'
+    + '</ol>'
     + '<p>' + rows.length + ' comment' + (rows.length === 1 ? '' : 's') + ': ' + n("Accepted") + ' accepted, ' + n("Claude draft") + ' Claude draft'
     + (n("No response yet") ? ', ' + n("No response yet") + ' with no response yet' : '') + '.</p>'
-    + (toVerify.length
-      ? '<p><b>To verify before these go back (' + toVerify.length + '):</b></p>'
-        + '<table style="border-collapse:collapse;' + font + '"><tr>'
-        + '<th style="' + cell + 'background:#1F3864;color:#fff;text-align:left;white-space:nowrap;">Comment #</th>'
-        + '<th style="' + cell + 'background:#1F3864;color:#fff;text-align:left;">Comment</th>'
-        + '<th style="' + cell + 'background:#1F3864;color:#fff;text-align:left;">Verify</th></tr>'
-        + toVerify.map(r => '<tr><td style="' + cell + 'white-space:nowrap;">' + h(r[rf]) + '</td><td style="' + cell + '">' + h(r[cm]) + '</td><td style="' + cell + '">' + h(r[vf]) + '</td></tr>').join("")
-        + '</table>'
-      : '')
-    + '<p>Please send changes to the responses back to me, or make them in the PMS: QA Reviews'
-    + (tabUrl ? ' (<a href="' + h(tabUrl) + '">open the tab</a>)' : '') + ', where each response is accepted or edited.</p>'
+    + '<table style="border-collapse:collapse;width:100%;' + font + '"><tr>'
+    + '<th style="' + head + 'white-space:nowrap;">Comment #</th>'
+    + '<th style="' + head + 'width:30%;">Comment</th>'
+    + '<th style="' + head + 'width:38%;">Draft response</th>'
+    + '<th style="' + head + 'width:24%;">Verify before it goes back</th></tr>'
+    + rows.map((r, i) => '<tr style="background:' + (i % 2 ? "#F2F5F9" : "#ffffff") + ';">'
+      + '<td style="' + cell + 'white-space:nowrap;">' + h(r[rf]) + '</td>'
+      + '<td style="' + cell + '">' + br(r[cm]) + (r[sh] ? '<div style="font-size:11px;color:#595959;margin-top:3px;">' + h(r[sh]) + '</div>' : '') + '</td>'
+      + '<td style="' + cell + '">' + statusLine(r) + (r[rs] ? br(r[rs]) : '<span style="color:#A61B1B;">No response drafted yet.</span>') + '</td>'
+      + '<td style="' + cell + (r[vf] ? 'color:#7A4A00;' : '') + '">' + br(r[vf]) + '</td></tr>').join("")
+    + '</table>'
     + '</div>';
 }
 function QAChip({ text, color, solid }) {
@@ -18487,7 +18500,7 @@ function ProjectQAReviewsView({ project, onChange }) {
       return;
     }
     const RR = window.ResponseRegister;
-    if (!RR || (fmtKind !== "pdf" && !(window.SettyDocx && window.SettyDocx.zip))) {
+    if (!RR || (fmtKind === "xlsx" && !(window.SettyDocx && window.SettyDocx.zip))) {
       window.alert("The register export did not load. Reload the page and try again.");
       return;
     }
@@ -18510,24 +18523,15 @@ function ProjectQAReviewsView({ project, onChange }) {
       const win = window.open("about:blank", "_blank");
       setSendState({ status: "sending", msg: "" });
       try {
-        const bytes = await RR.registerXlsx({ meta, headers: reg.headers, rows: reg.rows, zip: window.SettyDocx.zip, draft: true, title, sheetName: "DRAFT Comments & Responses" });
-        const bodyHtml = qaDraftResponsesEmailHtml({ projectLabel, logName, headers: reg.headers, rows: reg.rows, fileName: fileBase + ".xlsx",
+        const bodyHtml = qaDraftResponsesEmailHtml({ projectLabel, logName, headers: reg.headers, rows: reg.rows,
           tabUrl: window.location.origin + window.location.pathname + "#project:" + project.id + ":tab:" + encodeURIComponent("QA Reviews") });
-        const msg = await graphFetch("POST", "/me/messages", {
-          subject: "DRAFT comment responses for review - " + projectLabel + " - " + logName,
-          body: { contentType: "HTML", content: bodyHtml }, toRecipients: [],
-        });
+        const msg = await createOutlookDraft({ subject: "DRAFT comment responses for review - " + projectLabel + " - " + logName, bodyHtml });
         if (!msg || !msg.id) throw new Error("Outlook didn't return a draft. Check that you're signed in, then try again.");
-        const att = await graphFetch("POST", "/me/messages/" + msg.id + "/attachments", {
-          "@odata.type": "#microsoft.graph.fileAttachment", name: fileBase + ".xlsx",
-          contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", contentBytes: bytesToBase64(bytes),
-        });
-        if (!att || !att.id) throw new Error("The draft was made but the spreadsheet did not attach. Delete it from your Drafts folder and try again.");
         let opened = false;
-        if (win && !win.closed) { win.opener = null; win.location.href = OUTLOOK_DRAFTS_URL; opened = true; }
+        if (win && !win.closed) { win.opener = null; win.location.href = msg.webLink || OUTLOOK_DRAFTS_URL; opened = true; }
         setSendState({ status: "done", msg: opened
-          ? "Draft made with the DRAFT register attached: it is the top one in your Outlook Drafts folder, opened in a new tab. Add the team and send."
-          : "Draft made with the DRAFT register attached - it is in your Outlook Drafts folder. Add the team and send." });
+          ? "Draft made: it is the top one in your Outlook Drafts folder, opened in a new tab. Add the team and send."
+          : "Draft made - it is in your Outlook Drafts folder. Add the team and send." });
       } catch (e) {
         if (win && !win.closed) win.close();
         window.settyReportError?.(e, "send draft comment responses to team");
@@ -19281,7 +19285,7 @@ function ProjectQAReviewsView({ project, onChange }) {
                       <Btn small variant="ghost" onClick={() => exportResponseRegister("pdf", { draft: true, reviewId: fSrc.slice(4) })}
                         title="Print-ready copy (choose Save as PDF) of every comment in this log with its response (accepted, else Claude's draft), status and what to verify. Marked DRAFT - not for the reviewer.">{"\ud83d\udcdd"} Draft responses PDF</Btn>
                       <Btn small variant="primary" disabled={sendState.status === "sending"} onClick={() => exportResponseRegister("email", { draft: true, reviewId: fSrc.slice(4) })}
-                        title="Creates an Outlook draft to the team with the DRAFT register attached as Excel and the comments to verify listed in the email. You add the recipients and press Send.">
+                        title="Creates an Outlook draft to the team listing every comment with its draft response and what to verify, and how to accept them here and issue them to the client. You add the recipients and press Send.">
                         {sendState.status === "sending" ? "Creating draft..." : "\u2709 Send draft responses to team"}
                       </Btn>
                     </span>

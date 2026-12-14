@@ -405,22 +405,28 @@ test("the DRAFT register for the team shows accepted responses, else Claude's dr
   assert.match(view, /if \(!draft && reg\.missing\)/, "only the final register refuses unanswered comments");
 });
 
-test("the 'Send draft responses to team' email says it is a draft and lists the comments to verify", () => {
+test("the 'Send draft responses to team' email lists every comment with its draft and what to verify, and how to finish in the PMS", () => {
   const review = { id: 90, kind: "comment-log", source_doc: "90% QAQC.pdf" };
   const rows = [
-    { id: 1, review_id: 90, source: "architect", external_ref: "E002-6", title: "Pole <footing>", ai_response: { responseText: "d", disposition: "comply", needsVerify: "Confirm DOT & sealing" } },
+    { id: 1, review_id: 90, source: "architect", external_ref: "E002-6", title: "Pole <footing>", sheets: ["E501.00"], ai_response: { responseText: "Will add\ndetail", disposition: "comply", needsVerify: "Confirm DOT & sealing" } },
     { id: 2, review_id: 90, source: "architect", external_ref: "E002-7", title: "Receptacle", response: "Done" },
+    { id: 3, review_id: 90, source: "architect", external_ref: "E002-8", title: "Conduit" },
   ];
-  const reg = api.qaResponseRegisterRows(review, rows, {}, { draft: true });
-  const html = api.qaDraftResponsesEmailHtml({ projectLabel: "261208 - River Run", logName: "90% QAQC", headers: reg.headers, rows: reg.rows, tabUrl: "https://x.test/#project:1", fileName: "f.xlsx" });
+  const reg = api.qaResponseRegisterRows(review, rows, { comply: "Comply" }, { draft: true });
+  const html = api.qaDraftResponsesEmailHtml({ projectLabel: "261208 - River Run", logName: "90% QAQC", headers: reg.headers, rows: reg.rows, tabUrl: "https://x.test/#project:1:tab:QA%20Reviews" });
   assert.match(html, /Not for the reviewer/);
-  assert.match(html, /2 comments: 1 accepted, 1 Claude draft\./);
-  assert.match(html, /To verify before these go back \(1\)/);
+  assert.match(html, /3 comments: 1 accepted, 1 Claude draft, 1 with no response yet\./);
   assert.match(html, /Pole &lt;footing&gt;/, "escaped");
+  assert.match(html, /Will add<br>detail/, "line breaks kept");
   assert.match(html, /Confirm DOT &amp; sealing/);
-  assert.ok(!/Receptacle/.test(html), "only comments with something to verify are listed");
+  assert.match(html, /Receptacle/, "every comment is listed, not only those with a verify note");
+  assert.match(html, /No response drafted yet/);
+  assert.match(html, /<a href="https:\/\/x\.test\/#project:1:tab:QA%20Reviews">QA Reviews tab<\/a>/);
+  assert.match(html, /Accept response<\/b>, or <b>Edit &amp; accept/);
+  assert.match(html, /Responses Excel<\/b> and <b>[^<]*Responses PDF/, "names the buttons that issue the register to the client");
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
   assert.match(view, /exportResponseRegister\("email", \{ draft: true, reviewId: fSrc\.slice\(4\) \}\)/);
-  assert.match(view, /if \(!att \|\| !att\.id\) throw/, "a draft whose attachment failed is reported, not passed off as done");
+  const branch = view.slice(view.indexOf('if (fmtKind === "email") {'), view.indexOf('if (fmtKind === "xlsx") {'));
+  assert.ok(!/attachments/.test(branch), "the team email carries no attachment");
 });
