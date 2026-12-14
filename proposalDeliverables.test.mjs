@@ -33,7 +33,7 @@ test("reads the library clause as intro + one row per item", () => {
   ]);
 });
 
-test("a list pasted INSIDE a library item reads as its own rows, keeping the wrapper's phase", () => {
+test("a list pasted INSIDE a library item reads as its own rows, phase from each row's own name", () => {
   // The Gateway Estates shape: RFP milestones pasted into the DD item.
   const html = '<h3>7. Preparation of Deliverables</h3><div data-clause="inc-deliverables" data-clause-v="3"><p>Intro:</p><ul>' +
     '<li data-phase="DD"><!--StartFragment--><li><span style="font-size: 10pt;">Schematic Design (SD): One (1) SD package.</span></li>' +
@@ -41,9 +41,34 @@ test("a list pasted INSIDE a library item reads as its own rows, keeping the wra
     '<li data-phase="BS"><strong>Bid Phase:</strong> One (1) bid package.</li></ul></div>';
   const t = plain(D.readDeliverables(html));
   assert.deepEqual(t.rows.map((r) => [r.phase, r.title, r.body]), [
-    ["DD", "", "Schematic Design (SD): One (1) SD package."],
-    ["DD", "", "50% Design Submission: One (1) package."],
+    ["SD", "Schematic Design (SD)", "One (1) SD package."],
+    ["", "50% Design Submission", "One (1) package."],
     ["BS", "Bid Phase", "One (1) bid package."],
+  ]);
+});
+
+test("the browser's un-nested shape (empty DD item, then siblings) reads the same; our own block never guesses", () => {
+  const lib = '<div data-clause="inc-deliverables"><p>Intro:</p><ul><li data-phase="DD"></li>' +
+    '<li><span>Final Construction Documents with Permit Approvals: One (1) set.</span></li>' +
+    '<li>80% Design Submission: One (1) package.</li></ul></div>';
+  assert.deepEqual(plain(D.readDeliverables(lib)).rows.map((r) => [r.phase, r.title]), [
+    ["CD", "Final Construction Documents with Permit Approvals"],
+    ["", "80% Design Submission"],
+  ]);
+  const own = '<div data-deliverables="1"><p>Intro:</p><ul><li><strong>Schematic Design:</strong> One.</li></ul></div>';
+  assert.equal(plain(D.readDeliverables(own)).rows[0].phase, "", "an explicit 'Every phase' row stays that way");
+});
+
+test("plain 'Name: text' splits only on a short lead; a sentence with a colon stays whole", () => {
+  const html = '<div data-deliverables="1"><p>Intro:</p><ul>' +
+    '<li>95% Construction Documents: One (1) package.</li>' +
+    '<li>Setty will prepare the documents listed in the request for proposal for these submissions: one per phase.</li>' +
+    '<li>Note. Later: text</li></ul></div>';
+  const t = plain(D.readDeliverables(html));
+  assert.deepEqual(t.rows.map((r) => [r.phase, r.title, r.body]), [
+    ["", "95% Construction Documents", "One (1) package."],
+    ["", "", "Setty will prepare the documents listed in the request for proposal for these submissions: one per phase."],
+    ["", "", "Note. Later: text"],
   ]);
 });
 

@@ -128,12 +128,34 @@
       body = body.slice(lead.index + lead[0].length);
     }
     body = textOf(body).replace(/^[:.\-\s]+/, "");
+    if (!title) {
+      // Pasted text often carries the name in plain type:
+      // "50% Design Submission: One (1) package…". A short lead before the
+      // first colon, with no sentence break in it, is the title.
+      var plain = body.match(/^([^:.]{2,70}?)\s*:\s+(\S[\s\S]*)$/);
+      if (plain) { title = plain[1].trim(); body = plain[2]; }
+    }
     return { phase: phase.split(/[\s,]+/)[0] || "", title: title, body: body };
+  }
+
+  // The phase a submission's own name points to, or "" (prints in every
+  // phase). Used for phaseless items of a LIBRARY clause, which are text a
+  // PM pasted into it; in our own block no phase means "every phase".
+  function guessPhase(title) {
+    var t = String(title || "");
+    if (/\bschematic\b|\bSD\b/i.test(t)) return "SD";
+    if (/design\s+development|\bDD\b/i.test(t)) return "DD";
+    if (/construction\s+documents?|\bCDs?\b/i.test(t)) return "CD";
+    if (/\bbid(ding)?\b/i.test(t)) return "BS";
+    if (/construction\s+administration|\bCA\b/i.test(t)) return "CA";
+    return "";
   }
 
   // List items of a block, nested ones included: a list pasted INSIDE a
   // library item leaves an outer item with no text of its own (skipped) and
-  // inner items that inherit its data-phase. Items keep document order.
+  // inner items with no data-phase of their own. (In the page the browser
+  // has already un-nested them: an <li> directly inside an <li> closes it.)
+  // Items keep document order.
   function itemsOf(html) {
     var src = String(html).replace(/<!--[\s\S]*?-->/g, "");
     var re = /<(\/?)li\b[^>]*>/gi, m, last = 0;
@@ -142,16 +164,14 @@
     var close = function () {
       var it = stack.pop();
       var row = rowFromItem(it.tag, it.buf);
-      if (!row.phase) row.phase = it.inherited;
       slots[it.slot] = (row.title || row.body) ? row : null;
     };
     while ((m = re.exec(src))) {
       feed(src.slice(last, m.index));
       last = m.index + m[0].length;
       if (m[1]) { if (stack.length) close(); continue; }
-      var parent = stack[stack.length - 1];
       var own = (attr(m[0], "data-phase") || "").split(/[\s,]+/)[0] || "";
-      stack.push({ tag: m[0], buf: "", slot: slots.length, inherited: own || (parent ? (parent.phase || parent.inherited) : ""), phase: own });
+      stack.push({ tag: m[0], buf: "", slot: slots.length, phase: own });
       slots.push(null);
     }
     feed(src.slice(last).replace(/<\/(ul|ol)>[\s\S]*$/i, ""));
@@ -188,7 +208,10 @@
       var paras = paragraphsOf(b.html);
       if (items.length) {
         if (!res.intro && paras.length) res.intro = paras[0];
-        items.forEach(function (r) { res.rows.push(r); });
+        items.forEach(function (r) {
+          if (!b.own && !r.phase) r.phase = guessPhase(r.title);
+          res.rows.push(r);
+        });
       } else if (paras.length) {
         res.rows.push({
           phase: PHASE_OF_KEY[b.key] || "",
