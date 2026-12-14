@@ -67,6 +67,7 @@ Hard rules:
 - A named, separately priced alternate the RFP invites (add alternates, optional services with their own price line) goes in alternates[] with its name, its own scope description, and a pricingNote saying how it would be priced. Never wedge an alternate into exclusions, and never invent its price: the PM sets the amount in the PMS and it renders under the fee table.
 - Deliverables must match the RFP's requested phases EXACTLY. Never describe submissions or services for a phase the RFP does not request: no construction documents packages, bid phase or construction administration on a job that stops at design development. When in doubt, list fewer deliverables and put the question in openItems.
 - Deliverables clause choice: inc-deliverables covers a standard design scope (its DD/CD/bid items filter to the project's phases). The inc-deliv-* clauses each cover ONE phase (feasibility study, programming, concept, pre-schematic, schematic, bid) for early-phase or limited scopes. Pick whichever matches the RFP, never both for the same phase.
+- When the RFP names its own submissions or milestones ("50% Design Submission", "80% Design Submission and Permit Filings", "95% Construction Documents"), list them in deliverables.items instead of selecting a deliverables clause: one item per submission, in schedule order, title in the RFP's words, body one or two sentences written the way the library's deliverables clauses are ("One (1) M/E/P submission package with drawings and outline specifications."). phase is the code from the phase list in the project context that the submission falls in, or "" for one that spans phases. The PMS turns the list into the proposal's Deliverables table. Leave deliverables out when the standard clauses fit.
 - Name each clause key ONCE in the whole draft. Exclusion clauses go only in exclusions.clauseKeys and assumption clauses only in assumptions.clauseKeys, never repeated in clauses[].
 - Language: plain AEC professional English. No em dashes anywhere; use colons, commas, or separate sentences. No marketing superlatives. Spell out agency names on first use.
 - Uncertainty is data. Anything you could not map, verify, or understand goes in flaggedForReview with a one-line reason. An empty flagged list on a complex RFP is a red flag in itself.
@@ -83,6 +84,7 @@ Output contract (schemaVersion 1) - respond with ONLY this JSON object, no comme
   "approach": "<p>HTML</p>",
   "clauses": [ { "key": "inc-predesign-visit", "params": { "VISIT_COUNT": "Two (2)" } } ],
   "authoredScope": [ { "title": "", "html": "<p>HTML</p>" } ],
+  "deliverables": { "intro": "optional lead-in sentence", "items": [ { "phase": "SD", "title": "50% Design Submission", "body": "plain text, no HTML" } ] },
   "assumptions": { "clauseKeys": [], "custom": ["<p>HTML</p>"] },
   "exclusions": { "clauseKeys": [], "custom": ["<li>HTML list item</li>"] },
   "alternates": [ { "name": "", "scope": "<p>HTML</p>", "pricingNote": "how it would be priced; NEVER a dollar amount" } ],
