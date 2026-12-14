@@ -200,6 +200,24 @@ browser (PMS pages) or from the connector (app permissions).
   pane save: `total_ms`, `steps`, per-request `calls`). The migration that
   creates it carries the two queries worth running first.
 
+## RFI / submittal intake from portal emails
+
+- Two automatic syncs exist. The one to keep is the connector's
+  `POST /pms-mcp/admin/ca-items-intake` (pg_cron `pms-ca-items-intake`, every
+  15 minutes; `caIntake.js` + `caIntakeRun.ts`; README "Portal email intake").
+  It is a dry run until the `CA_INTAKE_LIVE=1` function secret is set, and was
+  still a dry run on 2026-12-14. The older `rfi-submittal-autosync` edge
+  function (nightly, 06:00 UTC, its own cruder parsers) is still live and
+  should be switched off once the connector intake is on.
+- `PortalIntake.html` is the read-only status page for the connector intake:
+  it calls the route with `{"dryRun":true}` (admins only), lists items a sync
+  already added from `pms_ca_items.raw`, and shows which portal each CA project
+  reads (`project.caPortal.platform`). Keep it read-only; importing and
+  editing belong to the Tracker (`RFISubmittalSync_Preview.html`).
+- A Claude fallback for emails the rules cannot read was built against the
+  OLD nightly function and not merged (closed PR #710). If the connector
+  intake's rules miss too much, port that idea to `caIntake.js`.
+
 ## OneNote (the connector reads the file, not the API)
 
 - Graph's OneNote API refuses the connector's app-only token, so pms-mcp reads

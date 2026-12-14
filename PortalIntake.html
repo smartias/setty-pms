@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Portal Intake — Setty</title>
+<!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
+<script src="errorReport.js"></script>
+<script>window.__appVersion = "2026-12-14-intake-v1-status-page";</script>
+<style>
+  :root { --bg:#f4f6f9; --card:#fff; --line:#d5dbe5; --txt:#111827; --muted:#4b5563; --accent:#0b5cad;
+          --ok:#0a6b45; --ok-bg:#e3f5ec; --warn:#8a4b00; --warn-bg:#fdf1dc; --bad:#a11d1d; --bad-bg:#fde8e8; --chip:#e8edf5; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.5 system-ui,"Segoe UI",sans-serif; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:20px 24px; }
+  header h1 { margin:0 0 4px; font-size:24px; }
+  header p { margin:0; color:var(--muted); max-width:70ch; }
+  main { max-width:1040px; margin:0 auto; padding:20px 24px 60px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-top:18px; }
+  h2 { margin:0 0 4px; font-size:19px; }
+  h3 { margin:16px 0 6px; font-size:16px; }
+  .lead { margin:0 0 12px; color:var(--muted); max-width:75ch; }
+  .state { display:flex; gap:14px; align-items:flex-start; }
+  .badge { flex:none; font-weight:700; padding:6px 12px; border-radius:999px; white-space:nowrap; }
+  .badge.test { background:var(--warn-bg); color:var(--warn); }
+  .badge.on { background:var(--ok-bg); color:var(--ok); }
+  .badge.bad { background:var(--bad-bg); color:var(--bad); }
+  .badge.info { background:var(--chip); color:var(--muted); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-top:6px; }
+  .tile { border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .tile b { display:block; font-size:28px; line-height:1.1; }
+  .tile span { color:var(--muted); font-size:14px; }
+  table { border-collapse:collapse; width:100%; margin-top:4px; }
+  table.items th:nth-child(1) { width:110px; } table.items th:nth-child(2) { width:190px; } table.items th:nth-child(4) { width:170px; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; font-size:15px; }
+  th { color:var(--muted); font-weight:600; font-size:13px; }
+  td.n { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .chip { display:inline-block; background:var(--chip); border-radius:5px; padding:1px 7px; font-size:13px; white-space:nowrap; }
+  .empty { color:var(--muted); margin:6px 0 0; }
+  .err { background:var(--bad-bg); color:var(--bad); border-radius:8px; padding:10px 14px; margin:8px 0 0; }
+  button { font:inherit; font-weight:600; padding:8px 16px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.quiet { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.55; cursor:default; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  .small { font-size:14px; color:var(--muted); }
+  ol.how { margin:6px 0 0; padding-left:22px; max-width:78ch; }
+  ol.how li { margin:4px 0; }
+  a { color:var(--accent); }
+  @media (max-width:640px) { th:nth-child(4), td:nth-child(4) { display:none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Portal Intake</h1>
+  <p>The automatic sync that reads filed Procore, Autodesk, Newforma and Kahua notification emails and adds new RFIs and submittals to a project's log. This page only shows what it is doing. Nothing here changes a project.</p>
+</header>
+
+<main>
+  <section id="signin" hidden>
+    <h2>Sign in to see this page</h2>
+    <p class="lead">Use the same Microsoft account you use for the PMS.</p>
+    <button type="button" id="signinBtn">Sign in with Microsoft</button>
+  </section>
+
+  <section id="stateBox" hidden aria-live="polite">
+    <div class="state">
+      <span class="badge" id="stateBadge">Checking…</span>
+      <div>
+        <h2 id="stateTitle">Asking the sync what it would do</h2>
+        <p class="lead" id="stateText">This takes up to a minute.</p>
+        <div class="row">
+          <button type="button" class="quiet" id="refreshBtn">Check again</button>
+          <span class="small" id="checkedAt"></span>
+        </div>
+      </div>
+    </div>
+    <div id="checkErr"></div>
+  </section>
+
+  <section id="pendingBox" hidden>
+    <h2 id="pendingTitle">What the next run would add</h2>
+    <p class="lead" id="pendingLead"></p>
+    <div class="tiles" id="tiles"></div>
+    <div id="pendingList"></div>
+    <div id="changesList"></div>
+    <div id="failedList"></div>
+  </section>
+
+  <section id="addedBox" hidden>
+    <h2>Already added automatically</h2>
+    <p class="lead">Items in project logs that a sync put there, newest first. "Portal intake" is the sync this page describes. "Nightly sync" is the older one that still runs at 1 AM Eastern.</p>
+    <div id="addedList"></div>
+  </section>
+
+  <section id="portalsBox" hidden>
+    <h2>Which portal each project reads</h2>
+    <p class="lead">The sync reads one portal per project, so the same RFI arriving from two portals is not logged twice. The portal is confirmed on the project in the RFI / Submittal Tracker. A project with nothing confirmed reads Procore only.</p>
+    <div id="portalsList"></div>
+  </section>
+
+  <section>
+    <h2>How it works</h2>
+    <ol class="how">
+      <li>Someone files a portal notification email to a project with the Outlook add-in. An email that was never filed is invisible to the sync.</li>
+      <li>Every 15 minutes the sync reads the filed portal emails of projects in Construction Administration.</li>
+      <li>It adds only items the log does not have yet, and only when the item's latest email is from the last 14 days. It never deletes an item or changes the text a person entered.</li>
+      <li>On an item already logged the only change it makes is to move the status forward (for example Open to Responded) when the portal says so.</li>
+      <li>A newer revision of a submittal already logged is left for a person to handle in the Tracker.</li>
+    </ol>
+  </section>
+</main>
+
+<script src="setty-auth.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const CA_STATUS = "In Construction Administration";
+const KIND = { rfi: "RFI", submittal: "Submittal" };
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+function headers() {
+  return { apikey: settyAuth.anonKey(), Authorization: "Bearer " + settyAuth.token(), "Content-Type": "application/json" };
+}
+async function rest(path) {
+  const r = await fetch(settyAuth.supabaseUrl() + "/rest/v1/" + path, { headers: headers() });
+  if (!r.ok) throw new Error("The database answered " + r.status + ".");
+  return r.json();
+}
+
+// Rows of one table, grouped under a heading per project.
+function byProject(rows, key) {
+  const m = new Map();
+  for (const r of rows) { const k = key(r) || "(no project number)"; if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+function table(head, rows, cls) {
+  return "<table" + (cls ? ' class="' + cls + '"' : "") + "><thead><tr>" + head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" +
+    rows.map((cells) => "<tr>" + cells.map((c, i) => `<td${i < 2 ? ' class="n"' : ""}>${c}</td>`).join("") + "</tr>").join("") + "</tbody></table>";
+}
+
+// ── 1. What the sync would do now: a dry run of the connector's intake ───────
+async function checkNow() {
+  $("refreshBtn").disabled = true;
+  $("checkErr").innerHTML = "";
+  $("stateBadge").className = "badge"; $("stateBadge").textContent = "Checking…";
+  $("stateTitle").textContent = "Asking the sync what it would do";
+  $("stateText").textContent = "This takes up to a minute.";
+  try {
+    const r = await fetch(settyAuth.supabaseUrl() + "/functions/v1/pms-mcp/admin/ca-items-intake", {
+      method: "POST", headers: headers(), body: JSON.stringify({ dryRun: true }) });
+    if (r.status === 403) { showState("info", "Administrators only", "The check that lists what the sync would add is open to PMS administrators. The sections below still show what has already been added."); $("pendingBox").hidden = true; return; }
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || j.error) throw new Error((j && j.error) || ("The sync answered " + r.status + "."));
+    showSummary(j);
+  } catch (e) {
+    showState("bad", "Could not reach the sync", "The check did not complete, so this page cannot say what the sync would add.");
+    $("checkErr").innerHTML = '<p class="err">' + esc((e && e.message) || e) + "</p>";
+    $("pendingBox").hidden = true;
+    window.settyReportError?.(e, "portal intake: dry run");
+  } finally {
+    $("refreshBtn").disabled = false;
+    $("checkedAt").textContent = "Checked " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+}
+function showState(cls, title, text) {
+  $("stateBadge").className = "badge " + cls;
+  $("stateBadge").textContent = cls === "on" ? "On" : cls === "test" ? "Test mode" : cls === "info" ? "Limited view" : "Problem";
+  $("stateTitle").textContent = title; $("stateText").textContent = text;
+}
+function showSummary(s) {
+  if (s.live) showState("on", "The sync is on", "It adds new items to project logs every 15 minutes. Below is what the next run would add.");
+  else showState("test", "The sync is in test mode", "It runs every 15 minutes and works out what it would add, but writes nothing. Below is that list. It starts writing when an administrator sets CA_INTAKE_LIVE=1 in the Supabase edge function secrets.");
+  const add = (s.created?.rfi || 0) + (s.created?.submittal || 0);
+  const chg = (s.updated?.rfi || 0) + (s.updated?.submittal || 0);
+  $("pendingTitle").textContent = s.live ? "What the next run would add" : "What it would add if it were on";
+  $("pendingLead").textContent = "From portal emails filed since " + (s.since || "two weeks ago") + ", across " + plural(s.projectsChecked || 0, "project", "projects") + " with portal email" +
+    (s.stoppedEarly ? ". The check ran out of time before reaching every project, so this list is incomplete." : ".");
+  const tile = (n, label) => `<div class="tile"><b>${n}</b><span>${esc(label)}</span></div>`;
+  $("tiles").innerHTML =
+    tile(s.created?.rfi || 0, s.created?.rfi === 1 ? "RFI to add" : "RFIs to add") + tile(s.created?.submittal || 0, s.created?.submittal === 1 ? "submittal to add" : "submittals to add") +
+    tile(chg, chg === 1 ? "status change on a logged item" : "status changes on logged items") + tile(s.skipped?.matched || 0, "already in the log") +
+    tile(s.skipped?.update || 0, "newer revisions left for a person") + tile(s.skipped?.old || 0, "older than 14 days, not added") +
+    tile(s.notInCA || 0, "projects skipped: not in CA") + tile((s.failed || []).length, "projects it could not check");
+  $("pendingList").innerHTML = !add ? '<p class="empty">Nothing new to add right now.</p>' :
+    byProject(s.items || [], (i) => i.project).map(([p, items]) => "<h3>" + esc(p) + " <span class=\"small\">· " + plural(items.length, "item", "items") + "</span></h3>" +
+      table(["Type", "Number", "Title", "Status"], items.map((i) => [esc(KIND[i.kind] || i.kind), esc(i.number), esc(i.title), `<span class="chip">${esc(i.status)}</span>`]), "items")).join("");
+  $("changesList").innerHTML = !chg ? "" : "<h3>Status changes</h3>" +
+    table(["Type", "Number", "Project", "Change"], (s.statusChanges || []).map((c) => [esc(KIND[c.kind] || c.kind), esc(c.number), esc(c.project), esc(c.from || "(none)") + " → " + esc(c.to)]), "items");
+  $("failedList").innerHTML = !(s.failed || []).length ? "" : "<h3>Could not check</h3>" +
+    table(["Project", "", "Reason"], s.failed.map((f) => [esc(f.project), "", esc(f.error)]));
+  $("pendingBox").hidden = false;
+}
+
+// ── 2. What syncs have already added (read from the per-item table) ──────────
+const PORTAL_NAMES = { procore: "Procore", forma: "Autodesk", kahua: "Kahua", "Autodesk Forma": "Autodesk" };
+async function loadAdded() {
+  $("addedBox").hidden = false;
+  try {
+    const sel = "project_number,item_type,number,subject,status,at:raw->intake->>at,by:raw->intake->>by,vendor:raw->intake->>vendor,nightly:raw->>autoSynced,nightlyAt:raw->>autoSyncedAt,src:raw->>source";
+    const rows = await rest("pms_ca_items?select=" + encodeURIComponent(sel) + "&or=" + encodeURIComponent("(raw->intake->>by.eq.ca-items-intake,raw->>autoSynced.eq.true)") + "&limit=1000");
+    const items = rows.map((r) => ({ ...r, when: r.at || r.nightlyAt || "", how: r.by === "ca-items-intake" ? "Portal intake" : "Nightly sync", portal: PORTAL_NAMES[r.vendor || r.src] || r.vendor || r.src || "" }))
+      .sort((a, b) => b.when.localeCompare(a.when));
+    const intake = items.filter((i) => i.how === "Portal intake").length;
+    $("addedList").innerHTML = !items.length ? '<p class="empty">No sync has added anything yet.</p>' :
+      `<p class="small">${plural(intake, "item", "items")} from portal intake, ${plural(items.length - intake, "item", "items")} from the nightly sync.${rows.length === 1000 ? " Showing the first 1000." : ""}</p>` +
+      table(["Added", "Number", "Title", "Project", "Portal", "Added by", "Status now"], items.slice(0, 200).map((i) => [
+        esc(i.when ? new Date(i.when).toLocaleDateString() : "—"), esc(i.number), esc(i.subject), esc(i.project_number), esc(i.portal), esc(i.how), `<span class="chip">${esc(i.status)}</span>`])) +
+      (items.length > 200 ? `<p class="small">Showing the newest 200 of ${items.length}.</p>` : "");
+  } catch (e) {
+    $("addedList").innerHTML = '<p class="err">Could not load this list. ' + esc((e && e.message) || e) + "</p>";
+    window.settyReportError?.(e, "portal intake: added list");
+  }
+}
+
+// ── 3. Which portal each CA project reads ────────────────────────────────────
+// Same rule as caIntake.js intakeVendorsFor: a confirmed platform names the
+// one portal; nothing confirmed means Procore only.
+const READS = { "Procore": "Procore", "Autodesk Build": "Autodesk", "Newforma": "Newforma", "Kahua": "Kahua", "PMWeb": "Nothing (PMWeb is not read)", "Email only": "Nothing (email only)" };
+async function loadPortals() {
+  $("portalsBox").hidden = false;
+  try {
+    const rows = await rest("pms_projects?select=" + encodeURIComponent("number:project->>projectNumber,name:project->>name,archived:project->>archived,platform:project->caPortal->>platform") +
+      "&project->>status=eq." + encodeURIComponent(CA_STATUS) + "&order=id.asc");
+    const live = rows.filter((r) => r.archived !== "true").sort((a, b) => String(a.number || "").localeCompare(String(b.number || "")));
+    $("portalsList").innerHTML = !live.length ? '<p class="empty">No projects are in Construction Administration.</p>' :
+      table(["Project", "", "Name", "Confirmed portal", "The sync reads"], live.map((r) => [esc(r.number || "—"), "", esc(r.name),
+        r.platform ? esc(r.platform) : '<span class="small">Not confirmed</span>', esc(r.platform && READS[r.platform] ? READS[r.platform] : "Procore")]));
+  } catch (e) {
+    $("portalsList").innerHTML = '<p class="err">Could not load this list. ' + esc((e && e.message) || e) + "</p>";
+    window.settyReportError?.(e, "portal intake: portals list");
+  }
+}
+
+// ── boot ─────────────────────────────────────────────────────────────────────
+let loaded = false;
+function start() {
+  const signedIn = settyAuth.isSignedIn();
+  $("signin").hidden = signedIn;
+  if (!signedIn || loaded) return;
+  loaded = true;
+  $("stateBox").hidden = false;
+  checkNow(); loadAdded(); loadPortals();
+}
+$("signinBtn").onclick = () => settyAuth.signInPopup({});
+$("refreshBtn").onclick = checkNow;
+settyAuth.onChange(start);
+settyAuth.init().catch((e) => window.settyReportError?.(e, "portal intake: sign-in")).then(start);
+</script>
+</body>
+</html>
