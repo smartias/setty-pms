@@ -6,7 +6,7 @@
 <title>Portal Intake — Setty</title>
 <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
 <script src="errorReport.js"></script>
-<script>window.__appVersion = "2026-12-14-intake-v2-trades-portals";</script>
+<script>window.__appVersion = "2026-12-14-intake-v3-queue";</script>
 <style>
   :root { --bg:#f4f6f9; --card:#fff; --line:#d5dbe5; --txt:#111827; --muted:#4b5563; --accent:#0b5cad;
           --ok:#0a6b45; --ok-bg:#e3f5ec; --warn:#8a4b00; --warn-bg:#fdf1dc; --bad:#a11d1d; --bad-bg:#fde8e8; --chip:#e8edf5; }
@@ -33,6 +33,11 @@
   .tile span { color:var(--muted); font-size:14px; }
   table { border-collapse:collapse; width:100%; margin-top:4px; }
   table.items th:nth-child(1) { width:110px; } table.items th:nth-child(2) { width:190px; } table.items th:nth-child(4) { width:170px; }
+  table.queue th:nth-child(5) { width:230px; } table.queue td:nth-child(5) { white-space:nowrap; }
+  table.queue button, h3 button { padding:4px 10px; font-size:14px; }
+  h3 button { margin-left:10px; }
+  .note { background:var(--ok-bg); color:var(--ok); border-radius:8px; padding:10px 14px; margin:10px 0 0; }
+  .note button { padding:2px 10px; font-size:14px; margin-left:8px; }
   th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; font-size:15px; }
   th { color:var(--muted); font-weight:600; font-size:13px; }
   td.n { white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -53,7 +58,7 @@
 <body>
 <header>
   <h1>Portal Intake</h1>
-  <p>The automatic sync that reads filed Procore, Autodesk, Newforma and Kahua notification emails and adds new RFIs and submittals to a project's log. This page only shows what it is doing. Nothing here changes a project.</p>
+  <p>The automatic sync that reads filed Procore, Autodesk, Newforma and Kahua notification emails and adds new RFIs and submittals to a project's log. Status changes on items already logged happen on their own. New items wait here until a person adds them or marks them not ours.</p>
 </header>
 
 <main>
@@ -79,9 +84,10 @@
   </section>
 
   <section id="pendingBox" hidden>
-    <h2 id="pendingTitle">What the next run would add</h2>
+    <h2 id="pendingTitle">New items waiting for a decision</h2>
     <p class="lead" id="pendingLead"></p>
     <div class="tiles" id="tiles"></div>
+    <div id="queueNote" aria-live="polite"></div>
     <div id="pendingList"></div>
     <div id="changesList"></div>
     <div id="failedList"></div>
@@ -104,10 +110,10 @@
     <ol class="how">
       <li>Someone files a portal notification email to a project with the Outlook add-in. An email that was never filed is invisible to the sync.</li>
       <li>Every 15 minutes the sync reads the filed portal emails of projects in Construction Administration.</li>
-      <li>It adds only items the log does not have yet, and only when the item's latest email is from the last 14 days. It never deletes an item or changes the text a person entered.</li>
-      <li>On an item already logged the only change it makes is to move the status forward (for example Open to Responded) when the portal says so.</li>
+      <li>On an item already logged the only change it makes is to move the status forward (for example Open to Responded) when the portal says so. It never deletes an item or changes the text a person entered.</li>
+      <li>An item the log does not have yet is listed above when its latest email is from the last 14 days. "Add to log" puts it in the project's RFI or submittal log. "Not ours" removes it from the list for good; it can still be imported by hand in the Tracker.</li>
       <li>A newer revision of a submittal already logged is left for a person to handle in the Tracker.</li>
-      <li>It logs only submittals in Setty's scope: spec divisions 01, 21, 22, 23, 25, 26, 27 and 28. Another trade's submittal (carpet, plywood) is counted above and not added. RFIs are not filtered.</li>
+      <li>It logs only submittals in Setty's scope: spec divisions 01, 21, 22, 23, 25, 26, 27 and 28. Another trade's submittal (carpet, plywood) is counted above and never listed. RFIs are not filtered.</li>
     </ol>
   </section>
 </main>
@@ -147,58 +153,118 @@ function table(head, rows, cls) {
     rows.map((cells) => "<tr>" + cells.map((c, i) => `<td${i < 2 ? ' class="n"' : ""}>${c}</td>`).join("") + "</tr>").join("") + "</tbody></table>";
 }
 
-// ── 1. What the sync would do now: a dry run of the connector's intake ───────
+// ── 1. The queue: a dry run of the connector's intake, new items held ────────
+const INTAKE_URL = () => settyAuth.supabaseUrl() + "/functions/v1/pms-mcp/admin/ca-items-intake";
+async function intake(body) {
+  const r = await fetch(INTAKE_URL(), { method: "POST", headers: headers(), body: JSON.stringify(body) });
+  const j = await r.json().catch(() => null);
+  if (r.status === 403) { const e = new Error((j && j.error) || "Administrators only."); e.forbidden = true; throw e; }
+  if (!r.ok || !j || j.error) throw new Error((j && j.error) || ("The sync answered " + r.status + "."));
+  return j;
+}
+let QUEUE = [], CAN_ACT = false, BUSY = false, SUMMARY = null;
 async function checkNow() {
   $("refreshBtn").disabled = true;
   $("checkErr").innerHTML = "";
   $("stateBadge").className = "badge"; $("stateBadge").textContent = "Checking…";
-  $("stateTitle").textContent = "Asking the sync what it would do";
+  $("stateTitle").textContent = "Asking the sync what it found";
   $("stateText").textContent = "This takes up to a minute.";
   try {
-    const r = await fetch(settyAuth.supabaseUrl() + "/functions/v1/pms-mcp/admin/ca-items-intake", {
-      method: "POST", headers: headers(), body: JSON.stringify({ dryRun: true }) });
-    if (r.status === 403) { showState("info", "Administrators only", "The check that lists what the sync would add is open to PMS administrators. The sections below still show what has already been added."); $("pendingBox").hidden = true; return; }
-    const j = await r.json().catch(() => null);
-    if (!r.ok || !j || j.error) throw new Error((j && j.error) || ("The sync answered " + r.status + "."));
-    showSummary(j);
+    showSummary(await intake({ dryRun: true, queue: true }));
   } catch (e) {
-    showState("bad", "Could not reach the sync", "The check did not complete, so this page cannot say what the sync would add.");
-    $("checkErr").innerHTML = '<p class="err">' + esc((e && e.message) || e) + "</p>";
     $("pendingBox").hidden = true;
-    window.settyReportError?.(e, "portal intake: dry run");
+    if (e && e.forbidden) showState("info", "Limited view", "Administrators only", "The list of new items waiting for a decision is open to PMS administrators. The sections below still show what has already been added.");
+    else {
+      showState("bad", "Problem", "Could not reach the sync", "The check did not complete, so this page cannot list the items that are waiting.");
+      $("checkErr").innerHTML = '<p class="err">' + esc((e && e.message) || e) + "</p>";
+      window.settyReportError?.(e, "portal intake: dry run");
+    }
   } finally {
     $("refreshBtn").disabled = false;
     $("checkedAt").textContent = "Checked " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   }
 }
-function showState(cls, title, text) {
-  $("stateBadge").className = "badge " + cls;
-  $("stateBadge").textContent = cls === "on" ? "On" : cls === "test" ? "Test mode" : cls === "info" ? "Limited view" : "Problem";
+function showState(cls, badge, title, text) {
+  $("stateBadge").className = "badge " + cls; $("stateBadge").textContent = badge;
   $("stateTitle").textContent = title; $("stateText").textContent = text;
 }
 function showSummary(s) {
-  if (s.live) showState("on", "The sync is on", "It adds new items to project logs every 15 minutes. Below is what the next run would add.");
-  else showState("test", "The sync is in test mode", "It runs every 15 minutes and works out what it would add, but writes nothing. Below is that list. It starts writing when an administrator sets CA_INTAKE_LIVE=1 in the Supabase edge function secrets.");
-  const add = (s.created?.rfi || 0) + (s.created?.submittal || 0);
+  SUMMARY = s;
+  const mode = s.mode || (s.live ? "all" : "off");
+  if (mode === "updates") showState("on", "Status updates on", "Status updates are automatic", "Every 15 minutes the sync moves the status of items already logged. It does not add new items: those wait below for a person.");
+  else if (mode === "all") showState("on", "Fully on", "The sync adds new items by itself", "Every 15 minutes it moves statuses and also adds every new item below without waiting for a person. To make new items wait here, an administrator changes the Supabase edge function secret CA_INTAKE_LIVE from 1 to updates.");
+  else showState("test", "Test mode", "The sync is in test mode", "It runs every 15 minutes and writes nothing on its own. You can still add the items below by hand. Status updates become automatic when an administrator sets CA_INTAKE_LIVE=updates in the Supabase edge function secrets.");
+  // A connector that has not been updated yet answers without `queue`: show its list, no buttons.
+  CAN_ACT = Array.isArray(s.queue);
+  QUEUE = CAN_ACT ? s.queue.slice() : (s.items || []).map((i) => ({ ...i, id: "", projectId: "" }));
   const chg = (s.updated?.rfi || 0) + (s.updated?.submittal || 0);
-  $("pendingTitle").textContent = s.live ? "What the next run would add" : "What it would add if it were on";
   $("pendingLead").textContent = "From portal emails filed since " + (s.since || "two weeks ago") + ", across " + plural(s.projectsChecked || 0, "project", "projects") + " with portal email" +
-    (s.stoppedEarly ? ". The check ran out of time before reaching every project, so this list is incomplete." : ".");
-  const tile = (n, label) => `<div class="tile"><b>${n}</b><span>${esc(label)}</span></div>`;
-  $("tiles").innerHTML =
-    tile(s.created?.rfi || 0, s.created?.rfi === 1 ? "RFI to add" : "RFIs to add") + tile(s.created?.submittal || 0, s.created?.submittal === 1 ? "submittal to add" : "submittals to add") +
-    tile(chg, chg === 1 ? "status change on a logged item" : "status changes on logged items") + tile(s.skipped?.matched || 0, "already in the log") +
-    tile(s.skipped?.update || 0, "newer revisions left for a person") + tile(s.skipped?.old || 0, "older than 14 days, not added") + tile(s.skipped?.otherTrade || 0, "other trades' submittals, not added") +
-    tile(s.notInCA || 0, "projects skipped: not in CA") + tile((s.failed || []).length, "projects it could not check");
-  $("pendingList").innerHTML = !add ? '<p class="empty">Nothing new to add right now.</p>' :
-    byProject(s.items || [], (i) => i.project).map(([p, items]) => "<h3>" + esc(p) + " <span class=\"small\">· " + plural(items.length, "item", "items") + "</span></h3>" +
-      table(["Type", "Number", "Title", "Status"], items.map((i) => [esc(KIND[i.kind] || i.kind), esc(i.number), esc(i.title), `<span class="chip">${esc(i.status)}</span>`]), "items")).join("");
-  $("changesList").innerHTML = !chg ? "" : "<h3>Status changes</h3>" +
+    (s.stoppedEarly ? ". The check ran out of time before reaching every project, so this list is incomplete." : ".") +
+    (CAN_ACT ? "" : " The sync has not been updated yet, so the buttons are missing. Check again in a few minutes.");
+  $("queueNote").innerHTML = "";
+  renderQueue();
+  $("changesList").innerHTML = !chg ? "" : "<h3>Status changes " + (mode === "off" ? "it would make if it were on" : "the next run will make") + "</h3>" +
     table(["Type", "Number", "Project", "Change"], (s.statusChanges || []).map((c) => [esc(KIND[c.kind] || c.kind), esc(c.number), esc(c.project), esc(c.from || "(none)") + " → " + esc(c.to)]), "items");
   $("failedList").innerHTML = !(s.failed || []).length ? "" : "<h3>Could not check</h3>" +
     table(["Project", "", "Reason"], s.failed.map((f) => [esc(f.project), "", esc(f.error)]));
   $("pendingBox").hidden = false;
 }
+function renderQueue() {
+  const s = SUMMARY || {};
+  const nR = QUEUE.filter((i) => i.kind === "rfi").length, nS = QUEUE.length - nR;
+  const chg = (s.updated?.rfi || 0) + (s.updated?.submittal || 0);
+  const tile = (n, label) => `<div class="tile"><b>${n}</b><span>${esc(label)}</span></div>`;
+  $("tiles").innerHTML =
+    tile(nR, nR === 1 ? "RFI waiting" : "RFIs waiting") + tile(nS, nS === 1 ? "submittal waiting" : "submittals waiting") +
+    tile(chg, chg === 1 ? "status change on a logged item" : "status changes on logged items") + tile(s.skipped?.matched || 0, "already in the log") +
+    tile(s.skipped?.update || 0, "newer revisions left for a person") + tile(s.skipped?.old || 0, "older than 14 days, not listed") + tile(s.skipped?.otherTrade || 0, "other trades' submittals, not listed") +
+    tile(s.skipped?.dismissed || 0, "marked not ours earlier") + tile(s.notInCA || 0, "projects skipped: not in CA") + tile((s.failed || []).length, "projects it could not check");
+  const dis = BUSY ? " disabled" : "";
+  $("pendingList").innerHTML = !QUEUE.length ? '<p class="empty">Nothing is waiting right now.</p>' :
+    byProject(QUEUE, (i) => i.project).map(([p, items]) => "<h3>" + esc(p) + ' <span class="small">· ' + plural(items.length, "item", "items") + "</span>" +
+      (CAN_ACT && items.length > 1 ? ` <button type="button" class="quiet" data-act="accept" data-pid="${esc(items[0].projectId)}" data-all="1"${dis}>Add all ${items.length}</button>` : "") + "</h3>" +
+      table(CAN_ACT ? ["Type", "Number", "Title", "Status", ""] : ["Type", "Number", "Title", "Status"], items.map((i) => {
+        const cells = [esc(KIND[i.kind] || i.kind), esc(i.number), esc(i.title), `<span class="chip">${esc(i.status)}</span>`];
+        if (CAN_ACT) cells.push(`<button type="button" data-act="accept" data-pid="${esc(i.projectId)}" data-id="${esc(i.id)}"${dis}>Add to log</button> ` +
+          `<button type="button" class="quiet" data-act="dismiss" data-pid="${esc(i.projectId)}" data-id="${esc(i.id)}"${dis}>Not ours</button>`);
+        return cells;
+      }), "items" + (CAN_ACT ? " queue" : ""))).join("");
+}
+// One decision: the connector re-checks the project before it writes, so a
+// stale list cannot add a twin. The rows leave the list only on its answer.
+async function decide(action, pid, ids) {
+  if (BUSY || !pid || !ids.length) return;
+  BUSY = true; renderQueue();
+  const rows = QUEUE.filter((i) => i.projectId === pid && ids.includes(i.id));
+  const names = (list) => list.map((i) => i.number).join(", ");
+  let note = "", cls = "note", undo = null;
+  try {
+    const j = await intake({ action, projectId: pid, ids });
+    if (action === "accept") {
+      const added = new Set((j.added || []).map((a) => a.id)), left = new Set(j.notAdded || []);
+      const done = rows.filter((i) => added.has(i.id));
+      QUEUE = QUEUE.filter((i) => !(i.projectId === pid && (added.has(i.id) || left.has(i.id))));
+      note = (done.length ? "Added to the " + esc(j.project || "") + " log: " + esc(names(done)) + "." : "Nothing was added.") +
+        (left.size ? " Not added: " + esc(names(rows.filter((i) => left.has(i.id)))) + ". " + esc(j.reason || "") : "");
+      if (!done.length) cls = "err";
+    } else if (action === "dismiss") {
+      QUEUE = QUEUE.filter((i) => !(i.projectId === pid && ids.includes(i.id)));
+      note = "Marked not ours on " + esc(j.project || "") + ": " + esc(names(rows)) + ". It will not be listed again.";
+      undo = { pid, ids };
+    } else note = "Put back. Press Check again to see it in the list.";
+  } catch (e) {
+    cls = "err"; note = "That did not go through, so nothing changed. " + esc((e && e.message) || e);
+    window.settyReportError?.(e, "portal intake: " + action);
+  } finally { BUSY = false; }
+  renderQueue();
+  $("queueNote").innerHTML = `<p class="${cls}">${note}${undo ? ` <button type="button" class="quiet" data-act="restore" data-pid="${esc(undo.pid)}" data-ids="${esc(JSON.stringify(undo.ids))}">Undo</button>` : ""}</p>`;
+}
+$("pendingBox").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-act]"); if (!b) return;
+  const pid = b.dataset.pid, act = b.dataset.act;
+  if (act === "restore") { let ids = []; try { ids = JSON.parse(b.dataset.ids || "[]"); } catch (e) { ids = []; } decide("restore", pid, ids); return; }
+  decide(act, pid, b.dataset.all ? QUEUE.filter((i) => i.projectId === pid).map((i) => i.id) : [b.dataset.id]);
+});
 
 // ── 2. What syncs have already added (read from the per-item table) ──────────
 const PORTAL_NAMES = { procore: "Procore", forma: "Autodesk", kahua: "Kahua", "Autodesk Forma": "Autodesk" };
