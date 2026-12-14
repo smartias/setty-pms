@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v265-error-reporting";
+    window.__appVersion = "2026-12-14-pms-v266-cover-letter";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -70,6 +70,7 @@
        is defined before the JSX blocks run. -->
   <script src="greetingName.js"></script>
   <script src="proposalDeliverables.js"></script>
+  <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
        project's folder lives in (its region's own site, or NY). See
        resolveSpIdsFor below and spRegionDrive.test.mjs. -->
@@ -6972,6 +6973,13 @@ function proposalFpid(project) {
 function proposalEntity(project) {
   return PROPOSAL_ENTITIES[project.proposalEntity] || PROPOSAL_ENTITIES["sa-ny"];
 }
+// Who signs the cover letter and the "Presented By" block: the proposal's own
+// signer (Scope tab, Cover Letter) when set, else the entity's (coverLetter.js).
+function proposalSigner(project) {
+  const ent = proposalEntity(project) || {};
+  if (window.CoverLetter) return window.CoverLetter.letterSigner(project, ent);
+  return { name: ent.signerName || "", title: ent.signerTitle || "" };
+}
 // Classic is the client-facing default: it matches the traditional Word
 // proposals the firm actually sends. "modern" keeps the newer styled bundle.
 function proposalThemeIsClassic(project) {
@@ -7131,11 +7139,11 @@ function classicSignatureBlock(project) {
         <td style="padding-top:16px;"><div class="sig-line"></div><div class="sig-cap">(Signature)&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;(Date)</div></td>
       </tr>
       <tr>
-        <td style="padding-top:10px;">${proposalEntity(project).signerName}<div class="sig-cap">(Printed Name)</div></td>
+        <td style="padding-top:10px;">${proposalSigner(project).name}<div class="sig-cap">(Printed Name)</div></td>
         <td style="padding-top:10px;"><div class="sig-line"></div><div class="sig-cap">(Printed Name)</div></td>
       </tr>
       <tr>
-        <td style="padding-top:10px;">${proposalEntity(project).signerTitle}<div class="sig-cap">(Title)</div></td>
+        <td style="padding-top:10px;">${proposalSigner(project).title}<div class="sig-cap">(Title)</div></td>
         <td style="padding-top:10px;"><div class="sig-line"></div><div class="sig-cap">(Title)</div></td>
       </tr>
     </table>`;
@@ -24776,7 +24784,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Team" && <TeamView project={project} onChange={onUpdate} staff={staff} onAddStaff={onAddStaff} />}
         {tab === "Directory" && <ProjectDirectoryView project={project} onChange={onUpdate} clients={clients} />}
         {tab === "QA Reviews" && <ProjectQAReviewsView project={project} onChange={onUpdate} />}
-        {tab === "Scope" && <ScopeView project={project} onChange={onUpdate} clients={clients} />}
+        {tab === "Scope" && <ScopeView project={project} onChange={onUpdate} clients={clients} staff={staff} />}
         {tab === "Gantt" && <GanttView project={project} />}
         {tab === "Timeline" && <TimelineView project={project} />}
         {tab === "Notes" && <NotesView project={project} onChange={onUpdate} />}
@@ -29107,8 +29115,8 @@ function proposalDocxFields(project) {
     SETTY_CITY_STATE_ZIP: (ent.addressLines || [])[1] || "",
     SETTY_PHONE: ent.phone || "",
     SETTY_FAX: ent.fax || "",
-    SETTY_SIGNER: ent.signerName || "",
-    SETTY_SIGNER_TITLE: ent.signerTitle || "",
+    SETTY_SIGNER: proposalSigner(project).name,
+    SETTY_SIGNER_TITLE: proposalSigner(project).title,
   };
   // An empty string would silently blank the field; leaving the key out keeps
   // the token visible instead, which is the safer failure for a fee document.
@@ -29215,6 +29223,9 @@ async function assembleProposalDocx(project, { source, omit = [], honorific = ""
     // Small Setty logo for the page header (next to the project name).
     // Missing logo bytes degrade to a name-only header, never a failure.
     headerLogo: await fetchSettyLogoBytes(),
+    // The proposal's own letter (Scope tab, Cover Letter) in place of the
+    // template's boilerplate paragraphs; none = template text.
+    letterParagraphs: window.CoverLetter ? window.CoverLetter.letterParagraphs((project.coverLetter || {}).text) : [],
   });
   const base = (project.projectNumber ? project.projectNumber + " - " : "") + (project.name || "Proposal");
   // Graph rejects these characters in a file name, and so does Windows.
@@ -30820,7 +30831,94 @@ function DeliverablesEditor({ initial, phaseOptions, activeCodes, loadStandard, 
   );
 }
 
-function ScopeView({ project, onChange, clients = [] }) {
+// The proposal's own cover letter (Scope tab): who signs it and its
+// paragraphs (see coverLetter.js). The signer also signs "Presented By".
+// Drafting happens in Claude on the PM's account (the prompt tells it to read
+// the RFP and teaming email through the PMS connector); the result is pasted
+// back here and cleaned of its salutation and sign-off.
+function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClose }) {
+  const CL = window.CoverLetter;
+  const active = (staff || []).filter(s => s && !s.inactive && s.email && s.name)
+    .slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const [draft, setDraft] = React.useState(() => {
+    if (initial && (initial.signerName || initial.text)) return { fromEmail: initial.fromEmail || "", signerName: initial.signerName || "", signerTitle: initial.signerTitle || "", text: initial.text || "" };
+    const me = CL.defaultSigner(staff, (typeof settyAuth !== "undefined" && settyAuth.email && settyAuth.email()) || "");
+    return { ...me, text: "" };
+  });
+  const [note, setNote] = React.useState("");
+  const set = (k, v) => setDraft(d => ({ ...d, [k]: v }));
+  function pick(email) {
+    if (!email) { setDraft(d => ({ ...d, fromEmail: "", signerName: "", signerTitle: "" })); return; }
+    const s = CL.defaultSigner(staff, email);
+    setDraft(d => ({ ...d, ...s }));
+  }
+  const URL_MAX = 15000;
+  function copyPrompt() {
+    const text = buildPrompt(draft);
+    return navigator.clipboard.writeText(text);
+  }
+  function draftInClaude() {
+    const text = buildPrompt(draft);
+    const url = "https://claude.ai/new?q=" + encodeURIComponent(text);
+    if (url.length <= URL_MAX) {
+      window.open(url, "_blank", "noopener");
+      setNote("Opened Claude in a new tab. When the letter is final, paste its paragraphs below.");
+      return;
+    }
+    navigator.clipboard.writeText(text)
+      .then(() => { window.open("https://claude.ai/new", "_blank", "noopener"); setNote("The prompt was too long for a link: it is on your clipboard. Paste it into the new Claude chat."); })
+      .catch(() => setNote("Couldn't open Claude with the prompt. Use Copy prompt and paste it into claude.ai/new."));
+  }
+  const paras = CL.letterParagraphs(draft.text);
+  const words = paras.join(" ").split(/\s+/).filter(Boolean).length;
+  const selEmail = active.some(s => String(s.email).trim().toLowerCase() === draft.fromEmail) ? draft.fromEmail : "";
+  const signerShown = draft.signerName.trim() ? draft.signerName.trim() + (draft.signerTitle.trim() ? ", " + draft.signerTitle.trim() : "")
+    : (entity.signerName || "") + (entity.signerTitle ? ", " + entity.signerTitle : "") + " (firm default)";
+  return (
+    <Modal title="✉ Cover Letter" onClose={onClose} wide>
+      <div style={{ fontSize: 12.5, color: P.textMuted, marginBottom: 12, lineHeight: 1.55 }}>
+        The Word proposal's letter and its <b>Presented By</b> signature. Write this proposal's own letter, or leave it empty to keep the template's standard text.
+        The template still prints the date, address block, "Dear …:" and "Sincerely," so write only the paragraphs in between.
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 6 }}>
+        <Field label="Letter from">
+          <select value={selEmail} onChange={e => pick(e.target.value)} style={{ width: "100%" }}>
+            <option value="">{"Firm default (" + (entity.signerName || "entity signer").split(",")[0] + ")"}</option>
+            {active.map(s => <option key={s.id || s.email} value={String(s.email).trim().toLowerCase()}>{s.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Name as signed">
+          <input value={draft.signerName} onChange={e => set("signerName", e.target.value)} style={{ width: "100%" }}
+            placeholder="e.g. Jane Doe, P.E., LEED AP" />
+        </Field>
+        <Field label="Title">
+          <input value={draft.signerTitle} onChange={e => set("signerTitle", e.target.value)} style={{ width: "100%" }}
+            placeholder="e.g. Principal, Director of MEP" />
+        </Field>
+      </div>
+      <div style={{ fontSize: 12, color: P.textDim, marginBottom: 12 }}>
+        Signs as: <b style={{ color: P.text }}>{signerShown}</b>. Add credentials to the name the way they should print (P.E., LEED AP).
+      </div>
+      <Field label={"Letter" + (paras.length ? " · " + paras.length + " paragraph" + (paras.length > 1 ? "s" : "") + ", " + words + " words" : " (empty: the template's standard text prints)")}>
+        <textarea value={draft.text} onChange={e => set("text", e.target.value)} rows={14}
+          style={{ width: "100%", resize: "vertical", fontSize: 13, lineHeight: 1.5, fontFamily: "inherit" }}
+          placeholder={"One paragraph per block, separated by a blank line.\n\nUse Draft in Claude to write it from the RFP and the teaming email, then paste Claude's final version here."} />
+      </Field>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
+        <Btn variant="ghost" small onClick={draftInClaude} title="Open Claude with a prompt that reads this project's RFP and teaming email (PMS connector) and drafts the letter in the signer's voice. If the box already has text, Claude improves it.">🪄 Draft in Claude</Btn>
+        <Btn variant="ghost" small onClick={() => copyPrompt().then(() => setNote("✓ Prompt copied. Paste it into a new Claude chat (claude.ai/new)."), () => setNote("The clipboard was blocked by the browser."))}>📋 Copy prompt</Btn>
+        <Btn variant="ghost" small onClick={() => set("text", CL.cleanLetterText(draft.text))} disabled={!draft.text.trim()} title="Remove a pasted salutation, sign-off, signature and formatting marks">🧹 Clean up pasted text</Btn>
+        {note && <span style={{ fontSize: 12, color: P.textDim }}>{note}</span>}
+      </div>
+      <div style={{ display: "flex", gap: 10, marginTop: 14 }}>
+        <Btn variant="primary" onClick={() => onSave(draft)}>Save</Btn>
+        <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+function ScopeView({ project, onChange, clients = [], staff = [] }) {
   // One ref per box. `editorRef` is kept as a name for the dozens of toolbar
   // helpers below: it resolves to whichever box was focused last, so bold,
   // lists, indent and paste all act on the box you are actually in.
@@ -30891,6 +30989,8 @@ function ScopeView({ project, onChange, clients = [] }) {
   // Deliverables table: the table read out of the Included box while the
   // editor is open, null when closed (see DeliverablesEditor).
   const [delivEdit, setDelivEdit] = React.useState(null);
+  // Cover letter dialog open (see CoverLetterEditor).
+  const [letterOpen, setLetterOpen] = React.useState(false);
 
   async function handleSendForReview() {
     setProposalMsg("⏳ Creating internal review draft…");
@@ -31654,6 +31754,41 @@ function ScopeView({ project, onChange, clients = [] }) {
   // Open the editor on what the Included box holds now (library clause or an
   // earlier table). A box with no deliverables yet starts from the standard
   // items.
+  // The cover letter prompt for claude.ai: this proposal's facts plus the
+  // chosen signer (coverLetter.js buildLetterPrompt).
+  function buildCoverLetterPrompt(draft) {
+    const num = project.projectNumber ? String(project.projectNumber).trim() : "";
+    const contacts = project.projectContacts || {};
+    const poc = ((contacts.proposal || []).concat(contacts.pm || []))[0] || {};
+    const discOn = SCOPE_DISCIPLINES.filter(d => activeDisc[d.key]).map(d => d.core ? d.label : d.label.replace(/ \(.*$/, ""));
+    const phases = ((project.phases && project.phases.length) ? project.phases : DEFAULT_PHASES).map(p => p.name + " (" + p.code + ")");
+    return window.CoverLetter.buildLetterPrompt({
+      label: (num ? num + " " : "") + (project.name || ""),
+      searchHint: num || project.name || "",
+      client: project.clientName || project.prime || "",
+      contact: poc.name || "",
+      prime: project.prime || "",
+      owner: project.owner || "",
+      location: project.projectAddress || [project.projectCity, project.projectState].filter(Boolean).join(", "),
+      role: settyRoleLabel,
+      disciplines: discOn.join(", "),
+      phases: phases.join(", "),
+      description: scopeHtmlToText(scopeSectionHtml(project, "description") || "").replace(/\s+/g, " ").trim().slice(0, 600),
+      signerName: draft.signerName,
+      signerTitle: draft.signerTitle,
+      current: draft.text,
+    });
+  }
+  function saveCoverLetter(cl) {
+    const text = window.CoverLetter.cleanLetterText(cl.text);
+    const next = { fromEmail: cl.fromEmail || "", signerName: String(cl.signerName || "").trim(), signerTitle: String(cl.signerTitle || "").trim(), text };
+    onChange({ ...project, coverLetter: (next.signerName || next.text) ? next : null });
+    setLetterOpen(false);
+    setProposalMsg(text ? "✓ Cover letter saved. The Word proposal uses it" + (next.signerName ? ", signed by " + next.signerName : "") + "."
+      : "✓ Cover letter cleared: the Word proposal uses the template letter" + (next.signerName ? ", signed by " + next.signerName : "") + ".");
+    setProposalKind("success");
+  }
+
   async function openDeliverables() {
     if (scopeLocked) return;
     const el = sectionRefs.included.current;
@@ -32316,6 +32451,9 @@ function ScopeView({ project, onChange, clients = [] }) {
           </Btn>
           <Btn variant="ghost" onClick={openDeliverables} disabled={scopeLocked} title="Edit the deliverables as a table, one row per submission, so they match the milestones the RFP names. Starts from the firm's standard items and writes into Included Services.">
             📋 Deliverables
+          </Btn>
+          <Btn variant="ghost" onClick={() => setLetterOpen(true)} disabled={scopeLocked} title="Write this proposal's own cover letter and choose who signs it (the letter and the Presented By signature). Draft it in Claude from the RFP and teaming email, then paste it back.">
+            ✉ Cover Letter{project.coverLetter && (project.coverLetter.text || project.coverLetter.signerName) ? " ✓" : ""}
           </Btn>
           <Btn variant="ghost" onClick={() => { setShowImport(v => !v); setImportError(""); }} disabled={scopeLocked} title="Paste the proposal-draft JSON Claude hands back (from Generate Draft or the drafting skill). Validates against the live clause library and previews before anything is applied.">
             🤖 Import AI Draft
@@ -33048,6 +33186,16 @@ function ScopeView({ project, onChange, clients = [] }) {
           loadStandard={standardDeliverables}
           onApply={applyDeliverables}
           onClose={() => setDelivEdit(null)} />
+      )}
+
+      {letterOpen && (
+        <CoverLetterEditor
+          initial={project.coverLetter}
+          staff={staff}
+          entity={proposalEntity(project)}
+          buildPrompt={buildCoverLetterPrompt}
+          onSave={saveCoverLetter}
+          onClose={() => setLetterOpen(false)} />
       )}
 
       {/* Lock/Unlock + Finalize/Unfinalize modal */}

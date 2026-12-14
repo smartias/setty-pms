@@ -1211,6 +1211,81 @@ export function trimTrailingBlanks(xml) {
 }
 
 /**
+ * The template's Presented By block names the CEO in plain text
+ * ("Boggarm S. Setty, P.E., ASHRAE Fellow, AEE Fellow" / "CEO & Founder").
+ * Replace those two text nodes, after "Presented By" only, with the
+ * proposal's signer. Missing name = untouched.
+ */
+const TEMPLATE_SIGNER_RE = />Boggarm S\. Setty[^<]*</;
+const TEMPLATE_SIGNER_TITLE_RE = />CEO &amp; Founder</;
+export function replacePresentedBySigner(xml, name, title) {
+  if (!name) return xml;
+  const at = xml.indexOf("Presented By");
+  if (at === -1) return xml;
+  let tail = xml.slice(at);
+  const m = tail.match(TEMPLATE_SIGNER_RE);
+  if (!m) return xml;
+  tail = tail.replace(TEMPLATE_SIGNER_RE, ">" + xmlEscape(name) + "<");
+  const after = tail.indexOf(">" + xmlEscape(name) + "<");
+  if (title) {
+    const rest = tail.slice(after).replace(TEMPLATE_SIGNER_TITLE_RE, ">" + xmlEscape(title) + "<");
+    tail = tail.slice(0, after) + rest;
+  }
+  return xml.slice(0, at) + tail;
+}
+
+/**
+ * The cover letter's body. The template carries four boilerplate paragraphs
+ * between the salutation ("Dear …:") and "Sincerely,", each followed by an
+ * empty paragraph. `paragraphs` (plain text, one entry per paragraph)
+ * replaces them: the first body paragraph's properties are kept for every new
+ * paragraph, and one empty paragraph separates each, as in the template.
+ * An empty list leaves the template's text alone.
+ */
+export function replaceLetterBody(xml, paragraphs) {
+  const list = (paragraphs || []).map((t) => String(t || "").trim()).filter(Boolean);
+  if (!list.length) return xml;
+  const paras = matchAll(PARA_RE, xml);
+  const textOf = (p) => matchAll(RUN_RE, p).map((r) => runText(r[0])).join("").trim();
+  const dear = paras.findIndex((pm) => /^Dear\b/.test(textOf(pm[0])));
+  if (dear === -1) return xml;
+  const close = paras.findIndex((pm, i) => i > dear && /^Sincerely,?$/.test(textOf(pm[0])));
+  if (close === -1) return xml;
+  let first = dear + 1, last = close - 1;
+  while (first < close && !textOf(paras[first][0])) first++;
+  while (last > first && !textOf(paras[last][0])) last--;
+  if (first > last) return xml;
+  const proto = paras[first][0];
+  const pPr = (proto.match(/<w:pPr>[\s\S]*?<\/w:pPr>/) || [""])[0];
+  const para = (t) => "<w:p>" + pPr + '<w:r><w:t xml:space="preserve">' + xmlEscape(t) + "</w:t></w:r></w:p>";
+  const blankP = "<w:p>" + pPr + "</w:p>";
+  const out = list.map(para).join(blankP);
+  const start = paras[first].index;
+  const end = paras[last].index + paras[last][0].length;
+  return xml.slice(0, start) + out + xml.slice(end);
+}
+
+/**
+ * Under "Sincerely," the template holds a picture content control for a
+ * signature image, still showing its placeholder: a pale blue square that
+ * printed in every letter. Drop the control (only while it shows its
+ * placeholder) and keep the paragraph, set to half an inch, as room for a
+ * wet signature.
+ */
+export function dropSignaturePlaceholder(xml) {
+  const paras = matchAll(PARA_RE, xml);
+  for (const pm of paras) {
+    const p = pm[0];
+    if (!/<w:sdt>[\s\S]*?<w:showingPlcHdr\/>[\s\S]*?<w:picture\/>/.test(p)) continue;
+    let fixed = p.replace(/<w:sdt>(?:(?!<\/w:sdt>)[\s\S])*?<w:showingPlcHdr\/>[\s\S]*?<\/w:sdt>/, "");
+    if (fixed === p) continue;
+    fixed = patchSpacing(fixed, { before: 0, after: 0, line: 720, lineRule: "exact" });
+    return xml.slice(0, pm.index) + fixed + xml.slice(pm.index + p.length);
+  }
+  return xml;
+}
+
+/**
  * The signature block's blank line above "(Title)" holds four plain tabs and
  * then one underlined tab, where the "(Printed Name)" line above it holds one
  * of each. The extra tabs push the underlined tab past the right margin: no
@@ -1313,6 +1388,24 @@ function setParaSpacing(para, before, after) {
   // copy goes here. Not overridden with w:val="0": LibreOffice reads that
   // as on, so the element is removed outright.
   return withPPr(para, (inner) => inner.replace(/<w:contextualSpacing\b[^>]*\/>/g, ""));
+}
+
+// The cover page's title and date styles (Cover1, Cover2 and their Char
+// twins) colour their text white ONLY through w14:textFill, a Word 2010
+// extension. Word shows white text with a shadow over the cover photo; a
+// viewer that ignores w14 (LibreOffice, some previewers and converters)
+// shows black text on the photo. Give each such style the same colour as a
+// plain <w:color>, which Word's textFill still overrides.
+export function addTextFillColorFallback(styles) {
+  return styles.replace(/<w:style\b[^>]*>[\s\S]*?<\/w:style>/g, (st) =>
+    st.replace(/<w:rPr>([\s\S]*?)<\/w:rPr>/, (rpr, inner) => {
+      if (/<w:color\b/.test(inner)) return rpr;
+      const m = inner.match(/<w14:textFill>\s*<w14:solidFill>\s*<w14:srgbClr w14:val="([0-9A-Fa-f]{6})"/);
+      if (!m) return rpr;
+      const el = '<w:color w:val="' + m[1].toUpperCase() + '"/>';
+      const later = inner.search(/<w:(?:spacing|w|kern|position|sz|szCs|highlight|u|effect|bdr|shd|fitText|vertAlign|rtl|cs|em|lang|eastAsianLayout|specVanish|oMath)\b|<w14:/);
+      return "<w:rPr>" + (later === -1 ? inner + el : inner.slice(0, later) + el + inner.slice(later)) + "</w:rPr>";
+    }));
 }
 
 // ListParagraph switches contextualSpacing on at the style level, so every
@@ -1501,7 +1594,7 @@ export async function buildDocx(
   arrayBuffer,
   { omit = [], fields = {}, listTokens = [], scopeHtml = "", scopeSections = {},
     paragraphs = {}, blank = [], termsHtml = "", rates = null, fees = null,
-    headerLogo = null } = {},
+    headerLogo = null, letterParagraphs = [] } = {},
 ) {
   const parts = await unzip(arrayBuffer);
   const dec = new TextDecoder(), enc = new TextEncoder();
@@ -1523,7 +1616,7 @@ export async function buildDocx(
   // needs the same correction.
   if (parts.has("word/styles.xml")) {
     const st0 = dec.decode(parts.get("word/styles.xml"));
-    const st = dropListContextualSpacing(st0.split('<w:jc w:val="both"/>').join('<w:jc w:val="left"/>'));
+    const st = addTextFillColorFallback(dropListContextualSpacing(st0.split('<w:jc w:val="both"/>').join('<w:jc w:val="left"/>')));
     if (st !== st0) parts.set("word/styles.xml", enc.encode(st));
   }
 
@@ -1723,10 +1816,17 @@ export async function buildDocx(
         const firm = xmlEscape(fields.CLIENT_FIRM);
         xml = xml.replace(/>(?:212 ARCHITECTS|212 Architects)</g, ">" + firm + "<");
       }
+      // The Presented By block's signer is typed into the template, not a
+      // token: every proposal was signed by the CEO whoever sent it. Swap the
+      // two text nodes (name, title) for SETTY_SIGNER / SETTY_SIGNER_TITLE,
+      // only after "Presented By", at the text-node level like the line above.
+      xml = replacePresentedBySigner(xml, fields.SETTY_SIGNER, fields.SETTY_SIGNER_TITLE);
       // One spacing rule for the proposal page (see normalizeProposalSpacing).
       xml = normalizeProposalSpacing(xml, numFix ? numFix.bulletNumId : 0);
       // Last: strip the template's trailing blank paragraphs, page break and
       // empty final section — otherwise every proposal ends on blank pages.
+      xml = replaceLetterBody(xml, letterParagraphs);
+      xml = dropSignaturePlaceholder(xml);
       xml = fixSignatureTitleLine(xml);
       xml = dropPageBreakBeforeSectionBreak(xml);
       xml = trimTrailingBlanks(xml);

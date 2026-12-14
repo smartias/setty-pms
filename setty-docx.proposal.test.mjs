@@ -706,6 +706,59 @@ const CT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   eq(sd.fixSignatureTitleLine(out), out, "running it again changes nothing");
 }
 
+// 15. Cover title/date styles colour their text only through w14:textFill
+// (white): a plain <w:color> copy is added, in rPr schema order, so viewers
+// without w14 do not print black text on the photo. Styles that already
+// carry <w:color>, or have no textFill, are untouched.
+{
+  const fill = '<w14:textFill><w14:solidFill><w14:srgbClr w14:val="ffffff"/></w14:solidFill></w14:textFill>';
+  const st = (id, rpr) => `<w:style w:type="paragraph" w:styleId="${id}"><w:pPr><w:ind w:left="220"/></w:pPr><w:rPr>${rpr}</w:rPr></w:style>`;
+  const src = st("Cover1", '<w:b/><w:spacing w:val="-2"/><w:sz w:val="56"/>' + fill) +
+    st("Kept", '<w:color w:val="000000"/>' + fill) + st("Plain", '<w:b/><w:sz w:val="20"/>');
+  const out = sd.addTextFillColorFallback(src);
+  check(out.includes('<w:rPr><w:b/><w:color w:val="FFFFFF"/><w:spacing w:val="-2"/>'), "Cover1 gets white <w:color> after <w:b/>, before <w:spacing>");
+  check(out.includes(st("Kept", '<w:color w:val="000000"/>' + fill)) && out.includes(st("Plain", '<w:b/><w:sz w:val="20"/>')),
+        "a style with its own colour, or without textFill, is unchanged");
+}
+
+// 16. Cover letter: replaceLetterBody swaps the boilerplate between
+// "Dear …:" and "Sincerely," for the PM's own paragraphs (escaped, keeping
+// the first body paragraph's pPr, one blank paragraph between each), and
+// dropSignaturePlaceholder removes the picture control still showing its
+// placeholder under "Sincerely,".
+{
+  const jc = '<w:pPr><w:jc w:val="both"/></w:pPr>';
+  const blankP = "<w:p>" + jc + "</w:p>";
+  const body = (t) => "<w:p>" + jc + "<w:r><w:t>" + t + "</w:t></w:r></w:p>";
+  const newP = (t) => "<w:p>" + jc + '<w:r><w:t xml:space="preserve">' + t + "</w:t></w:r></w:p>";
+  const sdt = '<w:sdt><w:sdtPr><w:alias w:val="signImage"/><w:showingPlcHdr/><w:picture/></w:sdtPr><w:sdtContent><w:r><w:drawing>pic</w:drawing></w:r></w:sdtContent></w:sdt>';
+  const src = body("Dear Mr. Lee:") + blankP + body("SETTY is pleased") + blankP + body("SETTY consistently") + blankP +
+    body("I appreciate") + blankP + body("Sincerely,") + "<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr>" + sdt + "</w:p>" + body("Name");
+  const out = sd.replaceLetterBody(src, ["First & best.", "", "  Second <para>.  "]);
+  check(out.includes(body("Dear Mr. Lee:") + blankP + newP("First &amp; best.") + blankP + newP("Second &lt;para&gt;.") + blankP + body("Sincerely,")),
+        "letter body replaced, escaped, blank paragraphs between, empty entries dropped");
+  check(!out.includes("SETTY is pleased") && !out.includes("I appreciate"), "all boilerplate paragraphs removed");
+  eq(sd.replaceLetterBody(src, []), src, "no custom letter → template text kept");
+  eq(sd.replaceLetterBody(body("No salutation"), ["x"]), body("No salutation"), "no salutation → untouched");
+  const dropped = sd.dropSignaturePlaceholder(src);
+  check(!dropped.includes("<w:drawing>") && !dropped.includes("<w:sdt>"), "signature placeholder removed");
+  check(/<w:spacing w:after="0"[^>]*w:line="720"[^>]*w:lineRule="exact"|<w:spacing[^>]*w:line="720"/.test(dropped), "its paragraph keeps half an inch for a wet signature");
+  const real = src.replace("<w:showingPlcHdr/>", "");
+  eq(sd.dropSignaturePlaceholder(real), real, "a picture control holding a real signature is kept");
+}
+
+// 17. Presented By: the CEO's typed-in name and title become the proposal's
+// signer; text before "Presented By" (the letter) is not touched.
+{
+  const src = P("", R("Boggarm S. Setty, P.E., ASHRAE Fellow, AEE Fellow")) + P("", R("Presented By:")) +
+    P("", '<w:r><w:t>Boggarm S. Setty, P.E., ASHRAE Fellow, AEE Fellow</w:t></w:r><w:r><w:tab/><w:t>(</w:t></w:r>') + P("", '<w:r><w:t>CEO &amp; Founder</w:t></w:r>');
+  const out = sd.replacePresentedBySigner(src, "Pat Example, P.E.", "Director & Principal");
+  check(out.startsWith(P("", R("Boggarm S. Setty, P.E., ASHRAE Fellow, AEE Fellow"))), "letter part before Presented By untouched");
+  check(out.includes("<w:t>Pat Example, P.E.</w:t></w:r><w:r><w:tab/><w:t>(</w:t>") && out.includes("<w:t>Director &amp; Principal</w:t>"),
+        "Presented By name and title replaced, escaped, signature caption kept");
+  eq(sd.replacePresentedBySigner(src, "", ""), src, "no signer → unchanged");
+}
+
 // DUMP_DIR=<dir> writes the rendered parts out for external well-formedness
 // checks (see the python xml.dom.minidom pass in the PR notes).
 if (process.env.DUMP_DIR) {
