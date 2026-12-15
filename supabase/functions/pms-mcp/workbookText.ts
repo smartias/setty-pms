@@ -62,6 +62,15 @@ function headerIndex(rows: unknown[][]): number {
   return bestN >= 2 ? best : -1;
 }
 
+// What is left of the requested rows from row `n` on: "20-22,50-51" stopped
+// before row 21 continues as "21-22,50-51", not as everything from 21.
+function restFrom(ranges: Array<[number, number]>, n: number): string {
+  if (!ranges.length) return `${n}-`;
+  return ranges.filter(([, b]) => b >= n)
+    .map(([a, b]) => { const lo = Math.max(a, n); return b === Infinity ? `${lo}-` : lo === b ? String(lo) : `${lo}-${b}`; })
+    .join(",");
+}
+
 // 1,2,3,7,8 -> "1-3,7-8"
 function spans(nums: number[]): string {
   const out: string[] = [];
@@ -130,7 +139,7 @@ export function workbookReadResult(sheets: WbSheet[], opts: WbReadOpts): Record<
     const shown: number[] = [];
     // Room for the "# Sheet: ..." line written once the rows shown are known.
     const headRoom = sheet.name.length + 120;
-    if (parts.length && used + headRoom >= maxChars) { next = { sheet: sheet.name, rows: `${first + wanted[0]}-` }; break; }
+    if (parts.length && used + headRoom >= maxChars) { next = { sheet: sheet.name, rows: restFrom(ranges, first + wanted[0]) }; break; }
     used += headRoom;
     // A read that starts below the headings still needs them to be read.
     if (hIdx >= 0 && !wanted.includes(hIdx) && wanted[0] > hIdx) {
@@ -142,7 +151,7 @@ export function workbookReadResult(sheets: WbSheet[], opts: WbReadOpts): Record<
       const n = first + i;
       let line = `r${n}| ${rowCsv(sheet.rows[i])}`;
       if (used + line.length + 1 > maxChars) {
-        if (shown.length || parts.length) { next = { sheet: sheet.name, rows: `${n}-` }; break; }
+        if (shown.length || parts.length) { next = { sheet: sheet.name, rows: restFrom(ranges, n) }; break; }
         // One row larger than a whole read: show what fits and say so.
         line = line.slice(0, Math.max(40, maxChars - used - 12)) + "…[row cut]";
         cutRows.push(n);
@@ -159,12 +168,25 @@ export function workbookReadResult(sheets: WbSheet[], opts: WbReadOpts): Record<
   }
 
   const text = parts.join("\n\n");
+  // A read pinned to one sheet (which is what following nextRead is) that
+  // ran to the end of it carries on to the next sheet with data, so
+  // "follow nextRead until it is gone" covers the whole workbook. Not when
+  // the caller asked for a closed set of rows: that is a targeted read.
+  const midSheet = !!next;
+  const openEnded = !ranges.length || ranges[ranges.length - 1][1] === Infinity;
+  if (!next && opts.sheet && openEnded && chosen.length) {
+    const at = info.indexOf(chosen[chosen.length - 1]);
+    const later = info.slice(at + 1).find((x) => x.count > 0);
+    if (later) next = { sheet: later.sheet.name, rows: "1-" };
+  }
   const unread = !opts.sheet && !ranges.length && !needle
     ? sheetIndex.filter((s) => s.rows > 0 && !s.shownRows && (!next || s.name !== next.sheet)).map((s) => s.name)
     : [];
   const notes: string[] = [];
   if (next) {
-    notes.push(`PARTIAL READ: this call stopped before row ${next.rows.replace("-", "")} of "${next.sheet}". ` +
+    notes.push((midSheet
+      ? `PARTIAL READ: this call stopped before row ${parseInt(next.rows, 10)} of "${next.sheet}". `
+      : `PARTIAL READ: the next sheet, "${next.sheet}", has not been read. `) +
       `Call read_document again with sheet:'${next.sheet}', rows:'${next.rows}'${needle ? `, find:'${opts.find}'` : ""} and repeat until no nextRead comes back. ` +
       "Do not report on this workbook as if it were read in full before then.");
   }
