@@ -455,6 +455,13 @@ back-checked, counted or put on the punch list here.
 3. **Ingest any log NOT yet in the ledger** now (`record_qa_findings`
    `kind:'comment-log'`, rules in Step 7) — subject to the prime/sub scope
    rule above.
+   **Read the whole log before ingesting it.** An Excel log longer than
+   one `read_document` call comes back with `truncated:true` and
+   `nextRead {sheet, rows}`: call again with those two values until
+   `nextRead` is gone (a 226-row matrix takes about 8 calls). `find:`
+   narrows it, e.g. `find:'Mandatory'` or the firm's name in the
+   responsible-party column. If you still stop early, say in `coverage`
+   which row you stopped at.
 4. **Back-check every open row against the set under review**: verify the
    pickup on the NEWEST revision of the cited sheets (`search_drawings`
    history / `read_drawing_schedule` / `view_drawing`). Then move status

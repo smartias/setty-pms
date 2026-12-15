@@ -96,6 +96,7 @@ import { splitThread, ownTextAndQuotes, THREAD_NOTE } from "./emailThread.ts";
 // read_drawing_schedule, read_document). Pure; see its tests.
 import { openPdfPages, PdfExtractError } from "./pdfPageExtract.ts";
 import { readOneNoteSection, oneNoteReadResult, oneNoteNotebookFolder, type OneNoteSection } from "./oneNoteSection.ts";
+import { workbookReadResult, type WbSheet } from "./workbookText.ts";
 // Why an RFI was asked and which QA check would have caught it. Pure; see its tests.
 import { RFI_ROOT_CAUSES, normalizeRootCause, normalizeQaItem, defaultPreventable, rfiPhase, summarizeRootCauses, lessonCandidates, rfiKey, designWatchlist } from "./rfiRootCause.ts";
 import { isIssuedSetRow, notASetReason } from "./issuedSet.ts";
@@ -6467,8 +6468,12 @@ mcp.tool("read_document", {
   description:
     "Extract the text of one document by its itemId from list_project_documents — a SharePoint item, or a file on a " +
     "region's network-drive share (ids starting 'az:'). " +
-    "Handles PDF, Word (.docx), Excel (.xlsx/.xls — each sheet rendered as rows), " +
-    "plain-text/HTML/CSV, and OneNote section files (.one, any size: returns a pageIndex of every page in the " +
+    "Handles PDF, Word (.docx), Excel (.xlsx/.xls — each sheet rendered as rows, every line starting with its Excel row number), " +
+    "plain-text/HTML/CSV. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
+    "truncated:true with nextRead {sheet, rows}; call again with those two values and keep going until nextRead is gone, or the comments past " +
+    "the first screenful are never read. `sheets` lists every sheet with its row count and the rows shown so far; find:'Mandatory' returns only " +
+    "the rows that contain a word (with the headings row). Also handles " +
+    "OneNote section files (.one, any size: returns a pageIndex of every page in the " +
     "section plus page text; pages:'4-9' reads those pages, find:'keyword' the pages that contain it; text " +
     "OneNote recognised in a printed PDF or picture is included and marked [text in image]; a project's sections " +
     "are listed by search_notes as oneNoteSections). For LARGE PDFs (spec books / project manuals) extraction is " +
@@ -6500,9 +6505,11 @@ mcp.tool("read_document", {
     itemId: z.string().describe("Item id from list_project_documents: a SharePoint 'driveId|itemId' composite, or an 'az:TEAM.SHARE:path' id for a file on one of the region's network-drive shares"),
     find: z.string().optional().describe("PDF (and OneNote section: returns the pages whose title or text contains it): jump to the page(s) whose text contains this keyword/phrase (case-insensitive), e.g. a spec section number '15230' or a term like 'DIRECT-BURIED'. The best way to reach a specific section of a large manual."),
     pages: z.string().optional().describe("PDF (and OneNote section, where '2,5-7' also works): extract an explicit page range, e.g. '120-140' or '75'. Use after seeing totalPages, or to read around a find hit."),
+    sheet: z.string().optional().describe("Excel only: read this sheet (its name as the result's `sheets` list gives it)."),
+    rows: z.string().optional().describe("Excel only: the Excel row numbers to read, e.g. '28-' (row 28 to the end), '28-80' or '1-7,120-150'. A workbook too long for one call returns nextRead {sheet, rows}: pass both back to continue. The headings row is repeated for you."),
     markups: z.boolean().optional().describe("PDF only: return the file's MARKUPS (reviewer annotations: clouds, callouts, text boxes, strikeouts, notes) as a list instead of the page text. All pages by default; pages:'X-Y' narrows it. Not available for a PDF over 64MB."),
   }),
-  handler: async ({ itemId, find, pages, markups }) => {
+  handler: async ({ itemId, find, pages, markups, sheet, rows }) => {
     try {
       let name = "";
       let res: Response | null = null;
@@ -6729,16 +6736,22 @@ mcp.tool("read_document", {
           return asText({ ...base, error: "DOCX text extraction failed: " + String((e as any)?.message ?? e) });
         }
       } else if (ext === "xlsx" || ext === "xls" || ext === "xlsm") {
+        // Bounded by rows, not characters (workbookText.ts): a long comment
+        // matrix is read in several calls and each says where the next starts.
         try {
           const mod: any = await import("npm:xlsx@0.18.5");
           const XLSX: any = mod.read ? mod : mod.default;
           const wb = XLSX.read(new Uint8Array(await res!.arrayBuffer()), { type: "array" });
-          const parts: string[] = [];
-          for (const sheetName of (wb.SheetNames || [])) {
-            const csv = XLSX.utils.sheet_to_csv(wb.Sheets[sheetName], { blankrows: false });
-            if (csv && csv.trim()) parts.push("# Sheet: " + sheetName + "\n" + csv.trim());
-          }
-          text = parts.join("\n\n");
+          const wbSheets: WbSheet[] = (wb.SheetNames || []).map((sheetName: string) => {
+            const ws = wb.Sheets[sheetName];
+            const ref = ws?.["!ref"];
+            return {
+              name: sheetName,
+              firstRow: ref ? XLSX.utils.decode_range(ref).s.r + 1 : 1,
+              rows: ws ? XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "", blankrows: true }) : [],
+            };
+          });
+          return asText({ ...base, ext, ...workbookReadResult(wbSheets, { sheet, rows, find, maxChars: MAX_DOC_CHARS }) });
         } catch (e) {
           return asText({ ...base, error: "Excel extraction failed: " + String((e as any)?.message ?? e) });
         }

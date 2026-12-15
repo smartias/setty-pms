@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-15-pms-v276-qa-responses-buttons-show-progress";
+    window.__appVersion = "2026-12-15-pms-v277-qa-email-key-items-section";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17887,14 +17887,34 @@ function qaPunchListEmailHtml(opts) {
   const th = td + "background:#1F3864;color:#ffffff;font-size:9pt;text-align:left;";
   const sevColor = { "life-safety": "#b42318", "agency": "#b54708", "cost": "#b54708", "rfi-bait": "#175cd3", "polish": "#667085" };
   const tabUrl = safeUrl(opts.tabUrl), reportUrl = safeUrl(opts.reportUrl);
+  // Key items get their own block at the top as well as their bold row in
+  // the discipline tables: on a long list (79 rows, 8 of them key) the bold
+  // rows sat under the narrative and several tables and read as missing.
+  const keyRows = [].concat.apply([], groups.map(g => g.rows.filter(f => f && f.key_item).map(f => ({ f, group: g.name }))));
   let html = '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:10.5pt;color:#1f2933;">'
     + '<p style="margin:0 0 6px;font-size:13pt;font-weight:600;">QA punch list - ' + esc(opts.projectLabel) + "</p>"
     + '<p style="margin:0 0 10px;">' + (opts.setName ? "Set reviewed: <b>" + esc(opts.setName) + "</b>" + (opts.reviewDate ? " (" + esc(opts.reviewDate) + ")" : "") + ". " : "")
     + total + " open item" + (total === 1 ? "" : "s") + ", " + high + " of them life-safety, agency or cost."
+    + (keyRows.length ? " <b>" + keyRows.length + " key item" + (keyRows.length === 1 ? "" : "s") + "</b>, listed first." : "")
     + (opts.filterNote ? " " + esc(opts.filterNote) : "") + "</p>"
     + '<p style="margin:0 0 12px;">Items are grouped by the discipline that fixes them, worst first. '
     + (tabUrl ? 'Assign, answer and close them in the <a href="' + esc(tabUrl) + '" style="color:#2F5496;">QA Reviews tab</a>.' : "Assign, answer and close them in the project's QA Reviews tab.")
     + (reportUrl ? ' The full report is <a href="' + esc(reportUrl) + '" style="color:#2F5496;">filed here</a>.' : "") + "</p>";
+  if (keyRows.length) {
+    const kth = td + "background:#7a5b00;color:#ffffff;font-size:9pt;text-align:left;";
+    html += '<p style="margin:0 0 4px;font-weight:700;font-size:11.5pt;">Key items (' + keyRows.length + ")</p>"
+      + '<p style="margin:0 0 6px;color:#667085;font-size:9pt;">Read these first. Each is also in its discipline table below, with the action and who it is assigned to.</p>'
+      + '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin:0 0 14px;">'
+      + "<tr>" + ["#", "Discipline", "Key item", "Why", "Sheets"].map(h => '<th style="' + kth + '">' + h + "</th>").join("") + "</tr>"
+      + keyRows.map(k => "<tr>"
+        + '<td style="' + td + 'white-space:nowrap;">' + esc(k.f.id) + "</td>"
+        + '<td style="' + td + 'white-space:nowrap;">' + esc(k.group) + "</td>"
+        + '<td style="' + td + 'background:#fff8e1;"><b>' + esc(k.f.title) + "</b></td>"
+        + '<td style="' + td + '">' + esc(k.f.key_reason || "") + "</td>"
+        + '<td style="' + td + '">' + esc(Array.isArray(k.f.sheets) ? k.f.sheets.join(", ") : "") + "</td>"
+        + "</tr>").join("")
+      + "</table>";
+  }
   // The design as the review read it, in a few bullets, ahead of the list
   // (opts.narratives: [{ setName, date, text }], newest first, from the set
   // reviews' design_narrative). The team reads the items faster once it sees
