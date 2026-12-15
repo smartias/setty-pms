@@ -144,3 +144,34 @@ test("parseRowRanges", () => {
   assert.deepEqual(parseRowRanges("80-28"), [[28, 80]]);
   assert.deepEqual(parseRowRanges("x"), []);
 });
+
+test("following nextRead reaches the sheets after a long one", () => {
+  const second = { name: "More comments", rows: [["No.", "Comment"], ...Array.from({ length: 30 }, (_, i) => [String(i + 1), "z".repeat(300)])] };
+  const sheets = [...matrix(131, 500), second, { name: "Legend", rows: [["Colour", "Meaning"], ["Green", "Closed"]] }];
+  const { seen, last } = readAll(sheets, 50000);
+  assert.equal(seen.length, 133 + 31 + 2, "every row of all three sheets");
+  assert.equal(last.truncated, false);
+  // The same with find: the later sheets are searched too.
+  let opts = { maxChars: 3000, find: "comment" }, text = "";
+  for (let i = 0; i < 200; i++) {
+    const r = workbookReadResult(sheets, opts); text += r.text + "\n";
+    if (!r.nextRead) break;
+    opts = { maxChars: 3000, find: "comment", ...r.nextRead };
+  }
+  assert.ok(text.includes("# Sheet: More comments"), "find carried on into the second sheet");
+});
+
+test("a continued read keeps the rows that were asked for", () => {
+  const r = workbookReadResult(matrix(226, 900), { maxChars: 1500, sheet: "Review", rows: "20-22,50-51" });
+  assert.equal(r.sheets[0].shownRows, "20");
+  assert.deepEqual(r.nextRead, { sheet: "Review", rows: "21-22,50-51" });
+  const seen = [];
+  let opts = { maxChars: 1500, sheet: "Review", rows: "20-22,50-51" };
+  for (let i = 0; i < 20; i++) {
+    const x = workbookReadResult(matrix(226, 900), opts);
+    for (const m of x.text.matchAll(/^r(\d+)\| /gm)) seen.push(Number(m[1]));
+    if (!x.nextRead) { assert.equal(x.truncated, false); break; }
+    opts = { maxChars: 1500, ...x.nextRead };
+  }
+  assert.deepEqual(seen, [20, 21, 22, 50, 51]);
+});
