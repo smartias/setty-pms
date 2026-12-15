@@ -67,6 +67,9 @@ Three rules, same as every QA skill here:
    never reached SharePoint: stop and say so**, naming the folder
    (`spFolderUrl`) the person should save it into. Do not ingest from the
    email body, and do not draft responses to comments you have not read.
+   An Excel log longer than one `read_document` call returns
+   `truncated:true` and `nextRead {sheet, rows}`: call again with those two
+   values until `nextRead` is gone, so every row is read before ingesting.
    Once you can read it, ingest
    with `record_qa_findings kind:'comment-log'`, `sourceDoc` = the attachment
    name, one row per comment, `externalRef` = the comment number, `source`
