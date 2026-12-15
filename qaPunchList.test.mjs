@@ -238,6 +238,31 @@ test("the team email puts key items in bold with the reason", () => {
   assert.ok(!/<b>[^<]*Legend symbol/.test(out), "an ordinary row is not bold");
 });
 
+test("the team email lists key items in their own block at the top", () => {
+  const groups = [
+    { name: "Mechanical", rows: [{ id: 3, title: "Duct size", severity: "polish", sheets: ["M-101"] }] },
+    { name: "Electrical", rows: [
+      { id: 7, title: "Breaker <20A> vs MOCP 30", severity: "cost", sheets: ["E-601", "E-602"], key_item: true, key_reason: "clear miss" },
+      { id: 8, title: "Legend symbol", severity: "polish", sheets: ["E-001"] },
+    ] },
+  ];
+  const out = api.qaPunchListEmailHtml({ projectLabel: "TEST1.00 - Demo", groups,
+    narratives: [{ setName: "100% CD", date: "2026-11-10", text: "Cooling: two chillers serve the building." }] });
+  assert.match(out, /<b>1 key item<\/b>, listed first\./);
+  const block = out.indexOf("Key items (1)");
+  assert.ok(block > 0, "the block is there");
+  assert.ok(block < out.indexOf("Mechanical (1)"), "ahead of the discipline tables");
+  const narr = out.indexOf("Design as read");
+  assert.ok(narr < 0 || block < narr, "ahead of the narrative");
+  const rowAt = out.indexOf("<b>Breaker &lt;20A&gt; vs MOCP 30</b>");
+  assert.ok(rowAt > block && rowAt < out.indexOf("Mechanical (1)"), "its row names the item, escaped");
+  assert.match(out.slice(block, out.indexOf("Mechanical (1)")), />Electrical<.*>clear miss<.*>E-601, E-602</s);
+  // Still bold in its own discipline table.
+  assert.match(out, /<b>KEY ITEM \(clear miss\): Breaker &lt;20A&gt; vs MOCP 30<\/b>/);
+  const none = api.qaPunchListEmailHtml({ projectLabel: "x", groups: [groups[0]] });
+  assert.ok(!/Key items|key item/.test(none), "no block and no count without key items");
+});
+
 test("the tab marks key items through the RPC and shows them in bold", () => {
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.match(page, /sheetRefRpc\("pms_qa_finding_set_key", \{ p_id: f\.id, p_key: !!key/);
