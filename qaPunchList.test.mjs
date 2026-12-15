@@ -22,7 +22,7 @@ assert.ok(html.includes(QA_EXTERNAL_SRC_COPY.trim()), "QA_EXTERNAL_SRC changed i
 const QA_LOG_KEY_COPY = 'const qaCommentLogKey = (n) => String(n || "").toLowerCase().replace(/\\.[a-z0-9]{2,5}$/i, "").replace(/[\\s_.\\-]+/g, " ").trim();\n';
 assert.ok(html.includes(QA_LOG_KEY_COPY.trim()), "qaCommentLogKey changed in SettyPMS.html");
 const api = new Function(QA_EXTERNAL_SRC_COPY + QA_LOG_KEY_COPY + html.slice(start, end) +
-  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs, qaResponseRegisterRows, qaDraftResponsesEmailHtml, qaPickCommentLogFile, qaPickCommentLogEmail };")();
+  "\nreturn { QA_DISCIPLINES, QA_DISCIPLINE_NONE, QA_DISCIPLINE_ALIASES, qaNormalizeDiscipline, qaDisciplineFromSheets, qaFindingDiscipline, qaGroupByDiscipline, qaIsSetReview, qaIsCaFinding, qaSheetKey, qaIssueReadiness, qaPunchListEmailHtml, qaKeyFirst, QA_KEY_REASONS, qaCommentBatches, qaRegisterReadyLogs, qaRegisterLogs, qaResponseRegisterRows, qaDraftResponsesEmailHtml, qaPickCommentLogFile, qaPickCommentLogEmail };")();
 
 test("discipline spellings fold to one name", () => {
   assert.equal(api.qaNormalizeDiscipline(" m "), "Mechanical");
@@ -487,4 +487,33 @@ test("the team email links the reviewer's file, else the email's folder, else th
   // The markups line sits above the directions.
   html = api.qaDraftResponsesEmailHtml({ ...base, folderUrl: "https://f/proj" });
   assert.ok(html.indexOf("comments and markups") < html.indexOf("Send changes to the responses"));
+});
+
+test("before a log is ready, the Responses Excel / PDF buttons show greyed out with how many are accepted", () => {
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const reviews = [
+    { id: 180, kind: "comment-log", source_doc: "River Run.pdf", run_at: "2026-12-14T22:10:00Z" },
+    { id: 179, kind: "comment-log", source_doc: "SL Comments.pdf", run_at: "2026-12-14T22:09:00Z" },
+    { id: 170, kind: "comment-log", source_doc: "Empty.pdf", run_at: "2026-12-10T10:00:00Z" },
+  ];
+  const rows = [
+    { review_id: 180, source: "owner", response: "Will comply." },
+    { review_id: 180, source: "owner", ai_response: { responseText: "draft" } },
+    { review_id: 180, source: "owner" },
+    { review_id: 180, source: undefined, response: "internal, not counted" },
+    { review_id: 179, source: "agency", response: "Done.", status: "closed" },
+  ];
+  const all = JSON.parse(JSON.stringify(api.qaRegisterLogs(reviews, rows, 120, now)));
+  assert.deepEqual(all.map(l => [l.reviewId, l.accepted, l.count, l.ready]), [[180, 1, 3, false], [179, 1, 1, true]], "a log with no comments is left out");
+  assert.deepEqual(api.qaRegisterReadyLogs(reviews, rows, 120, now).map(l => l.reviewId), [179]);
+
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const view = page.slice(page.indexOf("function ProjectQAReviewsView("), page.indexOf("function ProjectChecklistsView("));
+  assert.match(view, /const progressLogs = registerLog \? \[\] : qaRegisterLogs\(reviews, findings\)\.filter\(l => !l\.ready\);/, "only when no log is ready");
+  assert.match(view, /progressLogs\.find\(l => fSrc === "log:" \+ l\.reviewId\) \|\| progressLogs\[0\]/, "follows the punch list's source filter");
+  const block = view.slice(view.indexOf("{progressLog && ("), view.indexOf("{progressLog && (") + 1400);
+  assert.match(block, /<Btn small variant="ghost" disabled>\{"\\u2b07"\} Responses Excel<\/Btn>/);
+  assert.match(block, /<Btn small variant="ghost" disabled>\{"\\ud83d\\udda8"\} Responses PDF<\/Btn>/);
+  assert.match(block, /\{progressLog\.accepted\} of \{progressLog\.count\} accepted/);
+  assert.ok(!/onClick/.test(block), "the greyed-out buttons do nothing");
 });

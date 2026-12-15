@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-pms-v275-qa-draft-email-links-comment-log-file";
+    window.__appVersion = "2026-12-15-pms-v276-qa-responses-buttons-show-progress";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17750,18 +17750,25 @@ const qaIsSetReview = r => !!r && r.kind !== "comment-log" && r.kind !== "ca-rev
 // many of its comments still have no response), the unanswered comments
 // that came some other way, and the logs that arrived by email and were
 // never taken in. Newest log first. `rows` are the open rows.
-// Comment logs ready for their register: every reviewer comment taken in
-// from the log has an accepted response (a person's, not Claude's draft).
-// `rows` are ALL the project's rows (answered comments may be closed).
-// Newest log first; logs older than `sinceDays` are left out so the list
-// stays to the current rounds.
-function qaRegisterReadyLogs(reviews, rows, sinceDays, now) {
+// Recent comment logs and how far their responses are: `count` reviewer
+// comments taken in from the log, `accepted` of them with an accepted
+// response (a person's, not Claude's draft), `ready` when that is all of
+// them. `rows` are ALL the project's rows (answered comments may be
+// closed). Logs with no comments are left out, and so are logs older than
+// `sinceDays`, so the list stays to the current rounds.
+function qaRegisterLogs(reviews, rows, sinceDays, now) {
   const cutoff = (now || Date.now()) - (sinceDays || 120) * 86400000;
   return (reviews || []).filter(r => r && r.kind === "comment-log" && Date.parse(String(r.run_at || "")) >= cutoff).map(r => {
     const mine = (rows || []).filter(f => f.review_id === r.id && QA_EXTERNAL_SRC[f.source]);
-    return { reviewId: r.id, count: mine.length, ready: mine.length > 0 && mine.every(f => f.response),
+    const accepted = mine.filter(f => f.response).length;
+    return { reviewId: r.id, count: mine.length, accepted, ready: mine.length > 0 && accepted === mine.length,
       label: (r.source_doc || r.set_name || "Comment log #" + r.id) + (r.run_at ? " (" + String(r.run_at).slice(0, 10) + ")" : "") };
-  }).filter(x => x.ready);
+  }).filter(x => x.count > 0);
+}
+// Comment logs ready for their register: every reviewer comment has an
+// accepted response.
+function qaRegisterReadyLogs(reviews, rows, sinceDays, now) {
+  return qaRegisterLogs(reviews, rows, sinceDays, now).filter(x => x.ready);
 }
 function qaCommentBatches(reviews, rows, pendingLogs) {
   const waiting = (rows || []).filter(f => QA_EXTERNAL_SRC[f.source] && !f.response);
@@ -18068,7 +18075,7 @@ function qaDraftResponsesEmailHtml({ projectLabel, logName, headers, rows, tabUr
     + '<ol style="margin-top:0;">'
     + '<li>Open the ' + link + ' in the PMS. It opens on this comment log (<b>' + h(logName) + '</b>); if it does not, pick it in the punch list\u2019s source filter.</li>'
     + '<li>Go through each comment: read the <i>Verify</i> note, then press <b>Accept response</b>, or <b>Edit &amp; accept</b> to revise it.</li>'
-    + '<li>When every comment is accepted, <b>\u2b07 Responses Excel</b> and <b>\ud83d\udda8 Responses PDF</b> appear at the top of the tab, next to \u201cBuild response register\u201d. Use one of them to issue the responses to the client.</li>'
+    + '<li>When every comment is accepted, <b>\u2b07 Responses Excel</b> and <b>\ud83d\udda8 Responses PDF</b> at the top of the tab (greyed out until then, with a count of how many are accepted) can be used. Use one of them to issue the responses to the client.</li>'
     + '</ol>'
     + '<p>' + rows.length + ' comment' + (rows.length === 1 ? '' : 's') + ': ' + n("Accepted") + ' accepted, ' + n("Claude draft") + ' Claude draft'
     + (n("No response yet") ? ', ' + n("No response yet") + ' with no response yet' : '') + '.</p>'
@@ -18726,6 +18733,12 @@ function ProjectQAReviewsView({ project, onChange }) {
   // ACCEPTED RESPONSES (the drafts' register was marked DRAFT).
   const registerLogs = qaRegisterReadyLogs(reviews, findings);
   const registerLog = registerLogs.find(l => String(l.reviewId) === selRegister) || registerLogs[0] || null;
+  // No log ready yet: the Responses Excel / PDF buttons still show, greyed
+  // out, with how many responses are accepted, so people see they exist and
+  // how far there is to go. The log is the one picked in the punch list's
+  // source filter, else the newest.
+  const progressLogs = registerLog ? [] : qaRegisterLogs(reviews, findings).filter(l => !l.ready);
+  const progressLog = progressLogs.find(l => fSrc === "log:" + l.reviewId) || progressLogs[0] || null;
   const registerUrl = registerLog ? "https://claude.ai/new?q=" + encodeURIComponent([
     "Build the final Comments & Responses register for " + label + ", comment log " + registerLog.label + " (review #" + registerLog.reviewId + ").",
     "",
@@ -18964,6 +18977,17 @@ function ProjectQAReviewsView({ project, onChange }) {
               title={"Download the comments and your accepted responses for " + registerLog.label + " as a spreadsheet to send to the reviewer (opens in Excel)"}>{"\u2b07"} Responses Excel</Btn>
             <Btn small variant="ghost" onClick={() => exportResponseRegister("pdf")}
               title={"Open a print-ready copy of the comments and your accepted responses for " + registerLog.label + " (choose Save as PDF) to send to the reviewer"}>{"\ud83d\udda8"} Responses PDF</Btn>
+          </span>
+        )}
+        {progressLog && (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            title={"Available when every comment in " + progressLog.label + " has an accepted response: " + progressLog.accepted + " of " + progressLog.count + " accepted so far. Press Accept response or Edit & accept on each comment below."
+              + (progressLogs.length > 1 ? " Pick another comment log in the punch list's source filter to see its count." : "")}>
+            <Btn small variant="ghost" disabled>{"\u2b07"} Responses Excel</Btn>
+            <Btn small variant="ghost" disabled>{"\ud83d\udda8"} Responses PDF</Btn>
+            <span style={{ fontSize: 11, color: P.textMuted, whiteSpace: "nowrap" }}>
+              {progressLog.accepted} of {progressLog.count} accepted{progressLogs.length > 1 ? " \u00b7 " + progressLog.label : ""}
+            </span>
           </span>
         )}
         </div>
