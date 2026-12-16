@@ -1046,12 +1046,12 @@ syncSoundBtn();
 
 // ── Lobby music ─────────────────────────────────────────────────────────────
 // A music box, not a soundtrack: on the lobby screen a short quiet phrase plays
-// every few minutes, and a brighter one when an accolade lands. It has its own
+// every couple of minutes, and a brighter one when an accolade lands. It has its own
 // switch (the lobby hides "Sound"), off until someone turns it on, remembered
 // per browser. Every phrase is made up on the spot from a five-note scale, in
 // which no two notes clash, so it never repeats and never sounds wrong.
 const MUSIC_SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51];   // C D E G A, from C5 up
-const MUSIC_GAP = [180, 300];   // seconds of quiet between phrases
+const MUSIC_GAP = [90, 150];   // seconds of quiet between phrases
 let musicOn = false, musicTimer = 0, musicBus = null;
 try { musicOn = localStorage.getItem("accolades:music") === "1"; } catch (_) {}
 // Browsers keep a page silent until someone clicks or presses a key on it.
