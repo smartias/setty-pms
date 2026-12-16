@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-15-pms-v277-qa-email-key-items-section";
+    window.__appVersion = "2026-12-16-pms-v278-record-meeting-notes";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -81,6 +81,10 @@
        at the top of each review. Tests: qaBackgroundGaps.test.mjs. -->
   <script src="qaBackgroundGaps.js"></script>
   <script src="qaNarrativeBullets.js"></script>
+  <!-- window.MeetingRecorder: the logic behind the Notes tab's "Record
+       meeting" (pieces of audio, retry, what gets filed). The dialog is
+       MeetingRecorderPanel below. Tests: meetingRecorder.test.mjs. -->
+  <script src="meetingRecorder.js"></script>
 <!-- Browser .docx pipeline: zip + Word section drops + {{TOKEN}} fill.
      Loaded as a module and hung on window because the app's own code is
      compiled by Babel from text/x-pms-jsx blocks, which cannot use import. -->
@@ -26712,6 +26716,442 @@ function CalendarImportPanel({ project, onImport }) {
   );
 }
 
+// ─── RECORD MEETING (AI notes) ──────────────────────────────────────────────
+// A Record button on the Notes tab. The browser records the microphone in
+// pieces of about four minutes; each piece is turned into text by the
+// meeting-notes function (Azure Speech) and the audio is let go. On Stop the
+// text becomes draft notes (Claude), the person corrects them here, and only
+// "File to project" writes anything: pms-mcp /meeting/file, the same path
+// Claude's file_meeting_minutes uses. No audio and no transcript is saved.
+// The rules (pieces, retry, what gets filed) live in meetingRecorder.js
+// (window.MeetingRecorder, meetingRecorder.test.mjs); this is the shell.
+// Until the function's secrets are entered it answers "not configured" and
+// the dialog says so.
+function MeetingRecorderPanel({ project }) {
+  const MR = window.MeetingRecorder;
+  const [open, setOpen] = React.useState(false);
+  const [stage, setStage] = React.useState("intro"); // intro | recording | working | blocked | review | filing | done
+  const [setup, setSetup] = React.useState({ checked: false, ok: false, why: "" });
+  const [start, setStart] = React.useState({ title: "", meetingDate: "", meetingType: "client" });
+  const [alsoTab, setAlsoTab] = React.useState(false);
+  const [paused, setPaused] = React.useState(false);
+  const [elapsed, setElapsed] = React.useState(0);
+  const [level, setLevel] = React.useState(0);
+  const [pieces, setPieces] = React.useState([]);
+  const [error, setError] = React.useState("");
+  const [working, setWorking] = React.useState("");
+  const [form, setForm] = React.useState(null);
+  const [unclear, setUnclear] = React.useState([]);
+  const [showTranscript, setShowTranscript] = React.useState(false);
+  const [resultLines, setResultLines] = React.useState([]);
+
+  const segRef = React.useRef(null);
+  const tracksRef = React.useRef([]);
+  const audioCtxRef = React.useRef(null);
+  const tickRef = React.useRef(null);
+  const clockRef = React.useRef({ total: 0, since: 0 });
+  const piecesRef = React.useRef([]);
+  const wakeRef = React.useRef(null);
+  const aliveRef = React.useRef(true);
+  // The dialog keeps the onClose it was first given, so closing reads the
+  // stage from here, not from that first render.
+  const stageRef = React.useRef("intro");
+  stageRef.current = stage;
+
+  const fnUrl = SUPABASE_URL + "/functions/v1/meeting-notes";
+  const authHeaders = () => ({ apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + settyAuth.token() });
+  const hasNumber = !!String(project.projectNumber || "").trim();
+  const busy = stage === "recording" || stage === "working" || stage === "blocked" || stage === "review" || stage === "filing";
+
+  function patchPiece(n, patch) {
+    piecesRef.current = piecesRef.current.map(p => p.n === n ? { ...p, ...patch } : p);
+    if (aliveRef.current) setPieces(piecesRef.current.map(p => ({ n: p.n, status: p.status, error: p.error })));
+  }
+
+  function releaseAudio() {
+    clearInterval(tickRef.current); tickRef.current = null;
+    tracksRef.current.forEach(t => { try { t.stop(); } catch (e) {} });
+    tracksRef.current = [];
+    if (audioCtxRef.current) { try { audioCtxRef.current.close(); } catch (e) {} audioCtxRef.current = null; }
+    if (wakeRef.current) { try { wakeRef.current.release(); } catch (e) {} wakeRef.current = null; }
+  }
+
+  function reset() {
+    releaseAudio();
+    segRef.current = null;
+    piecesRef.current = [];
+    clockRef.current = { total: 0, since: 0 };
+    setPieces([]); setElapsed(0); setLevel(0); setPaused(false); setError(""); setWorking("");
+    setForm(null); setUnclear([]); setShowTranscript(false); setResultLines([]);
+    setStage("intro");
+  }
+
+  React.useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; try { segRef.current && segRef.current.stop(); } catch (e) {} releaseAudio(); };
+  }, []);
+
+  // Leaving the page mid-meeting loses the recording: make the browser ask.
+  React.useEffect(() => {
+    if (!open || !busy) return;
+    const warn = e => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [open, busy]);
+
+  async function openPanel() {
+    reset();
+    setStart({ title: "", meetingDate: MR.localIsoDate(), meetingType: "client" });
+    setOpen(true);
+    const sup = MR.support(window);
+    if (!sup.ok) { setSetup({ checked: true, ok: false, why: sup.why }); return; }
+    setSetup({ checked: false, ok: false, why: "" });
+    try {
+      const res = await fetch(fnUrl, { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "status" }) });
+      const s = await res.json().catch(() => null);
+      if (res.status === 404) setSetup({ checked: true, ok: false, why: "Meeting recording has not been switched on yet." });
+      else if (!res.ok || !s || !s.ok) setSetup({ checked: true, ok: false, why: (s && s.error) || "The recording service did not answer (" + res.status + ")." });
+      else if (!s.configured) setSetup({ checked: true, ok: false, why: "Meeting recording is not set up yet: it is waiting for IT to provide the transcription and note-writing keys." });
+      else setSetup({ checked: true, ok: true, why: "" });
+    } catch (e) {
+      setSetup({ checked: true, ok: false, why: "The recording service could not be reached. Check the connection and try again." });
+    }
+  }
+
+  function requestClose() {
+    const now = stageRef.current;
+    if (now === "filing") return;
+    if (now !== "intro" && now !== "done" && !window.confirm(now === "review"
+      ? "Close without filing? The draft notes will be lost."
+      : "Stop and discard this recording? Nothing will be saved.")) return;
+    try { segRef.current && segRef.current.stop(); } catch (e) {}
+    reset();
+    setOpen(false);
+  }
+
+  async function sendPiece(n) {
+    const piece = piecesRef.current.find(p => p.n === n);
+    if (!piece || !piece.blob) return;
+    patchPiece(n, { status: "sending", error: "" });
+    const answer = await MR.withRetry(async () => {
+      const fd = new FormData();
+      fd.append("audio", piece.blob, "piece-" + n);
+      fd.append("phrases", JSON.stringify(MR.hintPhrases(project, [])));
+      const res = await fetch(fnUrl, { method: "POST", headers: authHeaders(), body: fd });
+      const body = await res.json().catch(() => null);
+      return body || { ok: false, error: "The transcription service did not answer (" + res.status + ").", retry: res.status >= 500 };
+    });
+    if (answer && answer.ok) patchPiece(n, { status: "done", text: answer.text || "", blob: null });
+    else patchPiece(n, { status: "failed", error: (answer && answer.error) || "This part could not be transcribed." });
+  }
+
+  async function begin() {
+    setError("");
+    let mic;
+    try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e) { setError(MR.micErrorMessage(e)); return; }
+    const tracks = mic.getTracks().slice();
+    let recordFrom = mic;
+    let ctx = null;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      ctx = Ctx ? new Ctx() : null;
+      if (alsoTab) {
+        if (!ctx || !navigator.mediaDevices.getDisplayMedia) throw new Error("This browser cannot share a tab's sound.");
+        const shared = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        shared.getTracks().forEach(t => tracks.push(t));
+        if (!shared.getAudioTracks().length) {
+          throw new Error("No sound came with what you shared. Choose the browser tab with the call and tick \"Also share tab audio\", or untick the box here to record the microphone only.");
+        }
+        const dest = ctx.createMediaStreamDestination();
+        ctx.createMediaStreamSource(mic).connect(dest);
+        ctx.createMediaStreamSource(new MediaStream(shared.getAudioTracks())).connect(dest);
+        recordFrom = dest.stream;
+      }
+    } catch (e) {
+      tracks.forEach(t => { try { t.stop(); } catch (x) {} });
+      if (ctx) try { ctx.close(); } catch (x) {}
+      setError(e && e.name === "NotAllowedError" ? "Sharing was cancelled. Press Start again, or untick the box to record the microphone only." : (e && e.message) || "The call's sound could not be captured.");
+      return;
+    }
+    tracksRef.current = tracks;
+    audioCtxRef.current = ctx;
+    // If the microphone goes away (unplugged, permission pulled), say so.
+    mic.getAudioTracks().forEach(t => { t.onended = () => { if (aliveRef.current && segRef.current && segRef.current.isRecording()) { segRef.current.pause(); setPaused(true); setError("The microphone stopped. Check it, then press Resume, or Stop to write notes from what was recorded."); } }; });
+
+    let analyser = null;
+    if (ctx) {
+      try { analyser = ctx.createAnalyser(); analyser.fftSize = 512; ctx.createMediaStreamSource(recordFrom).connect(analyser); if (ctx.state === "suspended") ctx.resume(); } catch (e) { analyser = null; }
+    }
+    const seg = MR.createSegmenter({
+      stream: recordFrom,
+      onPiece: piece => {
+        piecesRef.current = piecesRef.current.concat([{ n: piece.n, blob: piece.blob, status: "sending", text: "", error: "" }]);
+        sendPiece(piece.n);
+      },
+      onError: e => { window.settyReportError?.(e, "meeting recorder"); if (aliveRef.current) setError("The recorder reported a problem. If the timer has stopped, press Stop to keep what was recorded."); },
+    });
+    segRef.current = seg;
+    seg.start();
+    if (!seg.isRecording()) { releaseAudio(); setError("The recorder could not start in this browser."); return; }
+    try { if (navigator.wakeLock) wakeRef.current = await navigator.wakeLock.request("screen"); } catch (e) {}
+    clockRef.current = { total: 0, since: Date.now() };
+    const buf = analyser ? new Uint8Array(analyser.fftSize) : null;
+    tickRef.current = setInterval(() => {
+      const c = clockRef.current;
+      setElapsed(c.total + (c.since ? Date.now() - c.since : 0));
+      if (analyser) {
+        analyser.getByteTimeDomainData(buf);
+        let peak = 0;
+        for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+        setLevel(Math.min(1, peak / 60));
+      }
+    }, 250);
+    setPaused(false);
+    setStage("recording");
+  }
+
+  function togglePause() {
+    const seg = segRef.current, c = clockRef.current;
+    if (!seg) return;
+    if (seg.isRecording()) { seg.pause(); c.total += Date.now() - c.since; c.since = 0; setPaused(true); }
+    else { seg.start(); c.since = Date.now(); setPaused(false); setError(""); }
+  }
+
+  async function waitForPieces() {
+    while (aliveRef.current && piecesRef.current.some(p => p.status === "sending")) await new Promise(r => setTimeout(r, 400));
+  }
+
+  async function stopAndDraft() {
+    setStage("working"); setWorking("Finishing the transcription…"); setError("");
+    try { await segRef.current.stop(); } catch (e) {}
+    releaseAudio();
+    await waitForPieces();
+    if (!aliveRef.current) return;
+    if (piecesRef.current.some(p => p.status === "failed")) { setStage("blocked"); return; }
+    await draft();
+  }
+
+  async function retryFailed() {
+    setStage("working"); setWorking("Trying the missing parts again…");
+    await Promise.all(piecesRef.current.filter(p => p.status === "failed").map(p => sendPiece(p.n)));
+    if (!aliveRef.current) return;
+    if (piecesRef.current.some(p => p.status === "failed")) { setStage("blocked"); return; }
+    await draft();
+  }
+
+  async function draft() {
+    const transcript = MR.joinPieces(piecesRef.current.filter(p => p.status === "done"));
+    if (!transcript.trim()) { setStage("blocked"); setError("Nothing was heard in this recording, so there are no notes to write."); return; }
+    setStage("working"); setWorking("Writing the notes. This usually takes under a minute; a long meeting can take a few."); setError("");
+    const answer = await MR.withRetry(async () => {
+      const res = await fetch(fnUrl, {
+        method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "draft", transcript, meetingDate: start.meetingDate, meetingType: start.meetingType, title: start.title,
+          project: { number: project.projectNumber || "", name: project.name || "" }, recorder: getCurrentUser() === "Unknown" ? "" : getCurrentUser(), team: MR.hintPhrases(project, []) }),
+      });
+      let body = null;
+      try { body = JSON.parse(await res.text()); } catch (e) {}
+      return body || { ok: false, error: "The note-writing service did not answer (" + res.status + ").", retry: res.status >= 500 };
+    }, { tries: 2 });
+    if (!aliveRef.current) return;
+    if (!answer || !answer.ok || !answer.draft) { setStage("blocked"); setError((answer && answer.error) || "The notes could not be written."); return; }
+    setForm(MR.formFromDraft(answer.draft, start));
+    setUnclear((answer.draft.unclear || []).concat(answer.draft.dropped ? [answer.draft.dropped + " item(s) in the draft were unreadable and left out."] : []));
+    setStage("review");
+  }
+
+  // Skip the AI draft: an empty form with the transcript to work from.
+  function writeByHand() {
+    setForm(MR.formFromDraft({}, start)); setUnclear([]); setShowTranscript(true); setError(""); setStage("review");
+  }
+
+  async function fileNotes() {
+    const problems = MR.filingProblems(form, project);
+    if (problems.length) { setError(problems.join(" ")); return; }
+    setStage("filing"); setError("");
+    let res, answer = null;
+    try {
+      res = await fetch(SUPABASE_URL + "/functions/v1/pms-mcp/meeting/file", {
+        method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify(MR.filingBody(form, project)),
+      });
+      answer = await res.json().catch(() => null);
+    } catch (e) {
+      setStage("review"); setError("The notes could not be sent. Check the connection and press File again; the draft is still here."); return;
+    }
+    if (!aliveRef.current) return;
+    if (!res.ok || !answer || answer.error) {
+      setStage("review");
+      setError([(answer && answer.error) || "The notes could not be filed (" + res.status + ").", ...((answer && answer.problems) || []), (answer && answer.nextStep) || ""].filter(Boolean).join(" "));
+      return;
+    }
+    setResultLines(MR.filingSummary(answer));
+    piecesRef.current = []; setPieces([]); setForm(null);
+    setStage("done");
+  }
+
+  function reloadToNotes() {
+    try { window.location.hash = "#project:" + project.id + ":tab:Notes"; } catch (e) {}
+    window.location.reload();
+  }
+
+  const setItem = (key, patch) => setForm(f => ({ ...f, items: f.items.map(it => it.key === key ? { ...it, ...patch } : it) }));
+  const addItem = type => setForm(f => ({ ...f, items: f.items.concat([{ key: "n" + Date.now() + Math.random().toString(36).slice(2, 6), type, text: "", owner: "", dueDate: "" }]) }));
+  const removeItem = key => setForm(f => ({ ...f, items: f.items.filter(it => it.key !== key) }));
+
+  if (!pmsCanEditProjects() || !MR) return null;
+  if (!open) return <Btn small variant="ghost" onClick={openPanel} title="Record a meeting and get draft notes to review and file">🎙 Record meeting</Btn>;
+
+  const boxStyle = { background: P.bg, border: "1px solid " + P.border, borderRadius: 6, color: P.text, padding: "6px 8px", fontSize: 13, fontFamily: "inherit" };
+  const labelStyle = { fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", color: P.textDim, marginBottom: 4, display: "block" };
+  const done = pieces.filter(p => p.status === "done").length;
+  const failed = pieces.filter(p => p.status === "failed").length;
+  const errorBox = error && <div role="alert" style={{ fontSize: 12, color: P.red, background: P.redDim, borderRadius: 6, padding: "8px 10px", marginTop: 12 }}>{error}</div>;
+
+  return (
+    <Modal title="Record meeting" onClose={requestClose} wide={stage === "review" || stage === "filing"}>
+      {stage === "intro" && (
+        <div>
+          {!setup.checked && <div style={{ fontSize: 13, color: P.textDim }}>Checking that recording is available…</div>}
+          {setup.checked && !setup.ok && <div style={{ fontSize: 13, color: P.yellow, background: P.yellowDim, borderRadius: 6, padding: "10px 12px" }}>{setup.why}</div>}
+          {setup.checked && setup.ok && !hasNumber && <div style={{ fontSize: 13, color: P.yellow, background: P.yellowDim, borderRadius: 6, padding: "10px 12px" }}>This project has no project number yet. Notes are filed by project number, so give it one on the Overview tab first.</div>}
+          {setup.checked && setup.ok && hasNumber && (
+            <div>
+              <div style={{ fontSize: 13, color: P.textMuted, marginBottom: 14 }}>
+                PMS listens through this device's microphone and writes draft notes when you stop: a summary, decisions, action items and open questions. You read and correct the draft before anything is filed. The recording and the transcript are not kept.
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 150px", gap: 10, marginBottom: 10 }}>
+                <label><span style={labelStyle}>Meeting title (optional)</span>
+                  <input value={start.title} maxLength={120} onChange={e => setStart({ ...start, title: e.target.value })} placeholder="e.g. Design coordination with the architect" style={{ ...boxStyle, width: "100%" }} /></label>
+                <label><span style={labelStyle}>Date</span>
+                  <input type="date" value={start.meetingDate} onChange={e => setStart({ ...start, meetingDate: e.target.value })} style={{ ...boxStyle, width: "100%" }} /></label>
+              </div>
+              <label style={{ display: "block", marginBottom: 12 }}><span style={labelStyle}>Kind of meeting</span>
+                <select value={start.meetingType} onChange={e => setStart({ ...start, meetingType: e.target.value })} style={{ ...boxStyle, width: "100%" }}>
+                  {MR.MEETING_KINDS.map(k => <option key={k[0]} value={k[0]}>{k[1]}</option>)}
+                </select></label>
+              <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12, color: P.textMuted, marginBottom: 12, cursor: "pointer" }}>
+                <input type="checkbox" checked={alsoTab} onChange={e => setAlsoTab(e.target.checked)} style={{ marginTop: 2 }} />
+                <span>I am on a call with headphones: also capture the call's sound. The browser will ask what to share; pick the tab with the call and tick "Also share tab audio". Works for calls running in an Edge or Chrome tab, not the Teams desktop app.</span>
+              </label>
+              <div style={{ fontSize: 12, color: P.yellow, background: P.yellowDim, borderRadius: 6, padding: "8px 10px", marginBottom: 14 }}>
+                Tell everyone in the meeting that notes are being taken from a recording before you start. Keep this tab open and the screen on until you stop.
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <Btn variant="ghost" onClick={requestClose}>Cancel</Btn>
+                <Btn onClick={begin} disabled={!MR.isIsoDate(start.meetingDate)}>Start recording</Btn>
+              </div>
+            </div>
+          )}
+          {errorBox}
+        </div>
+      )}
+
+      {stage === "recording" && (
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+            <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 7, background: paused ? P.textDim : P.red, boxShadow: paused ? "none" : "0 0 0 " + Math.round(2 + level * 8) + "px " + pAlpha(P.red, 25) }} />
+            <span style={{ fontSize: 30, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{MR.formatElapsed(elapsed)}</span>
+            <span style={{ fontSize: 12, color: P.textDim }}>{paused ? "Paused" : "Recording"}</span>
+          </div>
+          <div aria-hidden="true" style={{ height: 6, background: P.border, borderRadius: 3, overflow: "hidden", marginBottom: 10 }}>
+            <div style={{ height: "100%", width: Math.round((paused ? 0 : level) * 100) + "%", background: P.green, transition: "width .2s" }} />
+          </div>
+          <div style={{ fontSize: 12, color: P.textDim, marginBottom: 14 }} aria-live="polite">
+            {pieces.length === 0 ? "The first part is transcribed after about four minutes, or when you stop." : done + " of " + pieces.length + " part" + (pieces.length === 1 ? "" : "s") + " transcribed so far."}
+            {failed > 0 && <span style={{ color: P.yellow }}> {failed} could not be sent yet; they are kept, and you can try them again when you stop.</span>}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <Btn onClick={stopAndDraft}>Stop and write notes</Btn>
+            <Btn variant="ghost" onClick={togglePause}>{paused ? "Resume" : "Pause"}</Btn>
+            <Btn variant="ghost" onClick={requestClose}>Discard</Btn>
+          </div>
+          {errorBox}
+        </div>
+      )}
+
+      {stage === "working" && <div style={{ fontSize: 13, color: P.textMuted, padding: "10px 0" }} aria-live="polite">⏳ {working}</div>}
+
+      {stage === "blocked" && (
+        <div>
+          {failed > 0 && <div style={{ fontSize: 13, color: P.textMuted }}>{failed} of {pieces.length} part{pieces.length === 1 ? "" : "s"} of the recording could not be transcribed. The audio is still held in this tab.</div>}
+          {errorBox}
+          <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+            {failed > 0 && <Btn onClick={retryFailed}>Try those parts again</Btn>}
+            {done > 0 && <Btn variant={failed > 0 ? "ghost" : "primary"} onClick={draft}>{failed > 0 ? "Write notes without them" : "Try writing the notes again"}</Btn>}
+            {done > 0 && <Btn variant="ghost" onClick={writeByHand}>Write the notes myself</Btn>}
+            <Btn variant="ghost" onClick={requestClose}>Discard</Btn>
+          </div>
+        </div>
+      )}
+
+      {(stage === "review" || stage === "filing") && form && (
+        <div>
+          <div style={{ fontSize: 12, color: P.textDim, marginBottom: 12 }}>Draft notes: nothing is saved until you press File. Correct anything the recording got wrong, especially names, dates and numbers.</div>
+          {unclear.length > 0 && (
+            <div style={{ fontSize: 12, color: P.yellow, background: P.yellowDim, borderRadius: 6, padding: "8px 10px", marginBottom: 12 }}>
+              <b>Check these:</b>
+              <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>{unclear.map((u, i) => <li key={i}>{u}</li>)}</ul>
+            </div>
+          )}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 150px 190px", gap: 10, marginBottom: 10 }}>
+            <label><span style={labelStyle}>Title</span><input value={form.title} maxLength={120} onChange={e => setForm({ ...form, title: e.target.value })} style={{ ...boxStyle, width: "100%" }} /></label>
+            <label><span style={labelStyle}>Date</span><input type="date" value={form.meetingDate} onChange={e => setForm({ ...form, meetingDate: e.target.value })} style={{ ...boxStyle, width: "100%" }} /></label>
+            <label><span style={labelStyle}>Kind</span>
+              <select value={form.meetingType} onChange={e => setForm({ ...form, meetingType: e.target.value })} style={{ ...boxStyle, width: "100%" }}>
+                {MR.MEETING_KINDS.map(k => <option key={k[0]} value={k[0]}>{k[1]}</option>)}
+              </select></label>
+          </div>
+          <label style={{ display: "block", marginBottom: 10 }}><span style={labelStyle}>Attendees (one per line)</span>
+            <textarea value={form.attendees} onChange={e => setForm({ ...form, attendees: e.target.value })} style={{ ...boxStyle, width: "100%", minHeight: 54, resize: "vertical" }} /></label>
+          <label style={{ display: "block", marginBottom: 12 }}><span style={labelStyle}>Summary</span>
+            <textarea value={form.minutes} onChange={e => setForm({ ...form, minutes: e.target.value })} style={{ ...boxStyle, width: "100%", minHeight: 150, resize: "vertical" }} /></label>
+          <span style={labelStyle}>Decisions, action items and open questions</span>
+          {form.items.length === 0 && <div style={{ fontSize: 12, color: P.textDim, marginBottom: 8 }}>None yet.</div>}
+          {form.items.map((it, i) => (
+            <div key={it.key} style={{ display: "grid", gridTemplateColumns: "130px 1fr 150px 140px 28px", gap: 6, marginBottom: 6, alignItems: "start" }}>
+              <select value={it.type} aria-label={"Item " + (i + 1) + " type"} onChange={e => setItem(it.key, { type: e.target.value })} style={boxStyle}>
+                {MR.ITEM_TYPES.map(t => <option key={t} value={t}>{MR.ITEM_LABELS[t]}</option>)}
+              </select>
+              <textarea value={it.text} aria-label={"Item " + (i + 1) + " text"} rows={2} onChange={e => setItem(it.key, { text: e.target.value })} style={{ ...boxStyle, resize: "vertical" }} />
+              <input value={it.owner} aria-label={"Item " + (i + 1) + " owner"} placeholder={it.type === "decision" ? "" : "Owner"} onChange={e => setItem(it.key, { owner: e.target.value })} style={boxStyle} />
+              <input type="date" value={it.dueDate} aria-label={"Item " + (i + 1) + " due date"} onChange={e => setItem(it.key, { dueDate: e.target.value })} style={boxStyle} />
+              <button onClick={() => removeItem(it.key)} aria-label={"Remove item " + (i + 1)} title="Remove" style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 16, padding: "4px 0" }}>✕</button>
+            </div>
+          ))}
+          <div style={{ display: "flex", gap: 6, marginTop: 4, marginBottom: 12 }}>
+            {MR.ITEM_TYPES.map(t => <Btn key={t} small variant="ghost" onClick={() => addItem(t)}>+ {MR.ITEM_LABELS[t]}</Btn>)}
+          </div>
+          <div style={{ fontSize: 11, color: P.textDim, marginBottom: 10 }}>
+            On File: the notes become a project note; action items owned by Setty staff become tracked action items, and ones owned by others become follow-ups on your list. Nothing is emailed to anyone.
+          </div>
+          <button onClick={() => setShowTranscript(s => !s)} style={{ background: "none", border: "none", color: P.accentLight, fontSize: 12, cursor: "pointer", padding: 0 }}>
+            {showTranscript ? "Hide" : "Show"} the machine transcript (not saved)
+          </button>
+          {showTranscript && <pre style={{ ...boxStyle, whiteSpace: "pre-wrap", maxHeight: 220, overflow: "auto", fontSize: 12, marginTop: 6 }}>{MR.joinPieces(piecesRef.current.filter(p => p.status === "done"))}</pre>}
+          {errorBox}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+            <Btn variant="ghost" onClick={requestClose} disabled={stage === "filing"}>Discard</Btn>
+            <Btn onClick={fileNotes} disabled={stage === "filing"}>{stage === "filing" ? "⏳ Filing…" : "File to project"}</Btn>
+          </div>
+        </div>
+      )}
+
+      {stage === "done" && (
+        <div>
+          <div style={{ fontSize: 13, color: P.green, fontWeight: 600, marginBottom: 8 }}>✓ Notes filed</div>
+          {resultLines.map((l, i) => <div key={i} style={{ fontSize: 13, color: P.textMuted, marginBottom: 6 }}>{l}</div>)}
+          <div style={{ fontSize: 12, color: P.textDim, margin: "10px 0 14px" }}>The recording and transcript have been discarded. Reload to see the new note and action items on this project.</div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <Btn variant="ghost" onClick={() => { reset(); setOpen(false); }}>Close</Btn>
+            <Btn onClick={reloadToNotes}>Reload project</Btn>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 // ─── ONENOTE PAGE IMPORT ─────────────────────────────────────────────────────
 // Reads the pages of an existing OneNote section (as the signed-in user, via
 // Graph) and turns the chosen ones into project notes, so they are searchable in
@@ -27129,6 +27569,7 @@ function NotesView({ project, onChange }) {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
           <span style={{ fontSize: 11, color: P.textDim }}>Ctrl+Enter to post</span>
           <div style={{ display: "flex", gap: 8 }}>
+            <MeetingRecorderPanel project={project} />
             <CalendarImportPanel project={project} onImport={imported => { const latest = projectRef.current; onChange({ ...latest, notes: [...(latest.notes || []), ...imported] }); }} />
             <OneNoteImportPanel project={project} onImport={built => { const latest = projectRef.current; onChange({ ...latest, notes: window.OneNoteImport.mergeImport(latest.notes || [], built, uid) }); }} />
             <Btn onClick={addNote} disabled={!draft.body.trim()}>Post Note</Btn>

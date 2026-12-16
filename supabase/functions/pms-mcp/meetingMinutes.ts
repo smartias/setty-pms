@@ -154,3 +154,29 @@ export function minutesNoteBody(m: {
 export function dateAtNoonUtc(isoDate: string): string {
   return `${isoDate}T12:00:00.000Z`;
 }
+
+/**
+ * The PMS page files through the same tool Claude calls: POST /meeting/file
+ * hands the tool a JSON-RPC "tools/call" and reads the answer back with this.
+ * The transport answers either plain JSON or one server-sent "data:" line.
+ * Returns { ok, status, body }: `body` is what the tool said (its own
+ * { error, nextStep } included), or { error } when the call never reached it.
+ */
+export function readToolCallAnswer(bodyText: string): { ok: boolean; status: number; body: Record<string, unknown> } {
+  const raw = String(bodyText ?? "");
+  const line = raw.split(/\r?\n/).find((l) => l.startsWith("data:"));
+  let rpc: any;
+  try { rpc = JSON.parse(line ? line.slice(5) : raw); }
+  catch { return { ok: false, status: 502, body: { error: "The filing service's answer could not be read." } }; }
+  if (rpc?.error) {
+    // -32602 is the tool's own input check ("Validation failed: ..."): the page sent something the tool refuses.
+    const bad = rpc.error.code === -32602;
+    return { ok: false, status: bad ? 400 : 502, body: { error: String(rpc.error.message ?? "The filing service refused the request.") } };
+  }
+  const text = rpc?.result?.content?.find?.((b: any) => b?.type === "text")?.text;
+  let body: any;
+  try { body = JSON.parse(String(text ?? "")); }
+  catch { return { ok: false, status: 502, body: { error: "The filing service's answer could not be read." } }; }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, status: 502, body: { error: "The filing service's answer could not be read." } };
+  return body.error ? { ok: false, status: 422, body } : { ok: true, status: 200, body };
+}

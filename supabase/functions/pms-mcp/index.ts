@@ -174,7 +174,7 @@ import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
 import {
   MEETING_ITEM_TYPES, MEETING_KINDS, MEETING_NOTE_CATEGORY, isIsoDate, cleanMinutesItems,
-  minutesSourceRef, resolveOwner, minutesNoteBody, dateAtNoonUtc,
+  minutesSourceRef, resolveOwner, minutesNoteBody, dateAtNoonUtc, readToolCallAnswer,
 } from "./meetingMinutes.ts";
 import {
   resolveBackupRoot, createBackupUploadSession, listBackupFolder, BackupRequestError,
@@ -17594,6 +17594,57 @@ app.all("/pms-mcp/mcp", async (c) => {
   }
   return res;
 });
+// ── File meeting minutes from the PMS page ───────────────────────────────────
+// The Notes tab's "Record meeting" drafts minutes in the browser (the
+// meeting-notes function transcribes and drafts; it stores nothing) and, when
+// the person presses File, posts the approved draft here. This route adds no
+// filing logic of its own: it hands the body to the file_meeting_minutes tool
+// as the signed-in person, so the page and Claude file through one path with
+// one set of checks (projects.edit, meeting_items.review, the duplicate guard).
+//
+// Auth: the page's Supabase session, not an Entra token. Supabase says whose
+// session it is; an unconfirmed email is refused because capabilities key off
+// the address.
+const MEETING_FILE_CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+async function callerFromSupabaseSession(jwt: string): Promise<Caller | null> {
+  if (!jwt || jwt.split(".").length !== 3) return null;
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${jwt}` } });
+  if (!res.ok) return null;
+  const u = await res.json().catch(() => null);
+  const email = typeof u?.email === "string" ? u.email.trim().toLowerCase() : "";
+  if (!email || !(u.email_confirmed_at || u.confirmed_at)) return null;
+  const name = u.user_metadata?.full_name || u.user_metadata?.name || null;
+  return { kind: "user", email, name: typeof name === "string" ? name : null, oid: null };
+}
+app.options("/pms-mcp/meeting/file", (c) => c.body(null, 204, MEETING_FILE_CORS));
+app.post("/pms-mcp/meeting/file", async (c) => {
+  const auth = c.req.header("Authorization") || "";
+  let caller: Caller | null = null;
+  try { caller = await callerFromSupabaseSession(auth.startsWith("Bearer ") ? auth.slice(7) : ""); }
+  catch (e) { console.warn("[meeting/file] session check failed:", String((e as any)?.message ?? e)); }
+  if (!caller) return c.json({ error: "Sign in to the PMS again, then file the notes." }, 401, MEETING_FILE_CORS);
+  let body: any = null;
+  try { body = await c.req.json(); } catch { /* handled below */ }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "The notes did not arrive intact." }, 400, MEETING_FILE_CORS);
+  const call = new Request("http://internal/pms-mcp/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "file_meeting_minutes", arguments: body } }),
+  });
+  try {
+    const res = await callerStore.run(caller, () => httpHandler(call));
+    const answer = readToolCallAnswer(await res.text());
+    return c.json(answer.body, answer.status as any, MEETING_FILE_CORS);
+  } catch (e) {
+    console.error("[meeting/file] failed:", String((e as any)?.message ?? e));
+    return c.json({ error: "The notes could not be filed. Nothing was lost: try File again." }, 500, MEETING_FILE_CORS);
+  }
+});
+
 // A plain GET (no preflight): the Admin console's new-region checklist reads
 // ?probe=regions from the browser.
 const HEALTH_CORS = { "Access-Control-Allow-Origin": "*" };
