@@ -344,6 +344,8 @@ body.tv #topRow, body.tv #lowerRow, body.tv #pit, body.tv #champs, body.tv #wall
 body.tv #soundBtn, body.tv #raceTitle, body.tv .panel .chips, body.tv .race > div,
 body.tv #seasonName, body.tv #seasonSub { display: none !important; }
 #tvLogo { display: none; }
+/* the music is for the lobby screen, so its switch is too */
+body:not(.tv) #musicBtn { display: none; }
 /* the firm's logo sits above the title, on the lobby screen only */
 body.tv #tvLogo { display: block; width: clamp(110px, 14vw, 200px); height: auto; margin: 0 auto 10px; }
 body.tv header > div:first-child { text-align: center; }
@@ -451,6 +453,7 @@ body.tv .tools:hover, body.tv .tools:focus-within { opacity: 1; }
       <div class="me" id="meBox" hidden><b id="meName"></b><span id="meLine"></span></div>
       <div class="tools" id="tools" hidden>
         <button class="ghost" type="button" id="soundBtn" aria-pressed="false">Sound: off</button>
+        <button class="ghost" type="button" id="musicBtn" aria-pressed="false">Music: off</button>
         <button class="ghost" type="button" id="tvBtn">Lobby screen</button>
       </div>
     </div>
@@ -1040,6 +1043,84 @@ on($("soundBtn"), () => {
   syncSoundBtn(); sfx.honk();
 });
 syncSoundBtn();
+
+// ── Lobby music ─────────────────────────────────────────────────────────────
+// A music box, not a soundtrack: on the lobby screen a short quiet phrase plays
+// every few minutes, and a brighter one when an accolade lands. It has its own
+// switch (the lobby hides "Sound"), off until someone turns it on, remembered
+// per browser. Every phrase is made up on the spot from a five-note scale, in
+// which no two notes clash, so it never repeats and never sounds wrong.
+const MUSIC_SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51];   // C D E G A, from C5 up
+const MUSIC_GAP = [180, 300];   // seconds of quiet between phrases
+let musicOn = false, musicTimer = 0, musicBus = null;
+try { musicOn = localStorage.getItem("accolades:music") === "1"; } catch (_) {}
+// Browsers keep a page silent until someone clicks or presses a key on it.
+const musicBlocked = () => !!actx && actx.state !== "running";
+function chime(freq, at, vol) {
+  const t = actx.currentTime + at;
+  // the note, and a much fainter one two octaves up for the music-box "ting"
+  for (const [mult, level, len] of [[1, vol, 1.6], [4, vol * .12, .5]]) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = "sine"; o.frequency.setValueAtTime(freq * mult, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(level, t + .012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(g).connect(musicBus);
+    o.start(t); o.stop(t + len + .05);
+  }
+}
+// bright: an accolade just landed, so the phrase climbs and ends on a chord.
+function lobbyTune(bright) {
+  if (!musicOn || !tv || document.hidden) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (musicBlocked()) { actx.resume().then(syncMusicBtn, () => {}); syncMusicBtn(); return; }
+    if (!musicBus) { musicBus = actx.createGain(); musicBus.gain.value = .5; musicBus.connect(actx.destination); }
+    const top = MUSIC_SCALE.length - 1, pick = (n) => Math.floor(Math.random() * n);
+    let at = .05;
+    if (bright) {
+      const start = pick(2);
+      for (let k = 0; k < 5; k++) { chime(MUSIC_SCALE[start + k], at, .07); at += .13; }
+      for (const f of [523.25, 659.25, 783.99, 1046.5]) chime(f, at + .08, .045);
+      return;
+    }
+    // wander up and down the scale a step or two at a time, then come home
+    let i = 2 + pick(3);
+    for (let k = 0, n = 5 + pick(4); k < n; k++) {
+      chime(MUSIC_SCALE[i], at, .06);
+      at += pick(4) ? .34 : .68;
+      i = Math.min(top, Math.max(0, i + [-2, -1, -1, 1, 1, 2][pick(6)]));
+    }
+    chime(MUSIC_SCALE[pick(2) ? 0 : 3], at + .1, .06);
+    chime(MUSIC_SCALE[5], at + .1, .03);
+  } catch (_) {}
+}
+function scheduleMusic() {
+  clearTimeout(musicTimer);
+  if (!musicOn || !tv) return;
+  musicTimer = setTimeout(() => { lobbyTune(); scheduleMusic(); }, (MUSIC_GAP[0] + Math.random() * (MUSIC_GAP[1] - MUSIC_GAP[0])) * 1000);
+}
+function syncMusicBtn() {
+  $("musicBtn").textContent = "Music: " + (!musicOn ? "off" : musicBlocked() ? "click to start" : "on");
+  $("musicBtn").setAttribute("aria-pressed", String(musicOn));
+}
+on($("musicBtn"), () => {
+  // a click on "click to start" starts it; it does not switch the music off
+  if (!(musicOn && musicBlocked())) musicOn = !musicOn;
+  try { localStorage.setItem("accolades:music", musicOn ? "1" : "0"); } catch (_) {}
+  if (musicOn) {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {}
+    const go = () => { syncMusicBtn(); lobbyTune(); };
+    if (musicBlocked()) actx.resume().then(go, () => {}); else go();
+  }
+  syncMusicBtn(); scheduleMusic();
+});
+// A lobby screen that reloads with the music on stays quiet until the browser
+// allows sound: the first click or key press anywhere on the page does it.
+for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => {
+  if (musicOn && tv && musicBlocked()) actx.resume().then(() => { syncMusicBtn(); lobbyTune(); }, () => {});
+});
+syncMusicBtn();
 
 function restart(el, cls) { el.classList.remove(cls); void el.getBoundingClientRect(); el.classList.add(cls); }
 // A handful of emoji flying up from an element. Call before re-rendering it.
@@ -1695,6 +1776,10 @@ function setTv(want) {
   document.body.classList.toggle("tv", tv);
   $("tvBtn").textContent = tv ? "Exit lobby screen" : "Lobby screen";
   clearInterval(tvTimer);
+  // Opened by its link (?tv=1) with the music on, nobody has clicked yet: make
+  // the player now so the switch can say it is waiting for a click.
+  if (tv && musicOn) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {} }
+  syncMusicBtn(); scheduleMusic();
   if (tv) {
     if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
     board = "race";
@@ -2223,7 +2308,7 @@ async function refresh() {
   try { await Promise.all([loadRows(), loadCheers(), loadPlays(), loadSettings(), loadCars(), loadStops()]); renderAll(); } catch (_) { return; }
   // someone else logged one while this page was open
   const fresh = rows.filter((r) => !seen.has(r.id));
-  if (fresh.length) { for (const r of fresh) newIds.add(r.id); renderAll(); tubeWild(); kick(); flyby("Kudos to " + (fresh[0].recipients || ["the team"])[0], fresh[0]); }
+  if (fresh.length) { for (const r of fresh) newIds.add(r.id); renderAll(); tubeWild(); kick(); lobbyTune(true); flyby("Kudos to " + (fresh[0].recipients || ["the team"])[0], fresh[0]); }
   // someone else hit the jackpot while this page was open
   for (const st of stops) if (!seenStops.has(stopKey(st)) && lower(st.email) !== me && hitJackpot(st)) jackpotNews(st);
 }
