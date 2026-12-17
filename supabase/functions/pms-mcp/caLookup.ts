@@ -35,6 +35,19 @@ export function caNumberKey(type: CaType, s: unknown): string {
 
 const isVoid = (x: any) => x && x.status === "Void";
 
+// The submittal key with dots and dashes treated alike: "230529-1.1" and
+// "230529-1-1" are one number.
+export function submittalSepKey(s: unknown): string {
+  return caNumberKey("submittal", s).replace(/[.\-]+/g, "-");
+}
+// The submittal key without its revision: the last part, when the number has
+// three or more ("78413-13-0" → "78413-13"). Two-part numbers are left alone:
+// there the last part is the sequence, not a revision.
+export function submittalBaseKey(s: unknown): string | null {
+  const parts = submittalSepKey(s).split("-");
+  return parts.length >= 3 ? parts.slice(0, -1).join("-") : null;
+}
+
 export function findCaItemLoose(arr: any[], number: unknown, type: CaType): CaMatch {
   const list = Array.isArray(arr) ? arr : [];
   const asked = String(number == null ? "" : number).trim();
@@ -54,6 +67,24 @@ export function findCaItemLoose(arr: any[], number: unknown, type: CaType): CaMa
     const pool = live.length ? live : same;
     if (pool.length === 1) return { ...none, item: pool[0], matchedBy: "format" };
     if (pool.length > 1) return { ...none, candidates: pool.map((x) => String(x.number)) };
+  }
+  // Two more spellings, seen in the misses of 2026-12 (caPacket telemetry):
+  // "23 05 29-1.1" for "230529-001-1" (dot for dash), and "078413-013" for
+  // "078413-013-0" (the revision left off). Same one-item rule as above.
+  if (type === "submittal" && key && /\d/.test(key)) {
+    const sep = submittalSepKey(asked);
+    const pick = (pred: (x: any) => boolean): CaMatch | null => {
+      const same = list.filter((x) => x?.number != null && pred(x));
+      const live = same.filter((x) => !isVoid(x));
+      const pool = live.length ? live : same;
+      if (pool.length === 1) return { ...none, item: pool[0], matchedBy: "format" };
+      if (pool.length > 1) return { ...none, candidates: pool.map((x) => String(x.number)) };
+      return null;
+    };
+    const bySep = pick((x) => submittalSepKey(x.number) === sep);
+    if (bySep) return bySep;
+    const byBase = pick((x) => submittalBaseKey(x.number) === sep);
+    if (byBase) return byBase;
   }
   // Nearest numbers: the asked digits appear in the logged number's digits.
   const digits = asked.replace(/\D/g, "").replace(/^0+/, "");
