@@ -9,7 +9,7 @@ import test from "node:test";
 
 import {
   searchTerms as termsOf, projectHaystack, projectSearchExtras, matchProject, searchProjectPool,
-  matchDriveCandidates, wordStartMatch, CLOSE_MATCH_MAX,
+  matchDriveCandidates, wordStartMatch, CLOSE_MATCH_MAX, projectNameAliases,
 } from "./projectSearch.ts";
 
 // What search_projects returns as `projects`: the projects carrying every term.
@@ -209,4 +209,24 @@ test("the shipped handler uses these rules and keeps close matches out of `proje
   assert.ok(shipped.includes("count: 0, includeArchived: !!includeArchived, projects: [],\n        interpreted: { terms },\n        ...extras,"), "close matches ride beside an empty list");
   assert.ok(shipped.includes('return Object.defineProperty(p, "searchExtras", { value: projectSearchExtras(row), enumerable: false });'), "search text never leaves with a record");
   assert.ok(!/function scoreProjectMatch|const AGENCY_ALIASES/.test(shipped), "index.ts has no second copy of the rules");
+});
+
+// ── Spoken names for records that use a short form (misses to 2026-12-17) ───
+test("a job is found by the name people say, not only the one on the record", () => {
+  const BMS = { name: "CUNY Brooklyn Campus Wide BMS", projectNumber: "SAPX250001.00" };
+  const BAT = { name: "BAT Building B Roof", projectNumber: "SAPX250002.00" };
+  const SBU = { name: "SBU Res Hall HVAC", projectNumber: "SAPX250003.00" };
+  const pool = [BMS, BAT, SBU];
+  assert.deepEqual(search(pool, "brooklyn college bms"), [BMS]);
+  assert.deepEqual(search(pool, "brooklyn army terminal"), [BAT]);
+  assert.deepEqual(search(pool, "stony brook residence hall"), [SBU]);
+  // The record's own words still work.
+  assert.deepEqual(search(pool, "bat roof"), [BAT]);
+});
+
+test("an alias needs the whole word, and a plain name gets none", () => {
+  assert.equal(projectNameAliases("Battery Park Combat Center"), "");
+  assert.equal(projectNameAliases("Stem Lab Renovation"), "");
+  assert.equal(projectNameAliases(null), "");
+  assert.equal(projectNameAliases("BAT Annex"), "brooklyn army terminal");
 });

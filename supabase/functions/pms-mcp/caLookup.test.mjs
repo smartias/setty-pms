@@ -2,7 +2,7 @@
 // types it. The cases are the lookups that failed in production (2026-11).
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { caNumberKey, findCaItemLoose, caMissMessage } from "./caLookup.ts";
+import { caNumberKey, findCaItemLoose, caMissMessage, submittalSepKey, submittalBaseKey } from "./caLookup.ts";
 
 const rfi = (number, extra = {}) => ({ id: "id-" + number, number, ...extra });
 
@@ -97,3 +97,46 @@ test("a miss says what is in the log", () => {
     assert.match(body.slice(0, 9000), /canonicalCaStatus\(type, args\.status\)/, "backload_ca_item checks the status before writing");
   });
 }
+
+// ── Dot for dash, and the revision left off (misses of 2026-12) ─────────────
+const sub = (number, extra = {}) => ({ id: "id-" + number, number, ...extra });
+
+test("a submittal typed with a dot finds the one logged with a dash", () => {
+  const log = [sub("230529-001-1"), sub("230529-002-0")];
+  const m = findCaItemLoose(log, "23 05 29-1.1", "submittal");
+  assert.equal(m.item, log[0]);
+  assert.equal(m.matchedBy, "format");
+  assert.equal(submittalSepKey("23 05 29-1.1"), submittalSepKey("230529-001-1"));
+});
+
+test("a submittal typed without its revision finds the only revision logged", () => {
+  const log = [sub("078413-013-0"), sub("078413-014-0")];
+  const m = findCaItemLoose(log, "078413-013", "submittal");
+  assert.equal(m.item, log[0]);
+  assert.equal(m.matchedBy, "format");
+});
+
+test("without a revision, two live revisions come back as candidates, not a guess", () => {
+  const log = [sub("078413-013-0"), sub("078413-013-1")];
+  const m = findCaItemLoose(log, "078413-013", "submittal");
+  assert.equal(m.item, null);
+  assert.deepEqual(m.candidates, ["078413-013-0", "078413-013-1"]);
+});
+
+test("a voided revision does not make the live one ambiguous", () => {
+  const log = [sub("078413-013-0", { status: "Void" }), sub("078413-013-1")];
+  assert.equal(findCaItemLoose(log, "078413-013", "submittal").item, log[1]);
+});
+
+test("a two-part number has no revision to drop, and RFIs are untouched", () => {
+  assert.equal(submittalBaseKey("078413-013"), null);
+  assert.equal(submittalBaseKey("078413-013-0"), "78413-13");
+  // "078413" alone must not match "078413-013": the last part there is the sequence.
+  assert.equal(findCaItemLoose([sub("078413-013")], "078413", "submittal").item, null);
+  assert.equal(findCaItemLoose([rfi("RFI-012-1")], "12", "rfi").item, null);
+});
+
+test("the same number written exactly still wins over a revision-less match", () => {
+  const log = [sub("078413-013"), sub("078413-013-0")];
+  assert.equal(findCaItemLoose(log, "78413-13", "submittal").item, log[0]);
+});

@@ -168,7 +168,7 @@ import {
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
-  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, matchDriveCandidates,
+  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, matchDriveCandidates, projectNameAliases,
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
@@ -663,7 +663,7 @@ async function resolveProjectRefIn(identifier: string, rows: any[]): Promise<Pro
   const terms = id.split(/[^a-z0-9.#&-]+/).map((t) => t.replace(/\.+$/, "")).filter((t) => t.length > 1 && !SEARCH_STOPWORDS.has(t));
   if (terms.length) {
     const matches = visible.filter((r: any) => {
-      const hay = `${r.pn || ""} ${r.nm || ""}`.toLowerCase();
+      const hay = `${r.pn || ""} ${r.nm || ""} ${projectNameAliases(r.nm)}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     });
     if (matches.length === 1) return matches[0];

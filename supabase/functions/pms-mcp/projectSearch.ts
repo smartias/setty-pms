@@ -48,6 +48,32 @@ export const AGENCY_ALIASES: Record<string, string> = {
   qpl: "queens public library",
 };
 
+// How people say a job whose record uses a short form, or the other way round.
+// Each rule adds the spoken form to the text a search reads; the record is not
+// changed. From the project searches that found nothing in the six weeks to
+// 2026-12-17 ("brooklyn college bms" missed "CUNY Brooklyn Campus Wide BMS",
+// "brooklyn army terminal" missed every "BAT ..." job).
+const NAME_ALIASES: Array<[RegExp, string]> = [
+  [/\bbat\b/, "brooklyn army terminal"],
+  [/\bcuny brooklyn\b/, "brooklyn college"],
+  [/\bbmcc\b/, "borough of manhattan community college"],
+  [/\bgsoj\b/, "graduate school of journalism"],
+  [/\bclg\b/, "college"],
+  [/\bmedgar ever\b/, "medgar evers"],
+  [/\bsuny ow\b/, "old westbury"],
+  [/\bsbu\b/, "stony brook"],
+  [/\bstony brook\b/, "sbu"],
+  [/\bdown state\b/, "downstate"],
+  [/\bmartitime\b/, "maritime"],
+  [/\b(?:res|red) hall\b/, "residence hall"],
+  [/\bem\b/, "energy model"],
+  [/\brw\b/, "review"],
+];
+export function projectNameAliases(name: unknown): string {
+  const n = String(name ?? "").toLowerCase();
+  return NAME_ALIASES.filter(([re]) => re.test(n)).map(([, a]) => a).join(" ");
+}
+
 export function searchTerms(raw: unknown): string[] {
   return String(raw ?? "").toLowerCase().trim()
     .split(/[^a-z0-9.#&-]+/)
@@ -58,7 +84,7 @@ export function projectHaystack(p: any): string {
   return [
     p.name, p.projectNumber, p.status, p.owner, p.prime, p.clientName,
     p.projectType, p.projectCity, p.projectState, p.buildingCategory,
-    p.contractNumber, p.primeProjectNumber,
+    p.contractNumber, p.primeProjectNumber, projectNameAliases(p.name),
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
