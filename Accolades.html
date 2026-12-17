@@ -345,7 +345,7 @@ body.tv #soundBtn, body.tv #raceTitle, body.tv .panel .chips, body.tv .race > di
 body.tv #seasonName, body.tv #seasonSub { display: none !important; }
 #tvLogo { display: none; }
 /* the music is for the lobby screen, so its switch is too */
-body:not(.tv) #musicBtn { display: none; }
+body:not(.tv) #musicBtn, body:not(.tv) #trackBtn { display: none; }
 /* the firm's logo sits above the title, on the lobby screen only */
 body.tv #tvLogo { display: block; width: clamp(110px, 14vw, 200px); height: auto; margin: 0 auto 10px; }
 body.tv header > div:first-child { text-align: center; }
@@ -454,6 +454,7 @@ body.tv .tools:hover, body.tv .tools:focus-within { opacity: 1; }
       <div class="tools" id="tools" hidden>
         <button class="ghost" type="button" id="soundBtn" aria-pressed="false">Sound: off</button>
         <button class="ghost" type="button" id="musicBtn" aria-pressed="false">Music: off</button>
+        <button class="ghost" type="button" id="trackBtn" aria-pressed="false">Track sounds: off</button>
         <button class="ghost" type="button" id="tvBtn">Lobby screen</button>
       </div>
     </div>
@@ -1046,12 +1047,12 @@ syncSoundBtn();
 
 // ── Lobby music ─────────────────────────────────────────────────────────────
 // A music box, not a soundtrack: on the lobby screen a short quiet phrase plays
-// every few minutes, and a brighter one when an accolade lands. It has its own
+// every couple of minutes, and a brighter one when an accolade lands. It has its own
 // switch (the lobby hides "Sound"), off until someone turns it on, remembered
 // per browser. Every phrase is made up on the spot from a five-note scale, in
 // which no two notes clash, so it never repeats and never sounds wrong.
 const MUSIC_SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51];   // C D E G A, from C5 up
-const MUSIC_GAP = [180, 300];   // seconds of quiet between phrases
+const MUSIC_GAP = [90, 150];   // seconds of quiet between phrases
 let musicOn = false, musicTimer = 0, musicBus = null;
 try { musicOn = localStorage.getItem("accolades:music") === "1"; } catch (_) {}
 // Browsers keep a page silent until someone clicks or presses a key on it.
@@ -1110,7 +1111,7 @@ on($("musicBtn"), () => {
   try { localStorage.setItem("accolades:music", musicOn ? "1" : "0"); } catch (_) {}
   if (musicOn) {
     try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {}
-    const go = () => { syncMusicBtn(); lobbyTune(); };
+    const go = () => { syncMusicBtn(); syncTrack(); lobbyTune(); };
     if (musicBlocked()) actx.resume().then(go, () => {}); else go();
   }
   syncMusicBtn(); scheduleMusic();
@@ -1118,9 +1119,182 @@ on($("musicBtn"), () => {
 // A lobby screen that reloads with the music on stays quiet until the browser
 // allows sound: the first click or key press anywhere on the page does it.
 for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => {
-  if (musicOn && tv && musicBlocked()) actx.resume().then(() => { syncMusicBtn(); lobbyTune(); }, () => {});
+  if (musicOn && tv && musicBlocked()) actx.resume().then(() => { syncMusicBtn(); syncTrack(); lobbyTune(); }, () => {});
 });
 syncMusicBtn();
+
+// ── Lobby track sounds ──────────────────────────────────────────────────────
+// A race day heard from the car park: engines idling and a crowd murmuring,
+// both low and steady, and every so often something happens (a car revs, one
+// goes past, the announcer says something nobody can make out, the crowd
+// cheers). Its own switch on the lobby screen, off until someone turns it on.
+// All of it is made here from oscillators and hiss: no sound files.
+const TRACK_GAP = [25, 70];   // seconds between things happening
+let trackOn = false, trackTimer = 0, trackBus = null, trackBed = null, hiss = null;
+try { trackOn = localStorage.getItem("accolades:track") === "1"; } catch (_) {}
+const trackWanted = () => trackOn && tv && !document.hidden;
+const rnd = (a, b) => a + Math.random() * (b - a);
+function hissSource() {
+  if (!hiss) {
+    hiss = actx.createBuffer(1, actx.sampleRate * 3, actx.sampleRate);
+    const d = hiss.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const n = actx.createBufferSource(); n.buffer = hiss; n.loop = true;
+  return n;
+}
+const filt = (type, freq, q) => { const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq; if (q) f.Q.value = q; return f; };
+const vol = (v) => { const g = actx.createGain(); g.gain.value = v; return g; };
+const osc = (type, freq) => { const o = actx.createOscillator(); o.type = type; o.frequency.value = freq; return o; };
+// The steady part: runs for as long as the switch is on and the lobby is showing.
+function startTrackBed() {
+  if (trackBed) return;
+  const out = vol(0.0001), parts = [];
+  out.gain.exponentialRampToValueAtTime(1, actx.currentTime + 3);
+  out.connect(trackBus);
+  // crowd: hiss narrowed to the band a few thousand voices sit in, slowly swelling
+  const crowd = hissSource(), cg = vol(.022), swell = osc("sine", .11), sg = vol(.009);
+  crowd.connect(filt("bandpass", 850, .7)).connect(filt("lowpass", 1700)).connect(cg).connect(out);
+  swell.connect(sg).connect(cg.gain);
+  // idle: two low engines a little out of tune, chopped into a lumpy putt-putt
+  const ig = vol(.016), lump = osc("sine", 11), lg = vol(.009), low = filt("lowpass", 260);
+  lump.connect(lg).connect(ig.gain);
+  low.connect(ig).connect(out);
+  for (const f of [43, 64.5, 87]) { const o = osc("sawtooth", f); o.connect(low); parts.push(o); }
+  parts.push(crowd, swell, lump);
+  for (const n of parts) n.start();
+  trackBed = { out, parts };
+}
+function stopTrackBed() {
+  if (!trackBed) return;
+  const b = trackBed, t = actx.currentTime; trackBed = null;
+  b.out.gain.cancelScheduledValues(t);
+  b.out.gain.setValueAtTime(Math.max(b.out.gain.value, 0.0001), t);
+  b.out.gain.exponentialRampToValueAtTime(0.0001, t + 1);
+  for (const n of b.parts) n.stop(t + 1.1);
+}
+// An engine note that follows a list of [seconds, pitch, loudness] points.
+// pan: the car crosses from one speaker to the other.
+function engine(points, pan) {
+  const t0 = actx.currentTime + .05, g = vol(0.0001), low = filt("lowpass", 1100);
+  const end = points[points.length - 1][0];
+  const voices = [["sawtooth", 1], ["square", .5], ["sawtooth", 1.51]].map(([type, mult]) => {
+    const o = osc(type, points[0][1] * mult);
+    for (const [at, f] of points) o.frequency.exponentialRampToValueAtTime(f * mult, t0 + at + .001);
+    o.connect(low); o.start(t0); o.stop(t0 + end + .3);
+    return o;
+  });
+  for (const [at, f, v] of points) { g.gain.exponentialRampToValueAtTime(Math.max(v, 0.0001), t0 + at + .001); low.frequency.exponentialRampToValueAtTime(500 + f * 5, t0 + at + .001); }
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + end + .25);
+  let tail = low.connect(g);
+  if (pan && actx.createStereoPanner) {
+    const p = actx.createStereoPanner(), side = Math.random() < .5 ? -1 : 1;
+    p.pan.setValueAtTime(-.9 * side, t0); p.pan.linearRampToValueAtTime(.9 * side, t0 + end);
+    tail = tail.connect(p);
+  }
+  tail.connect(trackBus);
+  return voices;
+}
+const trackSfx = {
+  // vroom vroom: someone blipping the throttle on the grid
+  rev() {
+    const base = rnd(62, 80), pts = [[0, base, .0001]];
+    let at = 0;
+    for (let k = 0, n = 2 + (Math.random() < .35 ? 1 : 0); k < n; k++) {
+      pts.push([at + .28, base * rnd(3, 3.8), .085], [at + .8, base * 1.15, .03]);
+      at += .88;
+    }
+    engine(pts);
+  },
+  // a car going past: the note climbs as it arrives and sags as it leaves
+  pass() {
+    const f = rnd(150, 210), d = rnd(2.4, 3.4);
+    engine([[0, f * .96, .0001], [d * .45, f * 1.06, .075], [d * .55, f * .86, .075], [d, f * .78, .0001]], true);
+  },
+  // the announcer over a distant PA: the rise and fall of speech, none of the words
+  announcer() {
+    const t0 = actx.currentTime + .05, voice = osc("sawtooth", 130), mouth = filt("bandpass", 700, 3.5), g = vol(0.0001);
+    const echo = actx.createDelay(.5), back = vol(.28), wall = filt("lowpass", 950), out = vol(.6);
+    echo.delayTime.value = .13;
+    voice.connect(mouth).connect(g).connect(wall).connect(out).connect(trackBus);
+    wall.connect(echo).connect(back).connect(wall);
+    let at = 0;
+    for (let w = 0, words = 2 + Math.floor(rnd(0, 3)); w < words; w++) {
+      for (let k = 0, n = 2 + Math.floor(rnd(0, 5)); k < n; k++) {
+        const len = rnd(.1, .22), t = t0 + at;
+        voice.frequency.setValueAtTime(rnd(105, 165), t);
+        voice.frequency.linearRampToValueAtTime(rnd(100, 175), t + len);
+        mouth.frequency.setValueAtTime(rnd(450, 1150), t);
+        mouth.frequency.linearRampToValueAtTime(rnd(450, 1150), t + len);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(.4, t + .03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        at += len + rnd(.01, .05);
+      }
+      at += rnd(.18, .45);
+    }
+    voice.start(t0); voice.stop(t0 + at + .1);
+    setTimeout(() => out.disconnect(), (at + 2.5) * 1000);   // lets the echo die away, then frees it
+    return at;
+  },
+  // the crowd liking what it just saw
+  cheer(after) {
+    const t = actx.currentTime + (after || 0) + .05, n = hissSource(), band = filt("bandpass", 1100, .6), g = vol(0.0001), len = rnd(3, 4.5);
+    band.frequency.setValueAtTime(900, t); band.frequency.linearRampToValueAtTime(1500, t + len * .3); band.frequency.linearRampToValueAtTime(1000, t + len);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(.16, t + len * .25);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    n.connect(band).connect(filt("lowpass", 2600)).connect(g).connect(trackBus);
+    n.start(t); n.stop(t + len + .1);
+  },
+};
+// Makes sure the player exists and may sound. False while the browser is
+// still waiting for a click.
+function trackReady() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (musicBlocked()) return false;
+    if (!trackBus) { trackBus = vol(.6); trackBus.connect(actx.destination); }
+    return true;
+  } catch (_) { return false; }
+}
+// One moment at the track. what: "rev", "pass", "announcer", "cheer", or
+// "kudos" (an accolade just landed: the announcer calls it and the crowd cheers).
+function trackMoment(what) {
+  if (!trackWanted() || !trackReady()) return;
+  try {
+    const pick = what || ["rev", "rev", "pass", "pass", "announcer", "announcer", "cheer"][Math.floor(Math.random() * 7)];
+    if (pick === "kudos") { trackSfx.rev(); trackSfx.cheer(trackSfx.announcer() * .7); }
+    else if (pick === "announcer") { const len = trackSfx.announcer(); if (Math.random() < .4) trackSfx.cheer(len); }
+    else trackSfx[pick]();
+  } catch (_) {}
+}
+function syncTrack() {
+  clearTimeout(trackTimer);
+  $("trackBtn").textContent = "Track sounds: " + (!trackOn ? "off" : tv && musicBlocked() ? "click to start" : "on");
+  $("trackBtn").setAttribute("aria-pressed", String(trackOn));
+  if (!trackWanted()) { if (actx) stopTrackBed(); return; }
+  if (!trackReady()) return;
+  try { startTrackBed(); } catch (_) {}
+  const next = () => { trackTimer = setTimeout(() => { trackMoment(); next(); }, rnd(TRACK_GAP[0], TRACK_GAP[1]) * 1000); };
+  next();
+}
+on($("trackBtn"), () => {
+  // a click on "click to start" starts it; it does not switch the sounds off
+  if (!(trackOn && musicBlocked())) trackOn = !trackOn;
+  try { localStorage.setItem("accolades:track", trackOn ? "1" : "0"); } catch (_) {}
+  if (trackOn) {
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {}
+    const go = () => { syncTrack(); syncMusicBtn(); trackMoment("rev"); };
+    if (musicBlocked()) actx.resume().then(go, () => {}); else go();
+  }
+  syncTrack();
+});
+for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, () => {
+  if (trackOn && tv && musicBlocked()) actx.resume().then(syncTrack, () => {});
+});
+document.addEventListener("visibilitychange", syncTrack);
+syncTrack();
 
 function restart(el, cls) { el.classList.remove(cls); void el.getBoundingClientRect(); el.classList.add(cls); }
 // A handful of emoji flying up from an element. Call before re-rendering it.
@@ -1483,7 +1657,7 @@ function syncRace(grid) {
   if (!raceStarted) {
     if (!raceCars.size) return;
     raceStarted = true;
-    startLights(() => { lightsDone = true; for (const o of raceCars.values()) o.target = o.goal; sfx.vroom(); runRace(); });
+    startLights(() => { lightsDone = true; for (const o of raceCars.values()) o.target = o.goal; sfx.vroom(); trackMoment("rev"); runRace(); });
   } else if (lightsDone) { for (const o of raceCars.values()) o.target = o.goal; runRace(); }
 }
 function startLights(done) {
@@ -1778,8 +1952,8 @@ function setTv(want) {
   clearInterval(tvTimer);
   // Opened by its link (?tv=1) with the music on, nobody has clicked yet: make
   // the player now so the switch can say it is waiting for a click.
-  if (tv && musicOn) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {} }
-  syncMusicBtn(); scheduleMusic();
+  if (tv && (musicOn || trackOn)) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {} }
+  syncMusicBtn(); scheduleMusic(); syncTrack();
   if (tv) {
     if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
     board = "race";
@@ -2308,7 +2482,7 @@ async function refresh() {
   try { await Promise.all([loadRows(), loadCheers(), loadPlays(), loadSettings(), loadCars(), loadStops()]); renderAll(); } catch (_) { return; }
   // someone else logged one while this page was open
   const fresh = rows.filter((r) => !seen.has(r.id));
-  if (fresh.length) { for (const r of fresh) newIds.add(r.id); renderAll(); tubeWild(); kick(); lobbyTune(true); flyby("Kudos to " + (fresh[0].recipients || ["the team"])[0], fresh[0]); }
+  if (fresh.length) { for (const r of fresh) newIds.add(r.id); renderAll(); tubeWild(); kick(); lobbyTune(true); trackMoment("kudos"); flyby("Kudos to " + (fresh[0].recipients || ["the team"])[0], fresh[0]); }
   // someone else hit the jackpot while this page was open
   for (const st of stops) if (!seenStops.has(stopKey(st)) && lower(st.email) !== me && hitJackpot(st)) jackpotNews(st);
 }
