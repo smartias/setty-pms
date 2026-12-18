@@ -242,6 +242,30 @@ browser (PMS pages) or from the connector (app permissions).
 - The parser's tests build their own section bytes. Never commit a real `.one`
   file: notebooks hold privileged correspondence.
 
+## Record meeting (AI meeting notes, Notes tab)
+
+- The Notes tab's "Record meeting" (`MeetingRecorderPanel`, logic in
+  `meetingRecorder.js`, `meetingRecorder.test.mjs`) records the microphone in
+  four-minute pieces. The `meeting-notes` edge function (`notesDraft.js`,
+  `meetingNotes.test.mjs`) turns each piece into text with Azure Speech fast
+  transcription and, on Stop, the whole transcript into draft notes with
+  Claude. The person edits the draft; "File to project" posts it to
+  `POST /pms-mcp/meeting/file`, which runs the `file_meeting_minutes` tool as
+  that person. There is one filing path: change the tool, not the route.
+- **Nothing but the approved notes is stored.** No audio or transcript goes to
+  browser storage, Supabase or SharePoint, and `meeting-notes` logs no content.
+  The tests fail a change that breaks either. Keep it that way: the proposal
+  sent to IT (2026-12-16) describes the feature in those words.
+- Secrets (dashboard, Edge Functions, Secrets): `AZURE_SPEECH_ENDPOINT`,
+  `AZURE_SPEECH_KEY`, `MEETING_NOTES_ANTHROPIC_API_KEY`. With one missing the
+  dialog says "not set up yet" and records nothing. The Anthropic key has its
+  own name because function secrets are shared project-wide and `pms-mcp`
+  (which reads `ANTHROPIC_API_KEY`) is meant to hold no model key.
+- `GET .../functions/v1/meeting-notes` reports its `BUILD` (hand-written; bump
+  it when the function changes).
+- Not verified against live services as of 2026-12-16: the keys did not exist
+  yet, so the Azure and Claude calls have only run against stand-ins.
+
 ## Git / PR conventions
 
 - Merge commits (no squash) into `main`; PR titles are short imperative
@@ -287,8 +311,9 @@ browser (PMS pages) or from the connector (app permissions).
   ("Deploy to production") runs on every merge: it applies new files in
   `supabase/migrations/`, then deploys the functions listed in
   `supabase/config.toml` (`pms-mcp`, `proposal-draft`, `pms-user-emails`,
-  `unsubscribe`, and since 2026-12-01 `rfi-submittal-autosync` and
-  `pms-billing-feed`, which were dashboard-only until then). Three unused
+  `unsubscribe`, since 2026-12-01 `rfi-submittal-autosync` and
+  `pms-billing-feed`, which were dashboard-only until then, and since
+  2026-12-16 `meeting-notes`). Three unused
   dashboard functions are archived, undeployed, in `supabase/functions-retired/`. PR previews build the same functions (the "Supabase
   Preview" check). Working since 2026-11-20: PR #533 merged at 17:05:31 UTC
   and all four functions redeployed at 17:06:15.

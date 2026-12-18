@@ -46,6 +46,14 @@ verify_jwt = true
 [functions.pms-user-emails]
 verify_jwt = false
 
+# The Notes tab's "Record meeting": turns audio into text (Azure Speech) and
+# text into draft notes (Claude). Stores nothing. JWT gate off because a
+# browser CORS preflight cannot carry a JWT; the function checks every call
+# itself (the caller's session must hold projects.edit). Does nothing until
+# its three secrets are entered: see the header of its index.ts.
+[functions.meeting-notes]
+verify_jwt = false
+
 # Newsletter unsubscribe API, called by Unsubscribe.html. Public: recipients
 # arrive from an email link with no sign-in, so the JWT gate must stay off.
 [functions.unsubscribe]

@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   MEETING_ITEM_TYPES, MEETING_NOTE_CATEGORY, MINUTES_MAX_ITEMS, isIsoDate, cleanMinutesItems,
-  minutesSourceRef, resolveOwner, minutesNoteBody, dateAtNoonUtc,
+  minutesSourceRef, resolveOwner, minutesNoteBody, dateAtNoonUtc, readToolCallAnswer,
 } from "./meetingMinutes.ts";
 
 const here = import.meta.url;
@@ -131,4 +131,47 @@ test("the skill files through the tool and only after approval", () => {
   assert.match(skill, /file_meeting_minutes/);
   assert.match(skill, /confirmed: true/);
   assert.match(skill, /heldForReview/);
+});
+
+// ── POST /meeting/file: the PMS page files through the same tool ─────────────
+const rpcText = (data) => JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] } });
+
+test("readToolCallAnswer reads the tool's answer from JSON or a data: line", () => {
+  assert.deepEqual(readToolCallAnswer(rpcText({ filed: true, project: "24-118" })), { ok: true, status: 200, body: { filed: true, project: "24-118" } });
+  assert.deepEqual(readToolCallAnswer("event: message\ndata: " + rpcText({ alreadyFiled: true }) + "\n\n"), { ok: true, status: 200, body: { alreadyFiled: true } });
+});
+
+test("readToolCallAnswer keeps the tool's own refusal and its next step", () => {
+  const a = readToolCallAnswer(rpcText({ error: "Your role does not have the projects.edit capability", nextStep: "An admin can grant it." }));
+  assert.equal(a.ok, false);
+  assert.equal(a.status, 422);
+  assert.equal(a.body.nextStep, "An admin can grant it.");
+});
+
+test("readToolCallAnswer turns a failed input check into a 400 and noise into a 502", () => {
+  const bad = readToolCallAnswer(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Validation failed: Too small" } }));
+  assert.deepEqual([bad.ok, bad.status, bad.body.error], [false, 400, "Validation failed: Too small"]);
+  assert.equal(readToolCallAnswer(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found" } })).status, 502);
+  assert.equal(readToolCallAnswer("<html>").status, 502);
+  assert.equal(readToolCallAnswer(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "not json" }] } })).status, 502);
+  assert.equal(readToolCallAnswer(rpcText([1, 2])).status, 502);
+});
+
+test("the page's route files as the signed-in person, through the tool and nothing else", () => {
+  const src = read("./index.ts");
+  const at = src.indexOf('app.post("/pms-mcp/meeting/file"');
+  assert.ok(at > 0);
+  const route = src.slice(at, src.indexOf("\n});", at));
+  // The session is checked before the body is read, and the tool runs as that person.
+  assert.ok(route.indexOf("callerFromSupabaseSession") < route.indexOf("c.req.json()"));
+  assert.match(route, /callerStore\.run\(caller, \(\) => httpHandler\(call\)\)/);
+  assert.match(route, /name: "file_meeting_minutes"/);
+  // No writes of its own: every check and every insert stays in the tool.
+  assert.doesNotMatch(route, /sbInsert|sbPatch|rest\/v1/);
+  // Not behind the Entra middleware (that guards /pms-mcp/mcp only), and it has a preflight.
+  assert.match(src, /app\.options\("\/pms-mcp\/meeting\/file"/);
+  // An unconfirmed address cannot borrow someone's capabilities.
+  const who = src.slice(src.indexOf("async function callerFromSupabaseSession"), at);
+  assert.match(who, /email_confirmed_at/);
+  assert.match(who, /auth\/v1\/user/);
 });
