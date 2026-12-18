@@ -168,6 +168,9 @@ import {
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
+  ZIP_MAX_BYTES, parseZipMemberId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
+} from "./zipMembers.ts";
+import {
   SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, matchDriveCandidates, projectNameAliases,
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
@@ -806,7 +809,8 @@ const SHEET_OVERSIZE_BUDGET = 96 * 1024 * 1024;
 // At 20MB it refused BPL's 23MB electrical book outright, and a QA review read
 // 6 of its 43 sheets by rendering pages as images instead.
 const READ_PDF_MAX_BYTES = SHEET_MAX_BYTES;
-const readDocMaxBytes = (name: string) => /\.pdf$/i.test(String(name || "")) ? READ_PDF_MAX_BYTES : MAX_DOC_BYTES;
+const readDocMaxBytes = (name: string) => /\.pdf$/i.test(String(name || "")) ? READ_PDF_MAX_BYTES
+  : /\.zip$/i.test(String(name || "")) ? ZIP_MAX_BYTES : MAX_DOC_BYTES;
 
 // ── Per-isolate PDF caches (2026-09-14) ─────────────────────────────────────
 // A CA review hammers the same files back to back: view_drawing full page,
@@ -4790,6 +4794,8 @@ mcp.tool("read_rfi_submittal", {
 // Sizes are set by the worker's memory, not by patience: two attachments are
 // parsed at once, each held twice (the cached bytes and pdf.js's copy).
 const PACKET_FILE_MAX_BYTES = 12 * 1024 * 1024;   // an attachment larger than this is listed, not read
+const PACKET_ZIP_MAX_BYTES = 24 * 1024 * 1024;    // a zip larger than this is listed, not opened
+const PACKET_ZIPS_OPENED = 2;
 const PACKET_SPEC_MAX_BYTES = 32 * 1024 * 1024;   // a spec book: read only the pages that name the section
 const PACKET_SPEC_SCAN_PAGES = 300;
 const PACKET_FOLDER_LISTINGS = 14;                // item folder, IN, OUT and the per-email folders under them
@@ -4880,6 +4886,32 @@ async function packetFileBytes(itemId: string, o: { maxBytes: number; gated?: bo
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (extOf(name) === "pdf") pdfCachePut(itemId, bytes);
   return { name, key: itemId, bytes };
+}
+
+// One file out of a zip, by its member id "<zip itemId>#zip:<path>"
+// (zipMembers.ts). The zip is fetched through packetFileBytes, so the zip's
+// own visibility gates are the ones that apply. A PDF taken out is cached
+// under its member id like any other PDF; as in loadPdfBytes, a drive id is a
+// typed path, so its gate runs before the cache is consulted.
+const ZIP_LIST_NEXT_STEP = "read_document with the zip's own itemId (the part before '#zip:') lists the files it holds.";
+async function zipMemberBytes(memberId: string, zipBytes?: Uint8Array): Promise<{ name: string; key: string; bytes: Uint8Array }> {
+  const zm = parseZipMemberId(memberId);
+  if (!zm) throw new Error("not the id of a file inside a zip");
+  if (isAzId(zm.zipId)) {
+    const dec = decodeAzId(zm.zipId);
+    if (!azFileIdOk(dec)) throw new Error("malformed drive file id");
+    const gate = await azurePathProject(dec.team, dec.relPath);
+    if (!gate.ok) throw new Error("not visible to this caller");
+  }
+  const name = zm.entry.split("/").pop() || zm.entry;
+  const cached = extOf(name) === "pdf" ? pdfCacheGet(memberId) : null;
+  if (cached) return { name, key: memberId, bytes: cached };
+  const zip = zipBytes ?? (await packetFileBytes(zm.zipId, { maxBytes: ZIP_MAX_BYTES })).bytes;
+  const entry = pickZipEntry(listZipEntries(zip), zm.entry);
+  if (!entry) throw new Error(`the zip holds no file named "${zm.entry}"`);
+  const bytes = await readZipEntry(zip, entry);
+  if (extOf(name) === "pdf") pdfCachePut(memberId, bytes);
+  return { name, key: memberId, bytes };
 }
 
 async function packetBytesToText(name: string, key: string, bytes: Uint8Array, o: { maxPages: number; find?: RegExp; scanCap?: number }): Promise<FileText> {
@@ -5054,6 +5086,9 @@ mcp.tool("get_ca_review_packet", {
       ["notes", String(item.notes || "")],
     ];
     const numPrefix = project.toLowerCase().trim();
+    // Zips among the item's files (a portal's "download all") are opened once
+    // here: the files inside are listed after the zip and read like the rest.
+    const zipOpened = new Map<string, Uint8Array>();
     const packet = await buildCaReviewPacket({
       markStarted: async () => {
         const who = qaLedgerCaller();
@@ -5068,8 +5103,35 @@ mcp.tool("get_ca_review_packet", {
         });
         return at;
       },
-      listFiles: () => packetListFiles(p, item, type),
+      listFiles: async () => {
+        const listed = await packetListFiles(p, item, type);
+        const files: PacketFile[] = [];
+        let opened = 0;
+        for (const f of listed.files) {
+          if (extOf(f.name) !== "zip") { files.push(f); continue; }
+          if (opened >= PACKET_ZIPS_OPENED || (f.size ?? 0) > PACKET_ZIP_MAX_BYTES) {
+            files.push({ ...f, note: "Zip archive, not opened in this packet: read_document {itemId} lists the files inside, and each opens by its own itemId." });
+            continue;
+          }
+          opened++;
+          try {
+            const got = await packetFileBytes(f.itemId, { maxBytes: PACKET_ZIP_MAX_BYTES, gated: !isAzId(f.itemId), name: f.name, size: f.size ?? null });
+            zipOpened.set(f.itemId, got.bytes);
+            const inside = zipPacketFiles(f, listZipEntries(got.bytes));
+            files.push({ ...f, note: inside.length ? `Zip archive: the ${inside.length} file(s) inside it are listed next, each with its own itemId for read_document / view_drawing.` : "Zip archive with no files in it." }, ...inside);
+          } catch (e) {
+            files.push({ ...f, note: "Zip archive that could not be opened here (" + String((e as any)?.message ?? e).slice(0, 160) + "). The contractor's files are inside it: ask for it to be unzipped into this folder." });
+          }
+        }
+        return { ...listed, files };
+      },
       fileText: async (f, o) => {
+        const zm = parseZipMemberId(f.itemId);
+        if (zm) {
+          if ((f.size ?? 0) > PACKET_FILE_MAX_BYTES) throw new Error(`too large to read here (${Math.round((f.size ?? 0) / 1048576)} MB): read_document {itemId, pages} reads it in parts`);
+          const m = await zipMemberBytes(f.itemId, zipOpened.get(zm.zipId));
+          return packetBytesToText(m.name, m.key, m.bytes, o);
+        }
         const got = await packetFileBytes(f.itemId, { maxBytes: PACKET_FILE_MAX_BYTES, gated: !isAzId(f.itemId), name: f.name, size: f.size ?? null });
         return packetBytesToText(got.name, got.key, got.bytes, o);
       },
@@ -6469,7 +6531,9 @@ mcp.tool("read_document", {
     "Extract the text of one document by its itemId from list_project_documents — a SharePoint item, or a file on a " +
     "region's network-drive share (ids starting 'az:'). " +
     "Handles PDF, Word (.docx), Excel (.xlsx/.xls — each sheet rendered as rows, every line starting with its Excel row number), " +
-    "plain-text/HTML/CSV. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
+    "plain-text/HTML/CSV. A ZIP ARCHIVE (a portal's 'download all', the usual form of a contractor's submittal) returns the " +
+    "list of files inside it, each with its own itemId ('<zip id>#zip:<file>'): pass that id back here, or to view_drawing, to open " +
+    "the file as if it were filed on its own; nothing has to be downloaded or unzipped. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
     "truncated:true with nextRead {sheet, rows}; call again with those two values and keep going until nextRead is gone, or the comments past " +
     "the first screenful are never read. `sheets` lists every sheet with its row count and the rows shown so far; find:'Mandatory' returns only " +
     "the rows that contain a word (with the headings row). Also handles " +
@@ -6519,7 +6583,20 @@ mcp.tool("read_document", {
       let pdfCacheKey = "";
       let pdfBytes: Uint8Array | null = null;
       let pagewise = false; // a PDF over the whole-file cap: read a page at a time
-      if (isAzId(itemId)) {
+      // A file inside a zip (zipMembers.ts): its bytes come out of the archive
+      // and the extractors below read them as they would a filed document.
+      const zm = parseZipMemberId(itemId);
+      if (zm) {
+        try {
+          const got = await zipMemberBytes(itemId);
+          name = got.name;
+          base = { itemId, name, size: got.bytes.byteLength, insideZip: zm.zipId };
+          pdfCacheKey = itemId;
+          if (extOf(name) === "pdf") pdfBytes = got.bytes; else res = new Response(got.bytes as unknown as BodyInit);
+        } catch (e) {
+          return asText({ itemId, error: "Could not read that file out of the zip: " + String((e as any)?.message ?? e), nextStep: ZIP_LIST_NEXT_STEP });
+        }
+      } else if (isAzId(itemId)) {
         // Slice B: an `az:` id names a file on a region's drive share. Size
         // first (HEAD), then the bytes; the extractors below are shared.
         const dec = decodeAzId(itemId);
@@ -6755,6 +6832,14 @@ mcp.tool("read_document", {
         } catch (e) {
           return asText({ ...base, error: "Excel extraction failed: " + String((e as any)?.message ?? e) });
         }
+      } else if (ext === "zip") {
+        // A zip is answered with what it holds; each file opens by its own id.
+        if (zm) return asText({ ...base, ext, note: "A zip inside a zip is not opened here. Ask for it to be unzipped into the project folder, then read the files there." });
+        try {
+          return asText({ ...base, ext, ...zipListing(pdfCacheKey, listZipEntries(new Uint8Array(await res!.arrayBuffer()))) });
+        } catch (e) {
+          return asText({ ...base, ext, error: "Could not open the zip: " + String((e as any)?.message ?? e), nextStep: "Ask for it to be unzipped into the project folder, then read the files there." });
+        }
       } else {
         return asText({ ...base, note: `No text extractor for .${ext} yet (likely a drawing/image or .doc/.ppt binary) — open via webUrl.` });
       }
@@ -6873,6 +6958,9 @@ type FileMeta = {
 // the same HIDE/team gate before returning anything, exactly as the az:
 // branch already does via azurePathProject.
 async function fileMetaById(itemId: string): Promise<{ ok: true; meta: FileMeta } | { ok: false; res: any }> {
+  if (parseZipMemberId(itemId)) {
+    return { ok: false, res: asText({ error: "That id names a file inside a zip. Only the zip itself can be downloaded or replaced.", nextStep: "read_document and view_drawing open the file inside the zip directly by this id. For the bytes, download_document with the zip's own itemId (the part before '#zip:')." }) };
+  }
   if (isAzId(itemId)) {
     const dec = decodeAzId(itemId);
     if (!azFileIdOk(dec)) return { ok: false, res: asText({ error: "Malformed drive file id.", nextStep: "Pass an itemId exactly as list_project_documents returned it (az:TEAM.SHARE:project-folder/path/to/file)." }) };
@@ -10830,6 +10918,12 @@ async function projectOneNoteSections(project: any): Promise<OneNoteSectionRef[]
 async function loadPdfBytes(itemId: string, maxBytes: number, opts: { cache?: boolean } = {}): Promise<Uint8Array> {
   const useCache = opts.cache !== false;
   const tooBig = (n: number) => new Error(`the file is ${(n / 1048576).toFixed(0)}MB — over the ${maxBytes / 1048576}MB limit`);
+  // A PDF inside a zip: gated and cached by zipMemberBytes.
+  if (parseZipMemberId(itemId)) {
+    const got = await zipMemberBytes(itemId);
+    if (got.bytes.byteLength > maxBytes) throw tooBig(got.bytes.byteLength);
+    return got.bytes;
+  }
   // A drive id is a typed path, so the visibility gate runs BEFORE the cache:
   // a hit left by an authorized caller must not serve a caller who cannot see
   // the project. SharePoint ids are unguessable, so the cache alone is fine.
@@ -11012,6 +11106,11 @@ async function readPdfPagewise(itemId: string, cacheKey: string, o: { find?: str
 }
 
 async function drawingPagePdf(itemId: string, pageInFile: number, sizeHint?: number): Promise<DrawingPagePdf> {
+  // A PDF inside a zip is always taken out whole (there is no reading a zip in ranges).
+  if (parseZipMemberId(itemId)) {
+    const bytes = await loadPdfBytes(itemId, VIEW_DRAWING_MAX_PDF_BYTES);
+    return { bytes, page: pageInFile, pageCount: null, fileBytes: bytes.byteLength, pagewise: null };
+  }
   // Same order as loadPdfBytes: a drive id is a typed path, so the visibility
   // gate runs before any cache is consulted.
   if (isAzId(itemId)) {
@@ -11055,6 +11154,12 @@ async function drawingPagePdf(itemId: string, pageInFile: number, sizeHint?: num
 // name / size / a link for one file id, from whichever storage holds it. On a
 // share the "link" is the UNC path people already know from the mapped drive.
 async function drawingItemMeta(itemId: string): Promise<{ name: string; size: number; webUrl: string | null }> {
+  // A file inside a zip: its own name, and the zip's link (the nearest thing a person can open).
+  const zm = parseZipMemberId(itemId);
+  if (zm) {
+    const zip = await drawingItemMeta(zm.zipId);
+    return { name: zm.entry.split("/").pop() || zm.entry, size: 0, webUrl: zip.webUrl };
+  }
   if (isAzId(itemId)) {
     const dec = decodeAzId(itemId);
     if (!azFileIdOk(dec)) throw new Error("malformed drive file id");
@@ -11091,7 +11196,7 @@ mcp.tool("view_drawing", {
     revision: z.string().optional().describe("Pin a revision by its label ('B', '2', '13'). Default: the newest indexed revision."),
     set: z.string().optional().describe("Pin the issue by folder-name substring, e.g. 'Bulletin #13' or '100% CD'."),
     region: z.enum(VIEW_DRAWING_REGIONS).optional().describe("Part of the sheet to render. Default 'full'; quadrants/center render at roughly double the effective resolution — use them to read small text."),
-    itemId: z.string().optional().describe("Direct mode: a 'driveId|itemId' composite of ONE PDF from list_project_documents (no index needed)."),
+    itemId: z.string().optional().describe("Direct mode: a 'driveId|itemId' composite of ONE PDF from list_project_documents (no index needed), or the itemId of a PDF inside a zip ('<zip id>#zip:<file>', as read_document lists a zip's files)."),
     page: z.number().optional().describe("Direct mode: 1-based page inside the itemId file (default 1). Ignored in sheet mode — the index knows the page."),
   }),
   handler: async ({ projectNumber, sheet, revision, set, region, itemId, page }) => {
