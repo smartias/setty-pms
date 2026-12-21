@@ -573,7 +573,13 @@
         title="Pick a folder on your computer or a mapped network drive. Its drawing files are copied into the SharePoint folder above, replacing any files with the same name.">📤 Upload a folder of drawings…</button>
       <button type="button" class="btn btn-ghost" id="localUploadFilesBtn"
         title="Pick individual files instead of a whole folder. Same destination, same replace-on-same-name behavior.">📄 Upload individual files…</button>
+      <button type="button" class="btn btn-ghost" id="driveImportBtn"
+        title="Pick a folder from this project's OUTGOING folder on the office drive. Its drawing files are copied into the SharePoint folder above. No VPN needed.">🗄 Bring a set from the office drive…</button>
     </div>
+    <!-- Filled by openDriveImport(): the project's OUTGOING folders on the
+         office drive, read through the connector (no VPN), then one folder's
+         files, which are copied into the SharePoint folder shown above. -->
+    <div id="driveImportPanel" style="display:none;margin-bottom:12px;border:1px solid var(--border,#30363d);border-radius:8px;padding:10px 12px;font-size:12.5px"></div>
     <!-- webkitdirectory turns the picker into an OS folder dialog; the browser
          hands back every file inside (subfolders included) but never the local
          path itself. Mapped network drives work — the dialog is the OS's.
@@ -854,6 +860,9 @@
 <!-- greetingFirstName(name), shared with SettyPMS.html and Newsletter.html. -->
 <script src="greetingName.js"></script>
 <script src="spRegionDrive.js"></script>
+<!-- caDriveFolders / caDrivePath / caDriveFileSize, shared with SettyPMS.html.
+     The ?v= must match CA_DRIVE_GHOST_VERSION in the file. -->
+<script src="caDriveGhost.js?v=8"></script>
 <script>
 // ─── CONFIG ───────────────────────────────────────────────────────────────────
 const MSAL_CONFIG = {
@@ -2089,6 +2098,8 @@ function enterDriveMode(proj) {
   document.getElementById("includeSubfoldersLabel").style.display = "none";
   document.getElementById("localUploadBtn").style.display = "none";
   document.getElementById("localUploadFilesBtn").style.display = "none";
+  document.getElementById("driveImportBtn").style.display = "none";
+  closeDriveImport();
   const sp = document.getElementById("saveToSpBtn");
   if (sp) { sp.disabled = true; sp.title = "Drive project: save the generated .docx into the set folder on the drive yourself."; }
   setStatus("loadStatus", "info", "Drive project — paste the set folder's path, then read the folder from the drive. Nothing is uploaded; the register entry is the record.");
@@ -2113,6 +2124,7 @@ function leaveDriveMode() {
   document.getElementById("includeSubfoldersLabel").style.display = "";
   document.getElementById("localUploadBtn").style.display = "";
   document.getElementById("localUploadFilesBtn").style.display = "";
+  document.getElementById("driveImportBtn").style.display = "";
   const sp = document.getElementById("saveToSpBtn");
   if (sp) { sp.disabled = false; sp.title = ""; }
   syncDeliveryModeUI();
@@ -2443,6 +2455,194 @@ function onLocalPick(e) {
 document.getElementById("localUploadInput").onchange = onLocalPick;
 document.getElementById("localUploadFilesInput").onchange = onLocalPick;
 
+// ─── SET FROM THE OFFICE DRIVE, NO VPN ───────────────────────────────────────
+// The connector lists a drive folder as the signed-in person and returns a
+// 15-minute download link per file (POST /pms-mcp/drive-browse, the route the
+// PMS "Show files" button uses). The files are then uploaded into the
+// SharePoint folder shown above by uploadLocalFiles(), exactly as if they had
+// been picked from this computer. Read-only on the drive.
+const DRIVE_BROWSE_URL = SUPABASE_URL + "/functions/v1/pms-mcp/drive-browse";
+const DRIVE_LINK_FRESH_MS = 12 * 60 * 1000;
+let driveImportSeq = 0;   // a newer click wins over a slower earlier one
+async function driveBrowse(projectNumber, drive, folder) {
+  const res = await fetch(DRIVE_BROWSE_URL, {
+    method: "POST",
+    headers: { "apikey": SUPABASE_ANON, "Authorization": "Bearer " + settyAuth.token(), "Content-Type": "application/json" },
+    body: JSON.stringify({ projectNumber, drive, folder }),
+  });
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !j || j.error) throw new Error((j && j.error) || ("The drive lookup answered " + res.status + "."));
+  j.at = Date.now();
+  return j;
+}
+function closeDriveImport() {
+  driveImportSeq++;
+  const panel = document.getElementById("driveImportPanel");
+  if (panel) { panel.style.display = "none"; panel.textContent = ""; }
+}
+function driveImportEl(tag, text, style) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (style) el.style.cssText = style;
+  return el;
+}
+function driveImportFrame(title) {
+  const panel = document.getElementById("driveImportPanel");
+  panel.textContent = "";
+  panel.style.display = "block";
+  const head = driveImportEl("div", null, "display:flex;align-items:center;gap:8px;margin-bottom:6px");
+  head.appendChild(driveImportEl("b", title, "flex:1"));
+  const x = driveImportEl("button", "✕ Close");
+  x.type = "button"; x.className = "btn btn-ghost"; x.onclick = closeDriveImport;
+  head.appendChild(x);
+  panel.appendChild(head);
+  return panel;
+}
+async function openDriveImport() {
+  if (!folderUrl) {
+    setStatus("loadStatus", "error", "✗ Pick the project's SharePoint folder first — that's where the drawings get copied.");
+    return;
+  }
+  const number = String(document.getElementById("projectNumber").value || "").trim();
+  if (!number) {
+    setStatus("loadStatus", "error", "✗ Enter the project number first — it is how the project's folder on the drive is found.");
+    return;
+  }
+  const seq = ++driveImportSeq;
+  let panel = driveImportFrame("Outgoing folders on the office drive — " + number);
+  panel.appendChild(driveImportEl("div", "Reading the list…", "color:var(--muted,#8b949e)"));
+  let rows = [];
+  try {
+    const res = await fetch(SUPABASE_URL + "/rest/v1/rpc/pms_project_drive_folders", {
+      method: "POST",
+      headers: { "apikey": SUPABASE_ANON, "Authorization": "Bearer " + settyAuth.token(), "Content-Type": "application/json" },
+      body: JSON.stringify({ p_project_number: number }),
+    });
+    if (!res.ok) throw new Error("The folder list answered " + res.status + ".");
+    rows = await res.json();
+  } catch (e) {
+    if (seq !== driveImportSeq) return;
+    panel = driveImportFrame("Outgoing folders on the office drive — " + number);
+    panel.appendChild(driveImportEl("div", "✗ " + e.message, "color:var(--red,#f85149)"));
+    return;
+  }
+  if (seq !== driveImportSeq) return;
+  const found = window.caDriveFolders(Array.isArray(rows) ? rows : [], ["Outgoing"]).rows;
+  panel = driveImportFrame("Outgoing folders on the office drive — " + number);
+  if (!found.length) {
+    panel.appendChild(driveImportEl("div", "No OUTGOING folder is listed for this project on the office drive. The list is refreshed from the drive a few times a day, so a folder made today may not be in it yet.", "color:var(--muted,#8b949e)"));
+    return;
+  }
+  panel.appendChild(driveImportEl("div", "Pick the set's folder. Its drawing files are copied into the SharePoint folder shown above; nothing on the drive changes.", "color:var(--muted,#8b949e);margin-bottom:6px"));
+  const filter = document.createElement("input");
+  filter.type = "text"; filter.placeholder = "Filter by folder name"; filter.style.cssText = "margin-bottom:6px";
+  if (found.length > 10) panel.appendChild(filter);
+  const list = driveImportEl("div", null, "max-height:260px;overflow:auto");
+  panel.appendChild(list);
+  // caDriveFolders already puts dated set folders newest first.
+  const ordered = found;
+  const draw = () => {
+    const q = filter.value.trim().toLowerCase();
+    list.textContent = "";
+    ordered.filter(r => !q || window.caDriveFolderLabel(r).toLowerCase().includes(q)).forEach(r => {
+      const row = driveImportEl("div", null, "display:flex;align-items:center;gap:8px;padding:3px 0;border-top:1px solid var(--border,#30363d)");
+      const text = driveImportEl("div", null, "flex:1;min-width:0");
+      text.appendChild(driveImportEl("div", window.caDriveFolderLabel(r), "overflow:hidden;text-overflow:ellipsis;white-space:nowrap"));
+      text.appendChild(driveImportEl("div", r.files + " file" + (Number(r.files) === 1 ? "" : "s") + " · " + window.caDriveName(r), "font-size:11px;color:var(--muted,#8b949e)"));
+      text.title = window.caDrivePath(r);
+      row.appendChild(text);
+      const btn = driveImportEl("button", "Open");
+      btn.type = "button"; btn.className = "btn btn-ghost";
+      btn.onclick = () => showDriveImportFolder(number, r.drive, r.folder);
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  };
+  filter.oninput = draw;
+  draw();
+}
+async function showDriveImportFolder(number, drive, folder) {
+  const seq = ++driveImportSeq;
+  const shown = window.caDrivePath({ drive, folder });
+  let panel = driveImportFrame(shown);
+  panel.appendChild(driveImportEl("div", "Reading the drive…", "color:var(--muted,#8b949e)"));
+  let listing;
+  try { listing = await driveBrowse(number, drive, folder); }
+  catch (e) {
+    if (seq !== driveImportSeq) return;
+    panel = driveImportFrame(shown);
+    panel.appendChild(driveImportEl("div", "✗ " + e.message, "color:var(--red,#f85149)"));
+    return;
+  }
+  if (seq !== driveImportSeq) return;
+  panel = driveImportFrame(shown);
+  const back = driveImportEl("button", "← All outgoing folders");
+  back.type = "button"; back.className = "btn btn-ghost"; back.style.cssText = "margin-bottom:6px";
+  back.onclick = () => openDriveImport();
+  panel.appendChild(back);
+  (listing.folders || []).forEach(sf => {
+    const row = driveImportEl("div", null, "padding:2px 0");
+    const link = driveImportEl("a", "📁 " + sf.name, "cursor:pointer");
+    link.onclick = () => showDriveImportFolder(number, drive, sf.folder);
+    row.appendChild(link);
+    panel.appendChild(row);
+  });
+  const usable = (listing.files || []).filter(f => UPLOADABLE_FILE_RE.test(f.name));
+  const other = (listing.files || []).length - usable.length;
+  const bytes = usable.reduce((s, f) => s + (Number(f.size) || 0), 0);
+  const size = v => (typeof window.caDriveFileSize === "function" ? window.caDriveFileSize(v) : "");
+  const names = driveImportEl("div", null, "max-height:180px;overflow:auto;margin:6px 0");
+  usable.forEach(f => names.appendChild(driveImportEl("div", f.name + (size(f.size) ? " · " + size(f.size) : ""), "overflow:hidden;text-overflow:ellipsis;white-space:nowrap")));
+  panel.appendChild(names);
+  const notes = [];
+  if (other) notes.push(other + " other file" + (other === 1 ? "" : "s") + " in this folder will not be copied (only PDF, Word, Excel, DWG, RVT, DGN and DXF are)");
+  if (listing.truncated) notes.push("this folder is too large to list in full, so only its first part is shown");
+  if ((listing.folders || []).length) notes.push("files inside the subfolders above are not included; open a subfolder to copy from it");
+  if (notes.length) panel.appendChild(driveImportEl("div", "Note: " + notes.join("; ") + ".", "font-size:11.5px;color:var(--muted,#8b949e);margin-bottom:6px"));
+  if (!usable.length) {
+    panel.appendChild(driveImportEl("div", "No drawing or document files directly in this folder.", "color:var(--muted,#8b949e)"));
+    return;
+  }
+  const go = driveImportEl("button", "Copy " + usable.length + " file" + (usable.length === 1 ? "" : "s") + (size(bytes) ? " (" + size(bytes) + ")" : "") + " into the SharePoint folder");
+  go.type = "button"; go.className = "btn btn-primary";
+  go.onclick = () => {
+    let current = listing;
+    const items = usable.map(f => ({
+      name: f.name,
+      size: Number(f.size) || 0,
+      fetchBlob: async onPct => {
+        // Links last 15 minutes: a long copy lists the folder again.
+        if (Date.now() - current.at > DRIVE_LINK_FRESH_MS) current = await driveBrowse(number, drive, folder);
+        const hit = (current.files || []).find(x => x.name === f.name);
+        if (!hit) throw new Error("no longer in the drive folder");
+        const res = await fetch(hit.url);
+        if (!res.ok) {
+          const j = await res.json().catch(() => null);
+          throw new Error((j && j.error) || ("the drive answered " + res.status));
+        }
+        // Read in pieces so a large file shows progress instead of a frozen line.
+        const total = Number(res.headers.get("Content-Length")) || Number(hit.size) || 0;
+        if (!res.body || !total) return await res.blob();
+        const reader = res.body.getReader();
+        const parts = [];
+        let done = 0;
+        for (;;) {
+          const step = await reader.read();
+          if (step.done) break;
+          parts.push(step.value);
+          done += step.value.length;
+          if (total > 10 * 1024 * 1024 && typeof onPct === "function") onPct(Math.min(99, Math.round(done / total * 100)));
+        }
+        return new Blob(parts);
+      },
+    }));
+    closeDriveImport();
+    void uploadLocalFiles(items);
+  };
+  panel.appendChild(go);
+}
+document.getElementById("driveImportBtn").onclick = () => { void openDriveImport(); };
+
 // Back to the PMS record this transmittal belongs to. resolveLogProjectId()
 // covers both launch modes: ?projectId= from a PMS deep link, or the project
 // number typed/picked in a direct launch. No project yet → PMS home.
@@ -2529,7 +2729,11 @@ async function uploadLocalFiles(picked) {
       const label = "⏳ Uploading " + (i + 1) + "/" + files.length + " — " + name;
       setStatus("loadStatus", "info", label);
       try {
-        await uploadLargeFileToFolder(f, name, {
+        // A file picked from the office drive (openDriveImport) is fetched
+        // here, one at a time, so a large set is never all in memory.
+        const body = typeof f.fetchBlob === "function" ? await f.fetchBlob(pct => setStatus("loadStatus", "info", "⏳ Reading " + (i + 1) + "/" + files.length + " from the drive — " + name + (pct ? " (" + pct + "%)" : ""))) : f;
+        setStatus("loadStatus", "info", label);
+        await uploadLargeFileToFolder(body, name, {
           driveId,
           parentPath: destPath,
           onProgress: (done, total) => {
