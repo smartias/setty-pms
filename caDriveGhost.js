@@ -84,6 +84,34 @@
     return n + " file" + (n === 1 ? "" : "s") + " on the " + names.join(" and the ");
   }
 
+  // ── Part 2: Outgoing / Incoming / Emails folders (pms_project_drive_folders) ──
+  // rows -> the rows of the asked areas, newest first, plus the true totals
+  // (the database sends at most 150 folders per area).
+  function caDriveFolders(rows, areas) {
+    var want = (Array.isArray(areas) ? areas : [areas]).map(function (a) { return String(a || "").toLowerCase(); });
+    var list = (Array.isArray(rows) ? rows : []).filter(function (r) {
+      return r && r.drive && r.folder && Number(r.files) > 0 && want.indexOf(String(r.area || "").toLowerCase()) !== -1;
+    });
+    list.sort(function (a, b) {
+      var d = String(b.modified || "").localeCompare(String(a.modified || ""));
+      return d || String(b.path || "").localeCompare(String(a.path || ""));
+    });
+    var totals = {};
+    list.forEach(function (r) { totals[r.area] = Math.max(totals[r.area] || 0, Number(r.total) || 0); });
+    var total = Object.keys(totals).reduce(function (n, a) { return n + totals[a]; }, 0);
+    return { rows: list, total: Math.max(total, list.length), files: totalFiles(list) };
+  }
+
+  // What to call a folder row: its last path segment ("2026-08-11-Bulletin#2R2",
+  // "2026-12"), or the whole relative path when that is all there is.
+  function caDriveFolderLabel(row) {
+    var path = String((row && (row.path || row.folder)) || "").replace(/\/+$/, "");
+    var last = path.split("/").pop();
+    return last || path;
+  }
+
+  root.caDriveFolders = caDriveFolders;
+  root.caDriveFolderLabel = caDriveFolderLabel;
   root.caDriveKey = caDriveKey;
   root.caDriveIndex = caDriveIndex;
   root.caDriveFor = caDriveFor;
