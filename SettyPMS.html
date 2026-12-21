@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v285-drive-file-search";
+    window.__appVersion = "2026-12-21-pms-v286-drive-emails-on-top";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12743,7 +12743,7 @@ function loadDriveFolders(projectNumber) {
 }
 // areas: ["Outgoing"] or ["Emails", "Incoming"]. Draws nothing when the drive
 // has nothing for them.
-function DriveFolderGhosts({ project, areas, title, hint }) {
+function DriveFolderGhosts({ project, areas, title, hint, top }) {
   const number = String((project && project.projectNumber) || "").trim();
   const areaKey = areas.join("|");
   const [rows, setRows] = useState([]);
@@ -12768,7 +12768,7 @@ function DriveFolderGhosts({ project, areas, title, hint }) {
   };
   const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
   return (
-    <div style={{ marginTop: 24, padding: "10px 12px", border: "1px dashed " + P.border, borderRadius: 8 }}>
+    <div style={{ marginTop: top ? 0 : 24, marginBottom: top ? 20 : 0, padding: "10px 12px", border: "1px dashed " + P.border, borderRadius: 8 }}>
       <div onClick={() => setOpen(!open)} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: ".04em" }}>
           {open ? "▾" : "▸"} 🗄 {title}
@@ -26587,6 +26587,9 @@ function EmailsView({ project, onChange }) {
 
   return (
     <div style={{ paddingBottom: 40 }}>
+      {/* On top: under a long email log nobody scrolled far enough to find it. */}
+      <DriveFolderGhosts project={project} areas={["Emails", "Incoming"]} title="Emails and incoming files on the network drive" top
+        hint="Emails archived by month and files received, as saved on the drive. They are not in the email log below." />
       {/* ── Search panel ── */}
       <SectionTitle>Search & Import Emails</SectionTitle>
       <div style={{ background: P.bg, border: `1px solid ${P.border}`, borderRadius: 8, padding: 16, marginBottom: 28 }}>
@@ -26938,8 +26941,6 @@ function EmailsView({ project, onChange }) {
           </Btn>
         </div>
       )}
-      <DriveFolderGhosts project={project} areas={["Emails", "Incoming"]} title="Emails and incoming files on the network drive"
-        hint="Emails archived by month and files received, as saved on the drive. They are not in the email log above." />
     </div>
   );
 }
