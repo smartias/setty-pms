@@ -12,7 +12,7 @@
   <script>
     // Version marker + self-update banner — same pattern as SiteReport.html /
     // SettyFieldPhotos.html so the tab prompts a reload when a new build ships.
-    window.__appVersion = "2026-12-14-intel-v46-error-reporting";
+    window.__appVersion = "2026-12-21-intel-v47-microsoft-sign-in-only";
     async function _checkForUpdate() {
       try {
         const res = await fetch(location.pathname + "?_v=" + Date.now(),
@@ -2795,19 +2795,6 @@ function openSignInModal() {
         <div class="fieldset">
           <button class="btn btn-primary" id="msSignInBtn" style="width:100%">Sign in with Microsoft</button>
         </div>
-        <div class="fieldset">
-          <label for="otpEmail">Or email me a one-time code</label>
-          <div style="display:flex;gap:8px">
-            <input id="otpEmail" type="email" autocomplete="email" placeholder="you@setty.com" style="flex:1"/>
-            <button class="btn btn-ghost" id="otpSendBtn">Send code</button>
-          </div>
-          <div id="otpStep2" style="display:none;margin-top:8px">
-            <div style="display:flex;gap:8px;margin-top:8px">
-              <input id="otpCode" inputmode="numeric" autocomplete="one-time-code" aria-label="One-time code" placeholder="6-digit code" style="flex:1"/>
-              <button class="btn btn-primary" id="otpVerifyBtn">Verify</button>
-            </div>
-          </div>
-        </div>
         <div class="modal-actions" style="justify-content:space-between">
           <button class="btn btn-ghost" id="nameOnlyBtn" title="Legacy: attribution only, no account">Just set my name</button>
           <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
@@ -2815,21 +2802,6 @@ function openSignInModal() {
       </div>
     </div>`;
   $("msSignInBtn").onclick = () => settyAuth.signInWithMicrosoft();
-  $("otpSendBtn").onclick = async () => {
-    const em = $("otpEmail").value.trim();
-    if (!/@setty\.com$/i.test(em)) { toast("Use your @setty.com address", "error"); return; }
-    try {
-      await settyAuth.sendEmailCode(em);
-      $("otpStep2").style.display = "block";
-      toast("Code sent — check your email", "success");
-    } catch (e) { toast("Could not send code: " + e.message, "error"); }
-  };
-  $("otpVerifyBtn").onclick = async () => {
-    try {
-      await settyAuth.verifyEmailCode($("otpEmail").value, $("otpCode").value);
-      closeModal(); toast("Signed in", "success");
-    } catch (e) { toast("Code rejected: " + e.message, "error"); }
-  };
   $("nameOnlyBtn").onclick = () => { closeModal(); openNameModal(); };
   focusModal();
 }

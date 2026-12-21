@@ -363,15 +363,6 @@
     });
   }
 
-  async function sendEmailCode(email) {
-    await authFetch("/otp", { email: String(email || "").trim(), create_user: true });
-  }
-  async function verifyEmailCode(email, code) {
-    const j = await authFetch("/verify", { type: "email", email: String(email || "").trim(), token: String(code || "").trim() });
-    store(sessionFromTokenResponse(j));
-    return session;
-  }
-
   async function signOut() {
     const t = session && session.access_token;
     store(null);
@@ -503,8 +494,6 @@
     signInWithMicrosoft,
     signInPopup,
     adoptFromHash,
-    sendEmailCode,
-    verifyEmailCode,
     signOut,
     refresh,
     onChange(fn) { listeners.push(fn); },

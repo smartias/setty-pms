@@ -3229,12 +3229,11 @@ function renderGuide() {
           </tbody></table></div>
           <div style="margin-top:8px"><b>Remaining (access review, 21 Dec 2026):</b>
             <ul style="margin:4px 0 0 18px">
-              <li><b>Reading is not role-gated.</b> Any signed-in person can read every project and every filed email (<code>USING true</code>). Sign-in is Microsoft-only, but the database rules themselves do not yet check for an @setty.com address.</li>
-              <li><b>18 write policies on 15 tables are still open to any signed-in person</b>, e.g. <code>pms_ar_invoices</code> (insert and delete, although <code>financials.view</code> is off for engineers), <code>pms_owner_comments</code>, <code>pms_agency_profiles</code>, <code>pms_client_preferences</code>.</li>
-              <li><b><code>pms_person_aliases</code></b> (names and email addresses) can be read without signing in.</li>
+              <li><b>Reading is not role-gated.</b> Any signed-in Setty person can read every project and every filed email. Since 21 Dec 2026 the database rules themselves require an @setty.com sign-in (a restrictive policy <code>setty_domain_only</code> on every table, and <code>pms_has_cap_for()</code> gives a non-Setty address nothing), so this no longer rests on the sign-in settings alone. A table created later needs <code>select public.pms_apply_setty_domain_policy();</code>.</li>
+              <li><b>16 write policies on 14 tables are still open to any signed-in Setty person</b>, e.g. <code>pms_owner_comments</code>, <code>pms_agency_profiles</code>, <code>pms_client_preferences</code>. (<code>pms_ar_invoices</code> was closed on 21 Dec 2026: reading needs <code>financials.view</code>, loading and deleting is admin-only.)</li>
               <li>A person with no role assigned is treated as <i>staff</i>, which includes <code>projects.edit</code>.</li>
             </ul>
-            A database change to close these is being prepared for review; nothing here has been changed yet.</div></div></div>
+            Closed on 21 Dec 2026: <code>pms_person_aliases</code> can no longer be read without signing in, and the <code>site-report-photos</code> bucket no longer accepts uploads without one.</div></div></div>
       </div>
       <p style="margin-top:14px"><b>Database advisor sweep — 21 Dec 2026.</b> Supabase's own security linter returns
         <b>nothing at ERROR level</b>. What it does list, so it can be read without alarm:</p>
