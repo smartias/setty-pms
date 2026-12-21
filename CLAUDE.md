@@ -208,6 +208,22 @@ browser (PMS pages) or from the connector (app permissions).
   pane save: `total_ms`, `steps`, per-request `calls`). The migration that
   creates it carries the two queries worth running first.
 
+## Timesheet hours (loaded from a SETTYfy export)
+
+- SETTYfy owns timesheets and has no API for them yet. An admin uploads its
+  export (CSV or Excel, one row per entry) on the Admin console's Integration
+  tab. `timesheetImport.js` (`timesheetImport.test.mjs`) finds the columns by
+  header name, so a new export layout usually needs only a name added to its
+  `FIELDS` lists. The page previews the file and writes nothing until "Load".
+- `pms_timesheet_load(rows, file_name)` puts a whole file in or none of it and
+  records the load in `pms_timesheet_loads`. `pms_timesheet_hours` holds one
+  row per project number, date, person and SOV line; loading a period again
+  REPLACES those hours, never adds to them. An entry deleted in SETTYfy stays
+  until its period is deleted here and reloaded.
+- Both tables are admin-only (hours by named person). `project_number` is
+  stored upper case and is not a foreign key: SETTYfy has projects the PMS
+  does not. No PMS page reads the hours yet.
+
 ## RFI / submittal intake from portal emails
 
 - Two automatic syncs exist. The one to keep is the connector's

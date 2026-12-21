@@ -152,6 +152,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.23.0/lib/msal-browser.min.js" integrity="sha384-leLuz4IOcklwCqvHdLBqO4nJyhJRCq7ZMxv0Pxa8U91EHPzte5Z4l9cCIZDQ9PnN" crossorigin="anonymous"></script>
 <script src="setty-auth.js"></script>
+<script src="timesheetImport.js"></script>
 <script type="module">import * as Onboarding from "./onboarding.js"; window.Onboarding = Onboarding;</script>
 <script>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -393,6 +394,7 @@ const TABS = [
 ];
 const state = { tab: "signins", qaRoutine: null, qaItemsFilter: { q: "", section: "", source: "", show: "" }, roster: null, staffCount: null, roles: null, backups: null, filing: null, filingFilter: "all",
                 integ: null, integProjects: null, integMaps: null, integFilter: "", tokenShown: false, feedTest: null,
+                tsLoads: null, tsPreview: null, tsBusy: false,
                 sovOpen: null, sovMaps: null, sovMilestones: {},
                 permCatalog: null, permMatrix: null, permOverrides: null,
                 teamProjects: null, mcpAudit: null,
@@ -2582,6 +2584,7 @@ async function renderIntegration() {
         sb("GET", "/rest/v1/pms_settyfy_map?select=*"),
         sb("GET", "/rest/v1/pms_settyfy_sov_map?select=*"),
       ]);
+      await loadTimesheetLoads();
       state.integ = integ;
       state.integProjects = (projects || []).filter(p => p.num && p.archived !== "true");
       state.integMaps = {}; (maps || []).forEach(m => state.integMaps[m.project_number] = m);
@@ -2637,7 +2640,145 @@ async function renderIntegration() {
           ${open ? `<tr><td colspan="4" style="background:var(--card2);padding:10px 14px">${sovPanel(p, m)}</td></tr>` : ""}`; }).join("")}
         ${rows.length > 60 ? `<tr><td colspan="4" class="empty">…${rows.length - 60} more — narrow with the filter above</td></tr>` : ""}
       </tbody></table>
+    </div>
+    ${timesheetCard()}`;
+}
+
+// ── Timesheet hours (a SETTYfy export, loaded from a file) ───────────────────
+// SETTYfy owns timesheets and has no API for them yet, so hours arrive as a CSV
+// or Excel export an admin picks here. timesheetImport.js finds the columns by
+// header name and reads the rows; nothing is written until "Load" is pressed,
+// and pms_timesheet_load() puts the whole file in or none of it. Loading the
+// same period again replaces its hours (one row per project, date, person and
+// SOV line), so a repeat never doubles. Tables: pms_timesheet_hours,
+// pms_timesheet_loads (admin-only; migration 20261221140000).
+async function loadTimesheetLoads() {
+  try {
+    state.tsLoads = await sb("GET", "/rest/v1/pms_timesheet_loads?select=*&order=id.desc&limit=8") || [];
+    state.tsLoadsError = "";
+  } catch (e) {
+    state.tsLoads = [];
+    state.tsLoadsError = /PGRST205|42P01|does not exist|Could not find the table/i.test(e.message)
+      ? "The timesheet tables are not in the database yet (migration 20261221140000 has not been applied)."
+      : "Could not read earlier loads: " + e.message;
+  }
+}
+const hrs = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+function timesheetCard() {
+  const p = state.tsPreview, loads = state.tsLoads || [];
+  const head = `<div style="color:var(--muted);font-size:12px;margin-bottom:6px">TIMESHEET HOURS — LOADED FROM A SETTYfy EXPORT</div>`;
+  if (state.tsLoadsError && /not in the database yet/.test(state.tsLoadsError))
+    return `<div class="card">${head}<div class="empty">${esc(state.tsLoadsError)}</div></div>`;
+  let preview = "";
+  if (p && p.error) {
+    preview = `<div style="margin-top:10px;color:var(--danger,#c0392b);font-size:13px"><b>${esc(p.fileName)}</b> was not loaded. ${esc(p.error)}</div>`;
+  } else if (p) {
+    const s = p.summary, cols = p.parsed.columns;
+    const colNote = ["project_number", "work_date", "hours", "employee", "employee_email", "sov_line", "note"]
+      .filter(f => cols[f] != null).map(f => `${esc(f.replace("_", " "))} ← “${esc(cols[f])}”`).join(" · ");
+    preview = `
+      <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px">
+        <div style="font-size:13px;margin-bottom:8px"><b>${esc(p.fileName)}</b>: nothing is loaded until you press Load.</div>
+        <div class="row">
+          <div class="stat"><b>${s.rows}</b><span>rows to load</span></div>
+          <div class="stat"><b>${hrs(s.hours)}</b><span>hours</span></div>
+          <div class="stat"><b>${s.projects.length}</b><span>projects (${s.matched} in the PMS)</span></div>
+          <div class="stat"><b>${s.people}</b><span>people</span></div>
+          <div class="stat"><b>${esc(s.from)}</b><span>to ${esc(s.to)}</span></div>
+        </div>
+        <div style="color:var(--muted);font-size:12px;margin-top:6px">Columns read: ${colNote}</div>
+        ${p.parsed.dateOrder === "ambiguous" ? `<div style="margin-top:8px;font-size:12.5px"><b>⚠ Check the date range above.</b>
+          The dates in this file are written like 03/04/2026 and no row shows which number is the month, so they were read
+          month-first (March 4). If the export is day-first, do not load it: ask for dates as YYYY-MM-DD.</div>` : ""}
+        ${p.parsed.dateOrder === "dmy" ? `<div style="color:var(--muted);font-size:12px;margin-top:6px">Dates were read day-first (25/12/2026), as the file shows.</div>` : ""}
+        ${s.unmatched.length ? `<div style="margin-top:8px;font-size:12.5px"><b>${s.unmatched.length} project number${s.unmatched.length === 1 ? "" : "s"} not in the PMS</b>
+          (${hrs(s.unmatched.reduce((a, u) => a + u.hours, 0))} hours). They are loaded as they are and match up if the project is added later:
+          <span style="font-family:monospace;font-size:12px">${s.unmatched.slice(0, 25).map(u => esc(u.project_number)).join(", ")}${s.unmatched.length > 25 ? ", …" : ""}</span></div>` : ""}
+        ${p.parsed.skipped.length ? `<div style="margin-top:8px;font-size:12.5px"><b>${p.parsed.skipped.length} line${p.parsed.skipped.length === 1 ? "" : "s"} will be left out:</b>
+          ${p.parsed.skipped.slice(0, 8).map(k => `line ${k.line} (${esc(k.reason)})`).join("; ")}${p.parsed.skipped.length > 8 ? "; …" : ""}</div>` : ""}
+        ${p.parsed.zeroHours ? `<div style="color:var(--muted);font-size:12px;margin-top:6px">${p.parsed.zeroHours} line${p.parsed.zeroHours === 1 ? "" : "s"} with no hours left out.</div>` : ""}
+        <div class="row" style="margin-top:10px">
+          <button class="btn btn-primary" ${state.tsBusy ? "disabled" : ""} onclick="commitTimesheet()">${state.tsBusy ? "Loading…" : `Load ${s.rows} rows`}</button>
+          <button class="btn" ${state.tsBusy ? "disabled" : ""} onclick="state.tsPreview=null;render()">Cancel</button>
+        </div>
+      </div>`;
+  }
+  return `
+    <div class="card">
+      ${head}
+      <div class="row">
+        <label class="sr-only" for="tsFile">Timesheet export file</label>
+        <input type="file" id="tsFile" accept=".csv,.txt,.xlsx,.xls" onchange="pickTimesheetFile(this)">
+        <span style="color:var(--muted);font-size:12px">CSV or Excel, one row per entry, with columns for project number, date and hours
+          (person, email, SOV line and notes are read when present).</span>
+      </div>
+      <div style="color:var(--muted);font-size:12px;margin-top:6px">
+        Loading a period again replaces its hours and never doubles them. Hours by person are visible to admins only.</div>
+      ${preview}
+      ${state.tsLoadsError ? `<div style="margin-top:10px;font-size:12.5px">${esc(state.tsLoadsError)}</div>` : ""}
+      ${loads.length ? `<table style="margin-top:12px"><thead><tr><th>Loaded</th><th>By</th><th>File</th><th>Period</th><th>Rows</th><th>Hours</th></tr></thead>
+        <tbody>${loads.map(l => `<tr><td>${rel(l.loaded_at)}</td><td>${esc((l.loaded_by || "").split("@")[0])}</td><td>${esc(l.file_name || "")}</td>
+          <td>${esc(l.date_from || "")} to ${esc(l.date_to || "")}</td>
+          <td>${l.row_count} <span style="color:var(--muted);font-size:12px">(${l.inserted} new, ${l.updated} replaced)</span></td>
+          <td>${hrs(l.hours_total)}</td></tr>`).join("")}</tbody></table>`
+        : (state.tsLoadsError ? "" : `<div class="empty" style="margin-top:10px">No timesheet hours loaded yet.</div>`)}
     </div>`;
+}
+// Every PMS project number, a page at a time (PostgREST caps a response at 1000 rows).
+async function allProjectNumbers() {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const page = await sb("GET", `/rest/v1/pms_projects?select=project_number&project_number=not.is.null&order=id.asc&offset=${from}&limit=1000`) || [];
+    page.forEach(r => out.push(r.project_number));
+    if (page.length < 1000) return out;
+  }
+}
+async function pickTimesheetFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  state.tsPreview = null;
+  try {
+    let matrix;
+    if (/\.(xlsx|xls)$/i.test(file.name)) {
+      await qaLoadSheetJS();
+      const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+      // The first sheet that has the columns; a workbook often opens on a cover sheet.
+      for (const name of wb.SheetNames) {
+        const m = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: "" });
+        if (!matrix) matrix = m;
+        if (tsParseRows(m).ok) { matrix = m; break; }
+      }
+    } else {
+      matrix = tsCsvToMatrix(await file.text());
+    }
+    const parsed = tsParseRows(matrix || []);
+    if (!parsed.ok) { state.tsPreview = { fileName: file.name, error: parsed.error }; render(); return; }
+    if (parsed.rows.length > 20000) {
+      state.tsPreview = { fileName: file.name, error: `It has ${parsed.rows.length} rows; at most 20000 load at a time. Split the export by month.` };
+      render(); return;
+    }
+    const known = await allProjectNumbers();
+    state.tsPreview = { fileName: file.name, parsed, summary: tsSummarize(parsed.rows, known) };
+  } catch (e) {
+    state.tsPreview = { fileName: file.name, error: "The file could not be read: " + e.message };
+    window.settyReportError?.(e, "timesheet file read");
+  }
+  render();
+}
+async function commitTimesheet() {
+  const p = state.tsPreview;
+  if (!p || p.error || state.tsBusy) return;
+  state.tsBusy = true; render();
+  try {
+    const r = await sb("POST", "/rest/v1/rpc/pms_timesheet_load", { p_rows: p.parsed.rows, p_file_name: p.fileName });
+    if (!r || r.load_id == null) throw new Error("the database gave no answer, so the load is not confirmed");
+    state.tsPreview = null;
+    await loadTimesheetLoads();
+    toast(`Loaded ${r.rows} rows (${hrs(r.hours)} hours): ${r.inserted} new, ${r.updated} replaced`, "success");
+  } catch (e) {
+    toast("Nothing was loaded. " + e.message, "error");
+  }
+  state.tsBusy = false; render();
 }
 async function saveMap(num) {
   const val = $("map_" + num).value.trim();
