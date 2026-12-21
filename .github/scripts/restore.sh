@@ -40,7 +40,16 @@ trap 'rm -f "$LIST"' EXIT
 # default-privilege entries. A Supabase project comes with those, and only
 # Supabase's own admin role may set them: with them in, the restore stopped at
 # "permission denied to change default privileges" after loading everything.
-pg_restore --list "$CORE" | grep -v -e ' SCHEMA - public ' -e ' DEFAULT ACL ' > "$LIST"
+#
+# Foreign keys wait until the monthly files are loaded (step 3 below): a table
+# that points at a filed email (pms_accolade_email_hits) has its rows in the
+# dump, but the emails arrive from the CSV files afterwards.
+FKLIST="$(mktemp)"
+trap 'rm -f "$LIST" "$FKLIST"' EXIT
+pg_restore --list "$CORE" | grep -v -e ' SCHEMA - public ' -e ' DEFAULT ACL ' > "$LIST.all"
+grep ' FK CONSTRAINT ' "$LIST.all" > "$FKLIST" || true
+grep -v ' FK CONSTRAINT ' "$LIST.all" > "$LIST"
+rm -f "$LIST.all"
 pg_restore --dbname="$DB" --no-owner --exit-on-error --use-list="$LIST" "$CORE" || {
   echo "pg_restore stopped on an error. On Supabase, extensions such as vector and pg_trgm" >&2
   echo "must exist first (Dashboard -> Database -> Extensions); see docs/RESTORE.md." >&2
@@ -60,6 +69,16 @@ load() { # <table> <folder> <prefix>
 }
 load pms_project_emails emails emails
 load pms_projects_history history history
+
+# 3. Foreign keys, now that every table has its rows.
+if [ -s "$FKLIST" ]; then
+  pg_restore --dbname="$DB" --no-owner --exit-on-error --use-list="$FKLIST" "$CORE" || {
+    echo "A foreign key could not be added: a row points at something the backup does not hold." >&2
+    echo "The data itself is restored; see the error above for the table." >&2
+    exit 1
+  }
+  echo "foreign keys: $(wc -l < "$FKLIST") added"
+fi
 
 # Identity columns: continue numbering after the restored rows.
 psql_ <<'SQL'
