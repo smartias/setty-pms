@@ -14793,7 +14793,11 @@ mcp.tool("set_project_fee", {
 // daily). The name filter runs in the database so a large project does not
 // stream its whole file list; looksLikeCostDocument then decides.
 async function costDocumentsInIndex(scope: string, sinceIso?: string): Promise<Array<{ itemId: string; name: string; folderPath: string; ext: string | null; webUrl: string | null; seenAt: string }>> {
-  const like = ["estimate", "cost", "budget", "bid*tab", "gmp", "opc"].map((w) => `name.ilike.*${w}*`).join(",");
+  // The file's name OR its folder: an estimate saved under a plain name in the
+  // drive's "50-..._COST EST" folder has no cost word in its name.
+  // looksLikeCostDocument makes the real decision on what comes back.
+  const like = ["estimate", "cost", "budget", "bid*tab", "gmp", "opc"].map((w) => `name.ilike.*${w}*`)
+    .concat(["cost*est", "estimate"].map((w) => `folder_path.ilike.*${w}*`)).join(",");
   const rows: any[] = await sbGetAll(
     "pms_documents?select=item_id,name,folder_path,ext,web_url,first_seen_at&scope=eq." + encodeURIComponent(scope) +
     "&deleted_at=is.null&or=(" + like + ")" + (sinceIso ? "&first_seen_at=gte." + encodeURIComponent(sinceIso) : "") +
@@ -14802,6 +14806,24 @@ async function costDocumentsInIndex(scope: string, sinceIso?: string): Promise<A
     .map((r) => ({ itemId: String(r.item_id), name: String(r.name || ""), folderPath: String(r.folder_path || ""), ext: r.ext || null, webUrl: r.web_url || null, seenAt: r.first_seen_at }))
     .filter((d) => looksLikeCostDocument(d));
 }
+
+// Cost documents filed under the project's RELATED records (same relatedGroup:
+// phases, sister buildings). An estimate for the whole job is often saved under
+// one record only. These are listed for reading, each named with the record it
+// is filed under; cost history and totals are never merged across records.
+const RELATED_COST_DOC_MAX = 10;
+async function relatedCostDocuments(p: any): Promise<Array<{ itemId: string; name: string; folder: string; firstSeen: string; url?: string; filedUnderProject: string; filedUnderName?: string }>> {
+  const out: any[] = [];
+  for (const sib of await siblingProjectsOf(p)) {
+    const pn = String(sib?.projectNumber || "").trim();
+    if (!pn) continue;
+    for (const d of (await costDocumentsInIndex(pn.toLowerCase())).slice(0, RELATED_COST_DOC_MAX)) {
+      out.push({ itemId: d.itemId, name: d.name, folder: d.folderPath, firstSeen: String(d.seenAt).slice(0, 10), url: d.webUrl || undefined, filedUnderProject: pn, filedUnderName: sib.name || undefined });
+    }
+  }
+  return out.sort((a, b) => String(b.firstSeen).localeCompare(String(a.firstSeen))).slice(0, RELATED_COST_DOC_MAX);
+}
+const RELATED_COST_DOC_NOTE = "Filed under a related project record. Read it if it covers this project too, and record or review a figure only on the project it belongs to.";
 
 // Called by the nightly file sync after a project's rows are written: a cost
 // estimate saved to the project folder since the last few runs is flagged on
@@ -14895,10 +14917,13 @@ mcp.tool("record_construction_cost", {
         }
       }
       const flagged = openCostDocFlags(p).map((f: any) => ({ name: f.name, folder: f.folderPath || undefined, firstSeen: String(f.seenAt).slice(0, 10), url: f.webUrl || undefined }));
+      let onRelated: any[] = [];
+      try { onRelated = await relatedCostDocuments(p); } catch { /* the project's own list still answers */ }
       return asText({
         project, ...view(p),
         costDocumentsFlagged: flagged,
         ...(inFolder !== undefined ? { costDocumentsInFolder: inFolder } : {}),
+        ...(onRelated.length ? { costDocumentsOnRelatedProjects: onRelated, relatedNote: RELATED_COST_DOC_NOTE } : {}),
         ...(flagged.length ? { nextStep: "A cost document was saved since the last check. Read it (read_document), then record the total construction cost with this tool, or tell the user it is not a cost estimate so they can dismiss it in the PMS." } : {}),
       });
     }
@@ -15095,6 +15120,8 @@ mcp.tool("get_cost_estimate_packet", {
         ...(wanted && String(f.name).toLowerCase() === wanted.toLowerCase() ? { requested: true } : {}),
       } as any);
     }
+    let onRelated: any[] = [];
+    try { onRelated = await relatedCostDocuments(p); } catch { /* the project's own candidates still answer */ }
     const l = latestConstructionCost(p);
     return asText({
       project: g.project,
@@ -15102,6 +15129,7 @@ mcp.tool("get_cost_estimate_packet", {
       request: req ? { document: req.document || undefined, reconcileAgainstDrawings: !!req.reconcile, requestedBy: req.by || undefined, at: req.at } : undefined,
       estimateToReview: wanted || undefined,
       candidateDocuments: cand,
+      ...(onRelated.length ? { candidatesOnRelatedProjects: onRelated, relatedNote: RELATED_COST_DOC_NOTE } : {}),
       ...(wanted && !cand.some((c) => (c as any).requested) ? { candidateNote: `"${wanted}" is not in the file index yet (it is refreshed about daily). Find it with find_document or list_project_documents, which read live.` } : {}),
       ...(indexNote ? { indexNote } : {}),
       constructionCostOnRecord: { value: l.value, asOf: l.at, source: l.source ? costSourceLabel(l.source) : null, basis: l.basis === "log" ? "history" : l.basis === "fee-calculator" ? "Fee Calculator" : "nothing on record" },

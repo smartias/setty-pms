@@ -367,3 +367,46 @@ test("SettyPMS.html loads the module and uses it where milestones complete", () 
   assert.ok(link.includes("webUrl: item.webUrl"), "the link stored is SharePoint's own, not assembled");
   assert.equal(html.split("CC.addCostDocument(").length - 1, 1);
 });
+
+test("a document in a folder named for an estimate counts, whatever it is called", () => {
+  const yes = [
+    ["Pricing rev2.xlsx", "50-SAPX196006.00_COST EST"],
+    ["Summary.pdf", "50-SAPX196006.00_COST_EST/DD"],
+    ["18-0263a Tabler Quad New Res.pdf", "01-SAPX196006.00_INCOMING/2020-05-27_Pre-Bid Cost Estimate"],
+    ["M&E Updates_65%.pdf", "01-X_INCOMING/2025-01-17_65% Updated Cost Estimate"],
+    ["Report.pdf", "09-Cost estimate/09-17-2018 - Prior to SD"],
+    ["Takeoff.xlsx", "Design/Cost Estimation"],
+    ["100% DD Cost Estimate.pdf", "02-Drawings and Specs/DD"],
+  ];
+  for (const [name, folderPath] of yes) assert.equal(looksLikeCostDocument({ name, folderPath }), true, name + " in " + folderPath);
+  const no = [
+    ["Load calc.xlsx", "Design/Load Estimate"],
+    ["a.pdf", "LCCA/SUPPORT/COST/INITIAL COST SOURCE"],
+    ["Summary.pdf", "Contract/Fee Estimate"],
+    ["photo.jpg", "50-X_COST EST"],
+  ];
+  for (const [name, folderPath] of no) assert.equal(looksLikeCostDocument({ name, folderPath }), false, name + " in " + folderPath);
+});
+
+test("a drawing or spec set sent to the estimator is not an estimate", () => {
+  const no = [
+    ["SCA Q578_100% CD Cost Estimating Set_FP.pdf", "99-X_OUTGOING/2026-08-03"],
+    ["260533 FL - Raceways.pdf", "99-X_OUTGOING/2026-05-18_Bid Set to Cost Estimator/Specs/E and FA"],
+    ["MD102 - FIRST FLOOR PLAN.pdf", "04-PDF-CHECK SETS/2020-03-06-SD-COST ESTIMATE"],
+    ["MD102 - FIRST FLOOR PLAN.pdf", "2020-03-06-SD-COST ESTIMATE"],
+    ["2023-05-05_18 Richmond_Electrical Drawings_Cost Est.pdf", "Outgoing"],
+    ["100% CD Cost Estimate_DWGS.pdf", "Outgoing"],
+    ["Narrative.pdf", "Cost Estimating - Response"],
+  ];
+  for (const [name, folderPath] of no) assert.equal(looksLikeCostDocument({ name, folderPath }), false, name + " in " + folderPath);
+  // A project code at the start of a name is not a sheet number.
+  assert.equal(looksLikeCostDocument({ name: "Q119 D021838_ FFE Cost Estimate.pdf", folderPath: "Incoming" }), true);
+});
+
+test("the connector looks for cost documents by folder as well as name, and on related projects", async () => {
+  const fs = await import("node:fs");
+  const src = fs.readFileSync(new URL("./supabase/functions/pms-mcp/index.ts", import.meta.url), "utf8");
+  assert.match(src, /folder_path\.ilike\.\*\$\{w\}\*/);
+  assert.match(src, /candidatesOnRelatedProjects: onRelated/);
+  assert.match(src, /costDocumentsOnRelatedProjects: onRelated/);
+});
