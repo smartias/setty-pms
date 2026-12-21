@@ -96,3 +96,43 @@ test("the migration keeps the function away from signed-out callers", () => {
   assert.match(sql, /grant execute on function public\.pms_ca_drive_files\(text\) to authenticated/);
   assert.match(sql, /set search_path = public, pg_temp/);
 });
+
+// ── Part 2: Outgoing / Incoming / Emails folders ────────────────────────────
+const FOLDERS = [
+  { area: "Outgoing", drive: "N", path: "99-X_OUTGOING/2026-08-11-Bulletin#2R2", folder: "SAP/2019/X/99-X_OUTGOING/2026-08-11-Bulletin#2R2", files: 4, modified: "2026-08-11T20:32:17+00:00", total: 120 },
+  { area: "Outgoing", drive: "N", path: "99-X_OUTGOING/2026-10-22 HTHW", folder: "SAP/2019/X/99-X_OUTGOING/2026-10-22 HTHW", files: 1, modified: "2026-10-22T15:40:33+00:00", total: 120 },
+  { area: "Emails", drive: "N", path: "email/2026-12", folder: "SAP/2019/X/email/2026-12", files: 23, modified: "2026-12-20T12:30:42+00:00", total: 24 },
+  { area: "Incoming", drive: "N", path: "01-X_INCOMING/2026-12-17-Study", folder: "SAP/2019/X/01-X_INCOMING/2026-12-17-Study", files: 2, modified: "2026-12-18T14:29:40+00:00", total: 60 },
+  { area: "Incoming", drive: "N", path: "01-X_INCOMING/empty", folder: "SAP/2019/X/01-X_INCOMING/empty", files: 0, modified: null, total: 60 },
+];
+
+test("folders: one area, newest first, with the database's total", () => {
+  const out = g.caDriveFolders(FOLDERS, ["Outgoing"]);
+  assert.deepEqual(out.rows.map(r => g.caDriveFolderLabel(r)), ["2026-10-22 HTHW", "2026-08-11-Bulletin#2R2"]);
+  assert.equal(out.total, 120);
+  assert.equal(out.files, 5);
+});
+
+test("folders: two areas together add their totals and drop empty folders", () => {
+  const out = g.caDriveFolders(FOLDERS, ["Emails", "Incoming"]);
+  assert.deepEqual(out.rows.map(r => r.area), ["Emails", "Incoming"]);
+  assert.equal(out.total, 84);
+  assert.equal(g.caDrivePath(out.rows[0]), "N:\\SAP\\2019\\X\\email\\2026-12");
+});
+
+test("folders: bad input gives an empty list", () => {
+  assert.equal(g.caDriveFolders(null, ["Outgoing"]).rows.length, 0);
+  assert.equal(g.caDriveFolders(FOLDERS, "Proposals").total, 0);
+  assert.equal(g.caDriveFolderLabel(null), "");
+  assert.equal(g.caDriveFolderLabel({ path: "transfers/outgoing" }), "outgoing");
+});
+
+test("SettyPMS.html calls the folders function, and its migration is closed to signed-out callers", () => {
+  const html = fs.readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.ok(html.includes("/rest/v1/rpc/pms_project_drive_folders"));
+  const dir = new URL("./supabase/migrations/", import.meta.url);
+  const file = fs.readdirSync(dir).find(f => f.endsWith("_pms_project_drive_folders.sql"));
+  const sql = fs.readFileSync(new URL(file, dir), "utf8");
+  assert.match(sql, /revoke all on function public\.pms_project_drive_folders\(text\) from public, anon/);
+  assert.match(sql, /grant execute on function public\.pms_project_drive_folders\(text\) to authenticated/);
+});

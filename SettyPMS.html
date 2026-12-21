@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v278-ca-drive-ghost-rows";
+    window.__appVersion = "2026-12-21-pms-v279-drive-ghost-outgoing-emails";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -10294,6 +10294,8 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
         onClose={() => setCancelPrompt(null)}
       />
     )}
+    <DriveFolderGhosts project={project} areas={["Outgoing"]} title="Outgoing packages on the network drive"
+      hint="Packages saved in the project's OUTGOING folder on the drive. A milestone's Document Set folder in SharePoint is separate." />
     </>
   );
 }
@@ -12391,6 +12393,95 @@ function DriveGhostBlock({ index, isRFI, item }) {
       <div style={{ fontSize: 11, color: P.textDim, marginTop: 6 }}>
         Paste the path into File Explorer on the office network or VPN. The list is refreshed from the drive a few times a day.
       </div>
+    </div>
+  );
+}
+// Ghost rows, part 2: Outgoing packages, incoming files and archived emails on
+// the drive. These belong to no one PMS record, so the panel lists FOLDERS
+// (a dated package, a month of emails) from pms_project_drive_folders, newest
+// first. Same rules as above: one cached call per project, silent on failure.
+const _driveFolderCache = new Map();
+function loadDriveFolders(projectNumber) {
+  const key = String(projectNumber || "").trim().toLowerCase();
+  if (!key) return Promise.resolve([]);
+  const hit = _driveFolderCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.promise;
+  const promise = sbFetchV2("POST", "/rest/v1/rpc/pms_project_drive_folders", { p_project_number: key })
+    .then(rows => Array.isArray(rows) ? rows : [])
+    .catch(err => {
+      _driveFolderCache.delete(key);
+      if (!/ 404|PGRST202/.test(String(err && err.message))) window.settyReportError?.(err, "loading drive folders for a project");
+      return [];
+    });
+  _driveFolderCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+// areas: ["Outgoing"] or ["Emails", "Incoming"]. Draws nothing when the drive
+// has nothing for them.
+function DriveFolderGhosts({ project, areas, title, hint }) {
+  const number = String((project && project.projectNumber) || "").trim();
+  const areaKey = areas.join("|");
+  const [rows, setRows] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [copied, setCopied] = useState("");
+  useEffect(() => {
+    let live = true;
+    setRows([]);
+    if (number) loadDriveFolders(number).then(r => { if (live) setRows(r || []); });
+    return () => { live = false; };
+  }, [number]);
+  if (typeof window.caDriveFolders !== "function") return null;
+  const found = window.caDriveFolders(rows, areaKey.split("|"));
+  if (!found.rows.length) return null;
+  const shown = showAll ? found.rows : found.rows.slice(0, 8);
+  const drives = [];
+  found.rows.forEach(r => { const d = window.caDriveName(r); if (drives.indexOf(d) === -1) drives.push(d); });
+  const copy = path => {
+    navigator.clipboard.writeText(path).then(() => { setCopied(path); setTimeout(() => setCopied(""), 2000); })
+      .catch(() => pmsNotice("Could not copy. Select the path and copy it by hand."));
+  };
+  const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
+  return (
+    <div style={{ marginTop: 24, padding: "10px 12px", border: "1px dashed " + P.border, borderRadius: 8 }}>
+      <div onClick={() => setOpen(!open)} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: ".04em" }}>
+          {open ? "▾" : "▸"} 🗄 {title}
+        </span>
+        <span style={{ fontSize: 12, color: P.textDim }}>
+          {found.total} folder{found.total === 1 ? "" : "s"} on the {drives.join(" and the ")}, not shown in SharePoint
+        </span>
+      </div>
+      {open && (
+        <div style={{ marginTop: 8 }}>
+          {hint && <div style={{ fontSize: 12, color: P.textDim, marginBottom: 6 }}>{hint}</div>}
+          {shown.map((r, i) => {
+            const path = window.caDrivePath(r);
+            return (
+              <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderTop: i ? "1px solid " + P.border : "none", opacity: 0.85 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontStyle: "italic", color: P.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={path}>
+                    {areas.length > 1 && <span style={{ color: P.textDim }}>{r.area}: </span>}{window.caDriveFolderLabel(r)}
+                  </div>
+                  <div style={{ fontSize: 11, color: P.textDim }}>
+                    {r.files} file{Number(r.files) === 1 ? "" : "s"} · {window.caDriveName(r)}{day(r.modified) ? " · newest " + day(r.modified) : ""}
+                  </div>
+                </div>
+                <Btn small variant="ghost" onClick={() => copy(path)}>{copied === path ? "✓ Copied" : "📋 Copy path"}</Btn>
+              </div>
+            );
+          })}
+          {found.rows.length > 8 && (
+            <div style={{ marginTop: 6 }}>
+              <Btn small variant="ghost" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : "Show all " + found.rows.length}</Btn>
+            </div>
+          )}
+          <div style={{ fontSize: 11, color: P.textDim, marginTop: 6 }}>
+            {found.total > found.rows.length ? "The newest " + found.rows.length + " of " + found.total + " folders are listed. " : ""}
+            Paste a path into File Explorer on the office network or VPN. The list is refreshed from the drive a few times a day.
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -26491,6 +26582,8 @@ function EmailsView({ project, onChange }) {
           </Btn>
         </div>
       )}
+      <DriveFolderGhosts project={project} areas={["Emails", "Incoming"]} title="Emails and incoming files on the network drive"
+        hint="Emails archived by month and files received, as saved on the drive. They are not in the email log above." />
     </div>
   );
 }
