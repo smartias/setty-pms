@@ -129,6 +129,12 @@ browser (PMS pages) or from the connector (app permissions).
   `POST /pms-mcp/drive-browse` (`driveBrowse.ts`; README "Drive folders from
   the PMS page"), which runs as the signed-in person. Bump
   `CA_DRIVE_GHOST_VERSION` and the `?v=` in `SettyPMS.html` together.
+  The RFI and Submittals tabs also list drive folders that have NO log entry
+  ("On the network drive, not in this log"; `caDriveUnlogged`). "Log it" adds
+  one item as Unreviewed (`intakeReviewed: false`, `intake.by: "drive-folder"`)
+  with no dates, so it cannot show as overdue until a person confirms it. Keep
+  it one item per click: on 2026-12-21 about 9,300 drive items had no entry
+  (1,400 on projects that keep a log), and a folder gives no status.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

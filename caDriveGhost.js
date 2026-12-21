@@ -12,7 +12,7 @@
   // changes (the test fails if they differ). On 2026-12-21 a page that was two
   // versions newer than its cached copy of this file reported "caDriveGhost.js
   // did not load" when the new button called a function the old copy lacked.
-  var CA_DRIVE_GHOST_VERSION = "6";
+  var CA_DRIVE_GHOST_VERSION = "7";
   root.CA_DRIVE_GHOST_VERSION = CA_DRIVE_GHOST_VERSION;
 
   // How an item number is compared with the number on a drive folder. Letters
@@ -157,6 +157,65 @@
     return (n / (1024 * 1024 * 1024)).toFixed(1) + " GB";
   }
 
+  // ── Part 4: drive folders with no entry in the PMS log ──
+  // The name a folder gives its item, without the number in front:
+  // "RFI-294 MEPS Seismic Joint" -> "MEPS Seismic Joint",
+  // "220523-001-2 R2 WATTS Valves" -> "WATTS Valves", "RFI-129" -> "".
+  function caDriveTitle(row) {
+    var last = caDriveFolderLabel(row);
+    var num = String((row && row.number) || "");
+    var rest = last;
+    if (num && last.toLowerCase().indexOf(num.toLowerCase()) === 0) rest = last.slice(num.length);
+    else rest = last.replace(/^(rfi[\s#._-]*)?[0-9][0-9A-Za-z.]*(-[0-9A-Za-z.]+)*/i, "");
+    rest = rest.replace(/^[\s._\-–:]+/, "").replace(/^R[0-9]\s+(?=\S)/, "");
+    return rest.trim();
+  }
+
+  // "230529-004-0" -> "23 05 29", "284621.11-008-3" -> "28 46 21.11",
+  // "15836-007-1" -> "15836" (the old five-digit format). "" when the number
+  // does not start with a spec section.
+  function caDriveSpecSection(number) {
+    var m = /^([0-9]{6})(\.[0-9]{1,2})?(?=-|$)/.exec(String(number || "").trim());
+    if (m) return m[1].slice(0, 2) + " " + m[1].slice(2, 4) + " " + m[1].slice(4, 6) + (m[2] || "");
+    m = /^([0-9]{5})(?=-|$)/.exec(String(number || "").trim());
+    return m ? m[1] : "";
+  }
+
+  // The drive items of one kind that the log does not have, newest first.
+  // index: caDriveIndex(rows); items: the project's rfis or submittals.
+  // Each entry: { kind, number, title, rows, files, modified }.
+  function caDriveUnlogged(index, kind, items) {
+    var k = kindOf(kind);
+    var logged = {};
+    (Array.isArray(items) ? items : []).forEach(function (it) {
+      var key = caDriveKey(k, it && it.number);
+      if (key) logged[key] = true;
+    });
+    var out = [];
+    Object.keys(index || {}).forEach(function (id) {
+      if (id.indexOf(k + "|") !== 0) return;
+      if (logged[id.slice(k.length + 1)]) return;
+      var rows = index[id] || [];
+      if (!rows.length) return;
+      var title = "";
+      var modified = "";
+      rows.forEach(function (r) {
+        var t = caDriveTitle(r);
+        if (t.length > title.length) title = t;
+        if (String(r.modified || "") > modified) modified = String(r.modified || "");
+      });
+      out.push({ kind: k, number: String(rows[0].number || ""), title: title, rows: rows, files: totalFiles(rows), modified: modified });
+    });
+    out.sort(function (a, b) {
+      if (a.modified !== b.modified) return a.modified < b.modified ? 1 : -1;
+      return a.number < b.number ? 1 : a.number > b.number ? -1 : 0;
+    });
+    return out;
+  }
+
+  root.caDriveTitle = caDriveTitle;
+  root.caDriveSpecSection = caDriveSpecSection;
+  root.caDriveUnlogged = caDriveUnlogged;
   root.caDriveViewType = caDriveViewType;
   root.caDriveFileSize = caDriveFileSize;
   root.caDriveFolders = caDriveFolders;
