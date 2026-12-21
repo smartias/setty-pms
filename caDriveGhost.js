@@ -12,7 +12,7 @@
   // changes (the test fails if they differ). On 2026-12-21 a page that was two
   // versions newer than its cached copy of this file reported "caDriveGhost.js
   // did not load" when the new button called a function the old copy lacked.
-  var CA_DRIVE_GHOST_VERSION = "8";
+  var CA_DRIVE_GHOST_VERSION = "9";
   root.CA_DRIVE_GHOST_VERSION = CA_DRIVE_GHOST_VERSION;
 
   // How an item number is compared with the number on a drive folder. Letters
@@ -103,8 +103,10 @@
     // Outgoing packages carry their date in the folder name, so they go by
     // NAME: dated names first, newest date on top, then the rest A to Z. (By
     // file date, an old package copied last month jumped to the top.) Incoming
-    // and Emails go by newest file.
+    // and Emails go by newest file. The PM folder's subfolders are numbered
+    // ("01-SOW-Contracts-COs", "03-Correspondences"), so they go A to Z.
     var isOut = function (r) { return String(r.area || "").toLowerCase() === "outgoing"; };
+    var isPm = function (r) { return String(r.area || "").toLowerCase() === "project management"; };
     var cmp = function (x, y) { return x < y ? -1 : x > y ? 1 : 0; };
     list.sort(function (a, b) {
       if (isOut(a) && isOut(b)) {
@@ -113,6 +115,10 @@
         if (da !== db) return da ? -1 : 1;
         var n = da ? cmp(lb, la) : cmp(la, lb);
         if (n) return n;
+      }
+      if (isPm(a) && isPm(b)) {
+        var pa = String(a.path || "").toLowerCase(), pb = String(b.path || "").toLowerCase();
+        if (pa !== pb) return cmp(pa, pb);
       }
       return cmp(String(b.modified || ""), String(a.modified || "")) || cmp(String(b.path || ""), String(a.path || ""));
     });
