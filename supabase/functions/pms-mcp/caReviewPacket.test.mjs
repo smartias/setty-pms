@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
   caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, defaultFileSections, defaultFileWords, isSubmittalStandardsFolder,
-  listPacketFiles, PacketListingDenied,
+  listPacketFiles, PacketListingDenied, isPacketDocument,
 } from "./caReviewPacket.ts";
 
 const here = new URL("./", import.meta.url);
@@ -278,6 +278,34 @@ test("the tool is registered, counted as one record, documented and led by the s
     assert.deepEqual(r.files, DRIVE.files);
     assert.match(r.sourceNote, /could not be listed \(Graph 403: accessDenied\)/);
     assert.match(r.sourceNote, /office drive instead: 260533-021-0 Rigging Plan/);
+  });
+
+  // Production, 2026-12-21: RFI-327, RFI-332 and RFI-336 on SAPX196006.00. Each
+  // SharePoint folder held only _pms-metadata.json; the packet listed it as
+  // "1 filed file", did not ask the drive, and warned of nothing.
+  const MARKER = { itemId: "d|m", name: "_pms-metadata.json", path: "" };
+
+  test("a SharePoint folder that holds only the PMS marker file falls back to the drive, and says why", async () => {
+    const r = await listPacketFiles({ sharePoint: async () => ({ files: [MARKER], folderUrl: "https://sp/x" }), drive: async () => DRIVE });
+    assert.deepEqual(r.files, DRIVE.files);
+    assert.match(r.sourceNote, /holds no documents \(only the PMS marker file\)/);
+    assert.doesNotMatch(r.sourceNote, /is empty/);
+  });
+
+  test("the marker file is never listed as a filed file, next to real ones or alone", async () => {
+    const both = await listPacketFiles({ sharePoint: async () => ({ files: [MARKER, ...SP.files], folderUrl: "https://sp/x" }), drive: never });
+    assert.deepEqual(both.files, SP.files);
+    assert.equal(both.sourceNote, undefined);
+    const alone = await listPacketFiles({ sharePoint: async () => ({ files: [MARKER], folderUrl: "https://sp/x" }), drive: async () => null });
+    assert.deepEqual(alone.files, []);
+    assert.equal(alone.folderUrl, "https://sp/x");
+    const onDrive = await listPacketFiles({ sharePoint: null, drive: async () => ({ files: [{ itemId: "az:t", name: "Thumbs.db", path: "x" }, ...DRIVE.files], folderUrl: null }) });
+    assert.deepEqual(onDrive.files, DRIVE.files);
+  });
+
+  test("only the sidecar and OS files are left out", () => {
+    for (const n of ["_pms-metadata.json", "_PMS-Metadata.json", "Thumbs.db", "desktop.ini", ".DS_Store"]) assert.equal(isPacketDocument({ name: n }), false, n);
+    for (const n of ["email.html", "metadata.json", "336 - RFI Form.pdf", "", null]) assert.equal(isPacketDocument({ name: n }), true, String(n));
   });
 
   test("an empty SharePoint folder falls back to the drive folder too", async () => {
