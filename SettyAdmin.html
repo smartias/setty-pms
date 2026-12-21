@@ -1135,7 +1135,21 @@ async function renderBackups() {
         Last run: ${run ? `<span class="pill ${run.status === "succeeded" ? "ok" : "bad"}">${esc(run.status)}</span> ${rel(run.start_time)} — ${esc(run.return_message || "")}` : "no runs recorded yet"}
       </div>
       <div style="margin-top:10px"><button class="btn" onclick="state.backups=null;render()">↻ Refresh</button>
-      <span style="color:var(--muted);font-size:12px">Supabase's own daily whole-database backups run in addition to this (Dashboard → Database → Backups).</span></div>
+      <span style="color:var(--muted);font-size:12px">This card and the snapshots below are copies kept INSIDE the database. They do not help if the database itself is lost.</span></div>
+    </div>
+    <div class="card">
+      <div style="color:var(--muted);font-size:12px;margin-bottom:6px">OFF-SITE BACKUP (outside Supabase)</div>
+      <div style="font-size:13px;line-height:1.55">
+        Every night at 08:41 UTC the <b>Off-site backup</b> workflow on GitHub copies the database (every filed email and the project history included; three search-index tables that can be rebuilt are left out),
+        encrypts each file and uploads it to the private Cloudflare R2 bucket <code>setty-pms-backups</code>. Working since 21 Dec 2026.
+        <ul style="margin:6px 0 0 18px">
+          <li><b>Did last night run?</b> <a target="_blank" rel="noreferrer" href="https://github.com/smartias/setty-pms/actions/workflows/backup.yml">Off-site backup runs ↗</a>. A missed or failed night also emails the alert address within about 30 hours.</li>
+          <li><b>Can it be restored?</b> The <a target="_blank" rel="noreferrer" href="https://github.com/smartias/setty-pms/actions/workflows/restore-test.yml">Restore test ↗</a> loads the newest backup into a throwaway database and compares row counts with production. It runs on the 5th of each month, or on demand with "Run workflow".</li>
+          <li><b>How to restore for real:</b> <a target="_blank" rel="noreferrer" href="https://github.com/smartias/setty-pms/blob/main/docs/RESTORE.md">docs/RESTORE.md ↗</a>. A restore always goes into a new, empty database, never over production.</li>
+          <li><b>The passphrase</b> (GitHub secret <code>BACKUP_PASSPHRASE</code>) is the only thing that can read these files. Keep a copy outside GitHub where a second person can reach it.</li>
+        </ul>
+        <div style="margin-top:6px;color:var(--muted);font-size:12px">Supabase's own daily whole-database backups run in addition (Dashboard → Database → Backups).</div>
+      </div>
     </div>
     <div class="card">
       <div style="color:var(--muted);font-size:12px;margin-bottom:6px">DATED SNAPSHOTS (14-day retention)</div>
@@ -3174,7 +3188,7 @@ function renderGuide() {
         <tr><td><b>Suite sign-in</b><br><span style="color:var(--muted);font-size:12px">setty-auth.js</span></td>
             <td>App data in Supabase (projects, emails, admin tabs)</td>
             <td>Supabase Auth's <b>Azure provider</b> — "Sign in with Microsoft" redirects to the Setty tenant,
-                comes back with a short-lived JWT that auto-refreshes. Email one-time-code fallback for edge cases.
+                comes back with a short-lived JWT that auto-refreshes. Microsoft is the only way in: the email one-time-code provider was switched off in Supabase on 21 Dec 2026 (nobody had ever used it, and it would have let any address create an account).
                 One sign-in covers every app on the <code>smartias.github.io</code> origin (shared localStorage session);
                 Office taskpanes use a popup variant of the same flow.</td></tr>
         <tr><td><b>Microsoft 365 access</b><br><span style="color:var(--muted);font-size:12px">MSAL.js in the PMS &amp; add-in</span></td>
@@ -3197,51 +3211,55 @@ function renderGuide() {
         <li><b>Identity:</b> everything sensitive requires a Setty Microsoft account. Microsoft 365 content is additionally limited to each person's own permissions (delegated tokens — the app can't out-read its user).</li>
         <li><b>Database:</b> Supabase Postgres with Row-Level Security. The <i>anon key</i> that appears in the public code is a publishable key by design — the protection is RLS plus the sign-in layer, not key secrecy. The powerful <i>service-role key</i> exists only inside server-side Edge Functions, never in a browser.</li>
         <li><b>External surfaces are fail-closed and cannot change project data:</b> the Claude/MCP endpoint and the SETTYfy billing feed both reject every request without a valid credential. Neither can write project records, emails, or the register; the connector's one write tool (<code>save_knowledge</code>, 1 Sep) saves reviewed knowledge entries to the intelligence tables and nothing else. The feed token can be rotated instantly from the Integration tab.</li>
-        <li><b>Operational safety:</b> optimistic-concurrency versioning on project rows, global email de-duplication, a delete-proof email mirror with nightly dated snapshots, Supabase's own daily whole-database backups, and the filing log for auditing what the add-in wrote where.</li>
+        <li><b>Operational safety:</b> optimistic-concurrency versioning on project rows, global email de-duplication, a delete-proof email mirror with nightly dated snapshots, an <b>encrypted off-site backup every night</b> to Cloudflare R2 with a monthly automated restore test (Backups tab), Supabase's own daily whole-database backups, and the filing log for auditing what the add-in wrote where.</li>
       </ul>
-      <p style="margin-top:12px"><b>Progress updates — the security rollout.</b> <b>The Phase&nbsp;4 flip is LIVE</b> (2026-07-24). Signed-out browsers now get an empty app with a sign-in card; signed-in staff notice nothing. Phase&nbsp;5 enforcement is now <b>three capability slices in and one to go</b> (detail below, re-verified against the live database 2 Aug 2026):</p>
+      <p style="margin-top:12px"><b>Progress updates — the security rollout.</b> <b>The Phase&nbsp;4 flip is LIVE</b> (2026-07-24). Signed-out browsers now get an empty app with a sign-in card; signed-in staff notice nothing. Phase&nbsp;5 enforcement now <b>covers project records too</b>; what is left is a short list of tables any signed-in person can still write (detail below, re-checked against the live database 21 Dec 2026):</p>
       <div style="margin-top:6px">
         <div class="phaserow"><span class="pill ok">DONE</span><div><b>Phase 1 — Shared sign-in layer.</b> setty-auth.js shipped across the suite: Microsoft sign-in via Supabase Auth, auto-refresh, cross-tab and popup support. The old anon fallback still exists in code but returns no data since the flip.</div></div>
         <div class="phaserow"><span class="pill ok">FORCED BY FLIP</span><div><b>Phase 2 — Team adoption.</b> Strategy call (Sara, 7/24): flip first and let it drive sign-ins — one click, no password, the signed-out gate explains itself. The Sign-ins tab tracks the wave; expect stragglers to hit the 🔐 pill on their first post-flip filing.</div></div>
         <div class="phaserow"><span class="pill ok">DONE</span><div><b>Phase 3 — Admin console &amp; safeguards.</b> This console: sign-in roster, user/role registry, backup monitoring, filing log, integration token control — plus this guide.</div></div>
         <div class="phaserow"><span class="pill ok">LIVE 7/24</span><div><b>Phase 4 — The RLS flip.</b> Executed 2026-07-24: 68 policies across ~35 tables flipped to signed-in-only (<code>TO authenticated</code>), plus anon revoked on the analytics materialized views. Verified: anon reads return empty, anon writes are rejected, Edge Functions / MCP / billing feed unaffected (they use the server-side key). <b>Rollback</b> is captured in <code>pms_ops_snapshots</code> (row <code>phase4-rollback-2026-07-24</code>) — run its content in the SQL editor to revert everything. Post-flip fixes already shipped: the PMS signed-out gate now also covers the loader's error path (v80), and ContractExtractor — the one tool the flip inventory missed, since it lives in OneDrive — was wired to setty-auth (v41).</div></div>
-        <div class="phaserow"><span class="pill warn">LAST SLICE</span><div><b>Phase 5 — Role-based permissions.</b> The backbone is live: a 7-role taxonomy (admin, project manager, engineer, operations, accounting, contracts, marketing — plus the <i>staff</i> baseline for anyone unassigned), the editable role×capability <b>permission matrix</b>, and <b>per-project overrides</b> (e.g. lock a confidential job to its team) — all managed on the Users &amp; Roles tab and resolved in the database by <code>pms_has_cap()</code>.
-          <div style="margin-top:8px"><b>Now enforced in the database</b> <span style="color:var(--muted)">(verified 2 Aug 2026: 15 write policies across 7 tables carry <code>pms_has_cap()</code> terms)</span>:
+        <div class="phaserow"><span class="pill ok">ENFORCED</span><div><b>Phase 5 — Role-based permissions.</b> The backbone is live: an 8-role taxonomy (admin, project manager, engineer, operations, accounting, contracts, marketing, QA/QC — plus the <i>staff</i> baseline for anyone unassigned), the editable role×capability <b>permission matrix</b>, and <b>per-project overrides</b> (e.g. lock a confidential job to its team) — all managed on the Users &amp; Roles tab and resolved in the database by <code>pms_has_cap()</code>.
+          <div style="margin-top:8px"><b>Now enforced in the database</b> <span style="color:var(--muted)">(checked 21 Dec 2026: 49 policies across 25 tables carry <code>pms_has_cap()</code> terms; the main ones are below)</span>:
           <table style="margin-top:6px"><thead><tr><th>Capability</th><th>Tables it now gates</th></tr></thead><tbody>
+            <tr><td><code>projects.edit</code></td><td><code>pms_projects</code> (policy <code>pms_projects_write</code>) — scoped <i>per project number</i>, so per-project overrides apply</td></tr>
             <tr><td><code>emails.file</code></td><td><code>pms_project_emails</code> (insert/update/delete) · <code>pms_email_thread_tags</code></td></tr>
             <tr><td><code>field.report</code></td><td><code>pms_site_reports</code> · <code>pms_field_photo_sessions</code> · <code>photo_catalog</code> — the last two are scoped <i>per project number</i>, so per-project overrides bite here</td></tr>
             <tr><td><code>pipeline.edit</code></td><td><code>newsletter_campaigns</code> · <code>newsletter_subscribers</code></td></tr>
           </tbody></table></div>
-          <div style="margin-top:8px"><b>Remaining — one slice:</b> <code>projects.edit</code> on <code>pms_projects</code>. That table still carries a single permissive policy covering ALL commands with <code>USING true / WITH CHECK true</code>, so <b>any signed-in member of staff can still write any project row</b>; the matrix gates this in app UI only. Note the policy is still named <code>anon_full_pms_projects</code> — a leftover from before the Phase 4 flip. <b>The name is misleading: it is scoped <code>TO authenticated</code>, not anon.</b> Worth renaming when the capability term is attached, so the next person reading the policy list is not alarmed by it.</div></div></div>
+          <div style="margin-top:8px"><b>Remaining (access review, 21 Dec 2026):</b>
+            <ul style="margin:4px 0 0 18px">
+              <li><b>Reading is not role-gated.</b> Any signed-in person can read every project and every filed email (<code>USING true</code>). Sign-in is Microsoft-only, but the database rules themselves do not yet check for an @setty.com address.</li>
+              <li><b>18 write policies on 15 tables are still open to any signed-in person</b>, e.g. <code>pms_ar_invoices</code> (insert and delete, although <code>financials.view</code> is off for engineers), <code>pms_owner_comments</code>, <code>pms_agency_profiles</code>, <code>pms_client_preferences</code>.</li>
+              <li><b><code>pms_person_aliases</code></b> (names and email addresses) can be read without signing in.</li>
+              <li>A person with no role assigned is treated as <i>staff</i>, which includes <code>projects.edit</code>.</li>
+            </ul>
+            A database change to close these is being prepared for review; nothing here has been changed yet.</div></div></div>
       </div>
-      <p style="margin-top:14px"><b>Database advisor sweep — 2 Aug 2026.</b> Supabase's own security linter returns
-        <b>63 advisories: none at ERROR level</b>, 53 WARN and 10 INFO. What they actually are, so this list can be read
-        without alarm:</p>
+      <p style="margin-top:14px"><b>Database advisor sweep — 21 Dec 2026.</b> Supabase's own security linter returns
+        <b>nothing at ERROR level</b>. What it does list, so it can be read without alarm:</p>
       <table style="margin-top:6px"><thead><tr><th>Finding</th><th>Count</th><th>Reading</th></tr></thead><tbody>
-        <tr><td>Permissive <code>USING true</code> write policies</td><td>34</td>
-            <td><b>This is the Phase 5 remaining surface, not a new problem.</b> Every one is scoped <code>TO authenticated</code> — signed-in staff only, never anon. The tables already gated by <code>pms_has_cap()</code> above have dropped off this list; <code>pms_projects</code> is the significant one left.</td></tr>
-        <tr><td><code>SECURITY DEFINER</code> functions callable by <code>authenticated</code> / <code>anon</code></td><td>12</td>
-            <td><b>By design.</b> These are the <code>admin_*</code> RPCs plus <code>pms_has_cap()</code>, <code>my_pms_role()</code>, <code>my_pms_permissions()</code> — they have to be callable to do their job, and they <i>self-gate internally</i> (the <code>admin_*</code> ones raise <code>Admin role required</code> unless the caller's JWT email has <code>role='admin'</code>). Being callable is not being permitted.</td></tr>
-        <tr><td>Materialized views "selectable by anon or authenticated"</td><td>3</td>
-            <td><b>Stale — verified false on 2 Aug.</b> <code>pms_person_work</code>, <code>pms_project_index</code> and <code>pms_contractor_stats</code> currently carry <b>no grants at all</b> to either role; the Phase 4 revoke held. The linter flags any materialized view sitting in the API schema regardless of grants.</td></tr>
-        <tr><td>RLS enabled with no policies</td><td>10 (INFO)</td>
-            <td><b>The safe state, not a gap.</b> RLS on with zero policies denies everyone by default. These are backup and secret-holding tables (<code>pms_clients_dedup_backup</code>, <code>pms_inline_emails_backup</code>, <code>pms_integration_secrets</code>) — reachable only by the service-role key inside Edge Functions, which is what we want.</td></tr>
+        <tr><td><code>SECURITY DEFINER</code> functions callable by signed-in users</td><td>24</td>
+            <td><b>Mostly by design.</b> The <code>admin_*</code> and <code>pms_admin_*</code> RPCs, <code>pms_has_cap()</code>, <code>my_pms_role()</code> and the like have to be callable to do their job; every admin one checks <code>is_pms_admin()</code> inside. <b>None is callable without signing in.</b> About a dozen others (drive-folder and drawing lookups, QA finding updates) have no role check of their own and are on the review list.</td></tr>
+        <tr><td>Materialized views in the API schema</td><td>3</td>
+            <td><code>pms_person_work</code>, <code>pms_project_index</code> and <code>pms_contractor_stats</code> are readable by signed-in users, not by anonymous visitors. They bypass the per-project rules, which matters only once a project is marked confidential (none is today).</td></tr>
+        <tr><td>RLS enabled with no policies</td><td>19 (INFO)</td>
+            <td><b>The safe state, not a gap.</b> RLS on with zero policies denies everyone by default. These are backup, log and secret-holding tables, reachable only by the service-role key inside Edge Functions.</td></tr>
         <tr><td><code>pg_trgm</code> / <code>pg_net</code> installed in <code>public</code></td><td>2</td>
             <td>Housekeeping. Moving an extension between schemas is disruptive relative to the benefit; leave unless a review requires it.</td></tr>
-        <tr><td><code>pms_append_milestone</code> has a mutable <code>search_path</code></td><td>1</td>
-            <td>Genuine small hardening item — pin the <code>search_path</code> next time that function is touched.</td></tr>
         <tr><td>Leaked-password protection disabled</td><td>1</td>
             <td><b>Not applicable.</b> Nobody holds a PMS password — sign-in is Microsoft-only via Entra, so there is no password for HaveIBeenPwned to check.</td></tr>
       </tbody></table>
       <p style="font-size:12.5px;margin-top:8px;color:var(--muted)">Re-run this any time from the Supabase dashboard (Advisors → Security).
-        The two items actually worth acting on are the <code>projects.edit</code> slice above and the <code>search_path</code> pin.</p>
+        The linter does not list the open write policies above; those were counted directly from the policy list.
+        The <code>search_path</code> item from the August sweep is fixed.</p>
     </div>
 
     <div class="card doc" id="g-arch">
       <div class="sechead">3 · Architecture</div>
       <p>A deliberately simple stack: <b>static single-file apps</b> (no build step, no servers of our own) talking directly to
          <b>Microsoft 365</b> for content and <b>Supabase</b> for shared state. Hosting is GitHub Pages from the public
-         <code>smartias/setty-pms</code> repo — deploys are a file upload or PR merge, with no CI pipeline to break.</p>
+         <code>smartias/setty-pms</code> repo — a merge to <code>main</code> publishes the pages, applies new database migrations and deploys the Edge Functions. Every pull request runs the <b>Tests</b> workflow first (unit tests, a syntax check, line-ending and migration checks); a red run means do not merge.</p>
       <div class="archflow" style="margin-top:10px">
         <div class="archcol"><h4>Interfaces</h4>
           <div class="architem">SettyPMS.html <span>main app — React in one file</span></div>
@@ -3253,7 +3271,7 @@ function renderGuide() {
           <div class="architem">MSAL + Microsoft Graph v1.0 <span>Drive · Mail · OneNote · Teams · Calendar</span></div>
           <div class="architem">Supabase Auth <span>Azure provider — suite sign-in</span></div>
           <div class="architem">Supabase REST (PostgREST) <span>row-level-secured data API</span></div>
-          <div class="architem">Edge Functions <span>pms-mcp · pms-billing-feed · pms-user-emails · unsubscribe · rfi-submittal-autosync · pms-backfill · graph-status · pdf-render-test</span></div></div>
+          <div class="architem">Edge Functions <span>pms-mcp · pms-user-emails · proposal-draft · pms-billing-feed · unsubscribe · rfi-submittal-autosync (deployed, no longer scheduled)</span></div></div>
         <div class="archcol"><h4>Storage</h4>
           <div class="architem">Supabase Postgres <span>projects · emails · knowledge tables</span></div>
           <div class="architem">SharePoint <span>project folders · photos · templates</span></div>
@@ -3288,10 +3306,10 @@ function renderGuide() {
           <p>Field observation reports with stable item numbering and photos, filed to the project folder.</p>
           <div class="src">SiteReport.html</div></div>
         <div class="appcard"><h4>🔄 RFI / Submittal Sync<a class="applaunch" target="_blank" rel="noreferrer" href="https://smartias.github.io/setty-pms/RFISubmittalSync_Preview.html">Open ↗</a></h4>
-          <p>Parses Procore and Autodesk notification emails into the PMS's RFI and submittal logs for Construction-Administration jobs — append-only and version-guarded.</p>
+          <p>The RFI and submittal Tracker for Construction-Administration jobs: review, assign and edit logged items. New items no longer arrive here; the automatic sync and its queue are on Portal Intake.</p>
           <div class="src">RFISubmittalSync_Preview.html</div></div>
         <div class="appcard"><h4>📥 Portal Intake<a class="applaunch" target="_blank" rel="noreferrer" href="https://smartias.github.io/setty-pms/PortalIntake.html">Open ↗</a></h4>
-          <p>Read-only status of the automatic sync that logs RFIs and submittals from filed portal emails: whether it is on, what it would add next, what it has added, and which portal each project reads.</p>
+          <p>The automatic sync that reads filed Procore, Autodesk and Kahua emails every 15 minutes. It moves the status of logged items forward by itself; NEW items wait in a queue here for an admin to press "Add to log" or "Not ours". Also shows which portal each project reads.</p>
           <div class="src">PortalIntake.html</div></div>
         <div class="appcard"><h4>📄 Contract Extractor</h4>
           <p>Standalone tool that extracts client-imposed override terms from contracts issued to Setty and writes the analysis back to the project.</p>
@@ -3319,7 +3337,7 @@ function renderGuide() {
              own Edge Function.</p>
           <div class="src">Edge Functions pms-user-emails · unsubscribe</div></div>
         <div class="appcard"><h4>🤖 Claude / MCP server</h4>
-          <p>Connector that lets the team's enterprise Claude accounts search and read PMS data — 47 tools. Read-first: the write tools are scoped (<code>save_knowledge</code>, the QA findings ledger, <code>save_ca_review</code> / <code>backload_ca_item</code>, <code>file_qa_report</code>, <code>save_comment_responses</code>, <code>ensure_qaqc_folders</code>, <code>upload_document</code> for edited files in SharePoint, never under Outgoing) and none of them can edit a project record, the register, or email. Full runbook on the Claude/MCP tab.</p>
+          <p>Connector that lets the team's enterprise Claude accounts search and read PMS data — about 90 tools (Dec 2026). Read-first: the write tools are scoped (<code>save_knowledge</code>, the QA findings ledger, <code>save_ca_review</code> / <code>backload_ca_item</code>, <code>file_qa_report</code>, <code>save_comment_responses</code>, <code>ensure_qaqc_folders</code>, <code>upload_document</code> for edited files in SharePoint, never under Outgoing) and none of them can edit a project record, the register, or email. Full runbook on the Claude/MCP tab.</p>
           <div class="src">Edge Function pms-mcp</div></div>
       </div>
     </div>
@@ -3329,7 +3347,7 @@ function renderGuide() {
       <p>The knowledge layer is everything the firm <i>knows</i>, kept queryable — by the apps, and by Claude through the MCP connector.</p>
       <ul>
         <li><b>Project record</b> (<code>pms_projects</code>): status, fees, milestones, RFIs/submittals, notes with action items, contacts, contract terms, related-project grouping.</li>
-        <li><b>Email archive</b> (<code>pms_project_emails</code>): every filed email, globally de-duplicated, full bodies preserved — ~15k+ messages and growing, including back-filed mailboxes of departed staff.</li>
+        <li><b>Email archive</b> (<code>pms_project_emails</code>): every filed email, globally de-duplicated, full bodies preserved — about 36,500 messages (Dec 2026) and growing, including back-filed mailboxes of departed staff.</li>
         <li><b>Institutional intelligence tables:</b> <b>project knowledge</b> (renamed from "lessons learned", 1 Sep; entries saved through Claude carry a 💬 badge in the brief), best practices, <b>agency preferences</b> (100+ mined per-agency process rules; approved ones feed the project brief), engineering standards, expertise graph (<code>pms_person_work</code>).</li>
         <li><b>Live analytics in the database:</b> project brief, portfolio heat map, payment flags and email sentiment run as SQL functions next to the data — fast and always current.</li>
         <li><b>Microsoft 365 stores:</b> SharePoint project folders (documents, photos, metadata sidecars), per-project OneNote notebooks, and the <b>"Templates for MCP Connector"</b> folder. Dropping a Word file in makes Claude aware of it immediately with no redeploy — but that path gives Claude the template's <i>text only</i>, which is what caused the formatting drift. For a document that comes out on real letterhead the template also needs a tokenized copy; see <a class="jump" href="#g-templates">§7 Document templates</a>.</li>
@@ -3450,8 +3468,8 @@ python prep.py subagreement    # or just one</code></pre>
             <td>Repo <code>setty-pms</code> (all apps + this console; GitHub Pages serves the live site) and repo <code>setty-pms-addin</code> (the Outlook/Word add-in, also Pages-served).</td>
             <td>Public repos by design — the anon key and IDs in them are publishable; security is the sign-in layer + RLS, not secrecy.</td></tr>
         <tr><td><b>Supabase — project <code>khxmgjilwhdguuepbhne</code></b><br><span style="color:var(--muted);font-size:12px">⚠ personal org, Pro plan ($25/mo)</span></td>
-            <td>ALL shared data (projects, emails, knowledge tables), authentication, the Edge Functions (MCP, billing feed, unsubscribe…), scheduled jobs (nightly email mirror, MCP keep-warm), and the function secrets.</td>
-            <td>Dashboard → Edge Functions → Secrets holds <code>MCP_SHARED_SECRET</code>, the <code>GRAPH_*</code> credentials, and the email-sender secrets <code>RESEND_API_KEY</code> + <code>DIGEST_FROM_EMAIL</code>. Database backups: Supabase daily + our own mirror (Backups tab).</td></tr>
+            <td>ALL shared data (projects, emails, knowledge tables), authentication, the Edge Functions (MCP, billing feed, unsubscribe…), about 20 scheduled jobs (nightly in-database snapshots, the 15-minute portal intake and failure alerts, the Monday digest, MCP keep-warm), and the function secrets.</td>
+            <td>Dashboard → Edge Functions → Secrets holds <code>MCP_SHARED_SECRET</code>, the <code>GRAPH_*</code> credentials, and the email-sender secrets <code>RESEND_API_KEY</code> + <code>DIGEST_FROM_EMAIL</code>. Database backups: the nightly encrypted off-site copy in Cloudflare R2, Supabase daily, and our own in-database mirror (all on the Backups tab).</td></tr>
         <tr><td><b>Microsoft Entra — Setty tenant</b><br><span style="color:var(--muted);font-size:12px">✓ firm-owned</span></td>
             <td><b>Three</b> app registrations, renamed 28 Jul 2026 so they can be told apart:
               <table style="margin:6px 0"><thead><tr><th>Name</th><th>App (client) ID</th><th>Used by</th><th>Delegated scopes</th></tr></thead><tbody>
@@ -3475,15 +3493,15 @@ python prep.py subagreement    # or just one</code></pre>
 
       <p style="margin-top:10px"><b>How to deploy each piece:</b></p>
       <ul>
-        <li><b>PMS + satellite apps + this console:</b> edit in the git clone, push a branch, merge to <code>main</code> on <code>smartias/setty-pms</code> (or "Add files via upload" for a quick fix) — GitHub Pages publishes automatically, no build step, no CI. <b>Merge, never overwrite,</b> main.</li>
+        <li><b>PMS + satellite apps + this console:</b> edit in the git clone, push a branch, merge to <code>main</code> on <code>smartias/setty-pms</code> (or "Add files via upload" for a quick fix) — GitHub Pages publishes automatically in about a minute, no build step. The Tests workflow runs on every pull request; do not merge a red one. <b>Merge, never overwrite,</b> main.</li>
         <li><b>Outlook/Word add-in:</b> push to <code>main</code> on <code>smartias/setty-pms-addin</code>, then bump the <code>taskpane.js?v=</code> cache token in taskpane.html or Outlook keeps serving the old JS.</li>
-        <li><b>Edge Functions (MCP, billing feed…):</b> deployed with the Supabase CLI or from the dashboard. <b>Which copy is authoritative now depends on the function.</b> <code>pms-mcp</code> and <code>pms-user-emails</code> are committed to the repo under <code>supabase/functions/</code> — edit there and deploy from disk. <b style="color:var(--amber)">⚠ pms-user-emails must be deployed with <code>--no-verify-jwt</code></b> — it runs with JWT verification off so the browser CORS preflight works, and a plain deploy silently re-enables it and breaks the Admin Console welcome call and the digest cron. Since 2026-12-01 every function in use is in the repo and listed in <code>supabase/config.toml</code> (<code>unsubscribe</code>, <code>proposal-draft</code>, <code>rfi-submittal-autosync</code> and <code>pms-billing-feed</code> too), and a merge to main deploys them: edit the repo copy, never the dashboard. The unused <code>pms-backfill</code>, <code>graph-status</code> and <code>pdf-render-test</code> are archived in <code>supabase/functions-retired/</code> and can be deleted from the dashboard. Health-check after every deploy.</li>
-        <li><b>Database changes:</b> SQL migrations via the Supabase dashboard SQL editor; RLS policies and scheduled jobs live there too.</li>
+        <li><b>Edge Functions (MCP, billing feed…):</b> <b>a merge to <code>main</code> deploys them</b> (Supabase's GitHub integration); do not deploy from the dashboard. JWT verification per function is set in <code>supabase/config.toml</code> (<code>pms-user-emails</code> must stay <code>verify_jwt = false</code> or the Admin Console welcome call and the digest cron break). If a merge does not show up on the function's health link within a few minutes, run the matching “Deploy …” workflow on the Actions tab. Since 2026-12-01 every function in use is in the repo and listed in <code>supabase/config.toml</code> (<code>unsubscribe</code>, <code>proposal-draft</code>, <code>rfi-submittal-autosync</code> and <code>pms-billing-feed</code> too), and a merge to main deploys them: edit the repo copy, never the dashboard. The unused <code>pms-backfill</code>, <code>graph-status</code> and <code>pdf-render-test</code> are archived in <code>supabase/functions-retired/</code> and can be deleted from the dashboard. Health-check after every deploy.</li>
+        <li><b>Database changes:</b> a new SQL file in <code>supabase/migrations/</code>, merged to <code>main</code>; Supabase applies it on merge. <b>Do not run schema changes in the dashboard SQL editor</b>: production then disagrees with the folder and Supabase stops applying migrations at all (this happened from 30 Sep to 20 Nov 2026). RLS policies and scheduled jobs are migrations too. The SQL editor is fine for reading data.</li>
       </ul>
 
       <p style="margin-top:10px"><b>If something is broken, in order:</b></p>
       <ol>
-        <li><b>Data looks wrong / missing:</b> check the Backups tab here (email mirror + dated snapshots), then Supabase Dashboard → Database → Backups for point-in-time restore. The PMS also has a manual JSON backup/restore in its Data Tools.</li>
+        <li><b>Data looks wrong / missing:</b> check the Backups tab here (email mirror + dated snapshots; project save history is kept 30 days in <code>pms_projects_history</code>), then Supabase Dashboard → Database → Backups for point-in-time restore. If Supabase itself is lost, restore the off-site copy from Cloudflare R2 by following <code>docs/RESTORE.md</code>. The PMS also has a manual JSON backup/restore in its Data Tools.</li>
         <li><b>An app won't load:</b> check GitHub Pages status on the repo, then the browser console. The apps are static files — rolling back = reverting the file on main.</li>
         <li><b>Claude/MCP or billing feed down:</b> the Claude/MCP tab here has live health checks; function logs are in the Supabase dashboard.</li>
         <li><b>Sign-in problems:</b> Supabase Dashboard → Authentication (the Azure provider config + allowed redirect URLs) and the Entra app registrations (IT).</li>
@@ -3512,7 +3530,7 @@ python prep.py subagreement    # or just one</code></pre>
             <td>A Setty GitHub <b>organization</b>, IT among the owners — secret scanning, dependency alerts and an
                 audit log come with it. Private hosting needs a paid org plan (decision below).</td></tr>
         <tr><td><b>Cloudflare worker</b> (the Claude-connector discovery proxy)</td>
-            <td>Personal free account, <code>workers.dev</code> subdomain</td>
+            <td>Personal free account, <code>workers.dev</code> subdomain. Since 21 Dec 2026 the same account also holds the off-site backup bucket (R2, <code>setty-pms-backups</code>)</td>
             <td>A Setty Cloudflare account, <b>paid tier</b>, on a company custom domain (e.g. <code>pms.setty.com</code>)
                 — the custom-domain move was already recommended before firm-wide rollout.</td></tr>
         <tr><td><b>Database visibility</b></td><td>Supabase org, PMS admins only</td>
@@ -3639,7 +3657,7 @@ function renderMcp() {
       <div class="sechead">Current status: 6 Sep 2026</div>
       <table><thead><tr><th>Item</th><th>State</th></tr></thead><tbody>
         <tr><td>Discovery proxy (<code>mcp-proxy/</code>)</td><td><b>Live, and it is the URL to give Claude.</b> Verified end to end on 5 Aug: 14/14 checks on the full discovery chain, plus passthrough to the Edge Function confirmed. This is what unblocked org-wide sign-in after weeks of <code>{"error":"requested path is invalid"}</code>. A rate limiter is live on the proxied path (25 requests/10s per client, 429 + Retry-After, fail-open), added after a real client was observed retrying a dozen times in half a minute during an auth failure. Still on a <code>workers.dev</code> subdomain, so move it to a custom domain before firm-wide rollout (see the note above).</td></tr>
-        <tr><td>Server (<code>pms-mcp</code> Edge Function)</td><td><b>Build <code>2026-10-02-documents-drive-folders</code> (connector 1.21.0) is current in the repo, 48 tools.</b> Whether it is deployed is whatever the health link below says. Since 1.14.0 the connector reads the network drives too (Azure Files shares registered on the Regions tab; DC is drive-only, NY and BT keep a drive annex beside SharePoint), and since 1.16.0 the drawing tools index and read sets off a drive. The health link above echoes the live build string, so "is my change live?" is answerable without diffing source — trust the health link over this row if they ever disagree. Recent additions: drawings search and reference tracing, transmittal pre-flight, company/contact lookups, field-photo viewing, and the knowledge pair (full list below). The 25 Jul OAuth discovery fix remains in place: the advertised resource matches the requested scope, which was the cause of the Entra <b>9010010</b> sign-in failures.</td></tr>
+        <tr><td>Server (<code>pms-mcp</code> Edge Function)</td><td><b>The build names itself <code>deploy-&lt;n&gt;</code> since 25 Nov 2026</b>, and <code>n</code> goes up by one with every deploy (321 on 21 Dec 2026; about 90 tools). What is deployed is whatever the health link below says. Since 1.14.0 the connector reads the network drives too (Azure Files shares registered on the Regions tab; DC is drive-only, NY and BT keep a drive annex beside SharePoint), and since 1.16.0 the drawing tools index and read sets off a drive. The health link above echoes the live build string, so "is my change live?" is answerable without diffing source — trust the health link over this row if they ever disagree. Recent additions: drawings search and reference tracing, transmittal pre-flight, company/contact lookups, field-photo viewing, and the knowledge pair (full list below). The 25 Jul OAuth discovery fix remains in place: the advertised resource matches the requested scope, which was the cause of the Entra <b>9010010</b> sign-in failures.</td></tr>
         <tr><td>Knowledge write-back (1 Sep 2026)</td><td><b>Live.</b> <code>save_knowledge</code> is the connector's first and only write tool, scoped to the intelligence tables. Publishing is scoped by reach: a <b>project-scoped</b> entry publishes immediately as approved (the person telling Claude "save that" is the review; edit or remove it in the console), while <b>firm- or agency-wide</b> entries queue as suggested for review. Connector-saved entries show a 💬 badge in the project brief.</td></tr>
         <tr><td>OAuth sign-in, end to end</td><td><b>WORKS. First confirmed 5 Aug 2026, ~2:50 PM.</b> A real user signed in with a Setty
             Microsoft account through the proxy and pulled live data: full handshake on the wire (initialize 200, tools/list 200, 23 tools),
