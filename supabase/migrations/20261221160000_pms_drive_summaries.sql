@@ -8,10 +8,11 @@
 -- statement timeout" in pms_client_errors). The panel then showed nothing.
 --
 -- Now two materialized views hold the summaries for every project (about
--- 20,000 and 40,000 small rows), refreshed every 30 minutes by pg_cron
+-- 20,000 and 40,000 small rows), refreshed every hour by pg_cron
 -- (pms-drive-summaries-refresh). The two functions return the same JSON as
 -- before, read from the views. The drive index itself is only refreshed a few
--- times a day, so 30 minutes adds little staleness.
+-- times a day, so an hour adds little staleness. A refresh reads the whole
+-- index twice (about 20 s), which is why it is not more often.
 --
 -- A materialized view has no row level security, and Supabase grants new
 -- objects in public to anon and authenticated by default: both views are
@@ -169,7 +170,7 @@ begin
 
   perform cron.schedule(
     'pms-drive-summaries-refresh',
-    '7,37 * * * *',
+    '7 * * * *',
     $cmd$select public.pms_drive_summaries_refresh();$cmd$
   );
 end
