@@ -238,3 +238,23 @@ test("a submittal number gives its spec section", () => {
   assert.equal(g.caDriveSpecSection("2305291-004"), "");
   assert.equal(g.caDriveSpecSection(null), "");
 });
+
+test("caDriveSearchWords: the words a drive file search uses", () => {
+  const w = t => g.caDriveSearchWords(t).join("|");
+  assert.equal(w("  seismic   joint "), "seismic|joint");
+  assert.equal(w("M2 plan"), "M2|plan");
+  assert.equal(w("a b cd"), "", "no word of 3 or more characters");
+  assert.equal(w("ab"), "");
+  assert.equal(w(""), "");
+  assert.equal(w(null), "");
+  assert.equal(w("one two three four five six"), "one|two|three|four|five", "5 words at most");
+  assert.equal(w("x rfi"), "rfi", "a single letter is dropped");
+});
+
+test("the search migration uses the same word rule as caDriveSearchWords", () => {
+  const sql = fs.readFileSync(new URL("./supabase/migrations/20261222110000_pms_project_drive_search.sql", import.meta.url), "utf8");
+  assert.match(sql, /length\(t\.x\) >= 2/);
+  assert.match(sql, /limit 5\b/);
+  assert.match(sql, /length\(u\.x\) >= 3/);
+  assert.match(sql, /revoke all on function public\.pms_project_drive_search\(text, text\) from public, anon/);
+});

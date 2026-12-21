@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v284-drive-not-logged-list";
+    window.__appVersion = "2026-12-21-pms-v285-drive-file-search";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
-  <script src="caDriveGhost.js?v=7"></script>
+  <script src="caDriveGhost.js?v=8"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12488,6 +12488,101 @@ function DriveFolderFiles({ projectNumber, drive, folder, startOpen }) {
     </div>
   );
 }
+// Ghost rows, part 5: search one project's drive files by file name. The
+// database function pms_project_drive_search reads the connector's file index
+// (refreshed from the drive a few times a day) and returns the newest 61
+// matches; opening one lists its folder through driveBrowse for a fresh link.
+// File names only: a folder name such as "RFI-327" is not searched.
+function DriveFileSearch({ projectNumber }) {
+  const [q, setQ] = useState("");
+  const [asked, setAsked] = useState("");
+  const [rows, setRows] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [copied, setCopied] = useState("");
+  const words = typeof window.caDriveSearchWords === "function" ? window.caDriveSearchWords(q) : [];
+  const run = () => {
+    if (!words.length || loading) return;
+    const text = words.join(" ");
+    setLoading(true);
+    setError("");
+    sbFetchV2("POST", "/rest/v1/rpc/pms_project_drive_search", { p_project_number: projectNumber, p_query: text })
+      .then(r => { setRows(Array.isArray(r) ? r : []); setAsked(text); })
+      .catch(e => {
+        setRows(null);
+        setError("The search did not work. " + String((e && e.message) || e));
+        window.settyReportError?.(e, "searching drive files for a project");
+      })
+      .finally(() => setLoading(false));
+  };
+  const keyOf = r => r.drive + "|" + r.folder + "/" + r.name;
+  const openHit = async r => {
+    const viewable = typeof window.caDriveViewType === "function" && window.caDriveViewType(r.name, r.size);
+    const tab = viewable ? window.open("", "_blank") : null;
+    if (tab) { try { tab.document.title = r.name; tab.document.body.textContent = "Loading " + r.name + " from the drive…"; } catch (_) { /* the tab still loads the file */ } }
+    setBusy(keyOf(r));
+    try {
+      const listing = await driveBrowse(projectNumber, r.drive, r.folder);
+      const file = (listing.files || []).find(f => f.name === r.name);
+      if (!file) throw new Error(listing.truncated
+        ? "Its folder is too large to list here. Copy the path and open it from File Explorer."
+        : "It is no longer in that folder (the search list is refreshed a few times a day).");
+      await openDriveFile(file, tab);
+    } catch (e) {
+      if (tab) { try { tab.close(); } catch (_) { /* already closed */ } }
+      pmsNotice("Could not open " + r.name + ". " + String((e && e.message) || e));
+    } finally {
+      setBusy("");
+    }
+  };
+  const copy = path => {
+    navigator.clipboard.writeText(path).then(() => { setCopied(path); setTimeout(() => setCopied(""), 2000); })
+      .catch(() => pmsNotice("Could not copy. Select the path and copy it by hand."));
+  };
+  const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
+  const size = v => (typeof window.caDriveFileSize === "function" ? window.caDriveFileSize(v) : "");
+  const shown = (rows || []).slice(0, 60);
+  return (
+    <div>
+      <form onSubmit={e => { e.preventDefault(); run(); }} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Words in the file name, e.g. seismic joint"
+          aria-label="Search drive file names" style={{ flex: 1, fontSize: 13 }} />
+        <Btn small disabled={!words.length || loading} onClick={run}>{loading ? "Searching…" : "Search"}</Btn>
+      </form>
+      <div style={{ fontSize: 11, color: P.textDim, marginTop: 4 }}>
+        Searches the names of this project's files on the network drive, not folder names and not what is inside a file. Type at least 3 letters of one word. The list is refreshed from the drive a few times a day.
+      </div>
+      {error && <div style={{ fontSize: 12, color: P.red, marginTop: 8 }}>{error}</div>}
+      {rows && !rows.length && <div style={{ fontSize: 13, color: P.textDim, marginTop: 10 }}>No file name on the drive has "{asked}".</div>}
+      {rows && rows.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 12, color: P.textDim, marginBottom: 4 }}>
+            {rows.length > 60 ? "More than 60 files match \"" + asked + "\". The newest 60 are listed; add a word to narrow it." : rows.length + " file" + (rows.length === 1 ? "" : "s") + " for \"" + asked + "\", newest first."}
+          </div>
+          {shown.map((r, i) => {
+            const path = window.caDrivePath(r);
+            const viewable = typeof window.caDriveViewType === "function" && !!window.caDriveViewType(r.name, r.size);
+            return (
+              <div key={keyOf(r)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderTop: i ? "1px solid " + P.border : "none" }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, color: P.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.name}>{r.name}</div>
+                  <div style={{ fontSize: 11, color: P.textDim, wordBreak: "break-all" }}>{path}</div>
+                  <div style={{ fontSize: 11, color: P.textDim }}>{[size(r.size), day(r.modified)].filter(Boolean).join(" · ")}</div>
+                </div>
+                <Btn small variant="ghost" onClick={() => copy(path)} title="Copy the folder's path for File Explorer">{copied === path ? "✓ Copied" : "📋 Path"}</Btn>
+                <Btn small variant="ghost" disabled={!!busy} onClick={() => openHit(r)}
+                  title={viewable ? "Opens in a new tab, no VPN needed" : "Saves to your Downloads folder, no VPN needed"}>
+                  {busy === keyOf(r) ? "⏳ Opening…" : viewable ? "Open" : "⬇ Download"}
+                </Btn>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 // Ghost rows, part 4: RFI or submittal folders on the network drive that have
 // no entry in this log (the firm still files many items on the drive only).
 // Each can be looked at with "Show files" and added with "Log it". A logged
@@ -24771,6 +24866,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
   const [relLinkMsg, setRelLinkMsg] = useState("");
   // Pending "Lost" pick from the status dropdown, awaiting the reason modal.
   const [lostConfirm, setLostConfirm] = useState(false);
+  const [driveSearchOpen, setDriveSearchOpen] = useState(false);
   // Renaming is a deliberate action: the title is plain text until "Rename"
   // is pressed, and the new name is saved only after a confirmation that
   // shows the old and new names. It used to be a live text box that saved
@@ -25438,6 +25534,19 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
               color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap" }}>
             🗂 N: Drive Path
           </button>
+          )}
+          {String(project.projectNumber || "").trim() && (
+            <button title="Search this project's files on the network drive by file name, and open them without the VPN"
+              onClick={() => setDriveSearchOpen(true)}
+              style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
+                color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap" }}>
+              🔎 Search drive files
+            </button>
+          )}
+          {driveSearchOpen && (
+            <Modal title={"Search drive files: " + String(project.projectNumber || "").trim()} onClose={() => setDriveSearchOpen(false)} wide>
+              <DriveFileSearch projectNumber={String(project.projectNumber || "").trim()} />
+            </Modal>
           )}
           {project.status === "On Hold" && (
             <span title="On Hold projects are excluded from dashboards, the Team WBS and weekly digests until the hold is lifted."

@@ -12,7 +12,7 @@
   // changes (the test fails if they differ). On 2026-12-21 a page that was two
   // versions newer than its cached copy of this file reported "caDriveGhost.js
   // did not load" when the new button called a function the old copy lacked.
-  var CA_DRIVE_GHOST_VERSION = "7";
+  var CA_DRIVE_GHOST_VERSION = "8";
   root.CA_DRIVE_GHOST_VERSION = CA_DRIVE_GHOST_VERSION;
 
   // How an item number is compared with the number on a drive folder. Letters
@@ -213,6 +213,17 @@
     return out;
   }
 
+  // ── File-name search ───────────────────────────────────────────────────────
+  // The words a search will use, the same rule as the database function
+  // pms_project_drive_search: up to 5 words of 2 or more characters, and at
+  // least one of 3 or more (a shorter search would match nearly every file).
+  // Returns [] when the text is not enough to search with.
+  function caDriveSearchWords(text) {
+    var words = String(text == null ? "" : text).trim().split(/\s+/).filter(function (w) { return w.length >= 2; }).slice(0, 5);
+    return words.some(function (w) { return w.length >= 3; }) ? words : [];
+  }
+
+  root.caDriveSearchWords = caDriveSearchWords;
   root.caDriveTitle = caDriveTitle;
   root.caDriveSpecSection = caDriveSpecSection;
   root.caDriveUnlogged = caDriveUnlogged;
