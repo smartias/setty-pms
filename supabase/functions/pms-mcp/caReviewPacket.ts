@@ -305,13 +305,44 @@ export function resolveSheets(
   return { sheets: all.slice(0, limits.sheets), unresolved };
 }
 
+// ── Where the item's files come from ─────────────────────────────────────────
+export type PacketListing = { files: PacketFile[]; folderUrl?: string | null; note?: string; truncated?: boolean; sourceNote?: string };
+// A refusal that must not be answered by looking somewhere else: the caller
+// may not see the folder.
+export class PacketListingDenied extends Error {}
+const NO_FOLDER_NOTE = "The record has no SharePoint folder, so no attachments are filed with it. The contractor's files may be on the source email or still in the portal: ask before reviewing.";
+// The record's SharePoint folder first. When that link fails or the folder is
+// empty, the item's folder on the office drive, and the packet says so
+// (`sourceNote`). Before this, a record with a dead link got no files at all
+// while its drive folder held the whole submittal (SAPX196006.00
+// 260533-021-0, 2026-12-21). `sharePoint` is null when the record has no
+// link; `drive` resolves to null when the project has no drive.
+export async function listPacketFiles(o: {
+  sharePoint: (() => Promise<PacketListing>) | null;
+  drive: () => Promise<PacketListing | null>;
+}): Promise<PacketListing> {
+  if (!o.sharePoint) return (await o.drive()) ?? { files: [], folderUrl: null, note: NO_FOLDER_NOTE };
+  let sp: PacketListing | null = null, spError: unknown = null;
+  try { sp = await o.sharePoint(); } catch (e) { if (e instanceof PacketListingDenied) throw e; spError = e; }
+  if (sp && sp.files.length) return sp;
+  const why = sp ? "is empty" : `could not be listed (${String((spError as any)?.message ?? spError).slice(0, 160)})`;
+  let onDrive: PacketListing | null = null;
+  try { onDrive = await o.drive(); } catch (_) { onDrive = null; }
+  if (onDrive && onDrive.files.length) {
+    const folders = [...new Set(onDrive.files.map((f) => f.path).filter(Boolean))];
+    return { ...onDrive, sourceNote: `The SharePoint folder on the record ${why}. These files are from the office drive instead${folders.length ? `: ${folders.join("; ")}` : ""}. Confirm it is the right folder before relying on them.` };
+  }
+  if (sp) return sp;
+  throw spError;
+}
+
 // ── Assembly ─────────────────────────────────────────────────────────────────
 export interface PacketDeps {
   // Mark the item "Claude is reviewing" (mark_ca_review_started). Resolves to
   // the timestamp, or throws with the reason.
   markStarted?: () => Promise<string>;
   // Every file in the item's folder, all levels, with read ids.
-  listFiles: () => Promise<{ files: PacketFile[]; folderUrl?: string | null; note?: string; truncated?: boolean }>;
+  listFiles: () => Promise<PacketListing>;
   // Extracted text of one listed file (no OCR: image-only pages are reported).
   fileText: (f: PacketFile, o: { maxPages: number }) => Promise<FileText>;
   // The email the item was logged from, if the record names one.
@@ -403,6 +434,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
   if (listed.error) gaps.push("The item's folder could not be listed: " + listed.error);
   else if (!files.length) gaps.push(listed.note || "No files are filed for this item, so there is no cut sheet, sketch or form to read. Ask where the contractor's attachments are before reviewing.");
   else included.push(`${files.length} filed file(s), ${[...texts.values()].filter((t) => t && !t.error && (t.text || "").length).length} with text`);
+  if (listed.sourceNote && files.length) gaps.push(listed.sourceNote);
   if (allFiles.length > files.length || listed.truncated) gaps.push(`The folder holds more files than the ${L.filesListed} listed here; list_project_documents shows the rest.`);
   const unreadable = fileRows.filter((r) => Array.isArray(r.imageOnlyPages) && !r.text);
   if (unreadable.length) gaps.push(`${unreadable.length} file(s) are image-only (no text layer): ${unreadable.map((r) => r.name).slice(0, 4).join(", ")}. View them before relying on what they show.`);

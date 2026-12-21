@@ -886,7 +886,7 @@ What it returns, for `{projectNumber, type, number}`:
 | Key | Content |
 | --- | --- |
 | `item` | The record as `read_rfi_submittal` gives it, plus any Claude review already saved on it. |
-| `files` | Every file under the record's `spFolderUrl` (IN, OUT and the per-email folders; a drive project's CA folder instead). Up to 6 are read: `text` holds the extracted text, `imageOnlyPages` the pages with no text layer. |
+| `files` | Every file under the record's `spFolderUrl` (IN, OUT and the per-email folders; a drive project's CA folder instead; also when that link fails or the folder is empty, and then `coverage.gaps` says the files came from the drive: `listPacketFiles`). Up to 6 are read: `text` holds the extracted text, `imageOnlyPages` the pages with no text layer. |
 | `sourceEmail` | The email the record was logged from (`sourceEmailId` / `sourceEmail.recordId`), body included. |
 | `sheets` | Sheets a person confirmed on the item, plus the ones its text, email and attachments name, kept only when the current set or the drawing index knows them. Each row carries the current revision and a ready `view` argument for `view_drawing`. |
 | `reviewedAgainstSet` | One line naming the newest issued set, for `save_ca_review`. |
