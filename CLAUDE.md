@@ -122,6 +122,13 @@ browser (PMS pages) or from the connector (app permissions).
   drive when the region has one registered (NY and N:). It only steers the
   connector's folder walk (`projectStorage.ts`); PMS pages still save to
   SharePoint.
+- Files that are only on a region's network drive show in the PMS as "ghost"
+  rows (`caDriveGhost.js`; `pms_ca_drive_files`, `pms_project_drive_folders`,
+  refreshed hourly from `pms_documents`). "Show files" on a row lists the
+  folder and opens a file without the VPN through the connector's
+  `POST /pms-mcp/drive-browse` (`driveBrowse.ts`; README "Drive folders from
+  the PMS page"), which runs as the signed-in person. Bump
+  `CA_DRIVE_GHOST_VERSION` and the `?v=` in `SettyPMS.html` together.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

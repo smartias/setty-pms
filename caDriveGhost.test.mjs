@@ -164,3 +164,26 @@ test("the drive summaries are closed to signed-out and signed-in table reads", (
   assert.match(sql, /revoke all on public\.pms_drive_folder_summary from public, anon, authenticated/);
   assert.match(sql, /revoke all on function public\.pms_drive_summaries_refresh\(\) from public, anon, authenticated/);
 });
+
+test("opening a drive file: what is shown in a tab and what is downloaded", () => {
+  assert.equal(g.caDriveViewType("RFI26 - MEPS Seismic Joint.PDF", 10158818), "application/pdf");
+  assert.equal(g.caDriveViewType("photo.jpeg"), "image/jpeg");
+  assert.equal(g.caDriveViewType("notes.txt", 0), "text/plain");
+  assert.equal(g.caDriveViewType("model.rvt", 5), "");
+  assert.equal(g.caDriveViewType("Submittal Forwarded.msg"), "");
+  assert.equal(g.caDriveViewType("page.html"), "", "HTML from a drive is never rendered in the PMS origin");
+  assert.equal(g.caDriveViewType("drawing.svg"), "", "nor SVG, which can carry script");
+  assert.equal(g.caDriveViewType("huge.pdf", 200 * 1024 * 1024), "", "too big to hold in a tab");
+  assert.equal(g.caDriveViewType("no extension"), "");
+  assert.equal(g.caDriveViewType(null), "");
+});
+
+test("file sizes read like File Explorer", () => {
+  assert.equal(g.caDriveFileSize(512), "512 B");
+  assert.equal(g.caDriveFileSize(146408), "143 KB");
+  assert.equal(g.caDriveFileSize(10158818), "9.7 MB");
+  assert.equal(g.caDriveFileSize(52 * 1024 * 1024), "52 MB");
+  assert.equal(g.caDriveFileSize(3 * 1024 * 1024 * 1024), "3.0 GB");
+  assert.equal(g.caDriveFileSize(null), "");
+  assert.equal(g.caDriveFileSize("x"), "");
+});

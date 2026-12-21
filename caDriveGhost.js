@@ -12,7 +12,7 @@
   // changes (the test fails if they differ). On 2026-12-21 a page that was two
   // versions newer than its cached copy of this file reported "caDriveGhost.js
   // did not load" when the new button called a function the old copy lacked.
-  var CA_DRIVE_GHOST_VERSION = "5";
+  var CA_DRIVE_GHOST_VERSION = "6";
   root.CA_DRIVE_GHOST_VERSION = CA_DRIVE_GHOST_VERSION;
 
   // How an item number is compared with the number on a drive folder. Letters
@@ -130,6 +130,35 @@
     return last || path;
   }
 
+  // ── Part 3: opening a drive file from the browser ──
+  // The connector hands the page a download link per file (drive-browse). A
+  // type the browser can show (PDF, picture, plain text) opens in a new tab;
+  // anything else is saved to the Downloads folder. Returns the MIME type to
+  // show it with, or "" when it should be downloaded.
+  var VIEWABLE = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+    gif: "image/gif", webp: "image/webp", txt: "text/plain", csv: "text/plain", log: "text/plain" };
+  // Above this a file is downloaded even when viewable: the tab would hold it all in memory.
+  var CA_DRIVE_VIEW_MAX_BYTES = 150 * 1024 * 1024;
+  function caDriveViewType(name, size) {
+    var m = /\.([A-Za-z0-9]+)$/.exec(String(name || ""));
+    var type = m ? VIEWABLE[m[1].toLowerCase()] : "";
+    if (!type) return "";
+    if (Number(size) > CA_DRIVE_VIEW_MAX_BYTES) return "";
+    return type;
+  }
+
+  // "812 KB", "9.7 MB"; "" when the size is not known.
+  function caDriveFileSize(bytes) {
+    var n = Number(bytes);
+    if (bytes == null || bytes === "" || !isFinite(n) || n < 0) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return Math.round(n / 1024) + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + " MB";
+    return (n / (1024 * 1024 * 1024)).toFixed(1) + " GB";
+  }
+
+  root.caDriveViewType = caDriveViewType;
+  root.caDriveFileSize = caDriveFileSize;
   root.caDriveFolders = caDriveFolders;
   root.caDriveFolderLabel = caDriveFolderLabel;
   root.caDriveKey = caDriveKey;

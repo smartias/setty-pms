@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v282-drop-drive-note-button";
+    window.__appVersion = "2026-12-21-pms-v283-open-drive-files";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
-  <script src="caDriveGhost.js?v=5"></script>
+  <script src="caDriveGhost.js?v=6"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12357,10 +12357,142 @@ function DriveGhostBadge({ index, isRFI, item }) {
     </span>
   );
 }
+// Ghost rows, part 3: open a drive folder's files from the browser, no VPN.
+// The connector (POST /pms-mcp/drive-browse) lists the folder as the signed-in
+// person and returns a 15-minute download link per file. A PDF, picture or
+// text file opens in a new tab; anything else is saved to Downloads
+// (caDriveViewType in caDriveGhost.js decides). Read-only: nothing on the
+// drive can be changed from here.
+const DRIVE_BROWSE_URL = SUPABASE_URL + "/functions/v1/pms-mcp/drive-browse";
+const DRIVE_LINK_FRESH_MS = 12 * 60 * 1000;
+async function driveBrowse(projectNumber, drive, folder) {
+  await settyAuthReady;
+  const res = await fetch(DRIVE_BROWSE_URL, {
+    method: "POST",
+    headers: { "apikey": SUPABASE_ANON_KEY, "Authorization": "Bearer " + settyAuth.token(), "Content-Type": "application/json" },
+    body: JSON.stringify({ projectNumber, drive, folder }),
+  });
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !j || j.error) throw new Error((j && j.error) || ("The drive lookup answered " + res.status + "."));
+  j.at = Date.now();
+  return j;
+}
+// Opens one file from a listing. `tab` is a window opened by the click itself
+// (a browser blocks a window opened after waiting on the network).
+async function openDriveFile(file, tab) {
+  const type = typeof window.caDriveViewType === "function" ? window.caDriveViewType(file.name, file.size) : "";
+  if (!type || !tab) {
+    if (tab) tab.close();
+    const a = document.createElement("a");
+    a.href = file.url;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return;
+  }
+  try {
+    const res = await fetch(file.url);
+    if (!res.ok) {
+      const j = await res.json().catch(() => null);
+      throw new Error((j && j.error) || ("The drive answered " + res.status + "."));
+    }
+    const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type }));
+    tab.location.replace(url);
+    setTimeout(() => URL.revokeObjectURL(url), 30 * 60 * 1000);
+  } catch (e) {
+    tab.close();
+    throw e;
+  }
+}
+function DriveFolderFiles({ projectNumber, drive, folder, startOpen }) {
+  const [open, setOpen] = useState(!!startOpen);
+  const [listing, setListing] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [subOpen, setSubOpen] = useState({});
+  const load = () => {
+    setLoading(true);
+    setError("");
+    return driveBrowse(projectNumber, drive, folder)
+      .then(j => { setListing(j); return j; })
+      .catch(e => { setError(String((e && e.message) || e)); return null; })
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => { if (startOpen) load(); }, []);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next && !listing && !loading) load();
+  };
+  const openFile = async name => {
+    const first = (listing && listing.files || []).find(f => f.name === name);
+    const viewable = first && typeof window.caDriveViewType === "function" && window.caDriveViewType(first.name, first.size);
+    const tab = viewable ? window.open("", "_blank") : null;
+    if (tab) { try { tab.document.title = name; tab.document.body.textContent = "Loading " + name + " from the drive…"; } catch (_) { /* the tab still loads the file */ } }
+    setBusy(name);
+    try {
+      // Links last 15 minutes: an old listing is fetched again first.
+      const fresh = listing && Date.now() - listing.at < DRIVE_LINK_FRESH_MS ? listing : await driveBrowse(projectNumber, drive, folder);
+      if (fresh !== listing) setListing(fresh);
+      const file = (fresh.files || []).find(f => f.name === name);
+      if (!file) throw new Error("That file is no longer in the folder.");
+      await openDriveFile(file, tab);
+    } catch (e) {
+      if (tab) { try { tab.close(); } catch (_) { /* already closed */ } }
+      pmsNotice("Could not open " + name + ". " + String((e && e.message) || e));
+    } finally {
+      setBusy("");
+    }
+  };
+  const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
+  const size = v => (typeof window.caDriveFileSize === "function" ? window.caDriveFileSize(v) : "");
+  const willView = f => typeof window.caDriveViewType === "function" && !!window.caDriveViewType(f.name, f.size);
+  return (
+    <div>
+      {!startOpen && <Btn small variant="ghost" onClick={toggle}>{open ? "▾ Hide files" : "📂 Show files"}</Btn>}
+      {open && (
+        <div style={{ marginTop: 4, paddingLeft: 10, borderLeft: "2px solid " + P.border }}>
+          {loading && !listing && <div style={{ fontSize: 12, color: P.textDim }}>Reading the drive…</div>}
+          {error && (
+            <div style={{ fontSize: 12, color: P.red }}>
+              {error} <Btn small variant="ghost" onClick={load}>Try again</Btn>
+            </div>
+          )}
+          {listing && !listing.files.length && !listing.folders.length && <div style={{ fontSize: 12, color: P.textDim }}>This folder is empty on the drive.</div>}
+          {listing && listing.folders.map(sf => (
+            <div key={"d:" + sf.name} style={{ padding: "2px 0" }}>
+              <span onClick={() => setSubOpen(Object.assign({}, subOpen, { [sf.name]: !subOpen[sf.name] }))}
+                style={{ cursor: "pointer", fontSize: 12, color: P.text }}>
+                {subOpen[sf.name] ? "▾" : "▸"} 📁 {sf.name}
+              </span>
+              {subOpen[sf.name] && <DriveFolderFiles projectNumber={projectNumber} drive={drive} folder={sf.folder} startOpen={true} />}
+            </div>
+          ))}
+          {listing && listing.files.map(f => (
+            <div key={"f:" + f.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "2px 0" }}>
+              <div style={{ flex: 1, minWidth: 0, fontSize: 12, color: P.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.name}>
+                {f.name}
+                <span style={{ color: P.textDim }}>{[size(f.size), day(f.modified)].filter(Boolean).map(x => " · " + x).join("")}</span>
+              </div>
+              <Btn small variant="ghost" disabled={!!busy} onClick={() => openFile(f.name)}
+                title={willView(f) ? "Opens in a new tab" : "Saves to your Downloads folder"}>
+                {busy === f.name ? "⏳ Opening…" : willView(f) ? "Open" : "⬇ Download"}
+              </Btn>
+            </div>
+          ))}
+          {listing && listing.truncated && <div style={{ fontSize: 11, color: P.textDim }}>Only the first part of this folder is listed.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
 // In the item window, under "SharePoint Folder": where the files are on the
 // drive, the first few names, and a button that copies the path for File
-// Explorer. A browser cannot open a network drive, so there is no link.
-function DriveGhostBlock({ index, isRFI, item }) {
+// Explorer. A browser cannot open a network drive, so "Show files" lists the
+// folder through the connector instead (DriveFolderFiles).
+function DriveGhostBlock({ index, isRFI, item, projectNumber }) {
   const [copied, setCopied] = useState("");
   if (typeof window.caDriveFor !== "function") return null;
   const rows = window.caDriveFor(index, isRFI ? "rfi" : "submittal", item && item.number);
@@ -12388,11 +12520,12 @@ function DriveGhostBlock({ index, isRFI, item }) {
             <div style={{ fontSize: 12, color: P.textDim, fontStyle: "italic", marginTop: 2 }}>
               {names.join(" · ")}{more > 0 ? " · and " + more + " more" : ""}
             </div>
+            {projectNumber && <div style={{ marginTop: 4 }}><DriveFolderFiles projectNumber={projectNumber} drive={r.drive} folder={r.folder} /></div>}
           </div>
         );
       })}
       <div style={{ fontSize: 11, color: P.textDim, marginTop: 6 }}>
-        Paste the path into File Explorer on the office network or VPN. The list is refreshed from the drive a few times a day.
+        "Show files" opens them here without the VPN. Or paste the path into File Explorer on the office network or VPN. The count is refreshed from the drive a few times a day.
       </div>
     </div>
   );
@@ -12460,7 +12593,8 @@ function DriveFolderGhosts({ project, areas, title, hint }) {
           {shown.map((r, i) => {
             const path = window.caDrivePath(r);
             return (
-              <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", borderTop: i ? "1px solid " + P.border : "none", opacity: 0.85 }}>
+              <div key={r.drive + "|" + r.folder} style={{ padding: "4px 0", borderTop: i ? "1px solid " + P.border : "none", opacity: 0.9 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontStyle: "italic", color: P.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={path}>
                     {areas.length > 1 && <span style={{ color: P.textDim }}>{r.area}: </span>}{window.caDriveFolderLabel(r)}
@@ -12471,6 +12605,8 @@ function DriveFolderGhosts({ project, areas, title, hint }) {
                 </div>
                 <Btn small variant="ghost" onClick={() => copy(path)}>{copied === path ? "✓ Copied" : "📋 Copy path"}</Btn>
               </div>
+              <DriveFolderFiles projectNumber={number} drive={r.drive} folder={r.folder} />
+              </div>
             );
           })}
           {found.rows.length > 8 && (
@@ -12480,7 +12616,7 @@ function DriveFolderGhosts({ project, areas, title, hint }) {
           )}
           <div style={{ fontSize: 11, color: P.textDim, marginTop: 6 }}>
             {found.total > found.rows.length ? "The newest " + found.rows.length + " of " + found.total + " folders are listed. " : ""}
-            Paste a path into File Explorer on the office network or VPN. The list is refreshed from the drive a few times a day.
+"Show files" opens a folder here without the VPN. Or paste a path into File Explorer on the office network or VPN. The list is refreshed from the drive a few times a day.
           </div>
         </div>
       )}
@@ -13941,7 +14077,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                 </>
               )}
             </div>
-            <DriveGhostBlock index={driveGhosts} isRFI={type === "rfi"} item={form} />
+            <DriveGhostBlock index={driveGhosts} isRFI={type === "rfi"} item={form} projectNumber={String((project && project.projectNumber) || "").trim()} />
           </Field>
         </div>
 
