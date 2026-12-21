@@ -29,7 +29,7 @@ import {
   encodeAzId, decodeAzId, isAzId, listDirectory, fileProps, getFile, getFileRange, sharePathOf, relFromSharePath,
   findProjectFolderName, projectForFolderName, extOf, shareLabelClean,
   YEAR_SEG_RE, ENTITY_SEG_RE, isGroupingSegment, entityPrefixScore, yearOfProjectNumber, standardFolderName, resolveChildFolder,
-  projectNumberOfFolder, projectNameFromFolders, caKindFolders, isDisciplineFolder, folderMentionsNumber,
+  projectNumberOfFolder, projectNameFromFolders, caKindFolders, isDisciplineFolder, folderMentionsNumber, pickCaItemFolders,
 } from "./azureFiles.ts";
 // The firm Knowledgebase share (team KB): firm-wide read-only, no project gate. Pure; see knowledgebase.ts.
 import { KB_TEAM, isKbTeam, parseKbExclude, kbExcluded, walkKb, kbSearch } from "./knowledgebase.ts";
@@ -4769,8 +4769,7 @@ mcp.tool("read_rfi_submittal", {
           const team = await teamWithShares(p?.projectNumber);
           if (!team) return {};
           const r = await azureCaItems(team, String(p.projectNumber).toLowerCase().trim(), type);
-          const keys = [String(item.number || ""), String(item.specSection || "")].filter((k) => k.trim().length >= 2);
-          const matched = r.items.filter((it) => keys.some((k) => folderMentionsNumber(it.name, k))).slice(0, 3);
+          const matched = pickCaItemFolders(r.items, item.number, item.specSection);
           if (matched.length) {
             const driveFiled = [];
             for (const it of matched) driveFiled.push({ ...driveCaItemRow(it), files: await driveCaItemFiles(it) });
@@ -4966,8 +4965,7 @@ async function packetListFiles(p: any, item: any, type: "rfi" | "submittal"): Pr
   const team = await teamWithShares(p?.projectNumber);
   if (team) {
     const r = await azureCaItems(team, String(p.projectNumber).toLowerCase().trim(), type);
-    const keys = [String(item.number || ""), String(item.specSection || "")].filter((k) => k.trim().length >= 2);
-    const matched = r.items.filter((it) => keys.some((k) => folderMentionsNumber(it.name, k))).slice(0, 3);
+    const matched = pickCaItemFolders(r.items, item.number, item.specSection);
     const files: PacketFile[] = [];
     for (const it of matched) {
       for (const f of await driveCaItemFiles(it)) {

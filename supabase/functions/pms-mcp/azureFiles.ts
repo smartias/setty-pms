@@ -412,6 +412,28 @@ export function folderMentionsNumber(folderName: string, number: string): boolea
   return new RegExp("(^|\\s)" + num.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\s|$)").test(name);
 }
 
+// The drive folders that belong to ONE logged item, best evidence first: the
+// folders named with its number; else, for a submittal, the folders of the
+// same number at another revision ("260533-021-1" → "260533-021-0"); else the
+// folders that carry only its spec section. A weaker tier is used only when
+// the stronger one finds nothing: every submittal of a section shares the
+// section number, so mixing the tiers returned the first three folders of the
+// section instead of the item's own ("260533-021-0" got 001, 002 and 003).
+export function pickCaItemFolders<T extends { name: string }>(
+  folders: T[], number: unknown, specSection: unknown, max = 3,
+): T[] {
+  const usable = (v: unknown) => { const k = String(v ?? "").trim(); return k.length >= 2 ? k : ""; };
+  const num = usable(number);
+  const parts = num.split(/[-.\s]+/).filter(Boolean);
+  const base = parts.length >= 3 ? parts.slice(0, -1).join("-") : "";
+  for (const key of [num, base, usable(specSection)]) {
+    if (!key) continue;
+    const hit = folders.filter((f) => folderMentionsNumber(f.name, key));
+    if (hit.length) return hit.slice(0, max);
+  }
+  return [];
+}
+
 export function extOf(name: string): string {
   const i = name.lastIndexOf(".");
   return i > 0 ? name.slice(i + 1).toLowerCase() : "";

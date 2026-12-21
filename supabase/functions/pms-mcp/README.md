@@ -1499,8 +1499,9 @@ regions and SharePoint regions with a drive annex alike, capped at
 `CA_MAX_LISTINGS` listings), and:
 
 - `read_rfi_submittal` adds `driveFiled`: the item folder(s) whose name
-  carries the item's number or spec section (`folderMentionsNumber`, leading
-  zeros ignored), each with its files as `az:` ids for `read_document`. When
+  carries the item's number; only when none does, the same number at another
+  revision, then the spec section (`pickCaItemFolders`, leading zeros ignored;
+  the review packet uses the same rule), each with its files as `az:` ids for `read_document`. When
   folders exist but none match, `driveNote` names the CA folder ids to browse.
 - `search_rfis_submittals` with a project adds `driveOnly`: CA item folders
   no log entry matches, so they can be logged with `backload_ca_item`
