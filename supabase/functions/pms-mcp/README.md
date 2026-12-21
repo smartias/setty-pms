@@ -1684,6 +1684,29 @@ Tests: `oneNoteSection.test.mjs` builds a section byte by byte (no real notebook
 is in the repo). The parser was checked against three real sections of 22MB,
 81MB and 350MB on 2026-11-23.
 
+## Drive folders from the PMS page (`POST /pms-mcp/drive-browse`)
+
+The PMS shows which RFI, submittal, Outgoing and email folders exist only on a
+region's network drive. "Show files" on one of those rows calls this route, so
+a person can open a drive file from the browser without the VPN.
+
+- **Request:** the page's Supabase session as `Authorization: Bearer`, and
+  `{"projectNumber":"…","drive":"N","folder":"SAP/2019/<project folder>/…"}`
+  (drive label and share-relative folder exactly as `pms_ca_drive_files` /
+  `pms_project_drive_folders` return them).
+- **Answer:** `folders` (subfolders, each with the `folder` to ask for next),
+  `files` (name, size, modified, `url`), `truncated`, `linksExpireAt`. Each
+  `url` is a `/pms-mcp/file/<token>` link, the same kind `download_document`
+  mints, good for 15 minutes.
+- **Who may read what:** the route asks Supabase Auth whose token it is and
+  runs as that person. The folder must sit inside the asked project's own
+  folder on that project's region drive, and the person must be allowed to see
+  the project (`azurePathProject`, the gate `read_document` uses). Anything
+  else answers 404, the same as a folder that does not exist. The gate runs
+  again when a link is used.
+- Read-only. At most 300 entries per folder; marker and litter files are left
+  out. Pure half and tests: `driveBrowse.ts`, `driveBrowse.test.mjs`.
+
 ## Raw file access (`download_document` / `upload_document`, 1.19.0)
 
 Every tool result is text on the way into the model, so `read_document` on an

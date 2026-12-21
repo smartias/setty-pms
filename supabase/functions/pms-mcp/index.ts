@@ -51,6 +51,10 @@ import {
   type PutTokenPayload, mintFileToken, verifyFileToken, clampTtlMinutes,
   mimeFor, contentDisposition, isWritableName, isOutgoingPath, chunkRanges, UPLOAD_CHUNK_BYTES,
 } from "./fileLinks.ts";
+// Drive folders opened from the PMS page (POST /pms-mcp/drive-browse). Pure.
+import {
+  parseDriveBrowseBody, driveBrowseListing, sameProjectNumber, DRIVE_BROWSE_LINK_MINUTES,
+} from "./driveBrowse.ts";
 // A Graph 403/404 while resolving a REGION's site is a configuration fact
 // (Sites.Selected grant missing, or the row names the wrong site), not a
 // project problem; regionAccess.ts turns it into the fix. Pure; see its tests.
@@ -17795,6 +17799,88 @@ app.put("/pms-mcp/file/:token", async (c) => {
     const msg = String((e as any)?.message ?? e);
     console.warn("[file put] failed:", t.by, t.name, msg.slice(0, 200));
     return c.json({ error: `Write failed: ${msg.slice(0, 400)}` }, 502, FILE_CORS);
+  }
+});
+
+// ── Drive folders from the PMS page ──────────────────────────────────────────
+// The PMS shows which RFI, submittal, Outgoing and email folders exist only on
+// a region's network drive (pms_ca_drive_files / pms_project_drive_folders).
+// This route lets a signed-in person LIST one of those folders and OPEN its
+// files from the browser, with no VPN: it answers with the folder's files and
+// a signed, 15-minute download link for each (the same /file/<token> links
+// download_document mints).
+//
+// Auth: the page's Supabase session, checked by asking Supabase Auth who the
+// token belongs to. Everything after runs AS THAT PERSON through callerStore,
+// so the project gate (azurePathProject: the folder must sit inside a project
+// they may see, on that project's own region drive) is the one read_document
+// uses, and it runs again when each link is redeemed. Read-only: the drive SAS
+// tokens cannot write.
+const DRIVE_BROWSE_CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+// The verified email behind a Supabase session token, or null. Supabase Auth
+// checks the signature and expiry; nothing is decoded locally.
+async function supabaseSessionEmail(jwt: string): Promise<string | null> {
+  if (!jwt || jwt.split(".").length !== 3) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${jwt}` } });
+    if (!res.ok) return null;
+    const email = String((await res.json())?.email || "").trim().toLowerCase();
+    return email || null;
+  } catch (e) {
+    console.warn("[drive-browse] session check failed:", String((e as any)?.message ?? e).slice(0, 200));
+    return null;
+  }
+}
+app.options("/pms-mcp/drive-browse", (c) => c.body(null, 204, DRIVE_BROWSE_CORS));
+app.post("/pms-mcp/drive-browse", async (c) => {
+  const auth = c.req.header("Authorization") || "";
+  const email = await supabaseSessionEmail(auth.startsWith("Bearer ") ? auth.slice(7) : "");
+  if (!email) return c.json({ error: "Sign in to the PMS again, then retry." }, 401, DRIVE_BROWSE_CORS);
+  let body: unknown = {};
+  try { body = await c.req.json(); } catch { /* reported by the parser below */ }
+  const parsed = parseDriveBrowseBody(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400, DRIVE_BROWSE_CORS);
+  const { projectNumber, drive, folder } = parsed.req;
+  const notFound = () => c.json({ error: "That folder was not found on the drive for this project." }, 404, DRIVE_BROWSE_CORS);
+  try {
+    return await callerStore.run({ kind: "user", email, name: null, oid: null }, async () => {
+      const project = (await getProjectsUnfiltered()).find((p: any) => sameProjectNumber(p?.projectNumber, projectNumber));
+      const team = String(project?.team || "").toUpperCase().trim();
+      if (!project || !team) return notFound();
+      // The folder must belong to THIS project: a path under another project's
+      // folder resolves to that project and is refused here, whoever asks.
+      const gate = await azurePathProject(team, folder);
+      if (!gate.ok || !sameProjectNumber(gate.projectNumber, project.projectNumber)) return notFound();
+      const az = await azureCtxForTeam(team, drive);
+      if (!az.ok) return c.json({ error: az.error }, 502, DRIVE_BROWSE_CORS);
+      let listed;
+      try { listed = await listDirectory(az.ctx.share, folder, az.ctx.sas, { maxPages: 2 }); }
+      catch (e) {
+        const msg = String((e as any)?.message ?? e);
+        if (/not found|404|does not exist/i.test(msg)) return notFound();
+        throw e;
+      }
+      const listing = driveBrowseListing(listed.entries, folder, listed.truncated);
+      const { exp, expiresAt } = fileLinkExpiry(DRIVE_BROWSE_LINK_MINUTES);
+      const files = [];
+      for (const f of listing.files) {
+        const token = await mintFileToken({ k: "get", id: encodeAzId(team, f.path, drive), n: f.name, by: email, exp }, FILE_LINK_SECRET);
+        files.push({ name: f.name, size: f.size, modified: f.modified, mimeType: mimeFor(f.name), url: `${FILE_LINK_BASE}/${token}` });
+      }
+      console.log("[drive-browse]", email, project.projectNumber, drive, folder, files.length, "file(s)");
+      return c.json({
+        projectNumber: project.projectNumber, drive, folder,
+        folders: listing.folders, files, truncated: listing.truncated, linksExpireAt: expiresAt,
+      }, 200, DRIVE_BROWSE_CORS);
+    });
+  } catch (e) {
+    const msg = String((e as any)?.message ?? e);
+    console.warn("[drive-browse] failed:", email, projectNumber, drive, folder, msg.slice(0, 300));
+    return c.json({ error: `Could not read the drive folder: ${msg.slice(0, 300)}` }, 502, DRIVE_BROWSE_CORS);
   }
 });
 
