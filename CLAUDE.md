@@ -187,9 +187,13 @@ browser (PMS pages) or from the connector (app permissions).
   is queued, so a job's own status says nothing about the function's answer.
 - Off-site backup: the "Off-site backup" workflow (`.github/workflows/backup.yml`,
   nightly 08:41 UTC) runs `.github/scripts/backup.sh`: `pg_dump` of `public`
-  plus monthly CSV files of emails and project history, uploaded to the
-  SharePoint folder in the `BACKUP_FOLDER_URL` secret through pms-mcp
-  `/admin/backup/*` (upload sessions; paths limited by `backupExport.ts`).
+  plus monthly CSV files of emails and project history. Since 2026-12-21 each
+  file is gpg-encrypted with the `BACKUP_PASSPHRASE` repo secret and uploaded
+  to the private Cloudflare R2 bucket `setty-pms-backups` (`backup-r2.sh`,
+  `BACKUP_TARGET=r2`; it also prunes old copies and has `fetch` for a restore).
+  The older SharePoint route through pms-mcp `/admin/backup/*`
+  (`BACKUP_TARGET=sharepoint`, `backupExport.ts`) is still there but never
+  completed a run: the connector's Sites.Selected grant is read-only.
   Runs are logged in `pms_backup_runs`; a missing night alerts as
   `backup-offsite-stale`, and so does an empty table in production (a run that
   cannot reach the database cannot record itself: from 2026-11-22 to 11-29

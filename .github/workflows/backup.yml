@@ -1,17 +1,23 @@
-# Nightly off-site backup of the PMS database to SharePoint.
+# Nightly off-site backup of the PMS database to Cloudflare R2, encrypted.
 #
 # What it writes and how to restore it: docs/RESTORE.md. The work is done by
-# .github/scripts/backup.sh; files are uploaded through the connector
-# (pms-mcp /admin/backup/*), which holds the Microsoft credentials and only
-# writes into the folder named by its BACKUP_FOLDER_URL secret.
+# .github/scripts/backup.sh, which hands each file to backup-r2.sh: encrypted
+# here with BACKUP_PASSPHRASE, then uploaded to the private bucket named below.
+# (Until 2026-12-21 the target was SharePoint through the connector. That path
+# is still in backup.sh as BACKUP_TARGET=sharepoint; it never completed a run,
+# because the connector's Sites.Selected grant on the site is read-only.)
 #
-# One-time setup:
-#   1. Repo secret SUPABASE_DB_URL: Supabase dashboard -> Connect -> "Session
-#      pooler" connection string, with the database password filled in. (The
-#      direct connection is IPv6-only; GitHub's runners need the pooler.)
-#   2. Edge Function secret BACKUP_FOLDER_URL on the Supabase project: the
-#      SharePoint folder's link. Then redeploy pms-mcp ("Deploy pms-mcp").
-#   3. Run this workflow once by hand (Actions -> "Off-site backup" -> Run).
+# One-time setup (repo Settings -> Secrets and variables -> Actions):
+#   1. SUPABASE_DB_URL: Supabase dashboard -> Connect -> "Session pooler"
+#      connection string, with the database password filled in. (The direct
+#      connection is IPv6-only; GitHub's runners need the pooler.)
+#   2. R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: Cloudflare
+#      dashboard -> R2 -> Manage API tokens -> an "Object Read & Write" token
+#      limited to the bucket below. The account id is on the R2 overview page.
+#   3. BACKUP_PASSPHRASE: a long random passphrase (20+ characters). KEEP A
+#      COPY OUTSIDE GITHUB: a secret cannot be read back, and without it the
+#      backup cannot be decrypted.
+#   4. Run this workflow once by hand (Actions -> "Off-site backup" -> Run).
 #      The first run uploads every month of email (several GB) and takes longest.
 #
 # A run that fails, or a night with no run, shows up as a 'backup-offsite-stale'
@@ -37,6 +43,13 @@ jobs:
     timeout-minutes: 180
     env:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_TARGET: r2
+      R2_BUCKET: setty-pms-backups
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      # Only used by BACKUP_TARGET=sharepoint.
       PMS_MCP_URL: https://khxmgjilwhdguuepbhne.supabase.co/functions/v1/pms-mcp
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -50,6 +63,9 @@ jobs:
       - name: Install PostgreSQL 17 client
         run: |
           if [ -z "$SUPABASE_DB_URL" ]; then echo "Repo secret SUPABASE_DB_URL is not set (see the header of this file)" >&2; exit 1; fi
+          for v in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY BACKUP_PASSPHRASE; do
+            if [ -z "${!v}" ]; then echo "Repo secret $v is not set (see the header of this file)" >&2; exit 1; fi
+          done
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
@@ -61,4 +77,6 @@ jobs:
       - name: Back up
         run: |
           pg_dump --version
+          aws --version
+          gpg --version | head -1
           bash .github/scripts/backup.sh

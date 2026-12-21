@@ -3,7 +3,8 @@
 #
 #   bash .github/scripts/restore.sh <backup folder> <target database URL>
 #
-# <backup folder> is a local copy of the SharePoint backup folder, laid out as
+# <backup folder> is a local, decrypted copy of the backup (from the R2 bucket:
+# `backup-r2.sh fetch <folder>`; or the SharePoint folder), laid out as
 # the backup job writes it:
 #   core/YYYY-MM-DD/pms-core-HHMMSS.dump   the newest one is used
 #   emails/emails-YYYY-MM.csv.gz

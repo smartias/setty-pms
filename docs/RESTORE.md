@@ -1,12 +1,19 @@
 # Restoring the PMS database from the off-site backup
 
 The "Off-site backup" GitHub Actions workflow (`.github/workflows/backup.yml`)
-copies the database to a SharePoint folder every night at 08:41 UTC. This page
-says what is in that folder and how to get a working database back from it.
+copies the database to a private Cloudflare R2 bucket (`setty-pms-backups`)
+every night at 08:41 UTC. This page says what is in that bucket and how to get
+a working database back from it.
+
+Every file is encrypted before it leaves GitHub (gpg, AES-256) with the
+`BACKUP_PASSPHRASE` repo secret, and is stored with `.gpg` on the end of the
+names below. **Without that passphrase the backup cannot be read**, and GitHub
+never shows a secret again once it is saved: keep a copy of it somewhere else
+(a password manager two people can open).
 
 ## What is backed up, and what is not
 
-| In the SharePoint folder | What it is |
+| In the bucket | What it is |
 |---|---|
 | `core/YYYY-MM-DD/pms-core-HHMMSS.dump` | A `pg_dump` (custom format) of the `public` schema: every table, view, function, trigger and RLS policy, and the data of every table except the four below. One per run, never overwritten. |
 | `core/YYYY-MM-DD/manifest-HHMMSS.json` | The list of files that run wrote, their sizes, and the SHA-256 of the dump. |
@@ -14,8 +21,10 @@ says what is in that folder and how to get a working database back from it.
 | `history/history-YYYY-MM.csv.gz` | Every saved version of every project (`pms_projects_history`), per month. |
 
 Monthly files are rewritten for the current and previous month every night,
-and for every month on the 1st. SharePoint keeps the replaced copies as
-file versions.
+and for every month on the 1st. R2 keeps no file versions, so the copy a
+rewrite replaces is first kept as `previous/<folder>/<name>.gpg.<date>`.
+Each run then deletes `previous/` copies older than 35 days and `core/<day>/`
+folders older than 90 days.
 
 **Not in the backup, on purpose:**
 
@@ -38,9 +47,16 @@ Always restore into a **new, empty** database (a new Supabase project, or a
 scratch Postgres to look at the data). Never restore over production. The
 script refuses a database that already has tables.
 
-1. Download the backup folder from SharePoint to a computer with PostgreSQL 17
-   client tools (`pg_restore`, `psql`) installed. You need one `core/<day>/`
-   folder (the newest is used) and the whole `emails/` and `history/` folders.
+1. On a computer with PostgreSQL 17 client tools (`pg_restore`, `psql`), the
+   AWS CLI and `gpg` installed, download and decrypt the backup. This fetches
+   the newest `core/<day>/` folder and the whole `emails/` and `history/`
+   folders (create an R2 API token for it, or reuse the backup's):
+
+   ```bash
+   export R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=...
+   export R2_BUCKET=setty-pms-backups BACKUP_PASSPHRASE='...'
+   bash .github/scripts/backup-r2.sh fetch ./pms-backup
+   ```
 2. On a new Supabase project, enable the same extensions first
    (Dashboard → Database → Extensions): at least `vector`, `pg_trgm`, `pg_net`
    and `pg_cron`.
@@ -65,17 +81,19 @@ script refuses a database that already has tables.
 A backup that has never been restored is not yet a backup. The restore path
 was tested end to end on 2026-11-20 against a sample database: every table's
 rows and content came back identical, including emails whose subjects contain
-quotes, commas and line breaks. Repeat a restore into a scratch database
+quotes, commas and line breaks. The R2 path (encrypt, upload, download,
+decrypt, restore) was tested the same way on 2026-12-21 against a local
+S3-compatible server, not against R2 itself. Repeat a restore into a scratch database
 **every few months**, and after any large schema change.
 
 ## When the backup fails
 
 `pms-cron-alert` emails "No off-site backup has reached SharePoint in the last
-30 hours" (`backup-offsite-stale`), or, when `pms_backup_runs` has no rows at
+30 hours" (`backup-offsite-stale`; the wording predates the move to R2), or, when `pms_backup_runs` has no rows at
 all, "The off-site backup has never recorded a run" (same key; production only,
 since 2026-11-30). The second means the workflow stopped before it could reach
-the database, almost always because the repo secret `SUPABASE_DB_URL` is
-missing or wrong: read the latest run's log in GitHub Actions. Each run is recorded in
+the database, almost always because a repo secret (`SUPABASE_DB_URL`, the
+three `R2_*` ones or `BACKUP_PASSPHRASE`) is missing or wrong: read the latest run's log in GitHub Actions. Each run is recorded in
 `public.pms_backup_runs` with the files it wrote, or the error it stopped on,
 and a link to the GitHub Actions run:
 
