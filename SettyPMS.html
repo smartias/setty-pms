@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v286-drive-emails-on-top";
+    window.__appVersion = "2026-12-21-pms-v287-drive-pm-and-photos";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
-  <script src="caDriveGhost.js?v=8"></script>
+  <script src="caDriveGhost.js?v=9"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12743,7 +12743,10 @@ function loadDriveFolders(projectNumber) {
 }
 // areas: ["Outgoing"] or ["Emails", "Incoming"]. Draws nothing when the drive
 // has nothing for them.
-function DriveFolderGhosts({ project, areas, title, hint, top }) {
+// liveOnly: the row is a folder the index cannot count (the PHOTOS folder: the
+// index holds no pictures), so no file count is shown and "Show files" lists
+// it live from the drive.
+function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly }) {
   const number = String((project && project.projectNumber) || "").trim();
   const areaKey = areas.join("|");
   const [rows, setRows] = useState([]);
@@ -12790,7 +12793,7 @@ function DriveFolderGhosts({ project, areas, title, hint, top }) {
                     {areas.length > 1 && <span style={{ color: P.textDim }}>{r.area}: </span>}{window.caDriveFolderLabel(r)}
                   </div>
                   <div style={{ fontSize: 11, color: P.textDim }}>
-                    {r.files} file{Number(r.files) === 1 ? "" : "s"} · {window.caDriveName(r)}{day(r.modified) ? " · newest " + day(r.modified) : ""}
+                    {liveOnly ? "" : r.files + " file" + (Number(r.files) === 1 ? "" : "s") + " · "}{window.caDriveName(r)}{!liveOnly && day(r.modified) ? " · newest " + day(r.modified) : ""}
                   </div>
                 </div>
                 <Btn small variant="ghost" onClick={() => copy(path)}>{copied === path ? "✓ Copied" : "📋 Copy path"}</Btn>
@@ -24011,6 +24014,8 @@ function PhotosView({ project }) {
 
   return (
     <div style={{ position: "relative" }}>
+      <DriveFolderGhosts project={project} areas={["Photos"]} title="Photos folder on the network drive" top liveOnly
+        hint="The project's PHOTOS folder on the drive. Show files lists what is in it now, pictures and videos included. Photos added on this tab are saved to SharePoint, not here." />
 
       {/* ── Lightbox ── */}
       {lb && lb.items.length > 0 && (() => {
@@ -25852,6 +25857,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         )}
         {tab === "Overview" && <CurrentSetPanel project={project} />}
         {tab === "Overview" && <ProjectIntelligencePanel projectNumber={project.projectNumber} />}
+        {tab === "Overview" && <DriveFolderGhosts project={project} areas={["Project Management"]} title="Project management folder on the network drive"
+          hint="The project's PM folder on the drive: contracts and change orders, correspondence, meeting minutes, review comments." />}
         {tab === "Fee Calculator" && <FeeCalculator project={project} onChange={onUpdate} />}
         {tab === "Schedule" && <ScheduleView project={project} onChange={onUpdate} onEagerSave={onEagerSave} />}
         {tab === "Subconsultants" && <SubsView project={project} onChange={onUpdate} clients={clients} onAddClient={onAddClient} />}

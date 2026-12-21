@@ -139,6 +139,10 @@ browser (PMS pages) or from the connector (app permissions).
   with no dates, so it cannot show as overdue until a person confirms it. Keep
   it one item per click: on 2026-12-21 about 9,300 drive items had no entry
   (1,400 on projects that keep a log), and a folder gives no status.
+  The Overview tab lists the drive's PM folder (`02-<number>_PM`, one row per
+  subfolder) and the Photos tab the drive's PHOTOS folder (ONE row, listed
+  live: the index holds no pictures, so it cannot count them). Both come from
+  `pms_drive_folder_summary` (migration 20261222120000).
   "🔎 Search drive files" in the project header searches one project's drive
   files by FILE NAME (`pms_project_drive_search`, migration 20261222110000;
   folder names are not searched because only `name` has a trigram index) and

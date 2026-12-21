@@ -270,3 +270,26 @@ test("transmittal.html loads the same caDriveGhost.js version and can copy a dri
   // Never a hand-built drive link: files come from the connector's listing.
   assert.match(tx, /\/functions\/v1\/pms-mcp\/drive-browse/);
 });
+
+test("the PM folder's subfolders are listed in name order, and the Photos folder is one row", () => {
+  const rows = [
+    { area: "Project Management", drive: "N", path: "02-X_PM/05-Meeting Minutes", folder: "SAP/2019/X/02-X_PM/05-Meeting Minutes", files: 59, modified: "2026-05-01", total: 3 },
+    { area: "Project Management", drive: "N", path: "02-X_PM/01-SOW-Contracts-COs", folder: "SAP/2019/X/02-X_PM/01-SOW-Contracts-COs", files: 1, modified: "2020-01-01", total: 3 },
+    { area: "Project Management", drive: "N", path: "02-X_PM", folder: "SAP/2019/X/02-X_PM", files: 5, modified: "2026-06-01", total: 3 },
+    { area: "Photos", drive: "N", path: "05-X_PHOTOS", folder: "SAP/2019/X/05-X_PHOTOS", files: 10, modified: "2026-06-01", total: 1 },
+  ];
+  assert.deepEqual(g.caDriveFolders(rows, ["Project Management"]).rows.map(r => g.caDriveFolderLabel(r)),
+    ["02-X_PM", "01-SOW-Contracts-COs", "05-Meeting Minutes"]);
+  assert.equal(g.caDriveFolders(rows, ["Photos"]).rows.length, 1);
+
+  const dir = new URL("./supabase/migrations/", import.meta.url);
+  const file = fs.readdirSync(dir).find(f => f.endsWith("_pms_drive_folders_pm_photos.sql"));
+  const sql = fs.readFileSync(new URL(file, dir), "utf8");
+  assert.match(sql, /'Outgoing', 'Incoming', 'Emails', 'Project Management', 'Photos'/);
+  assert.match(sql, /revoke all on public\.pms_drive_folder_summary from public, anon, authenticated/);
+  assert.match(sql, /create unique index pms_drive_folder_summary_key/);
+
+  const page = fs.readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.match(page, /areas=\{\["Project Management"\]\}/);
+  assert.match(page, /areas=\{\["Photos"\]\}[^\n]*liveOnly/);
+});
