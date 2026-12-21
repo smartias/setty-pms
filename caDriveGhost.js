@@ -92,9 +92,21 @@
     var list = (Array.isArray(rows) ? rows : []).filter(function (r) {
       return r && r.drive && r.folder && Number(r.files) > 0 && want.indexOf(String(r.area || "").toLowerCase()) !== -1;
     });
+    // Outgoing packages carry their date in the folder name, so they go by
+    // NAME: dated names first, newest date on top, then the rest A to Z. (By
+    // file date, an old package copied last month jumped to the top.) Incoming
+    // and Emails go by newest file.
+    var isOut = function (r) { return String(r.area || "").toLowerCase() === "outgoing"; };
+    var cmp = function (x, y) { return x < y ? -1 : x > y ? 1 : 0; };
     list.sort(function (a, b) {
-      var d = String(b.modified || "").localeCompare(String(a.modified || ""));
-      return d || String(b.path || "").localeCompare(String(a.path || ""));
+      if (isOut(a) && isOut(b)) {
+        var la = caDriveFolderLabel(a).toLowerCase(), lb = caDriveFolderLabel(b).toLowerCase();
+        var da = /^[0-9]/.test(la), db = /^[0-9]/.test(lb);
+        if (da !== db) return da ? -1 : 1;
+        var n = da ? cmp(lb, la) : cmp(la, lb);
+        if (n) return n;
+      }
+      return cmp(String(b.modified || ""), String(a.modified || "")) || cmp(String(b.path || ""), String(a.path || ""));
     });
     var totals = {};
     list.forEach(function (r) { totals[r.area] = Math.max(totals[r.area] || 0, Number(r.total) || 0); });

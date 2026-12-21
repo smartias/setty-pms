@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v279-drive-ghost-outgoing-emails";
+    window.__appVersion = "2026-12-21-pms-v280-drive-outgoing-by-name";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12399,7 +12399,8 @@ function DriveGhostBlock({ index, isRFI, item }) {
 // Ghost rows, part 2: Outgoing packages, incoming files and archived emails on
 // the drive. These belong to no one PMS record, so the panel lists FOLDERS
 // (a dated package, a month of emails) from pms_project_drive_folders, newest
-// first. Same rules as above: one cached call per project, silent on failure.
+// first (Outgoing by folder name, the rest by newest file; caDriveGhost.js).
+// Same rules as above: one cached call per project, silent on failure.
 const _driveFolderCache = new Map();
 function loadDriveFolders(projectNumber) {
   const key = String(projectNumber || "").trim().toLowerCase();
