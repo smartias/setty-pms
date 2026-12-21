@@ -29,10 +29,21 @@ case "$DB" in
 esac
 
 # ── 1. Checksum ─────────────────────────────────────────────────────────────
-CORE="$(ls -1 "$SRC"/core/*/pms-core-*.dump 2>/dev/null | sort | tail -1 || true)"
-[ -n "$CORE" ] || { echo "No core/*/pms-core-*.dump under $SRC" >&2; exit 1; }
-MANIFEST="$(ls -1 "$(dirname "$CORE")"/manifest-*.json 2>/dev/null | sort | tail -1 || true)"
-[ -n "$MANIFEST" ] || { echo "No manifest next to $CORE" >&2; exit 1; }
+# A backup writes its manifest last, so the newest manifest names the newest
+# backup that finished. A database copy without one is from a run that stopped
+# partway: it is set aside so restore.sh uses the checked copy.
+MANIFEST="$(ls -1 "$SRC"/core/*/manifest-*.json 2>/dev/null | sort | tail -1 || true)"
+[ -n "$MANIFEST" ] || { echo "No core/*/manifest-*.json under $SRC" >&2; exit 1; }
+stamp="$(basename "$MANIFEST" .json)"; stamp="${stamp#manifest-}"
+CORE="$(dirname "$MANIFEST")/pms-core-$stamp.dump"
+[ -s "$CORE" ] || { echo "The manifest $MANIFEST has no database copy next to it" >&2; exit 1; }
+for f in "$SRC"/core/*/pms-core-*.dump; do
+  if [[ "$f" > "$CORE" ]]; then
+    mkdir -p "$SRC/unfinished"
+    mv "$f" "$SRC/unfinished/"
+    echo "Set aside $(basename "$f"): its backup run did not finish (no manifest)."
+  fi
+done
 want="$(jq -r '.core_sha256 // empty' "$MANIFEST")"
 got="$(sha256sum "$CORE" | cut -d' ' -f1)"
 [ -n "$want" ] || { echo "The manifest has no core_sha256" >&2; exit 1; }
