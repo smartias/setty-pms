@@ -182,6 +182,18 @@ export function planCostCheck(project, input, stamp) {
 // estimate is flagged on the project (project.costDocFlags) and the Schedule
 // tab asks for the figure. The match is on the file and folder NAME only: it
 // is a prompt to look, never a figure.
+//
+// Three ways in (measured on the drive index, 2026-12-21):
+//   1. the file's own name reads like an estimate ("100% DD Cost Estimate.pdf");
+//   2. it sits in the PMS's own "Cost Estimates" folder;
+//   3. it sits in a folder named for an estimate: the drive's standard
+//      "50-<number>_COST EST" folder (54 projects), "09-Cost Estimate",
+//      "Cost Estimation", or a dated folder such as
+//      "01-..._INCOMING/2020-05-27_Pre-Bid Cost Estimate". About 2,500
+//      documents on 102 projects were in such a folder under a plain name.
+// And one way out: a drawing or spec set sent TO the estimator ("100% CD Cost
+// Estimating Set_FP.pdf", ".../2026-05-18_Bid Set to Cost Estimator/Specs/...")
+// is not an estimate, whatever it is called.
 
 const COST_DOC_EXT = ["pdf", "xlsx", "xls", "xlsm", "docx", "doc", "csv"];
 const COST_DOC_STRONG = /cost est|construction (cost|budget|estimate)|probable (construction )?cost|opinion of (probable )?cost|\bopcc?\b|cost plan|cost model|bid tab|budget estimate|\bgmp\b/;
@@ -190,12 +202,30 @@ const COST_DOC_WEAK = /\bestimates?\b/;
 const COST_DOC_NEVER = /\bfees?\b|proposal|invoice/;
 const COST_DOC_NOT_WEAK = /\bloads?\b|energy|\bhours?\b|labor|schedule|\btime\b|\bflow\b|demand|\bfault\b/;
 const COST_DOC_NOT_FOLDER = /proposal|contract|invoice|billing|\bfees?\b|accounting/;
+// What goes to the estimator, in a file or folder name: the set, not the estimate.
+const COST_DOC_FOR_ESTIMATOR = /estimating|estimates? set|\bto (the )?(cost )?estimators?\b|check sets?/;
+// In a file name only: "Electrical Drawings_Cost Est.pdf", "Cost Estimate_DWGS.pdf".
+const COST_DOC_SET_NAME = /\bdwgs?\b|\bdrawings?\b|\bspecs?\b|specifications?/;
+// In a folder named for an estimate, a drawing sheet ("MD102 - FIRST FLOOR
+// PLAN") or a spec section ("260533 FL - Raceways") is part of a set.
+const COST_DOC_SHEET_OR_SPEC = /^([a-z]{1,3} ?\d{3}\b|\d{6}\b)/;
 // The folder the PMS creates under the project folder for uploaded estimates.
 export const COST_DOC_FOLDER_NAME = "Cost Estimates";
 const COST_DOC_FOLDER = /(^|\/| )cost estimates?($|\/)/;
 export const COST_DOC_FLAG_MAX = 50;
 
 const words = (v) => String(v == null ? "" : v).toLowerCase().replace(/[_\-.,()\[\]]+/g, " ").replace(/\s+/g, " ").trim();
+
+// True when one folder in the path is named for an estimate: its name ENDS in
+// "cost est", "cost estimate(s)", "cost estimation" or "... estimate(s)".
+export function isCostEstimateFolder(folderPath) {
+  return String(folderPath == null ? "" : folderPath).split(/[\\/]+/).some((raw) => {
+    const seg = words(raw);
+    if (!seg || COST_DOC_FOR_ESTIMATOR.test(seg) || COST_DOC_NOT_FOLDER.test(seg)) return false;
+    if (/\bcost est(imates?|imation)?$/.test(seg)) return true;
+    return /\bestimates?$/.test(seg) && !COST_DOC_NOT_WEAK.test(seg);
+  });
+}
 
 // doc: { name, folderPath, ext }
 export function looksLikeCostDocument(doc) {
@@ -205,12 +235,16 @@ export function looksLikeCostDocument(doc) {
   if (!COST_DOC_EXT.includes(ext)) return false;
   const name = words(raw.replace(/\.[A-Za-z0-9]+$/, ""));
   const folder = words(doc.folderPath);
-  // Anything saved in the project's "Cost Estimates" folder counts, whatever
-  // it is called: that folder is where the PMS upload puts them.
-  if (COST_DOC_FOLDER.test(folder) && !COST_DOC_NEVER.test(name)) return true;
-  if (COST_DOC_NEVER.test(name) || COST_DOC_NOT_FOLDER.test(folder)) return false;
+  if (COST_DOC_NEVER.test(name)) return false;
+  const forEstimator = COST_DOC_FOR_ESTIMATOR.test(name) || COST_DOC_SET_NAME.test(name) || COST_DOC_FOR_ESTIMATOR.test(folder);
+  const sheetOrSpec = COST_DOC_SHEET_OR_SPEC.test(name);
+  // Anything saved in a "Cost Estimates" folder counts, whatever it is called:
+  // that is where the PMS upload puts them.
+  if (COST_DOC_FOLDER.test(folder) && !forEstimator && !sheetOrSpec) return true;
+  if (COST_DOC_NOT_FOLDER.test(folder) || forEstimator) return false;
   if (COST_DOC_STRONG.test(name)) return true;
-  return COST_DOC_WEAK.test(name) && !COST_DOC_NOT_WEAK.test(name);
+  if (COST_DOC_WEAK.test(name) && !COST_DOC_NOT_WEAK.test(name)) return true;
+  return isCostEstimateFolder(doc.folderPath) && !sheetOrSpec;
 }
 
 export function costDocFlagsOf(project) {

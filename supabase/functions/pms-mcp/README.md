@@ -1048,6 +1048,18 @@ Construction Costs tab loads (`constructionCostDrift.test.mjs`).
   Both call `addCostDocument`, which flags the file as `open` with
   `manual: true`. Anything in a folder named "Cost Estimates" is also picked
   up by the sync whatever it is called.
+- Since 2026-12-21 the rule also reads the FOLDER: a document under a folder
+  named for an estimate (the drive's `50-<number>_COST EST`, "09-Cost
+  Estimate", "Cost Estimation", a dated "..._Pre-Bid Cost Estimate") counts
+  under any name, and the index query looks at `folder_path` as well as
+  `name`. A drawing or spec set sent TO the estimator ("Cost Estimating Set",
+  "Bid Set to Cost Estimator", a sheet or spec-section file name) does not.
+  Flags raised before this change are not re-judged.
+- `get_cost_estimate_packet` (`candidatesOnRelatedProjects`) and the reading
+  form of `record_construction_cost` (`costDocumentsOnRelatedProjects`) also
+  list cost documents filed under the project's Related Projects, each with
+  `filedUnderProject`. Listing only: history, totals and the nightly flags
+  stay per project.
 - The connector reads a file for a project through `costFileForProject`: in
   the file index under the project's scope, or, when the index has not seen
   it, visible to the caller (`sharePointItemVisible`) and either inside the

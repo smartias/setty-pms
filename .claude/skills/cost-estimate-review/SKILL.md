@@ -40,6 +40,12 @@ A candidate marked `attachedOnTheCostsTab` was uploaded or linked by a person
 on the PMS Construction Costs tab because the nightly sync missed it: treat it
 as the estimate to review unless the request names another.
 
+`candidatesOnRelatedProjects`, when present, lists cost documents filed under
+a related project record (`filedUnderProject`): an estimate for the whole job
+is often saved under one record only. Read one if it covers this project, say
+which record it is filed under, and save a review only on the project the
+estimate belongs to.
+
 If the estimate is not in `candidateDocuments` (the file index is refreshed
 about daily), find it with `find_document` or `list_project_documents`, or
 ask the user to add it on the Construction Costs tab ("Upload a file" or
