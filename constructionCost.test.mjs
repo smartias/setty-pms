@@ -10,6 +10,7 @@ import {
   COST_SOURCES, costLogOf, latestConstructionCost, isCostCheckMilestone, flagCostCheck,
   pendingCostChecks, skipCostCheck, planCostCheck, rfisPerMillion, costSourceLabel,
   looksLikeCostDocument, planCostDocFlags, openCostDocFlags, dismissCostDocFlag, costDocFlagsOf, COST_DOC_FLAG_MAX,
+  groupCostDocFlags, fillCostDocFlagSizes, costDocFlagKey,
   planCostEstimateReview, compareEstimates, costEstimateReviewsOf, latestCostEstimateReview, costReviewState,
   markCostReviewRequested, markCostReviewStarted, ESTIMATE_DISCIPLINES, estimateDisciplineLabel, setReviewLines,
   addCostDocument, COST_DOC_FOLDER_NAME, isCostDocumentType, costDocumentTypeError,
@@ -409,4 +410,45 @@ test("the connector looks for cost documents by folder as well as name, and on r
   assert.match(src, /folder_path\.ilike\.\*\$\{w\}\*/);
   assert.match(src, /candidatesOnRelatedProjects: onRelated/);
   assert.match(src, /costDocumentsOnRelatedProjects: onRelated/);
+});
+
+test("copies of one estimate in several folders are one line; a same-named file of another size is not", () => {
+  const f = (itemId, name, size, folderPath, webUrl) => ({ itemId, name, size, folderPath, webUrl: webUrl || null, status: "open" });
+  const flags = [
+    f("a1", "Electrical 80%.xlsx", 1000, "OUTGOING/2026-06-29"),
+    f("p1", "Plumbing 80%.xlsx", 2000, "OUTGOING/2026-06-29"),
+    f("a2", "electrical 80%.XLSX", 1000, "OUTGOING/2026-07-10"),
+    f("a3", "Electrical 80%.xlsx", 1000, "Outgoing/2026-08-28", "https://x/y"),
+    f("a4", "Electrical 80%.xlsx", 1500, "OUTGOING/2026-10-16"),   // revised, same name
+    f("n1", "Electrical 80%.xlsx", undefined, "OUTGOING/old"),      // no size yet: stands alone
+  ];
+  const g = groupCostDocFlags(flags);
+  assert.deepEqual(g.map((x) => x.itemIds), [["a1", "a2", "a3"], ["p1"], ["a4"], ["n1"]]);
+  assert.equal(g[0].flag.itemId, "a3", "the copy with a link is the one shown");
+  assert.equal(g[0].folders.length, 3);
+  assert.equal(costDocFlagKey({ name: "x.pdf" }), "");
+
+  // "Not a cost estimate" on the line closes every copy, and nothing else.
+  const p = { costDocFlags: flags };
+  const d = dismissCostDocFlag(p, g[0].itemIds);
+  assert.deepEqual(openCostDocFlags(d).map((x) => x.itemId), ["p1", "a4", "n1"]);
+  assert.equal(dismissCostDocFlag(d, g[0].itemIds), d);
+});
+
+test("another copy of a flagged file is not flagged again, and old flags get their size once", () => {
+  const now = "2026-12-21T00:00:00Z";
+  const doc = (itemId, size) => ({ itemId, name: "100% DD Cost Estimate.pdf", folderPath: "OUTGOING/" + itemId, size });
+  const first = planCostDocFlags({}, [doc("c1", 500)], now);
+  assert.equal(first.added.length, 1);
+  assert.equal(first.added[0].size, 500);
+  assert.equal(planCostDocFlags(first.project, [doc("c2", 500)], now).project, first.project, "same name and size: a copy");
+  assert.equal(planCostDocFlags(first.project, [doc("c3", 900)], now).added.length, 1, "same name, another size: a new estimate");
+  const closed = dismissCostDocFlag(first.project, "c1");
+  assert.equal(planCostDocFlags(closed, [doc("c2", 500)], now).project, closed, "a copy of a dismissed file is not asked about again");
+
+  const old = { costDocFlags: [{ itemId: "o1", name: "A.pdf", status: "open" }, { itemId: "o2", name: "A.pdf", status: "open" }, { itemId: "o3", name: "B.pdf", status: "dismissed" }] };
+  const sized = fillCostDocFlagSizes(old, { o1: 10, o2: 10 });
+  assert.deepEqual(sized.costDocFlags.map((x) => x.size), [10, 10, 0]);
+  assert.equal(groupCostDocFlags(openCostDocFlags(sized)).length, 1);
+  assert.equal(fillCostDocFlagSizes(sized, { o3: 5 }), sized, "looked up once, not again");
 });

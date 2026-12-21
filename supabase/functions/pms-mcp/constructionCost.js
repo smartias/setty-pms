@@ -254,21 +254,72 @@ export function openCostDocFlags(project) {
   return costDocFlagsOf(project).filter((f) => f.status === "open");
 }
 
-// docs: [{ itemId, name, folderPath, ext, webUrl, seenAt }] newly seen files.
+// The same estimate is often copied into several Outgoing packages, and each
+// copy is its own file with its own flag (one project had ten open flags for
+// four estimates). Two flags are the same document when the NAME and the SIZE
+// in bytes both match; a name alone is not enough, since a revised estimate is
+// often saved again under the old name. A flag with no size on it (flagged
+// before sizes were kept) stands alone until the nightly sync fills it in.
+const flagSize = (f) => { const n = Number(f && f.size); return Number.isFinite(n) && n > 0 ? n : 0; };
+export function costDocFlagKey(f) {
+  const size = flagSize(f);
+  return size ? String((f && f.name) || "").trim().toLowerCase() + "|" + size : "";
+}
+// Open flags, one entry per document: { key, flag, copies: [flag...], itemIds,
+// folders }. `flag` is the copy to show: one with a link if any has one, else
+// the first seen. The order of first appearance is kept.
+export function groupCostDocFlags(flags) {
+  const groups = [], byKey = new Map();
+  for (const f of Array.isArray(flags) ? flags : []) {
+    if (!f || !f.itemId) continue;
+    const key = costDocFlagKey(f);
+    let g = key ? byKey.get(key) : null;
+    if (!g) {
+      g = { key: key || "id:" + f.itemId, flag: f, copies: [] };
+      groups.push(g);
+      if (key) byKey.set(key, g);
+    }
+    g.copies.push(f);
+    if (!g.flag.webUrl && f.webUrl) g.flag = f;
+  }
+  return groups.map((g) => ({
+    ...g,
+    itemIds: g.copies.map((f) => f.itemId),
+    folders: g.copies.map((f) => f.folderPath).filter((v, i, a) => v && a.indexOf(v) === i),
+  }));
+}
+
+// sizes: { [itemId]: bytes }. Puts a size on each flag that has none; a flag
+// whose file is not in the list gets 0, so it is looked up once and not again.
+// Returns the SAME project when no flag changes.
+export function fillCostDocFlagSizes(project, sizes) {
+  const have = costDocFlagsOf(project);
+  if (!have.some((f) => f.size == null)) return project;
+  const m = sizes || {};
+  return { ...project, costDocFlags: have.map((f) => (f.size == null ? { ...f, size: flagSize({ size: m[f.itemId] }) } : f)) };
+}
+
+// docs: [{ itemId, name, folderPath, ext, webUrl, seenAt, size }] newly seen files.
 // Adds an open flag for each cost-looking one the project has not been asked
-// about before (an answered or dismissed file is never flagged again).
+// about before (an answered or dismissed file is never flagged again, and
+// neither is another copy of a file already flagged: same name, same size).
 // Returns { project, added }; the SAME project reference when nothing is added.
 export function planCostDocFlags(project, docs, now) {
   const have = costDocFlagsOf(project);
   const known = new Set(have.map((f) => f.itemId));
+  const knownCopies = new Set(have.map(costDocFlagKey).filter(Boolean));
   const added = [];
   for (const d of Array.isArray(docs) ? docs : []) {
     if (!d || !d.itemId || known.has(d.itemId) || !looksLikeCostDocument(d)) continue;
+    const size = flagSize(d);
+    const copyKey = costDocFlagKey({ name: str(d.name, 300), size });
+    if (copyKey && knownCopies.has(copyKey)) continue;
     known.add(d.itemId);
+    if (copyKey) knownCopies.add(copyKey);
     added.push({
       itemId: String(d.itemId), name: str(d.name, 300), folderPath: str(d.folderPath, 500) || null,
       webUrl: /^https:\/\//i.test(String(d.webUrl || "")) ? String(d.webUrl) : null,
-      seenAt: d.seenAt || now, flaggedAt: now, status: "open",
+      seenAt: d.seenAt || now, flaggedAt: now, status: "open", size,
     });
   }
   if (!added.length) return { project, added };
@@ -315,10 +366,13 @@ export function addCostDocument(project, doc, stamp) {
 }
 
 // "Not a cost estimate": close one flag without recording anything.
+// itemId: one id, or a list (every copy of one document).
 export function dismissCostDocFlag(project, itemId) {
+  const ids = Array.isArray(itemId) ? itemId : [itemId];
   const have = costDocFlagsOf(project);
-  if (!have.some((f) => f.itemId === itemId && f.status === "open")) return project;
-  return { ...project, costDocFlags: have.map((f) => (f.itemId === itemId && f.status === "open" ? { ...f, status: "dismissed" } : f)) };
+  const hit = (f) => f.status === "open" && ids.indexOf(f.itemId) !== -1;
+  if (!have.some(hit)) return project;
+  return { ...project, costDocFlags: have.map((f) => (hit(f) ? { ...f, status: "dismissed" } : f)) };
 }
 
 // ── Cost estimate reviews ────────────────────────────────────────────────────

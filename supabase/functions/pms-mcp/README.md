@@ -1055,6 +1055,13 @@ Construction Costs tab loads (`constructionCostDrift.test.mjs`).
   `name`. A drawing or spec set sent TO the estimator ("Cost Estimating Set",
   "Bid Set to Cost Estimator", a sheet or spec-section file name) does not.
   Flags raised before this change are not re-judged.
+- Copies of one estimate (the same file saved in several Outgoing packages)
+  are one document: same NAME and same SIZE in bytes (`costDocFlagKey`). A
+  flag carries `size` since 2026-12-21; the nightly sync does not flag another
+  copy of a file already flagged, and fills the size in on older flags the
+  first time it meets a project that has some (`fillCostDocFlagSizes`). The
+  Construction Costs tab shows one line per document (`groupCostDocFlags`),
+  and "Not a cost estimate" closes every copy.
 - `get_cost_estimate_packet` (`candidatesOnRelatedProjects`) and the reading
   form of `record_construction_cost` (`costDocumentsOnRelatedProjects`) also
   list cost documents filed under the project's Related Projects, each with
