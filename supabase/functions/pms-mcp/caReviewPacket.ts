@@ -317,17 +317,36 @@ const NO_FOLDER_NOTE = "The record has no SharePoint folder, so no attachments a
 // while its drive folder held the whole submittal (SAPX196006.00
 // 260533-021-0, 2026-12-21). `sharePoint` is null when the record has no
 // link; `drive` resolves to null when the project has no drive.
+//
+// A folder that holds only the PMS sidecar counts as holding nothing. The PMS
+// and the Outlook pane write _pms-metadata.json when they create a folder, so
+// a folder nobody filed into still listed "1 filed file" and the drive was
+// never asked: SAPX196006.00 RFI-327, RFI-332 and RFI-336 returned no
+// attachment and no warning while each had its files on the drive (2026-12-21).
+const PACKET_NOISE_NAMES = new Set(["_pms-metadata.json", "thumbs.db", "desktop.ini", ".ds_store"]);
+export function isPacketDocument(f: { name?: string | null }): boolean {
+  return !PACKET_NOISE_NAMES.has(String(f?.name ?? "").trim().toLowerCase());
+}
+function documentsOnly(l: PacketListing): PacketListing {
+  const files = l.files.filter(isPacketDocument);
+  return files.length === l.files.length ? l : { ...l, files };
+}
 export async function listPacketFiles(o: {
   sharePoint: (() => Promise<PacketListing>) | null;
   drive: () => Promise<PacketListing | null>;
 }): Promise<PacketListing> {
-  if (!o.sharePoint) return (await o.drive()) ?? { files: [], folderUrl: null, note: NO_FOLDER_NOTE };
+  if (!o.sharePoint) {
+    const d = await o.drive();
+    return d ? documentsOnly(d) : { files: [], folderUrl: null, note: NO_FOLDER_NOTE };
+  }
   let sp: PacketListing | null = null, spError: unknown = null;
-  try { sp = await o.sharePoint(); } catch (e) { if (e instanceof PacketListingDenied) throw e; spError = e; }
+  let listed = 0;
+  try { const raw = await o.sharePoint(); listed = raw.files.length; sp = documentsOnly(raw); }
+  catch (e) { if (e instanceof PacketListingDenied) throw e; spError = e; }
   if (sp && sp.files.length) return sp;
-  const why = sp ? "is empty" : `could not be listed (${String((spError as any)?.message ?? spError).slice(0, 160)})`;
+  const why = sp ? (listed ? "holds no documents (only the PMS marker file)" : "is empty") : `could not be listed (${String((spError as any)?.message ?? spError).slice(0, 160)})`;
   let onDrive: PacketListing | null = null;
-  try { onDrive = await o.drive(); } catch (_) { onDrive = null; }
+  try { const d = await o.drive(); onDrive = d ? documentsOnly(d) : null; } catch (_) { onDrive = null; }
   if (onDrive && onDrive.files.length) {
     const folders = [...new Set(onDrive.files.map((f) => f.path).filter(Boolean))];
     return { ...onDrive, sourceNote: `The SharePoint folder on the record ${why}. These files are from the office drive instead${folders.length ? `: ${folders.join("; ")}` : ""}. Confirm it is the right folder before relying on them.` };
