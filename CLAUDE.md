@@ -135,6 +135,10 @@ browser (PMS pages) or from the connector (app permissions).
   with no dates, so it cannot show as overdue until a person confirms it. Keep
   it one item per click: on 2026-12-21 about 9,300 drive items had no entry
   (1,400 on projects that keep a log), and a folder gives no status.
+  "🔎 Search drive files" in the project header searches one project's drive
+  files by FILE NAME (`pms_project_drive_search`, migration 20261222110000;
+  folder names are not searched because only `name` has a trigram index) and
+  opens a hit through the same drive-browse route.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
