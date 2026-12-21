@@ -2651,7 +2651,7 @@ async function renderIntegration() {
 // and pms_timesheet_load() puts the whole file in or none of it. Loading the
 // same period again replaces its hours (one row per project, date, person and
 // SOV line), so a repeat never doubles. Tables: pms_timesheet_hours,
-// pms_timesheet_loads (admin-only; migration 20261221140000).
+// pms_timesheet_loads (admin-only; migration 20261221150000).
 async function loadTimesheetLoads() {
   try {
     state.tsLoads = await sb("GET", "/rest/v1/pms_timesheet_loads?select=*&order=id.desc&limit=8") || [];
@@ -2659,7 +2659,7 @@ async function loadTimesheetLoads() {
   } catch (e) {
     state.tsLoads = [];
     state.tsLoadsError = /PGRST205|42P01|does not exist|Could not find the table/i.test(e.message)
-      ? "The timesheet tables are not in the database yet (migration 20261221140000 has not been applied)."
+      ? "The timesheet tables are not in the database yet (migration 20261221150000 has not been applied)."
       : "Could not read earlier loads: " + e.message;
   }
 }
