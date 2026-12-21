@@ -71,7 +71,9 @@ put() { # <local file> <remote path>
   case "$remote" in
     emails/*|history/*)
       if [ -n "$(remote_size "$remote")" ]; then
-        s3 s3 cp --only-show-errors "s3://$R2_BUCKET/$remote" "s3://$R2_BUCKET/previous/$remote.$(date -u +%F)"
+        # --copy-props none: without it the copy first asks for the file's
+        # tags, which R2 does not support ("GetObjectTagging not implemented").
+        s3 s3 cp --only-show-errors --copy-props none "s3://$R2_BUCKET/$remote" "s3://$R2_BUCKET/previous/$remote.$(date -u +%F)"
       fi ;;
   esac
   s3 s3 cp --only-show-errors "$enc" "s3://$R2_BUCKET/$remote"
