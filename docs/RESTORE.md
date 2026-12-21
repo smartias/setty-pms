@@ -83,8 +83,23 @@ was tested end to end on 2026-11-20 against a sample database: every table's
 rows and content came back identical, including emails whose subjects contain
 quotes, commas and line breaks. The R2 path (encrypt, upload, download,
 decrypt, restore) was tested the same way on 2026-12-21 against a local
-S3-compatible server, not against R2 itself. Repeat a restore into a scratch database
-**every few months**, and after any large schema change.
+S3-compatible server, not against R2 itself.
+
+The **"Restore test"** workflow (`.github/workflows/restore-test.yml`) repeats
+that proof against the real bucket. It downloads the newest backup, decrypts
+it, checks it against its checksum, restores it with `restore.sh` into an
+empty throwaway database inside the run, and compares row counts with
+production (which it only counts). Start it from Actions -> "Restore test" ->
+Run workflow; it also runs on the 5th of every month. The table is on the
+run's Summary page. It fails when the restore fails or when projects, filed
+emails or project history come back more than 5% short. Run it after any large
+schema change.
+
+Two things it does not prove: that the passphrase is written down somewhere
+outside GitHub (the run uses the stored secret), and that a brand-new Supabase
+project accepts the restore exactly as the throwaway database does. The
+throwaway one is Supabase's database image with production's extensions and a
+stand-in for `auth.jwt()` added (`restore-test-prep.sql`).
 
 ## When the backup fails
 

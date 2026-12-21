@@ -198,7 +198,11 @@ browser (PMS pages) or from the connector (app permissions).
   `backup-offsite-stale`, and so does an empty table in production (a run that
   cannot reach the database cannot record itself: from 2026-11-22 to 11-29
   every run failed on a missing `SUPABASE_DB_URL` repo secret, silently). Restore: `docs/RESTORE.md` and
-  `.github/scripts/restore.sh` (refuses a non-empty database). A new big table
+  `.github/scripts/restore.sh` (refuses a non-empty database). The "Restore
+  test" workflow (`restore-test.yml`, by hand or the 5th of each month) restores
+  the newest backup into a throwaway database inside the run and compares row
+  counts with production; a change to `restore.sh` or `backup-r2.sh` runs it on
+  the PR. A new big table
   with rebuildable data belongs in the `--exclude-table-data` list.
 - "The Outlook pane is slow / hung": read `pms_addin_telemetry` (one row per
   pane save: `total_ms`, `steps`, per-request `calls`). The migration that
