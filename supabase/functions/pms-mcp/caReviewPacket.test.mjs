@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
   caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, defaultFileSections, defaultFileWords, isSubmittalStandardsFolder,
+  listPacketFiles, PacketListingDenied,
 } from "./caReviewPacket.ts";
 
 const here = new URL("./", import.meta.url);
@@ -259,3 +260,57 @@ test("the tool is registered, counted as one record, documented and led by the s
   assert.match(skill, /`get_ca_review_packet`/);
   assert.ok(skill.indexOf("`get_ca_review_packet`") < skill.indexOf("`read_rfi_submittal` (project + type + number)"), "the packet is named before the piecemeal reads");
 });
+
+// ── SharePoint first, the office drive when that fails or is empty ──────────
+// Production, 2026-12-21: SAPX196006.00 260533-021-0 had a dead SharePoint link
+// on the record and six files in its drive folder; the packet returned none.
+{
+  const SP = { files: [{ itemId: "d|1", name: "cut sheet.pdf", path: "IN" }], folderUrl: "https://sp/x" };
+  const DRIVE = { files: [{ itemId: "az:1", name: "260533-021 Rigging Plan.pdf", path: "260533-021-0 Rigging Plan" }], folderUrl: null };
+  const never = async () => { throw new Error("the drive must not be asked"); };
+
+  test("files in the SharePoint folder are used as they are, and the drive is not asked", async () => {
+    assert.deepEqual(await listPacketFiles({ sharePoint: async () => SP, drive: never }), SP);
+  });
+
+  test("a SharePoint link that fails falls back to the drive folder, and says so", async () => {
+    const r = await listPacketFiles({ sharePoint: async () => { throw new Error("Graph 403: accessDenied"); }, drive: async () => DRIVE });
+    assert.deepEqual(r.files, DRIVE.files);
+    assert.match(r.sourceNote, /could not be listed \(Graph 403: accessDenied\)/);
+    assert.match(r.sourceNote, /office drive instead: 260533-021-0 Rigging Plan/);
+  });
+
+  test("an empty SharePoint folder falls back to the drive folder too", async () => {
+    const r = await listPacketFiles({ sharePoint: async () => ({ files: [], folderUrl: "https://sp/x" }), drive: async () => DRIVE });
+    assert.deepEqual(r.files, DRIVE.files);
+    assert.match(r.sourceNote, /is empty/);
+  });
+
+  test("nothing on the drive either: the SharePoint outcome stands", async () => {
+    const boom = new Error("Graph 403: accessDenied");
+    for (const drive of [async () => null, async () => ({ files: [], note: "No folder under CA" }), async () => { throw new Error("drive down"); }]) {
+      await assert.rejects(listPacketFiles({ sharePoint: async () => { throw boom; }, drive }), boom);
+      const empty = { files: [], folderUrl: "https://sp/x" };
+      assert.equal(await listPacketFiles({ sharePoint: async () => empty, drive }), empty);
+    }
+  });
+
+  test("a folder the caller may not see is never answered from the drive", async () => {
+    await assert.rejects(
+      listPacketFiles({ sharePoint: async () => { throw new PacketListingDenied("not visible to this caller"); }, drive: never }),
+      PacketListingDenied);
+  });
+
+  test("no SharePoint link: the drive, or the note that nothing is filed", async () => {
+    assert.equal(await listPacketFiles({ sharePoint: null, drive: async () => DRIVE }), DRIVE);
+    const none = await listPacketFiles({ sharePoint: null, drive: async () => null });
+    assert.deepEqual(none.files, []);
+    assert.match(none.note, /no SharePoint folder/);
+  });
+
+  test("the packet carries the fallback note with the files", async () => {
+    const { d } = deps({ listFiles: async () => ({ ...DRIVE, sourceNote: "The SharePoint folder on the record is empty. These files are from the office drive instead." }) });
+    const out = await buildCaReviewPacket(d, ARGS);
+    assert.ok(out.coverage.gaps.some((g) => /from the office drive instead/.test(g)));
+  });
+}

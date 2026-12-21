@@ -166,7 +166,7 @@ import {
   addDays, nextFollowupAfter, toneForReminder, daysOutstanding, isDue,
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
-import { buildCaReviewPacket, isSubmittalStandardsFolder, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
+import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
   ZIP_MAX_BYTES, parseZipMemberId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
 } from "./zipMembers.ts";
@@ -4936,48 +4936,53 @@ async function packetBytesToText(name: string, key: string, bytes: Uint8Array, o
 // Every file under the item's folder. SharePoint: the record's spFolderUrl,
 // walked through IN / OUT / the per-email folders. A project on the office
 // drive: the item's folder(s) under CA, the same match read_rfi_submittal makes.
-async function packetListFiles(p: any, item: any, type: "rfi" | "submittal"): Promise<{ files: PacketFile[]; folderUrl?: string | null; note?: string; truncated?: boolean }> {
+async function packetListFiles(p: any, item: any, type: "rfi" | "submittal"): Promise<PacketListing> {
   const url = String(item?.spFolderUrl || "").trim();
-  if (/^https:\/\//i.test(url)) {
-    const root = await graphGet(`/shares/${encodeURIComponent(shareToken(url))}/driveItem?$select=id,name,folder,webUrl,parentReference`);
-    const drive = root?.parentReference?.driveId;
-    if (!root?.id || !drive) throw new Error("the folder link on the record did not resolve");
-    if (!root.folder) throw new Error("the folder link on the record points at a file, not a folder");
-    const gate = await sharePointItemVisible(drive, root);
-    if (!gate.ok) throw new Error("the item's folder is not visible to this caller");
-    const files: PacketFile[] = [];
-    const queue: Array<{ id: string; path: string; depth: number }> = [{ id: root.id, path: "", depth: 0 }];
-    let listings = 0, truncated = false;
-    while (queue.length) {
-      const f = queue.shift()!;
-      if (listings >= PACKET_FOLDER_LISTINGS) { truncated = true; break; }
-      listings++;
-      const r = await listChildren(`/drives/${drive}/items/${encodeURIComponent(f.id)}/children?$select=id,name,size,folder,file,lastModifiedDateTime,webUrl&$top=200`);
-      truncated = truncated || r.truncated;
-      for (const c of r.value) {
-        const path = f.path ? `${f.path}/${c.name}` : String(c.name);
-        if (c.folder) { if (f.depth < 3) queue.push({ id: c.id, path, depth: f.depth + 1 }); else truncated = true; }
-        else files.push({ itemId: `${drive}|${c.id}`, name: c.name, path: f.path, size: c.size ?? null, modified: c.lastModifiedDateTime ?? null, webUrl: c.webUrl ?? null, ext: extOf(c.name) });
-      }
+  return listPacketFiles({
+    sharePoint: /^https:\/\//i.test(url) ? () => packetListSharePoint(url) : null,
+    drive: () => packetListDrive(p, item, type),
+  });
+}
+async function packetListSharePoint(url: string): Promise<PacketListing> {
+  const root = await graphGet(`/shares/${encodeURIComponent(shareToken(url))}/driveItem?$select=id,name,folder,webUrl,parentReference`);
+  const drive = root?.parentReference?.driveId;
+  if (!root?.id || !drive) throw new Error("the folder link on the record did not resolve");
+  if (!root.folder) throw new Error("the folder link on the record points at a file, not a folder");
+  const gate = await sharePointItemVisible(drive, root);
+  if (!gate.ok) throw new PacketListingDenied("the item's folder is not visible to this caller");
+  const files: PacketFile[] = [];
+  const queue: Array<{ id: string; path: string; depth: number }> = [{ id: root.id, path: "", depth: 0 }];
+  let listings = 0, truncated = false;
+  while (queue.length) {
+    const f = queue.shift()!;
+    if (listings >= PACKET_FOLDER_LISTINGS) { truncated = true; break; }
+    listings++;
+    const r = await listChildren(`/drives/${drive}/items/${encodeURIComponent(f.id)}/children?$select=id,name,size,folder,file,lastModifiedDateTime,webUrl&$top=200`);
+    truncated = truncated || r.truncated;
+    for (const c of r.value) {
+      const path = f.path ? `${f.path}/${c.name}` : String(c.name);
+      if (c.folder) { if (f.depth < 3) queue.push({ id: c.id, path, depth: f.depth + 1 }); else truncated = true; }
+      else files.push({ itemId: `${drive}|${c.id}`, name: c.name, path: f.path, size: c.size ?? null, modified: c.lastModifiedDateTime ?? null, webUrl: c.webUrl ?? null, ext: extOf(c.name) });
     }
-    return { files, folderUrl: url, truncated };
   }
+  return { files, folderUrl: url, truncated };
+}
+// null when the project's region has no office drive.
+async function packetListDrive(p: any, item: any, type: "rfi" | "submittal"): Promise<PacketListing | null> {
   const team = await teamWithShares(p?.projectNumber);
-  if (team) {
-    const r = await azureCaItems(team, String(p.projectNumber).toLowerCase().trim(), type);
-    const matched = pickCaItemFolders(r.items, item.number, item.specSection);
-    const files: PacketFile[] = [];
-    for (const it of matched) {
-      for (const f of await driveCaItemFiles(it)) {
-        files.push({ itemId: String(f.itemId), name: String(f.name), path: it.name, size: (f.size as number) ?? null, modified: (f.modified as string) ?? null, ext: String(f.ext || extOf(String(f.name))) });
-      }
+  if (!team) return null;
+  const r = await azureCaItems(team, String(p.projectNumber).toLowerCase().trim(), type);
+  const matched = pickCaItemFolders(r.items, item.number, item.specSection);
+  const files: PacketFile[] = [];
+  for (const it of matched) {
+    for (const f of await driveCaItemFiles(it)) {
+      files.push({ itemId: String(f.itemId), name: String(f.name), path: it.name, size: (f.size as number) ?? null, modified: (f.modified as string) ?? null, ext: String(f.ext || extOf(String(f.name))) });
     }
-    return {
-      files, folderUrl: null, truncated: r.truncated,
-      ...(matched.length ? {} : { note: `No folder under CA on the office drive is named with "${item.number}"${r.items.length ? ` (${r.items.length} ${type} folder(s) are there: browse with list_project_documents)` : ""}. Ask where the contractor's attachments are filed.` }),
-    };
   }
-  return { files: [], folderUrl: null, note: "The record has no SharePoint folder, so no attachments are filed with it. The contractor's files may be on the source email or still in the portal: ask before reviewing." };
+  return {
+    files, folderUrl: null, truncated: r.truncated,
+    ...(matched.length ? {} : { note: `No folder under CA on the office drive is named with "${item.number}"${r.items.length ? ` (${r.items.length} ${type} folder(s) are there: browse with list_project_documents)` : ""}. Ask where the contractor's attachments are filed.` }),
+  };
 }
 
 // The firm's standing submittal review notes: every folder in the templates
