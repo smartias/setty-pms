@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v288-proposal-cost-reference";
+    window.__appVersion = "2026-12-21-pms-v289-pm-folder-by-project-folder";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12760,7 +12760,9 @@ function loadDriveFolders(projectNumber) {
 // liveOnly: the row is a folder the index cannot count (the PHOTOS folder: the
 // index holds no pictures), so no file count is shown and "Show files" lists
 // it live from the drive.
-function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly }) {
+// inGrid: the panel sits inside the Overview form grid, across all columns,
+// with no margins of its own (the grid's gap spaces it).
+function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly, inGrid }) {
   const number = String((project && project.projectNumber) || "").trim();
   const areaKey = areas.join("|");
   const [rows, setRows] = useState([]);
@@ -12785,7 +12787,7 @@ function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly }) {
   };
   const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
   return (
-    <div style={{ marginTop: top ? 0 : 24, marginBottom: top ? 20 : 0, padding: "10px 12px", border: "1px dashed " + P.border, borderRadius: 8 }}>
+    <div style={{ marginTop: top || inGrid ? 0 : 24, marginBottom: top && !inGrid ? 20 : 0, gridColumn: inGrid ? "1 / -1" : undefined, padding: "10px 12px", border: "1px dashed " + P.border, borderRadius: 8 }}>
       <div onClick={() => setOpen(!open)} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: ".04em" }}>
           {open ? "▾" : "▸"} 🗄 {title}
@@ -25747,6 +25749,11 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             )}
 
             {!isPipeline(project) && (
+              <DriveFolderGhosts project={project} areas={["Project Management"]} title="Project management folder on the network drive" inGrid
+                hint="The project's PM folder on the drive: contracts and change orders, correspondence, meeting minutes, review comments." />
+            )}
+
+            {!isPipeline(project) && (
               <Field label="Claude searches documents in" style={{ gridColumn: "1 / -1" }}>
                 <FileStorageField project={project} onUpdate={updateField} />
               </Field>
@@ -25871,8 +25878,6 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         )}
         {tab === "Overview" && <CurrentSetPanel project={project} />}
         {tab === "Overview" && <ProjectIntelligencePanel projectNumber={project.projectNumber} />}
-        {tab === "Overview" && <DriveFolderGhosts project={project} areas={["Project Management"]} title="Project management folder on the network drive"
-          hint="The project's PM folder on the drive: contracts and change orders, correspondence, meeting minutes, review comments." />}
         {tab === "Fee Calculator" && <FeeCalculator project={project} onChange={onUpdate} />}
         {tab === "Schedule" && <ScheduleView project={project} onChange={onUpdate} onEagerSave={onEagerSave} />}
         {tab === "Subconsultants" && <SubsView project={project} onChange={onUpdate} clients={clients} onAddClient={onAddClient} />}
