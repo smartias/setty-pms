@@ -106,6 +106,23 @@ const FOLDERS = [
   { area: "Incoming", drive: "N", path: "01-X_INCOMING/empty", folder: "SAP/2019/X/01-X_INCOMING/empty", files: 0, modified: null, total: 60 },
 ];
 
+test("folders: outgoing goes by folder name, not by file date", () => {
+  const rows = [
+    { area: "Outgoing", drive: "N", path: "99-X_OUTGOING/2025-07-08_Bulletin #1 - Copy", folder: "a/2025-07-08_Bulletin #1 - Copy", files: 13, modified: "2026-11-13T04:00:00+00:00" },
+    { area: "Outgoing", drive: "N", path: "transfers/outgoing", folder: "a/transfers/outgoing", files: 2590, modified: "2026-12-20T06:00:00+00:00" },
+    { area: "Outgoing", drive: "N", path: "99-X_OUTGOING/2026-10-22 HTHW", folder: "a/2026-10-22 HTHW", files: 1, modified: "2026-10-22T15:00:00+00:00" },
+    { area: "Outgoing", drive: "N", path: "99-X_OUTGOING/Archive", folder: "a/Archive", files: 2, modified: "2026-12-21T00:00:00+00:00" },
+    { area: "Outgoing", drive: "N", path: "99-X_OUTGOING/2026-08-11-Bulletin#2R2", folder: "a/2026-08-11-Bulletin#2R2", files: 4, modified: "2026-08-11T20:00:00+00:00" },
+  ];
+  assert.deepEqual(g.caDriveFolders(rows, ["Outgoing"]).rows.map(r => g.caDriveFolderLabel(r)),
+    ["2026-10-22 HTHW", "2026-08-11-Bulletin#2R2", "2025-07-08_Bulletin #1 - Copy", "Archive", "outgoing"]);
+});
+
+test("folders: emails and incoming still go by newest file", () => {
+  const out = g.caDriveFolders(FOLDERS, ["Emails", "Incoming"]);
+  assert.deepEqual(out.rows.map(r => g.caDriveFolderLabel(r)), ["2026-12", "2026-12-17-Study"]);
+});
+
 test("folders: one area, newest first, with the database's total", () => {
   const out = g.caDriveFolders(FOLDERS, ["Outgoing"]);
   assert.deepEqual(out.rows.map(r => g.caDriveFolderLabel(r)), ["2026-10-22 HTHW", "2026-08-11-Bulletin#2R2"]);
@@ -135,4 +152,46 @@ test("SettyPMS.html calls the folders function, and its migration is closed to s
   const sql = fs.readFileSync(new URL(file, dir), "utf8");
   assert.match(sql, /revoke all on function public\.pms_project_drive_folders\(text\) from public, anon/);
   assert.match(sql, /grant execute on function public\.pms_project_drive_folders\(text\) to authenticated/);
+});
+
+// ── Part 3: the note written into SharePoint ────────────────────────────────
+test("note entries: one list per SharePoint area folder, in reading order", () => {
+  const ca = [
+    { kind: "RFI", number: "RFI-010", drive: "N", folder: "SAP/X/8. RFIs/RFI-010 Ducts", files: 2 },
+    { kind: "RFI", number: "RFI-9", drive: "N", folder: "SAP/X/8. RFIs/RFI-9 Pipes", files: 1 },
+    { kind: "Submittal", number: "260533-021-0", drive: "N", folder: "SAP/X/9. Submittals/260533-021-0", files: 6 },
+    { kind: "RFI", number: "RFI-11", drive: "N", folder: "SAP/X/8. RFIs/RFI-11", files: 0 },
+  ];
+  const out = g.caDriveNoteEntries(ca, FOLDERS);
+  assert.deepEqual(Array.from(out.RFIs, e => e.label), ["RFI-9 Pipes", "RFI-010 Ducts"]);
+  assert.equal(out.RFIs[0].path, "N:\\SAP\\X\\8. RFIs\\RFI-9 Pipes");
+  assert.equal(out.Submittals.length, 1);
+  assert.deepEqual(Array.from(out.Outgoing, e => e.label), ["2026-10-22 HTHW", "2026-08-11-Bulletin#2R2"]);
+  assert.deepEqual(Array.from(out.Emails, e => e.label), ["Emails: 2026-12", "Incoming: 2026-12-17-Study"]);
+});
+
+test("note entries: nothing in, four empty lists out", () => {
+  const out = g.caDriveNoteEntries(null, undefined);
+  assert.deepEqual(Object.keys(out), ["RFIs", "Submittals", "Outgoing", "Emails"]);
+  assert.equal(out.RFIs.length + out.Submittals.length + out.Outgoing.length + out.Emails.length, 0);
+});
+
+test("note text: says the files are not in SharePoint, lists each folder with its path", () => {
+  const text = g.caDriveNoteText({ heading: "RFI files on the network drive", projectLabel: "SAPX196006.00 - Tabler Quad", when: "2026-12-21",
+    entries: [{ label: "RFI-327 HVAC Seismic Joints", files: 4, path: "N:\\SAP\\2019\\X\\8. RFIs\\RFI-327 HVAC Seismic Joints" }, { label: "RFI-9", files: 1, path: "N:\\a" }] });
+  const lines = text.split("\r\n");
+  assert.equal(lines[0], "RFI files on the network drive");
+  assert.equal(lines[1], "SAPX196006.00 - Tabler Quad");
+  assert.ok(text.includes("NOT in this SharePoint folder"));
+  assert.ok(text.includes("Written by the PMS on 2026-12-21"));
+  assert.ok(lines.includes("2 folders:"));
+  assert.ok(lines.includes("RFI-327 HVAC Seismic Joints  (4 files)"));
+  assert.ok(lines.includes("    N:\\SAP\\2019\\X\\8. RFIs\\RFI-327 HVAC Seismic Joints"));
+  assert.ok(lines.includes("RFI-9  (1 file)"));
+  assert.ok(!text.replace(/\r\n/g, "").includes("\n"), "CRLF only");
+});
+
+test("the note has one fixed name, so a refresh replaces it", () => {
+  assert.match(g.CA_DRIVE_NOTE_NAME, /Files on the network drive\.txt$/);
+  assert.doesNotMatch(g.CA_DRIVE_NOTE_NAME, /[\\/:*?"<>|]/);
 });

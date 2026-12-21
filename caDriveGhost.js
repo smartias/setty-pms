@@ -92,9 +92,21 @@
     var list = (Array.isArray(rows) ? rows : []).filter(function (r) {
       return r && r.drive && r.folder && Number(r.files) > 0 && want.indexOf(String(r.area || "").toLowerCase()) !== -1;
     });
+    // Outgoing packages carry their date in the folder name, so they go by
+    // NAME: dated names first, newest date on top, then the rest A to Z. (By
+    // file date, an old package copied last month jumped to the top.) Incoming
+    // and Emails go by newest file.
+    var isOut = function (r) { return String(r.area || "").toLowerCase() === "outgoing"; };
+    var cmp = function (x, y) { return x < y ? -1 : x > y ? 1 : 0; };
     list.sort(function (a, b) {
-      var d = String(b.modified || "").localeCompare(String(a.modified || ""));
-      return d || String(b.path || "").localeCompare(String(a.path || ""));
+      if (isOut(a) && isOut(b)) {
+        var la = caDriveFolderLabel(a).toLowerCase(), lb = caDriveFolderLabel(b).toLowerCase();
+        var da = /^[0-9]/.test(la), db = /^[0-9]/.test(lb);
+        if (da !== db) return da ? -1 : 1;
+        var n = da ? cmp(lb, la) : cmp(la, lb);
+        if (n) return n;
+      }
+      return cmp(String(b.modified || ""), String(a.modified || "")) || cmp(String(b.path || ""), String(a.path || ""));
     });
     var totals = {};
     list.forEach(function (r) { totals[r.area] = Math.max(totals[r.area] || 0, Number(r.total) || 0); });
@@ -110,6 +122,69 @@
     return last || path;
   }
 
+  // ── Part 3: the note file written INTO SharePoint ─────────────────────────
+  // One text file per area folder ("RFIs", "Submittals", "Outgoing", "Emails")
+  // that says which drive folders hold files for it, so someone browsing
+  // SharePoint sees where to look. SharePoint shows a .txt in the browser.
+  var CA_DRIVE_NOTE_NAME = "\uD83D\uDCCD Files on the network drive.txt";
+
+  // Natural order, so RFI-9 comes before RFI-10.
+  function natural(a, b) {
+    return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  }
+  function lastSegment(path) {
+    return String(path || "").replace(/\/+$/, "").split("/").pop() || "";
+  }
+
+  // caRows: pms_ca_drive_files. folderRows: pms_project_drive_folders.
+  // -> { RFIs: [...], Submittals: [...], Outgoing: [...], Emails: [...] }, each
+  // entry { label, files, path }. "Emails" also carries the Incoming folders,
+  // because SharePoint keeps received files with the emails.
+  function caDriveNoteEntries(caRows, folderRows) {
+    var out = { RFIs: [], Submittals: [], Outgoing: [], Emails: [] };
+    (Array.isArray(caRows) ? caRows : []).forEach(function (r) {
+      if (!r || !r.drive || !r.folder || !(Number(r.files) > 0)) return;
+      var key = kindOf(r.kind) === "rfi" ? "RFIs" : "Submittals";
+      out[key].push({ label: lastSegment(r.folder) || String(r.number || ""), files: Number(r.files), path: caDrivePath(r) });
+    });
+    out.RFIs.sort(function (a, b) { return natural(a.label, b.label); });
+    out.Submittals.sort(function (a, b) { return natural(a.label, b.label); });
+    var entry = function (r, withArea) {
+      return { label: (withArea ? r.area + ": " : "") + caDriveFolderLabel(r), files: Number(r.files), path: caDrivePath(r) };
+    };
+    out.Outgoing = caDriveFolders(folderRows, ["Outgoing"]).rows.map(function (r) { return entry(r, false); });
+    out.Emails = caDriveFolders(folderRows, ["Emails", "Incoming"]).rows.map(function (r) { return entry(r, true); });
+    return out;
+  }
+
+  // The text of one note. CRLF so Notepad shows it properly.
+  function caDriveNoteText(opts) {
+    var o = opts || {};
+    var entries = Array.isArray(o.entries) ? o.entries : [];
+    var lines = [
+      String(o.heading || "Files on the network drive"),
+      o.projectLabel ? String(o.projectLabel) : "",
+      "",
+      "These files are on the office network drive, NOT in this SharePoint folder.",
+      "To open one: copy its path below into File Explorer (office network or VPN).",
+      "",
+      "Written by the PMS on " + String(o.when || "") + ". It is a snapshot: press",
+      "\"Update drive notes\" on the project's Overview tab in the PMS to refresh it.",
+      "",
+      entries.length + " folder" + (entries.length === 1 ? "" : "s") + ":",
+      "",
+    ].filter(function (l, i) { return i !== 1 || l; });
+    entries.forEach(function (e) {
+      lines.push(e.label + "  (" + e.files + " file" + (e.files === 1 ? "" : "s") + ")");
+      lines.push("    " + e.path);
+      lines.push("");
+    });
+    return lines.join("\r\n");
+  }
+
+  root.CA_DRIVE_NOTE_NAME = CA_DRIVE_NOTE_NAME;
+  root.caDriveNoteEntries = caDriveNoteEntries;
+  root.caDriveNoteText = caDriveNoteText;
   root.caDriveFolders = caDriveFolders;
   root.caDriveFolderLabel = caDriveFolderLabel;
   root.caDriveKey = caDriveKey;
