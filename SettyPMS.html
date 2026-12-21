@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v287-drive-pm-and-photos";
+    window.__appVersion = "2026-12-21-pms-v288-proposal-cost-reference";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -9213,6 +9213,19 @@ function ConstructionCostPanel({ project, onChange }) {
   );
 }
 
+// The construction cost the fee was priced on: the Fee Calculator's manual
+// figure, which proposal drafting fills from the proposal's budget. Shown for
+// reference and never edited here; it stays after newer figures are recorded.
+function ProposalCostReference({ project }) {
+  const v = +(project && project.manualConstructionCost);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  return (
+    <div style={{ fontSize: 12, color: P.textDim, border: "1px dashed " + P.border, borderRadius: 6, padding: "8px 12px", marginBottom: 10 }}>
+      Construction cost in the proposal: <strong style={{ color: P.text }}>{fmt(v)}</strong>
+      <span> (the figure the fee was priced on, from the Fee Calculator). For reference only: change it on the Fee Calculator tab.</span>
+    </div>
+  );
+}
 // The Construction Costs tab, in the Overview group beside Contract. Shown only
 // with the fees permission (the tab filter): construction cost is fee data.
 function ConstructionCostsView({ project, onChange }) {
@@ -9222,6 +9235,7 @@ function ConstructionCostsView({ project, onChange }) {
       <div style={{ fontSize: 12, color: P.textDim, marginBottom: 14 }}>
         The construction cost on record at each deliverable, the cost estimates saved to the project folder, and Claude's review of them. Kept apart from the Fee Calculator: nothing here changes a fee.
       </div>
+      <ProposalCostReference project={project} />
       {window.ConstructionCost
         ? <ConstructionCostPanel project={project} onChange={onChange} />
         : <div style={{ fontSize: 12, color: P.textDim }}>This page did not finish loading. Refresh the tab.</div>}
