@@ -913,6 +913,9 @@ Rules worth knowing before changing it:
   9,000 characters each, 36,000 in all; 12,000 for spec text). An attachment over
   12 MB or a spec file over 32 MB is listed with a note and left for
   `read_document`: the limit is the worker's memory.
+- **Zips are opened.** Up to two zips of 24 MB or less among the item's files
+  are opened and the files inside are listed after the zip, each with its own
+  id, and read like the rest (see "Files inside a zip").
 - **Telemetry:** it is in `RECORD_TOOLS`, so an empty `files` list does not log
   the call as "empty". To see whether it worked, compare calls per review
   before and after (sessions ending in `save_ca_review`).
@@ -1544,6 +1547,27 @@ on its own.
   `team` column set from the region, and an external link to the drive path.
   A project already in the PMS keeps its PMS name; discovery never writes to
   `pms_projects` rows that exist.
+
+## Files inside a zip (`zipMembers.ts`, 2026-12-18)
+
+A portal's "download all" files a submittal as one `.zip` (Newforma: the shop
+drawings plus the transmittal). `read_document` used to answer "No text
+extractor for .zip", and a review stopped there. Now:
+
+- `read_document` on a zip (40 MB or less) lists the files inside. Each has its
+  own id, `<the zip's itemId>#zip:<path inside the zip>`.
+- That id works in `read_document` (text, `find`, `pages`, `markups`) and in
+  `view_drawing` (`itemId` + `page`), as if the file were filed on its own.
+  `get_ca_review_packet` opens the zips in an item's folder by itself.
+- Nothing is written to SharePoint and nothing is downloaded by the caller.
+  `download_document` still serves only the zip itself.
+- Visibility is decided on the zip (`zipMemberBytes` fetches it through
+  `packetFileBytes`), never on the member id. A PDF taken out is cached for
+  five minutes under its member id.
+- Not read: password-protected files, a zip inside a zip, ZIP64 archives, and a
+  file over 64 MB unzipped (40 MB for `view_drawing`). Each says so.
+- The reader is our own (central directory + `DecompressionStream`), so only
+  the file asked for is inflated and its size is capped while it streams.
 
 ## One page of a large PDF (`pdfPageExtract.ts`, 1.33.0)
 

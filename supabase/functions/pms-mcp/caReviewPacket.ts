@@ -23,6 +23,7 @@ export interface PacketFile {
   modified?: string | null;
   webUrl?: string | null;
   ext?: string;
+  note?: string;           // said about a file that is listed, not read (a zip archive)
 }
 
 export interface FileText {
@@ -380,7 +381,8 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     };
     if (!t) {
       const ext = f.ext || "";
-      if (IMAGE_EXTS.has(ext)) row.note = "Image: look at it with view_drawing {itemId}.";
+      if (f.note) row.note = f.note;
+      else if (IMAGE_EXTS.has(ext)) row.note = "Image: look at it with view_drawing {itemId}.";
       else if (!isBookkeeping(f) && TEXT_EXTS.has(ext)) row.note = "Not read into this packet (file limit reached): read_document {itemId}.";
       return row;
     }
