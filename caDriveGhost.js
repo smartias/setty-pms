@@ -7,6 +7,14 @@
 (function (root) {
   "use strict";
 
+  // Browsers keep this file for a while after a page update. SettyPMS.html
+  // loads it as caDriveGhost.js?v=<this number>; BUMP BOTH whenever this file
+  // changes (the test fails if they differ). On 2026-12-21 a page that was two
+  // versions newer than its cached copy of this file reported "caDriveGhost.js
+  // did not load" when the new button called a function the old copy lacked.
+  var CA_DRIVE_GHOST_VERSION = "4";
+  root.CA_DRIVE_GHOST_VERSION = CA_DRIVE_GHOST_VERSION;
+
   // How an item number is compared with the number on a drive folder. Letters
   // and digits only, lower case. RFIs also drop a leading "rfi" and leading
   // zeros, because the log says "004" where the folder says "RFI-004".

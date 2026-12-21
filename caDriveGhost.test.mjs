@@ -82,8 +82,10 @@ test("bad input gives nothing, never a throw", () => {
 
 test("SettyPMS.html loads the script before its JSX and calls the database function", () => {
   const html = fs.readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
-  const tag = html.indexOf('<script src="caDriveGhost.js"></script>');
-  assert.ok(tag > 0, "script tag missing");
+  const m = html.match(/<script src="caDriveGhost\.js\?v=([^"]+)"><\/script>/);
+  assert.ok(m, "script tag missing, or it has no ?v=");
+  assert.equal(m[1], g.CA_DRIVE_GHOST_VERSION, "bump the ?v= in SettyPMS.html together with CA_DRIVE_GHOST_VERSION");
+  const tag = m.index;
   assert.ok(tag < html.indexOf('type="text/x-pms-jsx"'), "must load before the JSX blocks");
   assert.ok(html.includes("/rest/v1/rpc/pms_ca_drive_files"));
 });
@@ -194,4 +196,13 @@ test("note text: says the files are not in SharePoint, lists each folder with it
 test("the note has one fixed name, so a refresh replaces it", () => {
   assert.match(g.CA_DRIVE_NOTE_NAME, /Files on the network drive\.txt$/);
   assert.doesNotMatch(g.CA_DRIVE_NOTE_NAME, /[\\/:*?"<>|]/);
+});
+
+test("the drive summaries are closed to signed-out and signed-in table reads", () => {
+  const dir = new URL("./supabase/migrations/", import.meta.url);
+  const file = fs.readdirSync(dir).find(f => f.endsWith("_pms_drive_summaries.sql"));
+  const sql = fs.readFileSync(new URL(file, dir), "utf8");
+  assert.match(sql, /revoke all on public\.pms_drive_ca_summary from public, anon, authenticated/);
+  assert.match(sql, /revoke all on public\.pms_drive_folder_summary from public, anon, authenticated/);
+  assert.match(sql, /revoke all on function public\.pms_drive_summaries_refresh\(\) from public, anon, authenticated/);
 });

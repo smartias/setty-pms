@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v280-drive-notes-in-sharepoint";
+    window.__appVersion = "2026-12-21-pms-v281-drive-ghost-reliable";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -70,8 +70,9 @@
        is defined before the JSX blocks run. -->
   <script src="greetingName.js"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
-       regional network drive to the PMS log (the "ghost" rows). -->
-  <script src="caDriveGhost.js"></script>
+       regional network drive to the PMS log (the "ghost" rows). The ?v= must
+       match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
+  <script src="caDriveGhost.js?v=4"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12500,7 +12501,7 @@ async function writeDriveNotesToSharePoint(project) {
   const number = String((project && project.projectNumber) || "").trim();
   if (!number) throw new Error("The project has no number, so its drive folder cannot be found.");
   if (!project.projectFolderUrl) throw new Error("No SharePoint project folder yet.");
-  if (typeof window.caDriveNoteEntries !== "function") throw new Error("caDriveGhost.js did not load. Reload the page.");
+  if (typeof window.caDriveNoteEntries !== "function") throw new Error("This tab has an old copy of a PMS script. Press Ctrl+F5 to reload, then try again.");
   const key = number.toLowerCase();
   const caRows = await sbFetchV2("POST", "/rest/v1/rpc/pms_ca_drive_files", { p_project_number: key });
   const folderRows = await sbFetchV2("POST", "/rest/v1/rpc/pms_project_drive_folders", { p_project_number: key });
