@@ -112,7 +112,7 @@ import { planFeeWrite, BUILDING_CATEGORIES, PROJECT_TYPES, type FeeWritePlan } f
 // repo-root module the PMS loads (constructionCostDrift.test.mjs).
 import {
   planCostCheck, latestConstructionCost, costLogOf, rfisPerMillion, costSourceLabel, COST_SOURCES,
-  looksLikeCostDocument, planCostDocFlags, openCostDocFlags,
+  looksLikeCostDocument, planCostDocFlags, openCostDocFlags, fillCostDocFlagSizes, costDocFlagsOf,
   planCostEstimateReview, costEstimateReviewsOf, markCostReviewStarted, ESTIMATE_DISCIPLINES, estimateDisciplineLabel,
   setReviewLines,
 } from "./constructionCost.js";
@@ -14792,18 +14792,18 @@ mcp.tool("set_project_fee", {
 // estimate, newest first, from the pms_documents index (refreshed about
 // daily). The name filter runs in the database so a large project does not
 // stream its whole file list; looksLikeCostDocument then decides.
-async function costDocumentsInIndex(scope: string, sinceIso?: string): Promise<Array<{ itemId: string; name: string; folderPath: string; ext: string | null; webUrl: string | null; seenAt: string }>> {
+async function costDocumentsInIndex(scope: string, sinceIso?: string): Promise<Array<{ itemId: string; name: string; folderPath: string; ext: string | null; webUrl: string | null; seenAt: string; size: number }>> {
   // The file's name OR its folder: an estimate saved under a plain name in the
   // drive's "50-..._COST EST" folder has no cost word in its name.
   // looksLikeCostDocument makes the real decision on what comes back.
   const like = ["estimate", "cost", "budget", "bid*tab", "gmp", "opc"].map((w) => `name.ilike.*${w}*`)
     .concat(["cost*est", "estimate"].map((w) => `folder_path.ilike.*${w}*`)).join(",");
   const rows: any[] = await sbGetAll(
-    "pms_documents?select=item_id,name,folder_path,ext,web_url,first_seen_at&scope=eq." + encodeURIComponent(scope) +
+    "pms_documents?select=item_id,name,folder_path,ext,web_url,first_seen_at,size_bytes&scope=eq." + encodeURIComponent(scope) +
     "&deleted_at=is.null&or=(" + like + ")" + (sinceIso ? "&first_seen_at=gte." + encodeURIComponent(sinceIso) : "") +
     "&order=first_seen_at.desc");
   return rows
-    .map((r) => ({ itemId: String(r.item_id), name: String(r.name || ""), folderPath: String(r.folder_path || ""), ext: r.ext || null, webUrl: r.web_url || null, seenAt: r.first_seen_at }))
+    .map((r) => ({ itemId: String(r.item_id), name: String(r.name || ""), folderPath: String(r.folder_path || ""), ext: r.ext || null, webUrl: r.web_url || null, seenAt: r.first_seen_at, size: Number(r.size_bytes) || 0 }))
     .filter((d) => looksLikeCostDocument(d));
 }
 
@@ -14835,15 +14835,23 @@ const COST_DOC_FLAG_WINDOW_DAYS = 7;
 async function flagNewCostDocuments(p: any, scope: string): Promise<number> {
   try {
     const since = new Date(Date.now() - COST_DOC_FLAG_WINDOW_DAYS * 86400000).toISOString();
-    const docs = await costDocumentsInIndex(scope, since);
-    if (!docs.length) return 0;
+    // Flags raised before sizes were kept have none, and without a size two
+    // copies of one estimate cannot be told from two estimates with one name.
+    // Such a project is read in full once, and every flag gets its size.
+    const needSizes = costDocFlagsOf(p).some((f: any) => f.size == null);
+    const all = await costDocumentsInIndex(scope, needSizes ? undefined : since);
+    const docs = needSizes ? all.filter((d) => Date.parse(String(d.seenAt)) >= Date.parse(since)) : all;
+    if (!docs.length && !needSizes) return 0;
     const pid = await resolveProjectId(String(p.projectNumber));
     if (!pid) return 0;
+    const sizes: Record<string, number> = {};
+    if (needSizes) for (const d of all) sizes[d.itemId] = d.size;
     let added = 0;
     await updateProjectRecord(pid, (proj) => {
-      const plan = planCostDocFlags(proj, docs, new Date().toISOString());
+      const sized = needSizes ? fillCostDocFlagSizes(proj, sizes) : proj;
+      const plan = planCostDocFlags(sized, docs, new Date().toISOString());
       added = plan.added.length;
-      return plan.project; // same reference when nothing is new: no write
+      return plan.project; // same reference when nothing changed: no write
     });
     return added;
   } catch (e) {

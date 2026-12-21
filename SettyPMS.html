@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v289-pm-folder-by-project-folder";
+    window.__appVersion = "2026-12-21-pms-v290-cost-doc-copies-one-line";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -8960,7 +8960,9 @@ function ConstructionCostPanel({ project, onChange }) {
   if (!CC) return null;
   const latest = CC.latestConstructionCost(project);
   const pending = CC.pendingCostChecks(project)[0] || null;
-  const docFlags = CC.openCostDocFlags(project);
+  // One line per document: copies of one file (same name, same size) saved in
+  // several folders are one entry, with its copies inside.
+  const docFlags = CC.groupCostDocFlags ? CC.groupCostDocFlags(CC.openCostDocFlags(project)) : CC.openCostDocFlags(project).map(f => ({ key: f.itemId, flag: f, copies: [f], itemIds: [f.itemId], folders: [] }));
   const due = !!pending || docFlags.length > 0;
   const log = CC.costLogOf(project);
   // Cost estimate review by Claude: the same hand-off as an RFI or submittal.
@@ -9052,19 +9054,20 @@ function ConstructionCostPanel({ project, onChange }) {
           <button style={btn} onClick={() => onChange(CC.skipCostCheck(project, pending.id), { notifyTeams: false })}>Not known yet</button>
         </div>
       )}
-      {!open && docFlags.slice(0, 3).map(f => (
-        <div key={f.itemId} style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      {!open && docFlags.slice(0, 3).map(g => { const f = g.flag; return (
+        <div key={g.key} style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <div style={{ fontSize: 12, color: P.text }}>
             {f.manual ? "Cost document added" + (f.addedBy ? " by " + f.addedBy : "") : "Cost document saved"} {fmtDate(String(f.seenAt || f.flaggedAt || "").slice(0, 10))}:{" "}
             {f.webUrl ? <a href={f.webUrl} target="_blank" rel="noopener noreferrer" style={{ color: P.accentLight, fontWeight: 600 }}>{f.name}</a> : <strong>{f.name}</strong>}
+            {g.copies.length > 1 ? <span style={{ color: P.textDim }} title={g.folders.join("\n")}> (saved in {g.folders.length > 1 ? g.folders.length + " folders" : g.copies.length + " places"})</span> : null}
             . Does it change the construction cost?
           </div>
           <button style={btn} onClick={() => { setDoc(f.name); setSource("cost-estimate"); setOpen(true); setErr(""); }}>Enter its figure</button>
           {latest.value ? <button style={btn} onClick={() => save({ unchanged: true, source: "cost-estimate", document: f.name })}>Still {fmt(latest.value)}</button> : null}
-          <button style={btn} onClick={() => onChange(CC.dismissCostDocFlag(project, f.itemId), { notifyTeams: false })}>Not a cost estimate</button>
+          <button style={btn} onClick={() => onChange(CC.dismissCostDocFlag(project, g.itemIds), { notifyTeams: false })}>Not a cost estimate</button>
           {reviewLinks(f.name)}
         </div>
-      ))}
+      ); })}
       {!open && docFlags.length > 3 && <div style={{ marginTop: 6, fontSize: 11, color: P.textDim }}>and {docFlags.length - 3} more cost documents saved since the last check.</div>}
       {!open && (
         <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, color: P.textDim }}>
