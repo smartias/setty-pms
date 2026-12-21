@@ -147,6 +147,12 @@ browser (PMS pages) or from the connector (app permissions).
   files by FILE NAME (`pms_project_drive_search`, migration 20261222110000;
   folder names are not searched because only `name` has a trigram index) and
   opens a hit through the same drive-browse route.
+  The Field Photos page's "Bring pictures from the office drive"
+  (`openDrivePhotos`, rules in `drivePhotoImport.js`, `?v=` bumped with
+  `DRIVE_PHOTO_IMPORT_VERSION`) finds the project's folder on the drive from
+  any indexed row, lists its PHOTOS folder live, downloads one folder's
+  pictures through drive-browse and hands them to `handleFiles()`; the normal
+  form and Upload button file them. Pictures only, 100 per batch.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
