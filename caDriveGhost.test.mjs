@@ -187,3 +187,54 @@ test("file sizes read like File Explorer", () => {
   assert.equal(g.caDriveFileSize(null), "");
   assert.equal(g.caDriveFileSize("x"), "");
 });
+
+test("not-logged list: drive items the log does not have, newest first", () => {
+  const ix = g.caDriveIndex([
+    { kind: "RFI", number: "RFI-294", drive: "N", folder: "SAP/2019/X/8. RFIs/RFI-294 MEPS Seismic Joint", files: 3, modified: "2026-11-09T00:00:00Z" },
+    { kind: "RFI", number: "RFI-327", drive: "N", folder: "SAP/2019/X/8. RFIs/RFI-327 HVAC Seismic Joints", files: 4, modified: "2026-12-08T00:00:00Z" },
+    { kind: "RFI", number: "RFI-339", drive: "N", folder: "SAP/2019/X/8. RFIs/RFI-339 Door Operator", files: 4, modified: "2026-12-18T00:00:00Z" },
+    { kind: "Submittal", number: "230529-004-0", drive: "N", folder: "SAP/2019/X/9. Submittals/M/230529-004-0 Metraflex Connectors", files: 4, modified: "2026-12-01T00:00:00Z" },
+  ]);
+  const out = g.caDriveUnlogged(ix, "rfi", [{ number: "327" }, { number: "RFI-001" }]);
+  assert.equal(out.map(u => u.number).join(","), "RFI-339,RFI-294");
+  assert.equal(out[1].title, "MEPS Seismic Joint");
+  assert.equal(out[1].files, 3);
+  assert.equal(g.caDriveUnlogged(ix, "submittal", []).length, 1);
+  assert.equal(g.caDriveUnlogged(ix, "submittal", [{ number: "230529-004-0" }]).length, 0);
+  assert.equal(g.caDriveUnlogged(ix, "submittal", [{ number: "230529-004-1" }]).length, 1, "another revision is another item");
+  assert.equal(g.caDriveUnlogged(null, "rfi", null).length, 0);
+});
+
+test("not-logged list: one item on two drives is one entry", () => {
+  const ix = g.caDriveIndex([
+    { kind: "RFI", number: "RFI-006", drive: "W", folder: "2023/P/8. RFIs/RFI-006 Bell", files: 1, modified: "2026-01-02T00:00:00Z" },
+    { kind: "RFI", number: "RFI-006", drive: "I", folder: "2023/P/8. RFIs/RFI-006", files: 2, modified: "2026-03-02T00:00:00Z" },
+  ]);
+  const out = g.caDriveUnlogged(ix, "rfi", []);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].files, 3);
+  assert.equal(out[0].rows.length, 2);
+  assert.equal(out[0].title, "Bell");
+  assert.equal(out[0].modified, "2026-03-02T00:00:00Z");
+});
+
+test("a folder name gives the item its title", () => {
+  const t = (number, folder) => g.caDriveTitle({ number, folder });
+  assert.equal(t("RFI-294", "a/8. RFIs/RFI-294 MEPS Seismic Joint"), "MEPS Seismic Joint");
+  assert.equal(t("220523-001-2", "a/P/220523-001-2 R2 WATTS Valves"), "WATTS Valves");
+  assert.equal(t("284621.11-008-3", "a/FA/284621.11-008-3 Addressable Fire-Alarm System SD"), "Addressable Fire-Alarm System SD");
+  assert.equal(t("RFI-129", "a/6. RFIs/RFI-129"), "");
+  assert.equal(t("RFI-316", "a/RFI-316 - Coordination Study (E-061)"), "Coordination Study (E-061)");
+  assert.equal(t("RFI-4", "a/RFI-004 Grease Trap"), "Grease Trap", "the folder wrote the number another way");
+  assert.equal(t("15836-007-1", "a/M/15836-007-1 (NSCC) Electric Heaters"), "(NSCC) Electric Heaters");
+  assert.equal(t("RFI-10", "a/RFI-10 R22 Refrigerant"), "R22 Refrigerant", "R22 is part of the title, not a revision mark");
+});
+
+test("a submittal number gives its spec section", () => {
+  assert.equal(g.caDriveSpecSection("230529-004-0"), "23 05 29");
+  assert.equal(g.caDriveSpecSection("284621.11-008-3"), "28 46 21.11");
+  assert.equal(g.caDriveSpecSection("15836-007-1"), "15836");
+  assert.equal(g.caDriveSpecSection("SUB-012"), "");
+  assert.equal(g.caDriveSpecSection("2305291-004"), "");
+  assert.equal(g.caDriveSpecSection(null), "");
+});

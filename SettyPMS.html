@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v283-open-drive-files";
+    window.__appVersion = "2026-12-21-pms-v284-drive-not-logged-list";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
-  <script src="caDriveGhost.js?v=6"></script>
+  <script src="caDriveGhost.js?v=7"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12488,6 +12488,101 @@ function DriveFolderFiles({ projectNumber, drive, folder, startOpen }) {
     </div>
   );
 }
+// Ghost rows, part 4: RFI or submittal folders on the network drive that have
+// no entry in this log (the firm still files many items on the drive only).
+// Each can be looked at with "Show files" and added with "Log it". A logged
+// item starts as Unreviewed, the way a portal-email intake item does: it is
+// not counted as overdue until a person opens it, sets the status and dates
+// and presses Confirm. One item per click, never a bulk import: the folder
+// gives a number and a title, not a status.
+function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber }) {
+  const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [q, setQ] = useState("");
+  const all = React.useMemo(
+    () => (typeof window.caDriveUnlogged === "function" ? window.caDriveUnlogged(index, isRFI ? "rfi" : "submittal", items) : []),
+    [index, isRFI, items]
+  );
+  if (!all.length) return null;
+  const needle = q.trim().toLowerCase();
+  const found = needle ? all.filter(u => (u.number + " " + u.title).toLowerCase().indexOf(needle) !== -1) : all;
+  const shown = showAll || needle ? found.slice(0, 200) : found.slice(0, 10);
+  const what = isRFI ? "RFI" : "submittal";
+  const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
+  return (
+    <div style={{ marginBottom: 16, padding: "10px 12px", border: "1px dashed " + P.border, borderRadius: 8 }}>
+      <div onClick={() => setOpen(!open)} style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: ".04em" }}>
+          {open ? "▾" : "▸"} 🗄 On the network drive, not in this log
+        </span>
+        <span style={{ fontSize: 12, color: P.textDim }}>
+          {all.length} {what}{all.length === 1 ? "" : "s"} with a folder on the drive and no entry here
+        </span>
+      </div>
+      {open && (
+        <div style={{ marginTop: 8 }}>
+          <div style={{ fontSize: 12, color: P.textDim, marginBottom: 6 }}>
+            "Log it" adds the item with the number and title from its folder name and marks it Unreviewed. Open it, set the status and dates, then Confirm.
+          </div>
+          {all.length > 10 && (
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder={"Find by number or title…"} aria-label={"Find a " + what + " that is not logged"}
+              style={{ width: 240, fontSize: 12, marginBottom: 6 }} />
+          )}
+          {shown.map((u, i) => {
+            const names = [];
+            u.rows.forEach(r => { const d = window.caDriveName(r); if (names.indexOf(d) === -1) names.push(d); });
+            return (
+              <div key={u.number} style={{ padding: "4px 0", borderTop: i ? "1px solid " + P.border : "none" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, color: P.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={window.caDrivePath(u.rows[0])}>
+                      <span style={{ fontFamily: "JetBrains Mono", fontWeight: 700 }}>{u.number}</span>
+                      {u.title ? <span style={{ fontStyle: "italic" }}> {u.title}</span> : null}
+                    </div>
+                    <div style={{ fontSize: 11, color: P.textDim }}>
+                      {u.files} file{u.files === 1 ? "" : "s"} · {names.join(" and ")}{day(u.modified) ? " · newest " + day(u.modified) : ""}
+                    </div>
+                  </div>
+                  <Btn small variant="ghost" onClick={() => onLog(u)} title={"Add " + u.number + " to this log as Unreviewed"}>＋ Log it</Btn>
+                </div>
+                {u.rows.map(r => (
+                  <DriveFolderFiles key={r.drive + "|" + r.folder} projectNumber={projectNumber} drive={r.drive} folder={r.folder} />
+                ))}
+              </div>
+            );
+          })}
+          {!found.length && <div style={{ fontSize: 12, color: P.textDim }}>Nothing matches.</div>}
+          {!needle && all.length > 10 && (
+            <div style={{ marginTop: 6 }}>
+              <Btn small variant="ghost" onClick={() => setShowAll(!showAll)}>{showAll ? "Show fewer" : "Show " + Math.min(all.length, 200) + (all.length > 200 ? " of " + all.length : "")}</Btn>
+            </div>
+          )}
+          {(showAll || needle) && found.length > 200 && <div style={{ fontSize: 11, color: P.textDim, marginTop: 4 }}>The first 200 are listed. Type in the box to narrow it down.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+// The log entry for a drive folder: the view's own blank item with the
+// folder's number and title, no dates (the folder does not give them), marked
+// Unreviewed so it cannot show as overdue before a person has looked at it.
+function caItemFromDrive(blank, u, isRFI) {
+  const path = window.caDrivePath(u.rows[0]);
+  const item = {
+    ...blank,
+    number: u.number,
+    dateReceived: "", dueDate: "",
+    notes: "Logged from the folder on the network drive: " + path,
+    intakeReviewed: false,
+    intake: { by: "drive-folder", vendor: "its folder on the " + window.caDriveName(u.rows[0]), at: new Date().toISOString(), folder: path },
+  };
+  if (isRFI) item.title = u.title;
+  else {
+    item.description = u.title;
+    item.specSection = typeof window.caDriveSpecSection === "function" ? window.caDriveSpecSection(u.number) : "";
+  }
+  return item;
+}
 // In the item window, under "SharePoint Folder": where the files are on the
 // drive, the first few names, and a button that copies the path for File
 // Explorer. A browser cannot open a network drive, so "Show files" lists the
@@ -15690,6 +15785,12 @@ function RFIsView({ project, onChange, staff, clients }) {
     onChange(caWithNewItem(project, "rfi", r));
     setEditing(r);
   }
+  // "Log it" on a drive folder that has no entry here (DriveUnloggedPanel).
+  function logFromDrive(u) {
+    const r = caItemFromDrive(newRFI(rfis, project.rfiDueDays || 5, (project.caNumberHighWater || {}).rfi), u, true);
+    onChange(caWithNewItem(project, "rfi", r));
+    setEditing(r);
+  }
 
   function saveRFI(updated) {
     onChange(caRememberCompanies({ ...project, rfis: rfis.map(r => r.id === updated.id ? updated : r) }, updated));
@@ -15730,6 +15831,7 @@ function RFIsView({ project, onChange, staff, clients }) {
       </div>
 
       <CaPrimePanel project={project} type="rfi" onChange={onChange} onOpen={setEditing} />
+      <DriveUnloggedPanel index={driveGhosts} isRFI={true} items={rfis} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} />
 
       {/* Controls */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
@@ -15891,6 +15993,12 @@ function SubmittalsView({ project, onChange, staff, clients }) {
     onChange(caWithNewItem(project, "submittal", s));
     setEditing(s);
   }
+  // "Log it" on a drive folder that has no entry here (DriveUnloggedPanel).
+  function logFromDrive(u) {
+    const s = caItemFromDrive(newSubmittal(subs, project.submittalDueDays || 10, (project.caNumberHighWater || {}).submittal), u, false);
+    onChange(caWithNewItem(project, "submittal", s));
+    setEditing(s);
+  }
 
   function saveSubmittal(updated) {
     onChange(caRememberCompanies({ ...project, submittals: subs.map(s => s.id === updated.id ? updated : s) }, updated));
@@ -15941,6 +16049,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
       </div>
 
       <CaPrimePanel project={project} type="submittal" onChange={onChange} onOpen={setEditing} />
+      <DriveUnloggedPanel index={driveGhosts} isRFI={false} items={subs} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} />
 
       {/* Controls */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
