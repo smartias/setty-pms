@@ -249,6 +249,19 @@ console.log(failures ? `\n${failures} of ${total} assertions FAILED` : `\nall ${
   check(folderMentionsNumber("RFI 004 - Duct sizes", "004") && folderMentionsNumber("RFI-4 duct", "004") && folderMentionsNumber("004_Duct sizes", "4"), "RFI number with and without leading zeros");
   check(folderMentionsNumber("260513-001-0 VAV boxes", "260513-001-0") && folderMentionsNumber("260513-001-0 VAV boxes", "260513"), "submittal number and its spec section");
   check(!folderMentionsNumber("RFI 014 - Fans", "004") && !folderMentionsNumber("Misc", "1") && !folderMentionsNumber("x", ""), "no false matches on other numbers or empty");
+
+  // One item's folders: its own number beats the spec section it shares with
+  // its neighbours (production, 2026-12-21: "260533-021-0" was handed 001-003).
+  const { pickCaItemFolders } = await import("./azureFiles.ts");
+  const names = (list) => list.map((x) => x.name);
+  const SECTION = ["260533-001-0 Raceways & Boxes PD", "260533-002-0 Manhole Covers", "260533-003-0 Floor Box",
+    "260533-021-0 Rigging Plan", "260519-001-0 Wire"].map((n) => ({ name: n }));
+  eq(names(pickCaItemFolders(SECTION, "260533-021-0", "260533")), ["260533-021-0 Rigging Plan"], "the item's own folder, not the first three of its section");
+  eq(names(pickCaItemFolders(SECTION, "23 05 33-999-0", "260533")), ["260533-001-0 Raceways & Boxes PD", "260533-002-0 Manhole Covers", "260533-003-0 Floor Box"], "no folder with the number: the section's folders, capped at three");
+  eq(names(pickCaItemFolders(SECTION, "260533-021-1", "260533")), ["260533-021-0 Rigging Plan"], "a resubmittal with no folder of its own finds the earlier revision before the section");
+  eq(names(pickCaItemFolders([{ name: "RFI 004 - Duct sizes" }, { name: "RFI 014 - Fans" }], "RFI-004", "")), ["RFI 004 - Duct sizes"], "an RFI by number, with no spec section");
+  eq(pickCaItemFolders(SECTION, "", ""), [], "nothing to match on → nothing");
+  eq(pickCaItemFolders(SECTION, "270000-001-0", "27 00 00"), [], "another section entirely → nothing");
 }
 console.log(failures ? `\n${failures} of ${total} assertions FAILED` : `\nall ${total} assertions pass (incl. CA)`);
 process.exit(failures ? 1 : 0);
