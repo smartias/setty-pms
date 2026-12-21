@@ -36,7 +36,11 @@ echo "Restoring structure and core data from $CORE"
 # that entry is left out of the restore list.
 LIST="$(mktemp)"
 trap 'rm -f "$LIST"' EXIT
-pg_restore --list "$CORE" | grep -v ' SCHEMA - public ' > "$LIST"
+# Left out of the restore: the public schema itself (it already exists) and the
+# default-privilege entries. A Supabase project comes with those, and only
+# Supabase's own admin role may set them: with them in, the restore stopped at
+# "permission denied to change default privileges" after loading everything.
+pg_restore --list "$CORE" | grep -v -e ' SCHEMA - public ' -e ' DEFAULT ACL ' > "$LIST"
 pg_restore --dbname="$DB" --no-owner --exit-on-error --use-list="$LIST" "$CORE" || {
   echo "pg_restore stopped on an error. On Supabase, extensions such as vector and pg_trgm" >&2
   echo "must exist first (Dashboard -> Database -> Extensions); see docs/RESTORE.md." >&2

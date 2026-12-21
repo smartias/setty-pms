@@ -1,0 +1,108 @@
+# Restore test: proves the off-site backup can be read back.
+#
+# A backup nobody has restored from is a hope. This run downloads the newest
+# backup from the Cloudflare R2 bucket, decrypts it, checks it against the
+# checksum saved with it, restores it into an empty throwaway database that
+# lives only inside this run, and compares row counts with production
+# (.github/scripts/restore-test.sh). Nothing is written to production: it is
+# only counted. The throwaway database and the downloaded files disappear when
+# the run ends.
+#
+# To run it by hand: Actions -> "Restore test" -> Run workflow (branch main).
+# It also runs on the 5th of every month, and on a pull request that changes
+# the restore scripts, so a change to them is proven before it is merged.
+# The result table is on the run's Summary page.
+#
+# It uses the same repo secrets as the Off-site backup workflow.
+#
+# The throwaway database is Supabase's own database image at production's
+# version (Dashboard -> Project Settings -> Infrastructure). After a Postgres
+# upgrade of the project, change the image tag below to match.
+name: Restore test
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 10 5 * *"   # monthly, after that night's backup (08:41 UTC)
+  pull_request:
+    paths:
+      - .github/workflows/restore-test.yml
+      - .github/scripts/restore-test.sh
+      - .github/scripts/restore-test-prep.sql
+      - .github/scripts/restore.sh
+      - .github/scripts/backup-r2.sh
+
+permissions:
+  contents: read
+
+# Shares the backup's group, so a test never downloads while a backup is
+# halfway through replacing files.
+concurrency:
+  group: offsite-backup
+  cancel-in-progress: false
+
+jobs:
+  restore-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      R2_BUCKET: setty-pms-backups
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      PG_IMAGE: supabase/postgres:17.6.1.063
+      # The throwaway database's own password. Not a secret: the database is
+      # empty, reachable only from inside this run, and gone when it ends.
+      PGPASSWORD: restore-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets and free disk space
+        run: |
+          for v in SUPABASE_DB_URL R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY BACKUP_PASSPHRASE; do
+            if [ -z "${!v}" ]; then echo "Repo secret $v is not set (see the header of backup.yml)" >&2; exit 1; fi
+          done
+          # The backup is about 5 GB and the restored database several more.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h / | tail -1
+
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+
+      - name: Start the throwaway database
+        run: |
+          docker run -d --name restore-test -e POSTGRES_PASSWORD="$PGPASSWORD" -p 127.0.0.1:54329:5432 "$PG_IMAGE"
+          # The image starts, sets itself up and restarts once: wait until it
+          # has answered five times in a row.
+          ok=0
+          for i in $(seq 1 90); do
+            if psql "postgresql://supabase_admin@localhost:54329/postgres" -X -q -At -c "select 1" > /dev/null 2>&1; then ok=$((ok + 1)); else ok=0; fi
+            [ "$ok" -ge 5 ] && break
+            sleep 2
+          done
+          [ "$ok" -ge 5 ] || { docker logs --tail 40 restore-test; echo "The throwaway database did not start" >&2; exit 1; }
+          psql "postgresql://supabase_admin@localhost:54329/postgres" -X -q -v ON_ERROR_STOP=1 -f .github/scripts/restore-test-prep.sql
+          psql "postgresql://postgres@localhost:54329/postgres" -X -At -c "select version()"
+
+      - name: Download and decrypt the newest backup
+        run: |
+          aws --version
+          gpg --version | head -1
+          bash .github/scripts/backup-r2.sh fetch "$RUNNER_TEMP/pms-backup"
+          du -sh "$RUNNER_TEMP/pms-backup"
+
+      - name: Restore and compare with production
+        run: bash .github/scripts/restore-test.sh "$RUNNER_TEMP/pms-backup" "postgresql://postgres@localhost:54329/postgres"
+
+      - name: Disk used
+        if: always()
+        run: df -h / | tail -1
