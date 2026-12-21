@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-15-pms-v277-qa-email-key-items-section";
+    window.__appVersion = "2026-12-21-pms-v278-ca-drive-ghost-rows";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -69,6 +69,9 @@
        Shared with transmittal.html and Newsletter.html; a plain script so it
        is defined before the JSX blocks run. -->
   <script src="greetingName.js"></script>
+  <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
+       regional network drive to the PMS log (the "ghost" rows). -->
+  <script src="caDriveGhost.js"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12303,6 +12306,94 @@ function pmsNotice(message) {
   clearTimeout(pmsNotice._t);
   pmsNotice._t = setTimeout(() => el.classList.remove("show"), 6000);
 }
+// ── Ghost rows: RFI / submittal files that are on a regional drive ──────────
+// Some items have their documents on the office drive (NY N:, DC I: / W:,
+// Baltimore SAOP) and an empty SharePoint folder. The page cannot see a drive;
+// the connector's file index can, and pms_ca_drive_files(project number) hands
+// back a per-item summary of it. Matching and wording are in caDriveGhost.js.
+// One call per project, kept 5 minutes. A failure shows nothing (the ghost
+// rows are a hint, never a blocker) and is reported, except when the database
+// function is not there yet (a preview built before its migration ran).
+const _caDriveCache = new Map();
+function loadCaDriveFiles(projectNumber) {
+  const key = String(projectNumber || "").trim().toLowerCase();
+  if (!key || typeof window.caDriveIndex !== "function") return Promise.resolve({});
+  const hit = _caDriveCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.promise;
+  const promise = sbFetchV2("POST", "/rest/v1/rpc/pms_ca_drive_files", { p_project_number: key })
+    .then(rows => window.caDriveIndex(rows))
+    .catch(err => {
+      _caDriveCache.delete(key);
+      if (!/ 404|PGRST202/.test(String(err && err.message))) window.settyReportError?.(err, "loading drive files for RFIs and submittals");
+      return {};
+    });
+  _caDriveCache.set(key, { at: Date.now(), promise });
+  return promise;
+}
+function useCaDriveFiles(project) {
+  const number = String((project && project.projectNumber) || "").trim();
+  const [index, setIndex] = useState({});
+  useEffect(() => {
+    let live = true;
+    setIndex({});
+    if (number) loadCaDriveFiles(number).then(ix => { if (live) setIndex(ix || {}); });
+    return () => { live = false; };
+  }, [number]);
+  return index;
+}
+// In a list row: "N: 4" = four files for this item on the N: drive.
+function DriveGhostBadge({ index, isRFI, item }) {
+  if (typeof window.caDriveFor !== "function") return null;
+  const rows = window.caDriveFor(index, isRFI ? "rfi" : "submittal", item && item.number);
+  if (!rows.length) return null;
+  return (
+    <span title={window.caDriveSummary(rows) + ". Open the item for the folder path."}
+      style={{ display: "inline-block", marginLeft: 6, padding: "0 6px", borderRadius: 4, fontSize: 10, fontWeight: 700,
+        fontFamily: "inherit", border: "1px dashed " + P.textDim, color: P.textDim, verticalAlign: "middle", whiteSpace: "nowrap" }}>
+      🗄 {window.caDriveBadgeText(rows)}
+    </span>
+  );
+}
+// In the item window, under "SharePoint Folder": where the files are on the
+// drive, the first few names, and a button that copies the path for File
+// Explorer. A browser cannot open a network drive, so there is no link.
+function DriveGhostBlock({ index, isRFI, item }) {
+  const [copied, setCopied] = useState("");
+  if (typeof window.caDriveFor !== "function") return null;
+  const rows = window.caDriveFor(index, isRFI ? "rfi" : "submittal", item && item.number);
+  if (!rows.length) return null;
+  const copy = path => {
+    navigator.clipboard.writeText(path).then(() => { setCopied(path); setTimeout(() => setCopied(""), 2000); })
+      .catch(() => pmsNotice("Could not copy. Select the path and copy it by hand."));
+  };
+  return (
+    <div style={{ marginTop: 10, padding: "8px 10px", border: "1px dashed " + P.border, borderRadius: 6, opacity: 0.9 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: ".04em" }}>
+        🗄 On the network drive (not in SharePoint)
+      </div>
+      {rows.map((r, i) => {
+        const path = window.caDrivePath(r);
+        const names = Array.isArray(r.names) ? r.names : [];
+        const more = (Number(r.files) || 0) - names.length;
+        return (
+          <div key={i} style={{ marginTop: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12, color: P.textDim }}>{r.files} file{Number(r.files) === 1 ? "" : "s"} on the {window.caDriveName(r)}</span>
+              <Btn small variant="ghost" onClick={() => copy(path)}>{copied === path ? "✓ Copied" : "📋 Copy path"}</Btn>
+            </div>
+            <div style={{ fontFamily: "JetBrains Mono", fontSize: 11, color: P.textDim, wordBreak: "break-all", userSelect: "all" }}>{path}</div>
+            <div style={{ fontSize: 12, color: P.textDim, fontStyle: "italic", marginTop: 2 }}>
+              {names.join(" · ")}{more > 0 ? " · and " + more + " more" : ""}
+            </div>
+          </div>
+        );
+      })}
+      <div style={{ fontSize: 11, color: P.textDim, marginTop: 6 }}>
+        Paste the path into File Explorer on the office network or VPN. The list is refreshed from the drive a few times a day.
+      </div>
+    </div>
+  );
+}
 function IntakeBadge({ item }) {
   if (!isUnreviewedIntake(item)) return null;
   const vendor = (item.intake && item.intake.vendor) || "a portal email";
@@ -12716,6 +12807,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   // that alone is not an unsaved change.
   const initialForm = React.useMemo(() => caWithCompanyDefaults(item, project, caSettyIsPrime(project)), []);
   const [form, setForm] = useState(initialForm);
+  const driveGhosts = useCaDriveFiles(project);
   const [emailStatus, setEmailStatus] = useState("idle");
   const [emailMsg, setEmailMsg] = useState("");
   // Policy: an item goes to a Setty engineer with the Claude review already on
@@ -13756,6 +13848,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                 </>
               )}
             </div>
+            <DriveGhostBlock index={driveGhosts} isRFI={type === "rfi"} item={form} />
           </Field>
         </div>
 
@@ -15311,6 +15404,7 @@ function caRowClick(e, open) { if (!(e.target.closest && e.target.closest("butto
 
 function RFIsView({ project, onChange, staff, clients }) {
   const rfis = project.rfis || [];
+  const driveGhosts = useCaDriveFiles(project);
   const [editing, setEditing] = useState(null);
   // "Email reviewer" on a row: open the item and have it make the email. The
   // blank tab is opened here, inside the click, when the draft goes to Outlook
@@ -15458,7 +15552,7 @@ function RFIsView({ project, onChange, staff, clients }) {
               const overdue = isOverdue(r);
               return (
                 <tr key={r.id} onClick={e => caRowClick(e, () => openItem(r))} title="Click to open" style={{ cursor: "pointer", background: overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight, maxWidth: 220 }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><AnswerReadyBadge item={r} isRFI={true} /></td>
+                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight, maxWidth: 220 }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><DriveGhostBadge index={driveGhosts} isRFI={true} item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><AnswerReadyBadge item={r} isRFI={true} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{r.title || <span style={{ color: P.textDim }}>No title</span>}</div>
                     {r.description && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{r.description.slice(0, 80)}{r.description.length > 80 ? "…" : ""}</div>}
@@ -15508,6 +15602,7 @@ function RFIsView({ project, onChange, staff, clients }) {
 
 function SubmittalsView({ project, onChange, staff, clients }) {
   const subs = project.submittals || [];
+  const driveGhosts = useCaDriveFiles(project);
   const register = project.submittalRegister || [];
   const [editing, setEditing] = useState(null);
   // "Email reviewer" on a row: open the item and have it make the email. The
@@ -15716,7 +15811,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
               const stc = STAMP_COLORS[s.stamp || "—"] || {};
               return (
                 <tr key={s.id} onClick={e => caRowClick(e, () => openItem(s))} title="Click to open" style={{ cursor: "pointer", background: overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><AnswerReadyBadge item={s} isRFI={false} /></td>
+                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><DriveGhostBadge index={driveGhosts} isRFI={false} item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><AnswerReadyBadge item={s} isRFI={false} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{s.description || <span style={{ color: P.textDim }}>No description</span>}</div>
                     {(s.from || s.fromGc || s.fromSub) && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{[s.from && "From: " + s.from, s.fromGc && "GC: " + s.fromGc, s.fromSub && "sub: " + s.fromSub].filter(Boolean).join(" · ")}</div>}
