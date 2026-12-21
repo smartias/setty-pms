@@ -208,18 +208,27 @@ browser (PMS pages) or from the connector (app permissions).
   pane save: `total_ms`, `steps`, per-request `calls`). The migration that
   creates it carries the two queries worth running first.
 
-## Timesheet hours (loaded from a SETTYfy export)
+## Timesheet hours (sent by SETTYfy, or loaded from its export)
 
-- SETTYfy owns timesheets and has no API for them yet. An admin uploads its
+- SETTYfy can push hours to `POST /pms-billing-feed/v1/pms/timesheet-hours`
+  (same bearer token as the billing feed, `pms_integration_secrets`
+  'settyfy_feed'). The body is `{ from?, to?, entries: [...] }`;
+  `timesheetFeed.js` in the function's folder reads it (`timesheetFeed.test.mjs`
+  at the repo root) and refuses the whole post if one entry is wrong. With
+  `from`/`to` the post replaces that whole period, so an entry deleted in
+  SETTYfy goes away; `?dryRun=1` writes nothing; GET lists the last loads. As
+  of 2026-12-21 SETTYfy has not started sending.
+- The other way in: SETTYfy has no API of its own for timesheets. An admin uploads its
   export (CSV or Excel, one row per entry) on the Admin console's Integration
   tab. `timesheetImport.js` (`timesheetImport.test.mjs`) finds the columns by
   header name, so a new export layout usually needs only a name added to its
   `FIELDS` lists. The page previews the file and writes nothing until "Load".
-- `pms_timesheet_load(rows, file_name)` puts a whole file in or none of it and
+- `pms_timesheet_load(rows, file_name, from, to)` (a PMS admin or the service
+  role) puts a whole file or post in or none of it and
   records the load in `pms_timesheet_loads`. `pms_timesheet_hours` holds one
   row per project number, date, person and SOV line; loading a period again
-  REPLACES those hours, never adds to them. An entry deleted in SETTYfy stays
-  until its period is deleted here and reloaded.
+  REPLACES those hours, never adds to them. Without `from`/`to` an entry
+  deleted in SETTYfy stays until its period is deleted here and reloaded.
 - Both tables are admin-only (hours by named person). `project_number` is
   stored upper case and is not a foreign key: SETTYfy has projects the PMS
   does not. No PMS page reads the hours yet.

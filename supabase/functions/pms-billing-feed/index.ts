@@ -1,8 +1,30 @@
 // PMS → SETTYfy billing feed — Endpoint A of INTRANET_API_CONTRACT.md.
 // GET /v1/pms/billable-milestones[?projectNumber=SAPX...]
+//
+// SETTYfy → PMS timesheet hours (the other direction, same token):
+// POST /v1/pms/timesheet-hours   body { from?, to?, entries: [...] }
+//   The body is described in timesheetFeed.js. With from/to the post replaces
+//   that whole period; without them entries are added or replaced only.
+//   ?dryRun=1 checks the body and writes nothing.
+// GET  /v1/pms/timesheet-hours   the last five loads, to confirm a post landed.
+//
 // Auth: Bearer token stored in pms_integration_secrets (name 'settyfy_feed'),
 // rotatable from the Admin Console without redeploying this function.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { readTimesheetFeed as readTimesheetFeedJs } from "./timesheetFeed.js";
+
+// timesheetFeed.js is plain JS (tested from the repo root); give its result a shape here.
+interface TimesheetFeed {
+  ok: boolean;
+  error?: string;
+  errorCount?: number;
+  errors?: { index: number; field: string; message: string }[];
+  from: string;
+  to: string;
+  rows: { project_number: string; work_date: string; hours: number }[];
+  zeroHours: number;
+}
+const readTimesheetFeed = readTimesheetFeedJs as unknown as (body: unknown) => TimesheetFeed;
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -11,7 +33,7 @@ const H = { apikey: KEY, Authorization: "Bearer " + KEY };
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, content-type",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...CORS } });
@@ -86,6 +108,57 @@ function buildProject(p: any, settyfyId: string | null, sovByKey: Map<string, st
   };
 }
 
+// The readable part of a PostgREST error body.
+function dbMessage(raw: string): string {
+  try { const j = JSON.parse(raw); return String(j?.message ?? raw).slice(0, 400); } catch (_) { return raw.slice(0, 400); }
+}
+
+async function timesheetHours(req: Request, url: URL): Promise<Response> {
+  if (req.method === "GET") {
+    const loads = await getJson(
+      "pms_timesheet_loads?select=id,loaded_at,file_name,row_count,inserted,updated,removed,hours_total,date_from,date_to&order=id.desc&limit=5");
+    return json({ loads });
+  }
+  if (req.method !== "POST") return json({ error: "Use POST to send hours, GET to see the last loads." }, 405);
+
+  let body: unknown;
+  try { body = await req.json(); } catch (_) { return json({ error: "The body is not valid JSON." }, 400); }
+  const feed = readTimesheetFeed(body);
+  if (!feed.ok) return json({ error: feed.error, errorCount: feed.errorCount ?? 0, errors: feed.errors ?? [] }, 400);
+
+  const period = feed.from ? { from: feed.from, to: feed.to } : null;
+  const dryRun = /^(1|true)$/i.test(url.searchParams.get("dryRun") ?? "");
+  if (dryRun) {
+    return json({
+      dryRun: true, wouldLoad: feed.rows.length, zeroHoursLeftOut: feed.zeroHours, period,
+      hours: round2(feed.rows.reduce((s, r) => s + r.hours, 0)),
+    });
+  }
+
+  const r = await fetch(URL_ + "/rest/v1/rpc/pms_timesheet_load", {
+    method: "POST",
+    headers: { ...H, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      p_rows: feed.rows,
+      p_file_name: "SETTYfy feed" + (period ? ` ${period.from} to ${period.to}` : ""),
+      p_from: feed.from || null,
+      p_to: feed.to || null,
+    }),
+  });
+  const raw = await r.text();
+  // The database refuses a whole post it cannot store (P0001 from the
+  // function's own checks); anything else is ours to fix, not the sender's.
+  if (!r.ok) return json({ error: "Nothing was loaded. " + dbMessage(raw) }, r.status === 400 ? 400 : 502);
+  let out: any = null;
+  try { out = JSON.parse(raw); } catch (_) { /* handled below */ }
+  if (!out || out.load_id == null) return json({ error: "The database gave no answer, so the load is not confirmed." }, 502);
+  return json({
+    loadId: out.load_id, loaded: out.rows, inserted: out.inserted, updated: out.updated, removed: out.removed ?? 0,
+    hours: out.hours, zeroHoursLeftOut: feed.zeroHours, period,
+    dateFrom: out.date_from, dateTo: out.date_to,
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   const url = new URL(req.url);
@@ -101,10 +174,16 @@ Deno.serve(async (req) => {
     return json({ error: "unauthorized" }, 401);
   }
 
+  if (/\/v1\/pms\/timesheet-hours\/?$/.test(url.pathname)) {
+    try { return await timesheetHours(req, url); }
+    catch (e) { return json({ error: String((e as Error)?.message ?? e) }, 500); }
+  }
+
   if (!/\/v1\/pms\/billable-milestones\/?$/.test(url.pathname)) {
     return json({
       service: "pms-billing-feed",
-      endpoints: ["GET /v1/pms/billable-milestones", "GET /v1/pms/billable-milestones?projectNumber=SAPX..."],
+      endpoints: ["GET /v1/pms/billable-milestones", "GET /v1/pms/billable-milestones?projectNumber=SAPX...",
+        "POST /v1/pms/timesheet-hours", "GET /v1/pms/timesheet-hours"],
       contract: "INTRANET_API_CONTRACT.md (Setty PMS ↔ Intranet, Endpoint A)",
     });
   }

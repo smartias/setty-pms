@@ -394,7 +394,7 @@ const TABS = [
 ];
 const state = { tab: "signins", qaRoutine: null, qaItemsFilter: { q: "", section: "", source: "", show: "" }, roster: null, staffCount: null, roles: null, backups: null, filing: null, filingFilter: "all",
                 integ: null, integProjects: null, integMaps: null, integFilter: "", tokenShown: false, feedTest: null,
-                tsLoads: null, tsPreview: null, tsBusy: false,
+                tsLoads: null, tsPreview: null, tsBusy: false, tsFeedTest: "",
                 sovOpen: null, sovMaps: null, sovMilestones: {},
                 permCatalog: null, permMatrix: null, permOverrides: null,
                 teamProjects: null, mcpAudit: null,
@@ -551,6 +551,7 @@ async function grantSpForRow(btn, email) {
   });
 }
 const FEED_URL = SUPABASE_URL + "/functions/v1/pms-billing-feed/v1/pms/billable-milestones";
+const TS_FEED_URL = SUPABASE_URL + "/functions/v1/pms-billing-feed/v1/pms/timesheet-hours";
 
 // ── Rendering ────────────────────────────────────────────────────────────────
 function render() {
@@ -2666,7 +2667,7 @@ async function loadTimesheetLoads() {
 const hrs = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 function timesheetCard() {
   const p = state.tsPreview, loads = state.tsLoads || [];
-  const head = `<div style="color:var(--muted);font-size:12px;margin-bottom:6px">TIMESHEET HOURS — LOADED FROM A SETTYfy EXPORT</div>`;
+  const head = `<div style="color:var(--muted);font-size:12px;margin-bottom:6px">TIMESHEET HOURS — FROM SETTYfy (IT SENDS THEM, OR YOU LOAD AN EXPORT)</div>`;
   if (state.tsLoadsError && /not in the database yet/.test(state.tsLoadsError))
     return `<div class="card">${head}<div class="empty">${esc(state.tsLoadsError)}</div></div>`;
   let preview = "";
@@ -2706,7 +2707,16 @@ function timesheetCard() {
   return `
     <div class="card">
       ${head}
-      <div class="row">
+      <div style="font-size:12.5px;margin-bottom:6px">Address SETTYfy sends hours to (POST, with the same bearer token as the billing feed above):</div>
+      <div style="font-family:monospace;font-size:12px;word-break:break-all;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:8px 10px">${esc(TS_FEED_URL)}</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" onclick="navigator.clipboard.writeText(TS_FEED_URL).then(()=>toast('Address copied','success'))">Copy</button>
+        <button class="btn" onclick="testTimesheetFeed()">▶ Self-test</button>
+        ${state.tsFeedTest ? `<span style="font-size:12.5px">${esc(state.tsFeedTest)}</span>` : ""}
+      </div>
+      <div style="color:var(--muted);font-size:12px;margin:6px 0 12px">The self-test sends one made-up entry as a dry run and stores nothing.
+        A post that names a period (from, to) replaces every hour in it, so entries deleted in SETTYfy go away here too.</div>
+      <div class="row" style="border-top:1px solid var(--border);padding-top:10px">
         <label class="sr-only" for="tsFile">Timesheet export file</label>
         <input type="file" id="tsFile" accept=".csv,.txt,.xlsx,.xls" onchange="pickTimesheetFile(this)">
         <span style="color:var(--muted);font-size:12px">CSV or Excel, one row per entry, with columns for project number, date and hours
@@ -2717,9 +2727,9 @@ function timesheetCard() {
       ${preview}
       ${state.tsLoadsError ? `<div style="margin-top:10px;font-size:12.5px">${esc(state.tsLoadsError)}</div>` : ""}
       ${loads.length ? `<table style="margin-top:12px"><thead><tr><th>Loaded</th><th>By</th><th>File</th><th>Period</th><th>Rows</th><th>Hours</th></tr></thead>
-        <tbody>${loads.map(l => `<tr><td>${rel(l.loaded_at)}</td><td>${esc((l.loaded_by || "").split("@")[0])}</td><td>${esc(l.file_name || "")}</td>
+        <tbody>${loads.map(l => `<tr><td>${rel(l.loaded_at)}</td><td>${esc(l.loaded_by === "service_role" ? "SETTYfy" : (l.loaded_by || "").split("@")[0])}</td><td>${esc(l.file_name || "")}</td>
           <td>${esc(l.date_from || "")} to ${esc(l.date_to || "")}</td>
-          <td>${l.row_count} <span style="color:var(--muted);font-size:12px">(${l.inserted} new, ${l.updated} replaced)</span></td>
+          <td>${l.row_count} <span style="color:var(--muted);font-size:12px">(${l.inserted} new, ${l.updated} replaced${l.removed ? `, ${l.removed} removed` : ""})</span></td>
           <td>${hrs(l.hours_total)}</td></tr>`).join("")}</tbody></table>`
         : (state.tsLoadsError ? "" : `<div class="empty" style="margin-top:10px">No timesheet hours loaded yet.</div>`)}
     </div>`;
@@ -2779,6 +2789,24 @@ async function commitTimesheet() {
     toast("Nothing was loaded. " + e.message, "error");
   }
   state.tsBusy = false; render();
+}
+// A dry run against the address SETTYfy posts to: checks the token, the route
+// and the body reader, and writes nothing.
+async function testTimesheetFeed() {
+  state.tsFeedTest = "testing…"; render();
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const r = await fetch(TS_FEED_URL + "?dryRun=1", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + ((state.integ && state.integ.feed_token) || ""), "Content-Type": "application/json" },
+      body: JSON.stringify({ entries: [{ projectNumber: "SELF-TEST", date: today, hours: 1, employee: "Self Test" }] }),
+    });
+    const d = await r.json().catch(() => ({}));
+    state.tsFeedTest = r.ok && d.dryRun && d.wouldLoad === 1
+      ? "✓ The address answers and reads an entry (nothing stored)"
+      : `✗ HTTP ${r.status}: ${JSON.stringify(d).slice(0, 140)}`;
+  } catch (e) { state.tsFeedTest = "✗ " + e.message; }
+  render();
 }
 async function saveMap(num) {
   const val = $("map_" + num).value.trim();
