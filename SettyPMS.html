@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v280-drive-outgoing-by-name";
+    window.__appVersion = "2026-12-21-pms-v280-drive-notes-in-sharepoint";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12483,6 +12483,88 @@ function DriveFolderGhosts({ project, areas, title, hint }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+// Ghost rows, part 3: the same information written INTO SharePoint, for people
+// who browse the library and never open the PMS. One text file,
+// CA_DRIVE_NOTE_NAME, in each of the project's RFIs / Submittals / Outgoing /
+// Emails folders that exists and has matching files on the drive. It lists the
+// drive folders and their paths (caDriveGhost.js builds the text).
+// - Only folders that already exist get a note; none is created here.
+// - The name is fixed, so pressing the button again replaces the note.
+// - It is a snapshot. An area with nothing on the drive is left alone, so a
+//   note written earlier stays until someone deletes it.
+// Returns { written: ["RFIs", ...], missing: [...], empty: [...], failed: [{ area, error }] }.
+async function writeDriveNotesToSharePoint(project) {
+  const number = String((project && project.projectNumber) || "").trim();
+  if (!number) throw new Error("The project has no number, so its drive folder cannot be found.");
+  if (!project.projectFolderUrl) throw new Error("No SharePoint project folder yet.");
+  if (typeof window.caDriveNoteEntries !== "function") throw new Error("caDriveGhost.js did not load. Reload the page.");
+  const key = number.toLowerCase();
+  const caRows = await sbFetchV2("POST", "/rest/v1/rpc/pms_ca_drive_files", { p_project_number: key });
+  const folderRows = await sbFetchV2("POST", "/rest/v1/rpc/pms_project_drive_folders", { p_project_number: key });
+  const entries = window.caDriveNoteEntries(caRows, folderRows);
+  const { driveId } = await resolveSpIdsFor(project);
+  const projFolderName = safeDecodeFolderUrl(String(project.projectFolderUrl).trim().replace(/\/+$/, "").split("/").pop()).trim();
+  if (!projFolderName) throw new Error("Could not read the project folder name from its link.");
+  const headings = { RFIs: "RFI files on the network drive", Submittals: "Submittal files on the network drive",
+    Outgoing: "Outgoing packages on the network drive", Emails: "Emails and incoming files on the network drive" };
+  const when = new Date().toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  const projectLabel = [number, String(project.name || "").trim()].filter(Boolean).join(" - ");
+  const out = { written: [], missing: [], empty: [], failed: [] };
+  const token = await getToken();
+  for (const area of Object.keys(headings)) {
+    if (!entries[area].length) { out.empty.push(area); continue; }
+    try {
+      const folderPath = projFolderName + "/" + area;
+      const folder = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(folderPath));
+      if (!folder?.id || !folder.folder) { out.missing.push(area); continue; }
+      const text = window.caDriveNoteText({ heading: headings[area], projectLabel, when, entries: entries[area] });
+      const res = await fetch("https://graph.microsoft.com/v1.0/drives/" + driveId + "/root:/" + encodeSpPath(folderPath + "/" + window.CA_DRIVE_NOTE_NAME) + ":/content", {
+        method: "PUT",
+        headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" },
+        body: "\uFEFF" + text,
+      });
+      if (!res.ok) throw new Error("SharePoint answered " + res.status + (res.status === 403 ? " (no permission to write here)" : ""));
+      out.written.push(area);
+    } catch (e) {
+      out.failed.push({ area, error: String((e && e.message) || e) });
+    }
+  }
+  return out;
+}
+// Overview tab, under the shortcuts button.
+function DriveNotesButton({ project }) {
+  const [state, setState] = useState("idle");
+  const [msg, setMsg] = useState("");
+  async function run() {
+    setState("working"); setMsg("");
+    try {
+      const r = await writeDriveNotesToSharePoint(project);
+      const bits = [];
+      if (r.written.length) bits.push("✓ Note written in " + r.written.join(", "));
+      if (r.missing.length) bits.push("no SharePoint folder for " + r.missing.join(", "));
+      if (r.failed.length) bits.push("✗ " + r.failed.map(f => f.area + ": " + f.error).join("; "));
+      if (!r.written.length && !r.missing.length && !r.failed.length) bits.push("Nothing on the network drive for this project.");
+      setState(r.failed.length ? "error" : "done");
+      setMsg(bits.join(" · "));
+      if (r.failed.length) window.settyReportError?.(new Error(r.failed[0].error), "writing drive notes to SharePoint");
+    } catch (e) {
+      setState("error");
+      setMsg("✗ " + ((e && e.message) || e));
+      window.settyReportError?.(e, "writing drive notes to SharePoint");
+    }
+  }
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8, flexWrap: "wrap" }}>
+      <button onClick={run} disabled={state === "working"}
+        title={"Writes a small text file into this project's RFIs, Submittals, Outgoing and Emails folders in SharePoint, listing the files that are on the network drive and where. Press again to refresh it."}
+        style={{ background: P.bg, border: `1px solid ${P.border}`, borderRadius: 6,
+          color: P.textDim, cursor: state === "working" ? "wait" : "pointer", fontSize: 11, padding: "4px 10px", whiteSpace: "nowrap" }}>
+        {state === "working" ? "⏳ Writing…" : "📍 Update drive notes in SharePoint"}
+      </button>
+      {msg && <span style={{ fontSize: 11, color: state === "done" ? P.green : state === "error" ? P.red : P.textDim }}>{msg}</span>}
     </div>
   );
 }
@@ -35535,6 +35617,7 @@ function SharePointFolderField({ project, onUpdate, onEagerSave, clients, projec
           )}
         </div>
       )}
+      {hasFolder && <DriveNotesButton project={project} />}
       {/* Set Up Portal Folders button - shown for existing projects with no portal folders yet */}
       {hasFolder && !project.clientUploadsFolderUrl && !project.settyDeliverablesFolderUrl && portalStatus === "idle" && (
         <div style={{ marginTop: 8 }}>
