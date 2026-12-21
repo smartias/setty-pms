@@ -258,3 +258,15 @@ test("the search migration uses the same word rule as caDriveSearchWords", () =>
   assert.match(sql, /length\(u\.x\) >= 3/);
   assert.match(sql, /revoke all on function public\.pms_project_drive_search\(text, text\) from public, anon/);
 });
+
+test("transmittal.html loads the same caDriveGhost.js version and can copy a drive folder", () => {
+  const tx = fs.readFileSync(new URL("./transmittal.html", import.meta.url), "utf8");
+  const m = tx.match(/<script src="caDriveGhost\.js\?v=([^"]+)"><\/script>/);
+  assert.ok(m, "script tag missing, or it has no ?v=");
+  assert.equal(m[1], g.CA_DRIVE_GHOST_VERSION, "bump the ?v= in transmittal.html together with CA_DRIVE_GHOST_VERSION");
+  // The upload loop must fetch a drive file itself: it has no bytes until then.
+  assert.match(tx, /typeof f\.fetchBlob === "function" \? await f\.fetchBlob\(/);
+  assert.match(tx, /id="driveImportBtn"/);
+  // Never a hand-built drive link: files come from the connector's listing.
+  assert.match(tx, /\/functions\/v1\/pms-mcp\/drive-browse/);
+});

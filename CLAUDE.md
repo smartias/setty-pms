@@ -128,7 +128,11 @@ browser (PMS pages) or from the connector (app permissions).
   folder and opens a file without the VPN through the connector's
   `POST /pms-mcp/drive-browse` (`driveBrowse.ts`; README "Drive folders from
   the PMS page"), which runs as the signed-in person. Bump
-  `CA_DRIVE_GHOST_VERSION` and the `?v=` in `SettyPMS.html` together.
+  `CA_DRIVE_GHOST_VERSION` and the `?v=` in `SettyPMS.html` and
+  `transmittal.html` together. The transmittal page's "Bring a set from the
+  office drive" lists the project's OUTGOING folders the same way and copies
+  one folder's files into the SharePoint set folder (`openDriveImport`), one
+  file at a time through the drive-browse links.
   The RFI and Submittals tabs also list drive folders that have NO log entry
   ("On the network drive, not in this log"; `caDriveUnlogged`). "Log it" adds
   one item as Unreviewed (`intakeReviewed: false`, `intake.by: "drive-folder"`)
