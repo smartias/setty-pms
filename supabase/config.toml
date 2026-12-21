@@ -65,5 +65,7 @@ verify_jwt = true
 # bearer token (pms_integration_secrets 'settyfy_feed', rotated from the Admin
 # Console), so the JWT gate stays off. Deployed from the dashboard until
 # 2026-12-01; this copy is the source deployed then (version 8).
+# Since 2026-12-21 it also takes timesheet hours FROM SETTYfy:
+# POST /pms-billing-feed/v1/pms/timesheet-hours, same token.
 [functions.pms-billing-feed]
 verify_jwt = false
