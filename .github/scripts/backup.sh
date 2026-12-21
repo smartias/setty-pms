@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Off-site backup of the PMS database to SharePoint. Run nightly by
+# Off-site backup of the PMS database. Run nightly by
 # .github/workflows/backup.yml; can be run by hand with the same env.
 #
 # Env:
 #   SUPABASE_DB_URL  Postgres connection string (Supabase "Session pooler" URI)
-#   PMS_MCP_URL      https://<ref>.supabase.co/functions/v1/pms-mcp
+#   BACKUP_TARGET    "r2" (Cloudflare R2, encrypted; needs the env listed in
+#                    backup-r2.sh) or "sharepoint" (the default: through the
+#                    connector, into its BACKUP_FOLDER_URL folder)
+#   PMS_MCP_URL      sharepoint only: https://<ref>.supabase.co/functions/v1/pms-mcp
 #   RUN_URL          optional: link to this run, stored with the run record
 #
-# Writes, under the SharePoint folder named by the connector's
-# BACKUP_FOLDER_URL secret:
+# Writes, in the bucket or the SharePoint folder (in R2 every name ends .gpg):
 #   core/YYYY-MM-DD/pms-core-HHMMSS.dump      pg_dump of the public schema
 #                                             (all structure; all data except
 #                                             the tables below)
@@ -23,9 +25,13 @@
 set -Eeuo pipefail   # -E: the ERR trap also fires inside functions and $(...)
 
 : "${SUPABASE_DB_URL:?SUPABASE_DB_URL is not set}"
-: "${PMS_MCP_URL:?PMS_MCP_URL is not set}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-UP="node $HERE/backup-upload.mjs"
+BACKUP_TARGET="${BACKUP_TARGET:-sharepoint}"
+case "$BACKUP_TARGET" in
+  r2) UP="bash $HERE/backup-r2.sh" ;;
+  sharepoint) : "${PMS_MCP_URL:?PMS_MCP_URL is not set}"; UP="node $HERE/backup-upload.mjs" ;;
+  *) echo "BACKUP_TARGET must be r2 or sharepoint, not '$BACKUP_TARGET'" >&2; exit 2 ;;
+esac
 WORK="$(mktemp -d)"
 DAY="$(date -u +%F)"
 STAMP="$(date -u +%H%M%S)"
@@ -36,6 +42,7 @@ exec 2> >(tee -a "$WORK/stderr.log" >&2)
 
 psql_() { psql "$SUPABASE_DB_URL" -X -q -v ON_ERROR_STOP=1 "$@"; }
 
+if [ "$BACKUP_TARGET" = sharepoint ]; then
 PMS_BACKUP_TOKEN="$(psql_ -Atc "select token from public.pms_integration_secrets where name = 'backup-upload'")"
 if [ -z "$PMS_BACKUP_TOKEN" ]; then
   echo "No 'backup-upload' token in pms_integration_secrets (has migration 20261121100000 run?)" >&2
@@ -43,6 +50,7 @@ if [ -z "$PMS_BACKUP_TOKEN" ]; then
 fi
 [ -n "${GITHUB_ACTIONS:-}" ] && echo "::add-mask::$PMS_BACKUP_TOKEN"
 export PMS_BACKUP_TOKEN PMS_MCP_URL
+fi
 
 RUN_ID="$(psql_ -At -v url="${RUN_URL:-}" <<'SQL'
 insert into public.pms_backup_runs (run_url) values (nullif(:'url', '')) returning id;
@@ -146,5 +154,8 @@ jq -s --arg day "$DAY" --arg pgdump "$(pg_dump --version)" --arg run "${RUN_URL:
   '{day: $day, pg_dump: $pgdump, run: $run, core_sha256: $sha, files: .}' "$FILES" > "$MANIFEST"
 upload "$MANIFEST" "core/$DAY/manifest-$STAMP.json"
 
+# R2 keeps everything until told otherwise; SharePoint has its own versions and retention.
+if [ "$BACKUP_TARGET" = r2 ]; then $UP prune; fi
+
 finish true ""
-echo "Backup complete: $(jq -s 'length' "$FILES") files, $(jq -s 'map(.bytes) | add' "$FILES") bytes"
+echo "Backup complete ($BACKUP_TARGET): $(jq -s 'length' "$FILES") files, $(jq -s 'map(.bytes) | add' "$FILES") bytes"
