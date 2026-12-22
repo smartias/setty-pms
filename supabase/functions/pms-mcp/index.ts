@@ -34,6 +34,8 @@ import {
 // The firm Knowledgebase share (team KB): firm-wide read-only, no project gate. Pure; see knowledgebase.ts.
 import { KB_TEAM, isKbTeam, parseKbExclude, kbExcluded, walkKb, kbSearch } from "./knowledgebase.ts";
 import { runIntakePass, intakeSince, acceptQueued, dismissQueued } from "./caIntakeRun.ts";
+// Where the PMS pages keep a drive picture's small preview (view_photos). Pure.
+import { DRIVE_PHOTO_THUMBS_BUCKET, drivePhotoThumbPath, PREVIEW_PAGE_MAX, PREVIEW_PAGE_FULL_FALLBACKS } from "./drivePhotoThumbKey.ts";
 import { runPortalIntakePass, type PortalFile, type PortalFolderRef } from "./portalIntakeRun.ts";
 import { runPortalLogsPass } from "./portalLogsRun.ts";
 // Plain JS shared with the PMS page (a drift-tested copy, like caIntake.js).
@@ -10412,7 +10414,31 @@ async function downscaleForView(bytes: Uint8Array): Promise<{ data: string; mime
 
 type PhotoFile =
   | { source: "sharepoint"; drive: string; id: string; name: string }
-  | { source: "drive"; ctx: AzureCtx; rel: string; name: string };
+  | { source: "drive"; ctx: AzureCtx; rel: string; name: string; projectId: string; size?: number; modified?: string };
+
+// The small preview (320 px JPEG) a PMS page already made of one drive picture
+// and kept in the private drive-photo-thumbs bucket, or null when none is kept
+// (nobody has looked at that picture in the PMS yet, or it changed since).
+// Read-only, and only ever called after azurePathProject let the caller into
+// the picture's project. The path is the browser's (drivePhotoThumbKey.ts).
+async function savedDrivePreview(f: Extract<PhotoFile, { source: "drive" }>): Promise<{ data: string; mimeType: string } | null> {
+  const folder = f.rel.split("/").slice(0, -1).join("/");
+  const path = drivePhotoThumbPath(f.projectId, f.ctx.label, folder, { name: f.name, size: f.size, modified: f.modified });
+  if (!path) return null;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${DRIVE_PHOTO_THUMBS_BUCKET}/${path}`,
+      { headers: { Authorization: `Bearer ${SERVICE_KEY}`, apikey: SERVICE_KEY } });
+    if (!res.ok) { await res.body?.cancel(); return null; }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return bytes.length ? { data: b64FromBuffer(bytes), mimeType: "image/jpeg" } : null;
+  } catch { return null; }
+}
+// The PMS record id of the project a gated drive path belongs to ("" = none:
+// no preview is looked for).
+async function projectIdForNumber(projectNumber: string): Promise<string> {
+  const p = (await getProjectsUnfiltered()).find((x: any) => sameProjectNumber(x?.projectNumber, projectNumber));
+  return String(p?.pid || "");
+}
 
 mcp.tool("view_photos", {
   description:
@@ -10428,16 +10454,22 @@ mcp.tool("view_photos", {
     "id — both come back from that tool already). A text block lists each returned photo's number and " +
     "filename — cite photos by FILENAME. Up to " + VIEW_PHOTOS_MAX + " images per call, oldest-name " +
     "first; use `offset` from the result to keep paging. Images are for reading content, not for " +
-    "reproducing in deliverables — the folder link / sharePath still serves the full-resolution originals.",
+    "reproducing in deliverables — the folder link / sharePath still serves the full-resolution originals. " +
+    "To SKIM a large network-drive folder, pass `previews: true`: up to " + PREVIEW_PAGE_MAX + " small (320 px) " +
+    "previews per call, read from the ones the PMS pages already keep, good for finding the right photo but " +
+    "too small for a nameplate; then call again without it on the photos worth reading. An iPhone (HEIC) " +
+    "drive photo can only be shown as its kept preview.",
   inputSchema: z.object({
     folderUrl: z.string().optional().describe("A SharePoint folder URL, e.g. `folderUrl` from a search_field_photos SharePoint result — pages through the image files inside."),
     folderId: z.string().optional().describe("An 'az:TEAM.SHARE:path' drive folder id, e.g. `folderId` from a search_field_photos drive result — pages through the image files inside."),
     itemId: z.string().optional().describe("A single image file's id from list_project_documents: a SharePoint 'driveId|itemId' composite, or an 'az:' drive file id."),
     offset: z.number().optional().describe("Skip this many images (folder mode) — pass the previous result's nextOffset to continue."),
-    count: z.number().optional().describe("Images to return this call (default 4, max " + VIEW_PHOTOS_MAX + ")"),
+    count: z.number().optional().describe("Images to return this call (default 4, max " + VIEW_PHOTOS_MAX + "; with previews, default 12, max " + PREVIEW_PAGE_MAX + ")"),
+    previews: z.boolean().optional().describe("Network-drive photos only: return small kept previews to skim many photos at once. Ignored for SharePoint photos."),
   }),
-  handler: async ({ folderUrl, folderId, itemId, offset, count }) => {
-    const cap = Math.min(Math.max(count ?? 4, 1), VIEW_PHOTOS_MAX);
+  handler: async ({ folderUrl, folderId, itemId, offset, count, previews }) => {
+    const skim = previews === true;
+    const cap = skim ? Math.min(Math.max(count ?? 12, 1), PREVIEW_PAGE_MAX) : Math.min(Math.max(count ?? 4, 1), VIEW_PHOTOS_MAX);
     const start = Math.max(offset ?? 0, 0);
 
     let files: PhotoFile[] = [];
@@ -10453,7 +10485,14 @@ mcp.tool("view_photos", {
         if (!az.ok) return asText({ error: az.error, nextStep: az.nextStep });
         const name = dec.relPath.split("/").pop() || "";
         if (!isPhotoName(name)) return asText({ error: `"${name}" is not an image file.`, nextStep: "view_photos reads photos and images; use read_document for documents." });
-        files = [{ source: "drive", ctx: az.ctx, rel: dec.relPath, name }];
+        // The folder's listing gives the size and date the kept preview is
+        // named by; without it the picture is still shown, from the original.
+        let entry: AzEntry | undefined;
+        try {
+          entry = (await azureDirEntries(az.ctx, dec.relPath.split("/").slice(0, -1).join("/"))).entries
+            .find((e) => e.type === "file" && e.name.toLowerCase() === name.toLowerCase());
+        } catch { /* no listing: no kept preview is looked for */ }
+        files = [{ source: "drive", ctx: az.ctx, rel: dec.relPath, name, projectId: await projectIdForNumber(gate.projectNumber), size: entry?.size, modified: entry?.modified }];
       } else {
         const bar = raw.indexOf("|");
         if (bar <= 0) return asText({ error: "itemId must be the 'driveId|itemId' composite exactly as list_project_documents prints it, or an 'az:' drive file id." });
@@ -10479,8 +10518,9 @@ mcp.tool("view_photos", {
       let listing: { entries: AzEntry[]; truncated: boolean };
       try { listing = await azureDirEntries(az.ctx, dec.relPath); }
       catch (e) { return asText({ error: String((e as any)?.message ?? e) }); }
+      const projectId = await projectIdForNumber(gate.projectNumber);
       files = listing.entries.filter((e) => e.type === "file" && isPhotoName(e.name))
-        .map((e) => ({ source: "drive" as const, ctx: az.ctx, rel: joinRel(dec.relPath, e.name), name: e.name }))
+        .map((e) => ({ source: "drive" as const, ctx: az.ctx, rel: joinRel(dec.relPath, e.name), name: e.name, projectId, size: e.size, modified: e.modified }))
         // Stable name order so offset paging never skips or repeats.
         .sort((a, b) => a.name.localeCompare(b.name));
       folderNote = dec.relPath.split("/").pop() || "";
@@ -10519,8 +10559,9 @@ mcp.tool("view_photos", {
 
     const page = files.slice(start, start + cap);
     const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
-    const shown: Array<{ n: number; file: string }> = [];
+    const shown: Array<{ n: number; file: string; smallPreview?: true }> = [];
     const failed: Array<{ file: string; reason: string }> = [];
+    let fullFallbacks = 0;
     for (let i = 0; i < page.length; i++) {
       const f = page[i];
       try {
@@ -10535,10 +10576,33 @@ mcp.tool("view_photos", {
           if (!res.ok) { failed.push({ file: f.name, reason: `thumbnail fetch ${res.status}` }); continue; }
           images.push({ type: "image", data: b64FromBuffer(await res.arrayBuffer()), mimeType: "image/jpeg" });
         } else {
+          // Skimming: the preview a PMS page already keeps, when there is one.
+          const kept = skim ? await savedDrivePreview(f) : null;
+          if (kept) {
+            images.push({ type: "image", data: kept.data, mimeType: kept.mimeType });
+            shown.push({ n: start + i + 1, file: f.name, smallPreview: true });
+            continue;
+          }
+          // No kept preview: only a few full pictures are fetched per skim call.
+          if (skim && fullFallbacks >= PREVIEW_PAGE_FULL_FALLBACKS) {
+            failed.push({ file: f.name, reason: "no kept preview yet — call view_photos on it without previews" });
+            continue;
+          }
+          if (skim) fullFallbacks++;
           const res = await getFile(f.ctx.share, f.rel, f.ctx.sas);
           const bytes = new Uint8Array(await res.arrayBuffer());
           const down = await downscaleForView(bytes);
-          if (!down) { failed.push({ file: f.name, reason: "could not decode this image for preview (unsupported format) — open the original from the drive" }); continue; }
+          if (!down) {
+            // A format the connector cannot decode (HEIC): a browser may have
+            // converted it already.
+            const small = skim ? null : await savedDrivePreview(f);
+            if (small) {
+              images.push({ type: "image", data: small.data, mimeType: small.mimeType });
+              shown.push({ n: start + i + 1, file: f.name, smallPreview: true });
+              continue;
+            }
+            failed.push({ file: f.name, reason: "could not decode this image for preview (unsupported format) — open the original from the drive" }); continue;
+          }
           images.push({ type: "image", data: down.data, mimeType: down.mimeType });
         }
         shown.push({ n: start + i + 1, file: f.name });
@@ -10557,6 +10621,7 @@ mcp.tool("view_photos", {
       note: "Images below are in `showing` order — refer to photos by FILENAME so a teammate can find " +
         "the original. These are downscaled/thumbnail copies for viewing; the session's folderUrl or " +
         "sharePath holds full resolution." +
+        (shown.some((x) => x.smallPreview) ? " Photos marked smallPreview are 320 px previews kept by the PMS: enough to recognise a scene, not to read small text." : "") +
         (consumed < files.length ? ` ${files.length - consumed} more image(s) — call again with offset:${consumed}.` : ""),
     };
     return { content: [{ type: "text" as const, text: JSON.stringify(summary, null, 2) }, ...images] };
