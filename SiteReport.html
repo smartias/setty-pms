@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-sitereport-v7-drive-photos";
+    window.__appVersion = "2026-12-22-sitereport-v8-heic-previews";
 
     // Auto-update banner — same pattern as transmittal.html / SettyFieldPhotos.
     async function _checkForUpdate() {
@@ -499,7 +499,7 @@
      shared listing and preview code (also used by SettyFieldPhotos.html).
      Bump each ?v= with the version its file carries. -->
 <script src="drivePhotoImport.js?v=2"></script>
-<script src="drivePhotoThumbs.js?v=1"></script>
+<script src="drivePhotoThumbs.js?v=2"></script>
 <script>
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────
 // Same tenant + client ID used by transmittal.html and SettyFieldPhotos.html —
@@ -2036,7 +2036,7 @@ async function pickFromDrivePhoto(ctx, file) {
       // (canvas compression would throw on every save) or put in the Word
       // export, and the drive has no JPEG copy the way SharePoint does.
       try { blob = await driveThumbs.shrink(blob, file.name, 2200, 0.85); }
-      catch (e) { throw new Error("this browser cannot read HEIC pictures. Open the report in Safari, or save the picture as a JPEG first"); }
+      catch (e) { throw new Error("this iPhone (HEIC) picture could not be converted. Save it as a JPEG first, then add it"); }
     } else if (!blob.type || !blob.type.startsWith("image/")) {
       blob = new Blob([blob], { type: drivePictureMime(file.name) });
     }

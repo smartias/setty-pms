@@ -159,14 +159,24 @@ browser (PMS pages) or from the connector (app permissions).
   keeps it in the private `drive-photo-thumbs` bucket at
   `<project id>/<hash>/<hash>.jpg` (`drivePhotoThumbPath`; read and insert need
   `projects.view` on that project id, no update or delete). Do not make the
-  bucket public or change the path's first segment: the rule reads it. HEIC
-  shows "No preview" outside Safari.
+  bucket public or change the path's first segment: the rule reads it. A HEIC
+  picture is converted first with heic2any, which `drivePhotoThumbs.js` loads
+  on demand (same URL and hash as the tag in `SettyFieldPhotos.html`: change
+  both together); one that will not convert is labelled, not left blank.
+  The viewer's "Save to SharePoint" copies ONE picture to the project's
+  `Photos/<date> - Office drive` folder (`saveDrivePhotoToSharePoint`): GET
+  first, folders created with `conflictBehavior: "fail"`, an existing file
+  of that name is never replaced.
   The listing and preview code is `drivePhotoThumbs.js`
   (`createDrivePhotoThumbs`, `drivePhotoThumbs.test.mjs`, `?v=` bumped with
   `DRIVE_PHOTO_THUMBS_VERSION`), shared with `SiteReport.html`: its photo
   picker has an "Office drive" view, and a picture picked there goes into the
   report without being uploaded to SharePoint (`pickedPhotoSource = "drive"`).
   Neither page keeps its own copy of that code (the test fails one that does).
+  The PMS Photos tab's drive row uses it too (`DriveFolderGhosts previews`,
+  `DrivePhotoGrid` in `SettyPMS.html`): "Show files" draws the pictures as
+  previews and keeps videos and other files as rows; other drive panels pass
+  no `previews` and are unchanged.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

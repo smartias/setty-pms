@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v291-cost-docs-one-line-per-name";
+    window.__appVersion = "2026-12-22-pms-v292-drive-photo-previews";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -73,6 +73,12 @@
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
   <script src="caDriveGhost.js?v=9"></script>
+  <!-- Previews of pictures that stay on the network drive (Photos tab), shared
+       with the Field Photos and Site Report pages. drivePhotoImport.js holds
+       the naming rules and comes first. Bump each ?v= with the version its
+       file carries (drivePhotoThumbs.test.mjs checks them). -->
+  <script src="drivePhotoImport.js?v=2"></script>
+  <script src="drivePhotoThumbs.js?v=2"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12422,7 +12428,82 @@ async function openDriveFile(file, tab) {
     throw e;
   }
 }
-function DriveFolderFiles({ projectNumber, drive, folder, startOpen }) {
+// Previews of a drive folder's pictures (the Photos tab). The drive makes no
+// thumbnails, so the first browser to show a picture makes a small one and it
+// is kept in the private `drive-photo-thumbs` bucket for everyone after; the
+// picture itself is never copied (drivePhotoThumbs.js, shared with the Field
+// Photos and Site Report pages). A preview is fetched or made only when its
+// tile scrolls into view, three at a time.
+let _pmsDriveThumbs = null;
+function pmsDriveThumbs() {
+  if (!_pmsDriveThumbs && typeof window.createDrivePhotoThumbs === "function") {
+    _pmsDriveThumbs = window.createDrivePhotoThumbs({
+      supabaseUrl: SUPABASE_URL, apiKey: SUPABASE_ANON_KEY,
+      token: () => settyAuth.token(), ready: settyAuthReady,
+      report: (e, what) => window.settyReportError?.(e, what),
+    });
+  }
+  return _pmsDriveThumbs;
+}
+const _driveThumbWaiting = [];
+let _driveThumbRunning = 0;
+function driveThumbPump() {
+  while (_driveThumbRunning < 3 && _driveThumbWaiting.length) {
+    const job = _driveThumbWaiting.shift();
+    if (!job.alive()) continue; // its tile is no longer on screen
+    _driveThumbRunning++;
+    pmsDriveThumbs().thumbFor(job.ctx, job.file)
+      .then(url => job.done(url, ""), e => job.done("", String((e && e.message) || e)))
+      .finally(() => { _driveThumbRunning--; driveThumbPump(); });
+  }
+}
+function DrivePhotoTile({ ctx, file, root, onOpen, busy }) {
+  const ref = React.useRef(null);
+  const [url, setUrl] = useState("");
+  const [why, setWhy] = useState("");
+  useEffect(() => {
+    let live = true;
+    const start = () => {
+      _driveThumbWaiting.push({ ctx, file, alive: () => live, done: (u, w) => { if (live) { setUrl(u); setWhy(w || (u ? "" : "No preview")); } } });
+      driveThumbPump();
+    };
+    if (!("IntersectionObserver" in window) || !ref.current) { start(); return () => { live = false; }; }
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(en => en.isIntersecting)) { io.disconnect(); start(); }
+    }, { root: root || null, rootMargin: "200px" });
+    io.observe(ref.current);
+    return () => { live = false; io.disconnect(); };
+  }, [file.name, file.size, file.modified, root]);
+  return (
+    <button ref={ref} type="button" disabled={!!busy} onClick={() => onOpen(file.name)} title={file.name + " (opens in a new tab)"}
+      style={{ display: "block", padding: 0, textAlign: "left", font: "inherit", color: "inherit", background: P.card, border: "1px solid " + P.border, borderRadius: 6, overflow: "hidden", cursor: busy ? "wait" : "pointer" }}>
+      <div style={{ position: "relative", width: "100%", paddingTop: "100%", background: P.border }}>
+        {url
+          ? <img src={url} alt={file.name} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+          : <div title={why} style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: P.textDim, textAlign: "center", padding: 4 }}>{busy === file.name ? "Opening…" : why ? (/\.hei[cf]$/i.test(file.name) ? "iPhone picture (HEIC): no preview, click to download" : "No preview") : "…"}</div>}
+      </div>
+      <div style={{ padding: "3px 6px", fontSize: 10, color: P.textDim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{file.name}</div>
+    </button>
+  );
+}
+function DrivePhotoGrid({ projectNumber, projectId, drive, folder, listing, pictures, onOpen, busy }) {
+  const [root, setRoot] = useState(null);
+  // One object per folder: the shared code renews its listing as links age.
+  const ctx = React.useMemo(() => ({ number: projectNumber, drive, folder, listing, projectId }), [projectNumber, drive, folder, projectId, listing]);
+  return (
+    <div style={{ margin: "4px 0 6px" }}>
+      <div style={{ fontSize: 11, color: P.textDim, marginBottom: 4 }}>
+        {pictures.length} picture{pictures.length === 1 ? "" : "s"}. They stay on the drive: only a small preview of each is kept. Click one to open it.
+      </div>
+      <div ref={setRoot} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))", gap: 6, maxHeight: 460, overflowY: "auto", padding: 2 }}>
+        {root && pictures.map(f => <DrivePhotoTile key={f.name} ctx={ctx} file={f} root={root} onOpen={onOpen} busy={busy} />)}
+      </div>
+    </div>
+  );
+}
+// previews: show the folder's pictures as thumbnails (needs projectId, which
+// the preview bucket's access rule reads). Other files stay as rows.
+function DriveFolderFiles({ projectNumber, drive, folder, startOpen, previews, projectId }) {
   const [open, setOpen] = useState(!!startOpen);
   const [listing, setListing] = useState(null);
   const [error, setError] = useState("");
@@ -12466,6 +12547,10 @@ function DriveFolderFiles({ projectNumber, drive, folder, startOpen }) {
   const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
   const size = v => (typeof window.caDriveFileSize === "function" ? window.caDriveFileSize(v) : "");
   const willView = f => typeof window.caDriveViewType === "function" && !!window.caDriveViewType(f.name, f.size);
+  // The pictures shown as previews: none unless asked for and the shared
+  // scripts loaded, in which case every file keeps its plain row.
+  const pictures = previews && listing && pmsDriveThumbs() && typeof window.isDrivePicture === "function"
+    ? listing.files.filter(f => window.isDrivePicture(f.name)) : [];
   return (
     <div>
       {!startOpen && <Btn small variant="ghost" onClick={toggle}>{open ? "▾ Hide files" : "📂 Show files"}</Btn>}
@@ -12484,10 +12569,14 @@ function DriveFolderFiles({ projectNumber, drive, folder, startOpen }) {
                 style={{ cursor: "pointer", fontSize: 12, color: P.text }}>
                 {subOpen[sf.name] ? "▾" : "▸"} 📁 {sf.name}
               </span>
-              {subOpen[sf.name] && <DriveFolderFiles projectNumber={projectNumber} drive={drive} folder={sf.folder} startOpen={true} />}
+              {subOpen[sf.name] && <DriveFolderFiles projectNumber={projectNumber} drive={drive} folder={sf.folder} startOpen={true} previews={previews} projectId={projectId} />}
             </div>
           ))}
-          {listing && listing.files.map(f => (
+          {listing && pictures.length > 0 && (
+            <DrivePhotoGrid projectNumber={projectNumber} projectId={projectId} drive={drive} folder={folder}
+              listing={listing} pictures={pictures} onOpen={openFile} busy={busy} />
+          )}
+          {listing && listing.files.filter(f => pictures.indexOf(f) === -1).map(f => (
             <div key={"f:" + f.name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "2px 0" }}>
               <div style={{ flex: 1, minWidth: 0, fontSize: 12, color: P.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.name}>
                 {f.name}
@@ -12765,7 +12854,8 @@ function loadDriveFolders(projectNumber) {
 // it live from the drive.
 // inGrid: the panel sits inside the Overview form grid, across all columns,
 // with no margins of its own (the grid's gap spaces it).
-function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly, inGrid }) {
+// previews: pictures in a listed folder show as thumbnails (the Photos tab).
+function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly, inGrid, previews }) {
   const number = String((project && project.projectNumber) || "").trim();
   const areaKey = areas.join("|");
   const [rows, setRows] = useState([]);
@@ -12817,7 +12907,7 @@ function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly, inGrid 
                 </div>
                 <Btn small variant="ghost" onClick={() => copy(path)}>{copied === path ? "✓ Copied" : "📋 Copy path"}</Btn>
               </div>
-              <DriveFolderFiles projectNumber={number} drive={r.drive} folder={r.folder} />
+              <DriveFolderFiles projectNumber={number} drive={r.drive} folder={r.folder} previews={!!previews} projectId={project && project.id} />
               </div>
             );
           })}
@@ -24033,8 +24123,8 @@ function PhotosView({ project }) {
 
   return (
     <div style={{ position: "relative" }}>
-      <DriveFolderGhosts project={project} areas={["Photos"]} title="Photos folder on the network drive" top liveOnly
-        hint="The project's PHOTOS folder on the drive. Show files lists what is in it now, pictures and videos included. Photos added on this tab are saved to SharePoint, not here." />
+      <DriveFolderGhosts project={project} areas={["Photos"]} title="Photos folder on the network drive" top liveOnly previews
+        hint="The project's PHOTOS folder on the drive. Show files lists what is in it now: pictures as previews, videos and other files by name. The pictures stay on the drive. Photos added on this tab are saved to SharePoint, not here." />
 
       {/* ── Lightbox ── */}
       {lb && lb.items.length > 0 && (() => {

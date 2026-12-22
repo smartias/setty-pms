@@ -14,8 +14,11 @@
 // Tests: drivePhotoThumbs.test.mjs. Plain script (not a module): each page
 // loads it with <script src> and bumps ?v= when this file changes.
 (function (root) {
-  var DRIVE_PHOTO_THUMBS_VERSION = "1";
+  var DRIVE_PHOTO_THUMBS_VERSION = "2";
   var BUCKET = "drive-photo-thumbs";
+  // Same file and hash as the <script> tag in SettyFieldPhotos.html.
+  var HEIC_LIB_URL = "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js";
+  var HEIC_LIB_HASH = "sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL";
   var LINK_FRESH_MS = 12 * 60 * 1000;      // links last 15 minutes
   var MAX_PREVIEW_BYTES = 60 * 1024 * 1024; // larger pictures get no preview
 
@@ -92,7 +95,7 @@
     }
     // A blob: URL of the picture's preview: the kept one, else made now from
     // the full picture and kept for the next person. Throws when this browser
-    // cannot read the picture (HEIC outside Safari, a damaged file).
+    // cannot read the picture (a damaged file, a HEIC that will not convert).
     async function thumbFor(ctx, file) {
       var path = root.drivePhotoThumbPath(ctx.projectId, ctx.drive, ctx.folder, file);
       var key = keyFor(ctx, file);
@@ -115,7 +118,9 @@
       try { small = await shrink(full, file.name, root.DRIVE_PHOTO_THUMB_PX, 0.72); }
       catch (e) {
         failed.add(key);
-        throw new Error("this browser cannot read this picture" + (/\.hei[cf]$/i.test(file.name) ? " (HEIC: open it in Safari, or download it)" : ""));
+        throw new Error(/\.hei[cf]$/i.test(file.name)
+          ? "This iPhone (HEIC) picture could not be converted for a preview. The picture itself is fine: download it to see it."
+          : "this browser cannot read this picture");
       }
       var url = URL.createObjectURL(small);
       urls.set(key, url);
@@ -141,7 +146,40 @@
     // A picture shrunk to a JPEG whose longest side is at most maxPx, turned
     // the way the camera held it (both decoders read the picture's own
     // orientation). Needs a browser (canvas).
+    // HEIC (iPhone) pictures: only Safari reads them, so elsewhere the picture
+    // is first converted by the heic2any library, fetched the first time one
+    // is met (1.3 MB, so pages do not load it up front; the hash pins its bytes).
     async function shrink(blob, name, maxPx, quality) {
+      try { return await shrinkOnce(blob, name, maxPx, quality); }
+      catch (e) {
+        if (!/\.hei[cf]$/i.test(String(name || ""))) throw e;
+        var jpeg = await heicToJpeg(blob);
+        return shrinkOnce(jpeg, String(name).replace(/\.hei[cf]$/i, ".jpg"), maxPx, quality);
+      }
+    }
+    var heicLib = null;
+    function loadHeicLib() {
+      if (typeof root.heic2any === "function") return Promise.resolve();
+      if (typeof document === "undefined") return Promise.reject(new Error("no converter"));
+      if (!heicLib) {
+        heicLib = new Promise(function (resolve, reject) {
+          var el = document.createElement("script");
+          el.src = HEIC_LIB_URL; el.integrity = HEIC_LIB_HASH; el.crossOrigin = "anonymous";
+          el.onload = function () { resolve(); };
+          el.onerror = function () { heicLib = null; reject(new Error("the HEIC converter did not load")); };
+          document.head.appendChild(el);
+        });
+      }
+      return heicLib;
+    }
+    async function heicToJpeg(blob) {
+      await loadHeicLib();
+      var out = await root.heic2any({ blob: new Blob([blob], { type: "image/heic" }), toType: "image/jpeg", quality: 0.9 });
+      if (Array.isArray(out)) out = out[0];
+      if (!out) throw new Error("not readable");
+      return out;
+    }
+    async function shrinkOnce(blob, name, maxPx, quality) {
       var typed = blob.type && blob.type.indexOf("image/") === 0 ? blob : new Blob([blob], { type: root.drivePictureMime(name) });
       var src = null, w = 0, h = 0, done = function () {};
       if (typeof createImageBitmap === "function") {

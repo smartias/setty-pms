@@ -110,11 +110,11 @@ test("the full picture's download reports the drive's own refusal", async () => 
   await assert.rejects(api.fullBlob(ctx, FILE), /link has expired/);
 });
 
-test("both pages load the two helpers, import rules first, with the versions the files carry", () => {
+test("every page that shows drive pictures loads the two helpers, import rules first, with the versions the files carry", () => {
   const g = {};
   vm.runInNewContext(read("drivePhotoImport.js"), g);
   vm.runInNewContext(read("drivePhotoThumbs.js"), g);
-  for (const page of ["SettyFieldPhotos.html", "SiteReport.html"]) {
+  for (const page of ["SettyFieldPhotos.html", "SiteReport.html", "SettyPMS.html"]) {
     const html = read(page);
     const a = /<script src="drivePhotoImport\.js\?v=([^"]+)"><\/script>/.exec(html);
     const b = /<script src="drivePhotoThumbs\.js\?v=([^"]+)"><\/script>/.exec(html);
@@ -126,3 +126,12 @@ test("both pages load the two helpers, import rules first, with the versions the
     assert.ok(!/storage\/v1\/object\/authenticated\/"? ?\+? ?"?drive-photo-thumbs/.test(html) && !html.includes("drive-photo-thumbs/"), page + " reads previews only through drivePhotoThumbs.js");
   }
 });
+
+test("the HEIC converter is the same pinned file Field Photos loads", () => {
+  const js = fs.readFileSync(new URL("./drivePhotoThumbs.js", import.meta.url), "utf8");
+  const page = fs.readFileSync(new URL("./SettyFieldPhotos.html", import.meta.url), "utf8");
+  const url = /HEIC_LIB_URL = "([^"]+)"/.exec(js)[1];
+  const hash = /HEIC_LIB_HASH = "([^"]+)"/.exec(js)[1];
+  assert.ok(page.includes(`src="${url}" integrity="${hash}"`), "change the URL and hash in both places");
+});
+
