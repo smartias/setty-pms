@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v295-assign-email-drive-folder";
+    window.__appVersion = "2026-12-22-pms-v296-tag-photos";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12489,6 +12489,15 @@ function DrivePhotoTile({ ctx, file, root, onOpen, busy, project }) {
       window.settyReportError?.(e, "saving one drive picture to SharePoint");
     }
   };
+  const [claude, setClaude] = useState(null);
+  useEffect(() => {
+    let live = true;
+    const key = drivePhotoTagKey(ctx.projectId, ctx.drive, ctx.folder, file);
+    const load = () => { if (key) loadPhotoTags(ctx.projectId).then(m => { if (live) setClaude(m.get(key) || null); }); };
+    load();
+    window.addEventListener("pms-photo-tags-changed", load);
+    return () => { live = false; window.removeEventListener("pms-photo-tags-changed", load); };
+  }, [ctx.projectId, ctx.drive, ctx.folder, file.name, file.size, file.modified]);
   useEffect(() => {
     let live = true;
     const start = () => {
@@ -12513,6 +12522,10 @@ function DrivePhotoTile({ ctx, file, root, onOpen, busy, project }) {
       </div>
       <div style={{ padding: "3px 6px", fontSize: 10, color: P.textDim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{file.name}</div>
     </button>
+    {claude && (
+      <div title={[claude.description, [claude.discipline].concat(claude.tags || []).filter(Boolean).join(", "), claude.nameplate ? "Nameplate: " + claude.nameplate : ""].filter(Boolean).join("\n")}
+        style={{ fontSize: 10, color: P.textMuted, lineHeight: 1.3, maxHeight: 26, overflow: "hidden" }}>🏷 {claude.description || (claude.tags || []).join(", ")}</div>
+    )}
     {project && project.projectFolderUrl && (
       <button type="button" disabled={saving !== ""} onClick={save}
         title="Copies this one picture into the project's Photos folder in SharePoint. The picture on the drive is not touched."
@@ -24111,6 +24124,299 @@ function PhotoThumb({ item, meta, folderName, onClick }) {
   );
 }
 
+// ── Tag photos (Photos tab) ─────────────────────────────────────────────────
+// "Tag photos" asks Claude what each chosen photo shows: a one-line
+// description, a few tags from a fixed list, a discipline and any nameplate
+// text. The connector (POST /pms-mcp/photo-tags) labels ONE picture per call
+// from a small JPEG copy made here, and keeps the answer in pms_photo_tags.
+// The pictures themselves are not changed. Every call is paid, so nothing is
+// sent until a person has picked the folders and ticked the warning, and one
+// press sends at most PHOTO_TAG_RUN_MAX photos.
+const PHOTO_TAGS_URL = SUPABASE_URL + "/functions/v1/pms-mcp/photo-tags";
+const PHOTO_TAG_RUN_MAX = 300;
+const PHOTO_TAG_PICTURE_RE = /\.(jpg|jpeg|png|webp|heic|heif)$/i;
+// A rough guide only (a 1,000 px picture and a short answer on the small
+// Claude model); the bill is what Anthropic charges.
+const PHOTO_TAG_EST_USD = 0.0005;
+const _photoTagCache = new Map(); // project id -> { at, promise of Map(photo_key -> row) }
+function loadPhotoTags(projectId, fresh) {
+  const id = String(projectId || "");
+  if (!id) return Promise.resolve(new Map());
+  const hit = _photoTagCache.get(id);
+  if (hit && !fresh && Date.now() - hit.at < 5 * 60 * 1000) return hit.promise;
+  const promise = sbFetchAllV2("/rest/v1/pms_photo_tags?select=photo_key,source,folder,name,description,tags,discipline,nameplate&project_id=eq." + encodeURIComponent(id) + "&order=photo_key")
+    .then(rows => new Map((rows || []).map(r => [r.photo_key, r])))
+    .catch(err => {
+      _photoTagCache.delete(id);
+      // 404 / PGRST205: the table is not there yet. Anything else is worth knowing.
+      if (!/ 404|PGRST205|42P01/.test(String(err && err.message))) window.settyReportError?.(err, "loading photo tags");
+      return new Map();
+    });
+  _photoTagCache.set(id, { at: Date.now(), promise });
+  return promise;
+}
+// The key a drive picture's tags are stored under: the two hashes of its kept
+// preview, without the project id ("" when the shared script is missing).
+function drivePhotoTagKey(projectId, drive, folder, file) {
+  const path = typeof window.drivePhotoThumbPath === "function" ? window.drivePhotoThumbPath(projectId, drive, folder, file) : "";
+  return path ? "drive:" + path.split("/").slice(1).join("/").replace(/\.jpg$/, "") : "";
+}
+function photoTagBlobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || "").replace(/^data:[^,]*,/, ""));
+    r.onerror = () => reject(new Error("could not read the picture"));
+    r.readAsDataURL(blob);
+  });
+}
+// One call: label one picture. Throws an Error carrying .status (403 = no edit
+// access, 429 = the project's daily ceiling) so the run can stop on those.
+async function tagOnePhoto(projectNumber, photo, jpegBlob) {
+  await settyAuthReady;
+  const res = await fetch(PHOTO_TAGS_URL, {
+    method: "POST",
+    headers: { "apikey": SUPABASE_ANON_KEY, "Authorization": "Bearer " + settyAuth.token(), "Content-Type": "application/json" },
+    body: JSON.stringify({ projectNumber, photo: { source: photo.source, key: photo.key, folder: photo.folder, name: photo.name }, image: await photoTagBlobToBase64(jpegBlob) }),
+  });
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !j || j.error) {
+    const e = new Error((j && j.error) || ("The tagging service answered " + res.status + "."));
+    e.status = res.status;
+    throw e;
+  }
+  return j;
+}
+// The folders that can be tagged: the project's SharePoint photo folders
+// (already listed by the tab) and the drive's PHOTOS folder with its first
+// level of subfolders. Each entry lists its own pictures when asked.
+async function photoTagFolders(project, groups) {
+  const out = [];
+  (groups || []).forEach(g => out.push({ id: "sp:" + g.id, source: "sharepoint", label: g.name, where: "SharePoint", spId: g.id, about: Math.max(0, (g.folder && g.folder.childCount) || 0) }));
+  const number = String(project.projectNumber || "").trim();
+  if (number && typeof window.caDriveFolders === "function" && pmsDriveThumbs()) {
+    const rows = window.caDriveFolders(await loadDriveFolders(number), ["Photos"]).rows || [];
+    for (const r of rows) {
+      let listing = null;
+      try { listing = await driveBrowse(number, r.drive, r.folder); } catch (_) { continue; }
+      const where = typeof window.caDriveName === "function" ? window.caDriveName(r) : "network drive";
+      const top = String(r.folder).split("/").pop();
+      const own = (listing.files || []).filter(f => PHOTO_TAG_PICTURE_RE.test(f.name)).length;
+      if (own) out.push({ id: "drive:" + r.drive + "|" + r.folder + "|.", source: "drive", label: top + " (pictures directly in it)", where, drive: r.drive, folder: r.folder, shallow: true, about: own });
+      (listing.folders || []).forEach(sf => out.push({ id: "drive:" + r.drive + "|" + sf.folder, source: "drive", label: top + " / " + sf.name, where, drive: r.drive, folder: sf.folder, about: null }));
+    }
+  }
+  return out;
+}
+// Every picture in one chosen folder, each with a way to get its JPEG copy.
+async function photoTagItems(project, entry, stop) {
+  const number = String(project.projectNumber || "").trim();
+  const thumbs = pmsDriveThumbs();
+  const items = [];
+  if (entry.source === "sharepoint") {
+    const { driveId } = await resolveSpIdsFor(project);
+    let url = "/drives/" + driveId + "/items/" + entry.spId + "/children?$top=200&$expand=thumbnails";
+    for (let page = 0; url && page < 10 && !stop(); page++) {
+      const res = await graphFetch("GET", url);
+      ((res && res.value) || []).filter(i => i.file && PHOTO_TAG_PICTURE_RE.test(i.name)).forEach(i => items.push({
+        source: "sharepoint", key: "sp:" + i.id, folder: entry.label, name: i.name,
+        jpeg: async () => {
+          const small = i.thumbnails && i.thumbnails[0] && i.thumbnails[0].large && i.thumbnails[0].large.url;
+          if (small) {
+            const r = await fetch(small);
+            if (r.ok) { const b = await r.blob(); if (b.type === "image/jpeg" && b.size < 600000) return b; }
+          }
+          if (!thumbs || !i["@microsoft.graph.downloadUrl"]) throw new Error("no preview of this picture is available");
+          const full = await fetch(i["@microsoft.graph.downloadUrl"]);
+          if (!full.ok) throw new Error("SharePoint answered " + full.status);
+          return thumbs.shrink(await full.blob(), i.name, 1000, 0.8);
+        },
+      }));
+      const next = res && res["@odata.nextLink"];
+      url = next ? String(next).replace(/^https:\/\/graph\.microsoft\.com\/v1\.0/, "") : "";
+    }
+    return items;
+  }
+  // The drive: this folder and (unless it is the PHOTOS folder's own pictures)
+  // the folders inside it, three levels down at most.
+  const walk = async (folder, depth) => {
+    if (stop()) return;
+    const listing = await driveBrowse(number, entry.drive, folder);
+    const ctx = { number, drive: entry.drive, folder, listing, projectId: project.id };
+    (listing.files || []).filter(f => PHOTO_TAG_PICTURE_RE.test(f.name)).forEach(f => {
+      const key = drivePhotoTagKey(project.id, entry.drive, folder, f);
+      if (key) items.push({ source: "drive", key, folder, name: f.name, jpeg: async () => thumbs.shrink(await thumbs.fullBlob(ctx, f), f.name, 1000, 0.8) });
+    });
+    if (!entry.shallow && depth < 3) for (const sf of (listing.folders || [])) await walk(sf.folder, depth + 1);
+  };
+  await walk(entry.folder, 0);
+  return items;
+}
+function TagPhotosDialog({ project, groups, onClose }) {
+  const [folders, setFolders] = useState(null);
+  const [picked, setPicked] = useState({});
+  const [step, setStep] = useState("pick");   // pick | counting | confirm | running | done
+  const [plan, setPlan] = useState(null);     // { total, already, todo: [...] }
+  const [agreed, setAgreed] = useState(false);
+  const [prog, setProg] = useState({ done: 0, failed: 0, of: 0, fails: [] });
+  const [note, setNote] = useState("");
+  const stopRef = React.useRef(false);
+  useEffect(() => {
+    let live = true;
+    photoTagFolders(project, groups)
+      .then(f => { if (live) setFolders(f); })
+      .catch(e => { if (live) { setFolders([]); setNote("Could not list the photo folders. " + String((e && e.message) || e)); } });
+    return () => { live = false; stopRef.current = true; };
+  }, []);
+  const chosen = (folders || []).filter(f => picked[f.id]);
+  const close = () => { stopRef.current = true; onClose(); };
+  const count = async () => {
+    setStep("counting"); setNote(""); stopRef.current = false;
+    try {
+      const have = await loadPhotoTags(project.id, true);
+      const all = [], seen = new Set();
+      for (const f of chosen) {
+        const items = await photoTagItems(project, f, () => stopRef.current);
+        items.forEach(it => { if (!seen.has(it.key)) { seen.add(it.key); all.push(it); } });
+      }
+      if (stopRef.current) return;
+      const todo = all.filter(it => !have.has(it.key));
+      setPlan({ total: all.length, already: all.length - todo.length, todo });
+      setAgreed(false);
+      setStep("confirm");
+    } catch (e) {
+      setNote("Could not count the photos. " + String((e && e.message) || e));
+      setStep("pick");
+    }
+  };
+  const run = async () => {
+    const list = plan.todo.slice(0, PHOTO_TAG_RUN_MAX);
+    const state = { done: 0, failed: 0, of: list.length, fails: [] };
+    stopRef.current = false;
+    setProg({ ...state }); setNote(""); setStep("running");
+    let next = 0, halted = "";
+    const worker = async () => {
+      while (!stopRef.current && next < list.length) {
+        const it = list[next++];
+        try {
+          let small;
+          try { small = await it.jpeg(); }
+          catch (e) { throw new Error("this browser could not read the picture (" + String((e && e.message) || e) + ")"); }
+          await tagOnePhoto(project.projectNumber, it, small);
+          state.done++;
+        } catch (e) {
+          const msg = String((e && e.message) || e);
+          if (e && (e.status === 401 || e.status === 403 || e.status === 429)) { halted = msg; stopRef.current = true; }
+          else { state.failed++; if (state.fails.length < 5) state.fails.push(it.name + ": " + msg); }
+        }
+        setProg({ ...state, fails: state.fails.slice() });
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    _photoTagCache.delete(String(project.id));
+    window.dispatchEvent(new Event("pms-photo-tags-changed"));
+    setNote(halted || (state.done + state.failed < list.length ? "Stopped. The photos already tagged keep their tags." : ""));
+    setStep("done");
+  };
+  const sendNow = plan ? Math.min(plan.todo.length, PHOTO_TAG_RUN_MAX) : 0;
+  const est = n => { const d = n * PHOTO_TAG_EST_USD; return d < 0.01 ? "under 1 cent" : "roughly $" + d.toFixed(2); };
+  const row = { display: "flex", alignItems: "center", gap: 8, padding: "5px 2px", fontSize: 13, borderBottom: "1px solid " + P.border };
+  return (
+    <Modal title="Tag photos with Claude" onClose={close} wide>
+      {step === "pick" && (
+        <div>
+          <p style={{ fontSize: 13, color: P.textMuted, marginBottom: 12, lineHeight: 1.5 }}>
+            Claude looks at each photo and writes what it shows: a short description, a few tags (equipment, location, stage), the discipline and any nameplate text it can read.
+            The tags make photos searchable here and by Claude. The photos themselves are not changed or moved. Choose which folders to include.
+          </p>
+          {folders === null && <div style={{ color: P.textDim, fontSize: 13, padding: 12 }}>Listing the photo folders…</div>}
+          {folders !== null && folders.length === 0 && <div style={{ color: P.textDim, fontSize: 13, padding: 12 }}>This project has no photo folders in SharePoint or on the network drive.</div>}
+          {folders !== null && folders.length > 0 && (
+            <div>
+              <div style={{ display: "flex", gap: 12, fontSize: 12, marginBottom: 6 }}>
+                <button type="button" onClick={() => { const all = {}; folders.forEach(f => { all[f.id] = true; }); setPicked(all); }} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", padding: 0, fontSize: 12 }}>Select all</button>
+                <button type="button" onClick={() => setPicked({})} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", padding: 0, fontSize: 12 }}>Select none</button>
+                <span style={{ color: P.textDim }}>{chosen.length} of {folders.length} folder{folders.length === 1 ? "" : "s"} chosen</span>
+              </div>
+              <div style={{ maxHeight: 320, overflowY: "auto", border: "1px solid " + P.border, borderRadius: 6, padding: "2px 10px" }}>
+                {folders.map(f => (
+                  <label key={f.id} style={{ ...row, cursor: "pointer" }}>
+                    <input type="checkbox" checked={!!picked[f.id]} onChange={e => setPicked(prev => ({ ...prev, [f.id]: e.target.checked }))} />
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.label}>{f.label}</span>
+                    <span style={{ fontSize: 11, color: P.textDim, whiteSpace: "nowrap" }}>{f.where}{f.about != null ? " · about " + f.about + " file" + (f.about === 1 ? "" : "s") : ""}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          {note && <div style={{ color: P.red, fontSize: 12, marginTop: 10 }}>{note}</div>}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+            <Btn variant="ghost" onClick={close}>Cancel</Btn>
+            <Btn onClick={count} disabled={!chosen.length}>Next: count the photos</Btn>
+          </div>
+        </div>
+      )}
+      {step === "counting" && (
+        <div>
+          <div style={{ color: P.textDim, fontSize: 13, padding: 12 }}>Counting the photos in {chosen.length} folder{chosen.length === 1 ? "" : "s"}… Nothing has been sent to Claude.</div>
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}><Btn variant="ghost" onClick={() => { stopRef.current = true; setStep("pick"); }}>Back</Btn></div>
+        </div>
+      )}
+      {step === "confirm" && plan && (
+        <div>
+          <div style={{ fontSize: 13, lineHeight: 1.7, marginBottom: 12 }}>
+            <div><strong>{plan.total}</strong> photo{plan.total === 1 ? "" : "s"} in the {chosen.length} folder{chosen.length === 1 ? "" : "s"} you chose.</div>
+            <div><strong>{plan.already}</strong> already tagged (skipped, not paid for again).</div>
+            <div><strong>{plan.todo.length}</strong> to tag.</div>
+          </div>
+          {plan.todo.length === 0
+            ? <div style={{ fontSize: 13, color: P.textDim }}>Nothing to do: every photo in these folders already has tags.</div>
+            : (
+              <div role="alert" style={{ border: "1px solid " + P.yellow, background: P.yellowDim, borderRadius: 8, padding: "12px 14px", fontSize: 13, lineHeight: 1.55 }}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>⚠ Before you start</div>
+                <ul style={{ margin: "0 0 8px 18px", padding: 0 }}>
+                  <li>This sends <strong>{sendNow}</strong> photo{sendNow === 1 ? "" : "s"} to Claude (Anthropic), one at a time. Each one is a paid request: {est(sendNow)} in total, as a rough guide.</li>
+                  {plan.todo.length > PHOTO_TAG_RUN_MAX && <li>One run tags at most {PHOTO_TAG_RUN_MAX} photos. Press Tag photos again afterwards for the other {plan.todo.length - PHOTO_TAG_RUN_MAX}.</li>}
+                  <li>A project can have 600 photos tagged in 24 hours.</li>
+                  <li>Keep this tab open until it finishes. You can stop at any time; photos already tagged keep their tags.</li>
+                  <li>Tags can be wrong. Use them to find a photo, then check the photo itself.</li>
+                </ul>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontWeight: 600 }}>
+                  <input type="checkbox" checked={agreed} onChange={e => setAgreed(e.target.checked)} />
+                  I understand. Send {sendNow} photo{sendNow === 1 ? "" : "s"} to Claude.
+                </label>
+              </div>
+            )}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+            <Btn variant="ghost" onClick={() => setStep("pick")}>Back</Btn>
+            {plan.todo.length > 0 ? <Btn onClick={run} disabled={!agreed}>Start tagging</Btn> : <Btn onClick={close}>Close</Btn>}
+          </div>
+        </div>
+      )}
+      {(step === "running" || step === "done") && (
+        <div>
+          <div style={{ fontSize: 14, marginBottom: 8 }}>
+            {step === "running" ? "Tagging… " : (note ? "Stopped. " : "Finished. ")}
+            <strong>{prog.done}</strong> of {prog.of} tagged{prog.failed ? ", " + prog.failed + " could not be tagged" : ""}.
+          </div>
+          <div style={{ height: 8, background: P.border, borderRadius: 4, overflow: "hidden", marginBottom: 10 }}>
+            <div style={{ height: "100%", width: (prog.of ? Math.round(100 * (prog.done + prog.failed) / prog.of) : 0) + "%", background: P.accent }} />
+          </div>
+          {prog.fails.length > 0 && (
+            <div style={{ fontSize: 11, color: P.textDim, marginBottom: 8 }}>
+              {prog.fails.map((f, i) => <div key={i}>{f}</div>)}
+              {prog.failed > prog.fails.length && <div>…and {prog.failed - prog.fails.length} more.</div>}
+            </div>
+          )}
+          {note && <div style={{ color: P.yellow, fontSize: 12, marginBottom: 8 }}>{note}</div>}
+          {step === "done" && <div style={{ fontSize: 12, color: P.textDim }}>Search the tags from the box on the Photos tab, or open a photo to see what Claude wrote.</div>}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+            {step === "running" ? <Btn variant="danger" onClick={() => { stopRef.current = true; }}>Stop</Btn> : <Btn onClick={close}>Close</Btn>}
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
 function PhotosView({ project }) {
   const PHASE_COLORS = {
     "Existing Conditions":    "#64748b",
@@ -24130,6 +24436,28 @@ function PhotosView({ project }) {
   const [searchQ,    setSearchQ]    = React.useState("");
   const [sortDir,    setSortDir]    = React.useState("desc");
   const [lb,         setLb]         = React.useState(null); // null | { items, index, meta, folderName }
+  const [tagging,    setTagging]    = React.useState(false);
+  const [tagMap,     setTagMap]     = React.useState(null);  // Map(photo_key -> what Claude wrote), or null
+  const [tagQ,       setTagQ]       = React.useState("");
+  React.useEffect(() => {
+    let live = true;
+    const load = () => loadPhotoTags(project.id).then(m => { if (live) setTagMap(m); });
+    load();
+    window.addEventListener("pms-photo-tags-changed", load);
+    return () => { live = false; window.removeEventListener("pms-photo-tags-changed", load); };
+  }, [project.id]);
+  // Tagged photos whose description, tags, nameplate, name or folder hold
+  // every word typed.
+  const tagHits = React.useMemo(() => {
+    const words = tagQ.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length || !tagMap) return [];
+    const out = [];
+    tagMap.forEach(t => {
+      const hay = [t.description, (t.tags || []).join(" "), t.discipline, t.nameplate, t.name, t.folder].join(" ").toLowerCase();
+      if (words.every(w => hay.indexOf(w) !== -1)) out.push(t);
+    });
+    return out.slice(0, 60);
+  }, [tagQ, tagMap]);
 
   function getProjFolderName() {
     if (!project.projectFolderUrl) return null;
@@ -24229,6 +24557,8 @@ function PhotosView({ project }) {
       <DriveFolderGhosts project={project} areas={["Photos"]} title="Photos folder on the network drive" top liveOnly previews
         hint="The project's PHOTOS folder on the drive. Show files lists what is in it now: pictures as previews, videos and other files by name. The pictures stay on the drive. Photos added on this tab are saved to SharePoint, not here." />
 
+      {tagging && <TagPhotosDialog project={project} groups={groups || []} onClose={() => setTagging(false)} />}
+
       {/* ── Lightbox ── */}
       {lb && lb.items.length > 0 && (() => {
         const item   = lb.items[lb.index];
@@ -24243,6 +24573,12 @@ function PhotosView({ project }) {
           { label: "Notes",        value: m.notes },
           { label: "Tags",         value: Array.isArray(m.tags) ? m.tags.join(", ") : m.tags },
         ].filter(f => f.value);
+        const claude = tagMap && tagMap.get("sp:" + item.id);
+        if (claude) {
+          [{ label: "What Claude sees", value: claude.description },
+           { label: "Claude's tags", value: [claude.discipline].concat(claude.tags || []).filter(Boolean).join(", ") },
+           { label: "Nameplate (read by Claude)", value: claude.nameplate }].forEach(f => { if (f.value) lbFields.push(f); });
+        }
         return (
           <div onClick={e => { if (e.target === e.currentTarget) setLb(null); }} style={{
             position: "fixed", inset: 0, background: "rgba(0,0,0,0.93)",
@@ -24310,6 +24646,8 @@ function PhotosView({ project }) {
             textDecoration: "none", whiteSpace: "nowrap" }}>
           📷 Upload Photos ↗
         </a>
+        <button onClick={() => setTagging(true)} style={ghostBtn}
+          title="Have Claude describe and tag this project's photos so they can be searched. You choose the folders, and nothing is sent until you confirm.">🏷 Tag photos</button>
         {project.projectFolderUrl && (
           <a href={project.projectFolderUrl + "/Photos"} target="_blank" rel="noopener noreferrer"
             style={{ fontSize: 12, color: P.accentLight, textDecoration: "none", whiteSpace: "nowrap" }}>
@@ -24319,6 +24657,30 @@ function PhotosView({ project }) {
         <button onClick={() => { setGroups(null); setExpanded({}); setPhaseFilter(""); setSearchQ(""); loadGallery(); }}
           style={ghostBtn}>↺ Refresh</button>
       </div>
+
+      {/* ── Search what Claude wrote about tagged photos ── */}
+      {tagMap && tagMap.size > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input type="text" value={tagQ} onChange={e => setTagQ(e.target.value)}
+              placeholder={"Search " + tagMap.size + " tagged photo" + (tagMap.size === 1 ? "" : "s") + ": panel, roof, nameplate, a model number…"}
+              aria-label="Search tagged photos" style={{ ...ctrlStyle, flex: 1, minWidth: 240 }} />
+            {tagQ && <span style={{ fontSize: 12, color: P.textDim }}>{tagHits.length}{tagHits.length === 60 ? "+" : ""} match{tagHits.length === 1 ? "" : "es"}</span>}
+          </div>
+          {tagQ && tagHits.length > 0 && (
+            <div style={{ marginTop: 8, border: "1px solid " + P.border, borderRadius: 6, maxHeight: 300, overflowY: "auto" }}>
+              {tagHits.map(t => (
+                <div key={t.photo_key} style={{ padding: "7px 10px", borderBottom: "1px solid " + P.border, fontSize: 12 }}>
+                  <div style={{ color: P.text }}><strong>{t.name}</strong> <span style={{ color: P.textDim }}>· {t.source === "drive" ? "network drive" : "SharePoint"} · {t.folder}</span></div>
+                  <div style={{ color: P.textMuted, marginTop: 2 }}>{t.description}</div>
+                  <div style={{ color: P.textDim, marginTop: 2 }}>{[t.discipline].concat(t.tags || []).filter(Boolean).join(", ")}{t.nameplate ? " · Nameplate: " + t.nameplate : ""}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          {tagQ && tagHits.length === 0 && <div style={{ marginTop: 6, fontSize: 12, color: P.textDim }}>No tagged photo matches. Only photos that have been tagged are searched.</div>}
+        </div>
+      )}
 
       {/* ── Filter / sort bar ── */}
       {groups !== null && groups.length > 0 && (

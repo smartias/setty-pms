@@ -35,6 +35,11 @@ import {
 import { KB_TEAM, isKbTeam, parseKbExclude, kbExcluded, walkKb, kbSearch } from "./knowledgebase.ts";
 import { runIntakePass, intakeSince, acceptQueued, dismissQueued } from "./caIntakeRun.ts";
 // Where the PMS pages keep a drive picture's small preview (view_photos). Pure.
+// "Tag photos" on the PMS Photos tab (POST /pms-mcp/photo-tags). Pure.
+import {
+  parsePhotoTagBody, parsePhotoTagReply, photoTagSystemPrompt, photoTagUserText,
+  PHOTO_TAG_DAILY_CAP, PHOTO_TAG_MODEL,
+} from "./photoTags.ts";
 import { DRIVE_PHOTO_THUMBS_BUCKET, drivePhotoThumbPath, PREVIEW_PAGE_MAX, PREVIEW_PAGE_FULL_FALLBACKS } from "./drivePhotoThumbKey.ts";
 import { runPortalIntakePass, type PortalFile, type PortalFolderRef } from "./portalIntakeRun.ts";
 import { runPortalLogsPass } from "./portalLogsRun.ts";
@@ -10437,7 +10442,9 @@ async function savedDrivePreview(f: Extract<PhotoFile, { source: "drive" }>): Pr
 // no preview is looked for).
 async function projectIdForNumber(projectNumber: string): Promise<string> {
   const p = (await getProjectsUnfiltered()).find((x: any) => sameProjectNumber(x?.projectNumber, projectNumber));
-  return String(p?.pid || "");
+  // getProjectsUnfiltered() names the record id `id` (the query's `pid` alias
+  // is gone by then).
+  return String(p?.id || "");
 }
 
 mcp.tool("view_photos", {
@@ -17982,6 +17989,111 @@ app.post("/pms-mcp/drive-browse", async (c) => {
     const msg = String((e as any)?.message ?? e);
     console.warn("[drive-browse] failed:", email, projectNumber, drive, folder, msg.slice(0, 300));
     return c.json({ error: `Could not read the drive folder: ${msg.slice(0, 300)}` }, 502, DRIVE_BROWSE_CORS);
+  }
+});
+
+// ── Tag photos (PMS Photos tab → connector) ─────────────────────────────────
+// One call labels ONE picture: the page sends a small JPEG copy of it, Claude
+// says what it shows, and the answer is kept in pms_photo_tags (photoTags.ts
+// holds the rules; README "Photo tags"). The picture itself is not touched.
+//
+// Each call costs money, so, in this order: the caller must be signed in, must
+// be able to see the project AND to edit it (asked of the database as that
+// person, the same rule the PMS page saves under), and the project must be
+// under its daily ceiling. A picture that already has tags is answered from
+// the table without a new call. There is no way to tag a photo twice.
+//
+// The page names the picture (photo.key); the connector does not fetch it, so
+// someone who can edit a project could store tags under a key of their own
+// making for THAT project. Tags are a finding aid, not a record.
+async function callerMayEditProject(jwt: string, projectNumber: string): Promise<boolean> {
+  if (!projectNumber) return false;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/pms_has_cap`, {
+      method: "POST",
+      headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_cap: "projects.edit", p_project: projectNumber }),
+    });
+    if (!res.ok) { await res.body?.cancel(); return false; }
+    return (await res.json()) === true;
+  } catch { return false; }
+}
+async function callPhotoTagger(folder: string, name: string, imageB64: string) {
+  const apiKey = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+  if (!apiKey) throw new Error("ANTHROPIC_API_KEY not configured");
+  const anthropic = new Anthropic({ apiKey });
+  // Thinking off and low effort: this is a short label, asked for thousands of
+  // times. The reply is checked by parsePhotoTagReply, not trusted.
+  const response: any = await (anthropic as any).messages.create({
+    model: PHOTO_TAG_MODEL,
+    max_tokens: 700,
+    thinking: { type: "disabled" },
+    output_config: { effort: "low" },
+    system: photoTagSystemPrompt(),
+    messages: [{
+      role: "user",
+      content: [
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: imageB64 } },
+        { type: "text", text: photoTagUserText(folder, name) },
+      ],
+    }],
+  });
+  if (response.stop_reason === "refusal") throw new Error("Claude declined to label this photo");
+  if (response.stop_reason !== "end_turn") throw new Error(`the label was cut off (${response.stop_reason})`);
+  const raw = (response.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("");
+  return parsePhotoTagReply(raw);
+}
+const PHOTO_TAG_COLS = "photo_key,source,folder,name,description,tags,discipline,nameplate,tagged_by,tagged_at";
+app.options("/pms-mcp/photo-tags", (c) => c.body(null, 204, DRIVE_BROWSE_CORS));
+app.post("/pms-mcp/photo-tags", async (c) => {
+  const auth = c.req.header("Authorization") || "";
+  const jwt = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  const email = await supabaseSessionEmail(jwt);
+  if (!email) return c.json({ error: "Sign in to the PMS again, then retry." }, 401, DRIVE_BROWSE_CORS);
+  let body: unknown = {};
+  try { body = await c.req.json(); } catch { /* reported by the parser below */ }
+  const parsed = parsePhotoTagBody(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400, DRIVE_BROWSE_CORS);
+  const { projectNumber, source, key, folder, name, image } = parsed.req;
+  const refused = () => c.json({ error: "You need edit access to this project to tag its photos." }, 403, DRIVE_BROWSE_CORS);
+  try {
+    return await callerStore.run({ kind: "user", email, name: null, oid: null }, async () => {
+      const project = (await getProjectsUnfiltered()).find((p: any) => sameProjectNumber(p?.projectNumber, projectNumber));
+      const projectId = String(project?.id || "");
+      if (!project || !projectId || !(await projectRefVisible(project.projectNumber))) return refused();
+      // The permission tables are keyed by project NUMBER, as stored.
+      if (!(await callerMayEditProject(jwt, String(project.projectNumber || "")))) return refused();
+      const where = `project_id=eq.${encodeURIComponent(projectId)}`;
+      // A tagged photo is never sent again: one row is one paid call, which
+      // is what lets the count below stand for the day's spending.
+      const have = await sbGet(`pms_photo_tags?select=${PHOTO_TAG_COLS}&${where}&photo_key=eq.${encodeURIComponent(key)}&limit=1`);
+      if (have?.[0]) return c.json({ tag: have[0], already: true }, 200, DRIVE_BROWSE_CORS);
+      const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      const today = await sbGet(`pms_photo_tags?select=photo_key&${where}&tagged_at=gt.${encodeURIComponent(since)}&limit=${PHOTO_TAG_DAILY_CAP}`);
+      if ((today?.length ?? 0) >= PHOTO_TAG_DAILY_CAP) {
+        return c.json({ error: `This project has reached ${PHOTO_TAG_DAILY_CAP} tagged photos in 24 hours. Carry on tomorrow.`, capReached: true }, 429, DRIVE_BROWSE_CORS);
+      }
+      let result;
+      try { result = await callPhotoTagger(folder, name, image); }
+      catch (e) {
+        const msg = String((e as any)?.message ?? e);
+        console.warn("[photo-tags] not tagged:", email, project.projectNumber, name, msg.slice(0, 200));
+        return c.json({ error: `Could not tag this photo: ${msg.slice(0, 200)}` }, 502, DRIVE_BROWSE_CORS);
+      }
+      const row = {
+        project_id: projectId, photo_key: key, source, folder, name,
+        description: result.description, tags: result.tags, discipline: result.discipline, nameplate: result.nameplate,
+        model: PHOTO_TAG_MODEL, tagged_by: email, tagged_at: new Date().toISOString(),
+      };
+      await sbUpsert("pms_photo_tags", "project_id,photo_key", [row]);
+      console.log("[photo-tags]", email, project.projectNumber, source, name, result.tags.length, "tag(s)");
+      const { project_id: _p, model: _m, ...tag } = row;
+      return c.json({ tag, already: false }, 200, DRIVE_BROWSE_CORS);
+    });
+  } catch (e) {
+    const msg = String((e as any)?.message ?? e);
+    console.warn("[photo-tags] failed:", email, projectNumber, name, msg.slice(0, 300));
+    return c.json({ error: `Could not tag this photo: ${msg.slice(0, 300)}` }, 502, DRIVE_BROWSE_CORS);
   }
 });
 
