@@ -12,17 +12,26 @@
   // changes (the test fails if they differ). On 2026-12-21 a page that was two
   // versions newer than its cached copy of this file reported "caDriveGhost.js
   // did not load" when the new button called a function the old copy lacked.
-  var CA_DRIVE_GHOST_VERSION = "9";
+  var CA_DRIVE_GHOST_VERSION = "10";
   root.CA_DRIVE_GHOST_VERSION = CA_DRIVE_GHOST_VERSION;
 
   // How an item number is compared with the number on a drive folder. Letters
   // and digits only, lower case. RFIs also drop a leading "rfi" and leading
   // zeros, because the log says "004" where the folder says "RFI-004".
   // Submittals are compared whole: "260533-021-0" and "260533-021-1" are two
-  // different items.
+  // different items. Only the padding of the last part (the revision) is
+  // ignored: a Newforma report writes "262726-108-001" where the drive folder
+  // is "262726-108-1", and on 2026-12-22 that left imported items unmatched.
+  // The spec section and the sequence number keep their zeros.
   function caDriveKey(kind, number) {
     var raw = String(number == null ? "" : number).toLowerCase();
-    if (String(kind).toLowerCase() !== "rfi") return raw.replace(/[^a-z0-9]/g, "");
+    if (String(kind).toLowerCase() !== "rfi") {
+      var parts = raw.split("-").map(function (p) { return p.replace(/[^a-z0-9]/g, ""); }).filter(Boolean);
+      if (parts.length >= 3 && /^[0-9]+$/.test(parts[parts.length - 1])) {
+        parts[parts.length - 1] = parts[parts.length - 1].replace(/^0+(?=[0-9])/, "");
+      }
+      return parts.join("");
+    }
     // An RFI keeps its dot: "RFI-001.1" is a follow-up to RFI-001, not RFI-11.
     return raw.replace(/[^a-z0-9.]/g, "").replace(/^rfi/, "").replace(/^[.]+|[.]+$/g, "").replace(/^0+(?=[a-z0-9])/, "");
   }

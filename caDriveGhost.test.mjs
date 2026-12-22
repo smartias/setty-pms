@@ -293,3 +293,15 @@ test("the PM folder's subfolders are listed in name order, and the Photos folder
   assert.match(page, /areas=\{\["Project Management"\]\}/);
   assert.match(page, /areas=\{\["Photos"\]\}[^\n]*liveOnly/);
 });
+
+test("a submittal's revision matches whatever its zero padding; the rest is compared whole", () => {
+  assert.equal(g.caDriveKey("submittal", "262726-108-001"), g.caDriveKey("submittal", "262726-108-1"));
+  assert.equal(g.caDriveKey("submittal", "230593-006-000"), g.caDriveKey("submittal", "230593-006-0"));
+  assert.equal(g.caDriveKey("submittal", "233300-113-01"), g.caDriveKey("submittal", "233300-113-1"));
+  assert.notEqual(g.caDriveKey("submittal", "260533-021-0"), g.caDriveKey("submittal", "260533-021-1"));
+  assert.notEqual(g.caDriveKey("submittal", "260533-021-0"), g.caDriveKey("submittal", "260533-21-0"));
+  assert.notEqual(g.caDriveKey("submittal", "260533-021-10"), g.caDriveKey("submittal", "260533-021-1"));
+  assert.equal(g.caDriveKey("submittal", "238216.11-002-0"), "23821611" + "002" + "0");
+  assert.equal(g.caDriveKey("submittal", "053"), "053");
+  assert.equal(g.caDriveKey("submittal", "127-01"), "12701");
+});
