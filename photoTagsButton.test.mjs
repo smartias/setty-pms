@@ -59,3 +59,11 @@ test("the chat route sends nothing from the page, and a missing API key stops th
   assert.match(d, /disabled=\{!chosen\.length\}>Tag through Claude chat<\/Btn>/);
   assert.match(d, /e\.status === 429 \|\| e\.status === 503/);
 });
+
+test("a tagged photo says so on its tile and in its hover card", () => {
+  const t = body("PhotoThumb");
+  assert.match(t, /label: "What Claude sees", value: String\(claude\.description\)/);
+  assert.match(t, /aria-label="Tagged by Claude"/);
+  assert.match(src, /claude=\{tagMap \? tagMap\.get\("sp:" \+ item\.id\) : null\}/);
+  assert.match(body("DrivePhotoTile"), /\(opens in a new tab\)" \+ \(claude \?/);
+});
