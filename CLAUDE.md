@@ -124,7 +124,8 @@ browser (PMS pages) or from the connector (app permissions).
   removed on 2026-12-22 as unused (1 project of 678 had a value). Do not add
   it back without a reason; set a value by SQL if one project needs it.
 - The Overview tab is grouped under `OverviewSection` headings (Project,
-  Contracting chain, Contract & fee, Contacts, Files & links, Teams). Put a
+  Contracting chain, Contract & fee, Contacts, Files & links; Teams, OneNote &
+  templates is an `OverviewFold`, shut by default). Put a
   new field in the group it belongs to, not at the end; a setting few projects
   need goes in a folded `<details>` the way `DriveNumberField` does.
 - Files that are only on a region's network drive show in the PMS as "ghost"
