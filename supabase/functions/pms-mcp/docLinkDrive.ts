@@ -48,6 +48,11 @@ export function splitDocLinks(input: DocLinkInput[] | null | undefined, team: st
     if (!az.label) { drop("driveId names no drive (expected az:<region>.<drive>:<path>)"); continue; }
     if (!t || az.team !== t) { drop("driveId is on another region's drive"); continue; }
     if (!az.relPath.includes("/")) { drop("driveId is not a file or folder inside a project folder"); continue; }
+    // The page opens a link by listing its PARENT folder through drive-browse,
+    // which refuses a folder with no "/" in it (a project's top folder on a
+    // share with no grouping folders). A link the page could not open is not
+    // kept: refuse it here, with the reason, rather than save a dead link.
+    if (az.relPath.split("/").length < 3) { drop("it sits directly in the project's top folder on the drive, which the PMS cannot open from a link; give its path in the internal notes instead"); continue; }
     if (az.relPath.length > DOC_LINK_PATH_MAX) { drop("the drive path is too long"); continue; }
     drive.push({ label: label || az.relPath.split("/").pop() || az.relPath, drive: az.label, path: az.relPath, ...kind });
   }

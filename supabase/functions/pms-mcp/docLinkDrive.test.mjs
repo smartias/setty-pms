@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { splitDocLinks, docLinksDroppedNote, DOC_LINK_PATH_MAX } from "./docLinkDrive.ts";
+import { parseDriveBrowseBody } from "./driveBrowse.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const index = readFileSync(join(here, "index.ts"), "utf8");
@@ -58,6 +59,21 @@ test("a drive id that is malformed, unlabelled, on another region or at the shar
   ], "NY");
   assert.equal(r.drive.length, 0);
   assert.deepEqual(r.dropped.map((d) => d.label), ["bad", "nolabel", "other", "root", "up", "long"]);
+});
+
+test("a file loose in a project's top folder is refused: the page lists the parent, and drive-browse refuses that one", () => {
+  const r = splitDocLinks([
+    { label: "loose", driveId: "az:DC.I:SIPX262012.00/Specs.pdf" },
+    { label: "deep", driveId: "az:DC.I:SIPX262012.00/Specs/23 33 00.pdf" },
+  ], "DC");
+  assert.deepEqual(r.drive.map((d) => d.label), ["deep"]);
+  assert.deepEqual(r.dropped.map((d) => d.label), ["loose"]);
+  assert.match(r.dropped[0].reason, /top folder/);
+  // Every kept link's parent passes the route's own check.
+  for (const d of r.drive) {
+    const parent = d.path.slice(0, d.path.lastIndexOf("/"));
+    assert.equal(parseDriveBrowseBody({ projectNumber: "X", drive: d.drive, folder: parent }).ok, true);
+  }
 });
 
 test("a project with no region keeps no drive link", () => {
