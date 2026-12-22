@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v297-tag-photos-chat";
+    window.__appVersion = "2026-12-22-pms-v298-tag-photos-chat";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -13695,12 +13695,13 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   }
   // Two buttons that survive Outlook: it ignores padding on a link, so the
   // colour and padding sit on a table cell.
-  // driveRows: the item's folders on the office drive (caDriveFor), passed
-  // only by the email to Setty's own reviewer. When the files are there, the
-  // SharePoint folder is the empty one, so the email gives the drive path in
-  // its place. The email to a subconsultant passes nothing: an outside firm
-  // cannot reach the drive.
-  function caEmailButtons(driveRows) {
+  // driveRows: the item's folders on the office drive (caDriveFor). When the
+  // files are there, the SharePoint folder is the empty one, so its button is
+  // left out. The email to Setty's own reviewer gives the drive path in its
+  // place. The email to a subconsultant (outside) gives no path, because an
+  // outside firm cannot reach the drive: the sender attaches the files, and
+  // draftSubEmail tells them so.
+  function caEmailButtons(driveRows, outside) {
     const onDrive = Array.isArray(driveRows) && driveRows.length > 0;
     const cell = (href, primary, label) => "<td" + (primary ? " bgcolor='#111827'" : "") + " style='" + (primary ? "background:#111827;border:1px solid #111827" : "border:1px solid #D1D5DB") + ";padding:8px 16px'>"
       + "<a href='" + String(href).replace(/'/g, "%27") + "' style='color:" + (primary ? "#ffffff" : "#111827") + ";text-decoration:none;font-size:13px'><span style='color:" + (primary ? "#ffffff" : "#111827") + "'>" + label + "</span></a></td>";
@@ -13710,7 +13711,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     const buttons = cells.length
       ? "<table cellspacing='0' cellpadding='0' border='0' style='border-collapse:separate;margin:18px 0'><tr>" + cells.join("<td width='8' style='width:8px'>&nbsp;</td>") + "</tr></table>"
       : "";
-    return buttons + (onDrive ? caEmailDriveBlock(driveRows, !!buttons) : "");
+    return buttons + (onDrive && !outside ? caEmailDriveBlock(driveRows, !!buttons) : "");
   }
   // Where the files are on the office drive. A browser cannot open a drive,
   // but desktop Outlook follows a file: link on the office network or VPN, so
@@ -13927,11 +13928,22 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     setEmailStatus("sending");
     const typLabel = isRFI ? "RFI" : "Submittal";
     const subDue = isPrimeJob ? subDueValue : form.dueDate;
+    // The tab is opened first: a pop-up blocker only allows it straight from
+    // the click, and the drive look-up below waits.
+    const draftWin = window.open("", "_blank");
+    const driveRows = typeof window.caDriveFor === "function"
+      ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), isRFI ? "rfi" : "submittal", form.number)
+      : [];
     const bodyHtml = caEmailHead("Your input is requested", subDue ? "Response needed by " + caNl(fmtDate(subDue)) : "", caEmailProjectLine())
-      + caEmailButtons()
+      + caEmailButtons(driveRows, true)
       + questionEmailBlock()
       + caEmailFoot("Please reply to this email with your response by the date above.");
-    const draftWin = window.open("", "_blank");
+    // The sub cannot open the office drive, so the email carries no folder
+    // link for these files: the sender is told to attach them.
+    const attachNote = driveRows.length
+      ? " The files are on the " + driveRows.map(r => window.caDriveName(r)).filter((d, i, a) => a.indexOf(d) === i).join(" and the ")
+        + ", which the sub cannot open: attach them to the email before you send it (" + driveRows.map(r => window.caDrivePath(r)).join("; ") + ")."
+      : "";
     try {
       const sub = subList.find(x => x.id === form.subAssigned) || null;
       const mail = { subject: typLabel + " — " + form.number + " — " + (isRFI ? form.title : form.description) + " · Sub Response Requested", bodyHtml, to: sub && sub.email ? [sub.email] : [] };
@@ -13939,7 +13951,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       setF("status", isRFI ? "Pending Sub Response" : "Pending Sub Review");
       if (isPrimeJob) setRouting({ subId: form.subAssigned, firm: (sub && (sub.firm || sub.name)) || "", sentAt: todayISO, dueDate: subDueValue, respondedAt: "" });
       setEmailStatus("done");
-      setEmailMsg((opened ? "✓ Sub forwarding email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ Sub forwarding email made. It is in your Outlook Drafts folder") + (sub && sub.email ? " (to " + sub.email + ")" : ". No email on file for this sub (Subconsultants tab), so add the recipient in Outlook") + ". Save to keep the routing.");
+      setEmailMsg((opened ? "✓ Sub forwarding email made. Your Outlook Drafts folder opened in a new tab and the email is the top one: open it and press Send. It is in Drafts in desktop Outlook too" : "✓ Sub forwarding email made. It is in your Outlook Drafts folder") + (sub && sub.email ? " (to " + sub.email + ")" : ". No email on file for this sub (Subconsultants tab), so add the recipient in Outlook") + ". Save to keep the routing." + attachNote);
     } catch(e) { if (draftWin && !draftWin.closed) draftWin.close(); setEmailStatus("error"); setEmailMsg("✗ " + e.message); }
   }
 
