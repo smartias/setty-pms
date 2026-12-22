@@ -78,6 +78,7 @@ test("filter and sort: attention first, then the projects with the most logged i
   assert.deepEqual(ids({ show: "all" }), ["d", "c", "b", "e", "a"]);
   assert.deepEqual(ids({ show: "attention" }), ["d", "c", "b"]);
   assert.deepEqual(ids({ show: "mapped" }), ["d", "e"]);
+  assert.deepEqual(plain(D.driveMapFilterRows([...rows, row({ id: "f", number: "SAPX6.00", used_files: true, hide_unlogged: true })], { show: "mapped" }).map((r) => r.id)), ["d", "e", "f"], "the hide switch is a setting too");
   assert.deepEqual(ids({ show: "all", team: "ny" }), ["c", "b", "e", "a"]);
   assert.deepEqual(ids({ show: "all", q: "bush TERM" }), ["e"]);
   assert.deepEqual(ids({ show: "all", q: "sapx5.00" }), ["e"], "the drive number is searched too");
@@ -91,4 +92,16 @@ test("the Admin console loads this version of the script, and has the tab", () =
   for (const fn of ["pms_admin_drive_mapping", "pms_admin_set_project_drive"]) {
     assert.ok(html.includes(`/rest/v1/rpc/${fn}`), `${fn} is not called`);
   }
+});
+
+test("the hide switch: the Admin console sends it, the database stores it, the PMS page reads it", () => {
+  const html = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(html.includes("p_hide_unlogged: hide"), "the Admin console does not send the switch");
+  const sql = readFileSync(new URL("./supabase/migrations/20261222160100_pms_drive_hide_unlogged.sql", import.meta.url), "utf8");
+  assert.ok(sql.includes("p_hide_unlogged boolean default null") && sql.includes("'{driveHideUnlogged}'"));
+  assert.ok(sql.includes("drop function if exists public.pms_admin_set_project_drive(text, text, text);"), "two versions of the save function leave PostgREST unable to choose");
+  const pms = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.equal(pms.split("hidden={project.driveHideUnlogged === true}").length - 1, 2, "both the RFI and the Submittals tab pass the switch");
+  // Hidden still says how many, so a PM knows something is there.
+  assert.match(pms, /if \(hidden\) \{[\s\S]{0,400}all\.length/);
 });

@@ -233,7 +233,8 @@
 // network drive index, with the projects that have no folder first. An admin
 // names the number a project is filed under (project.driveNumber) and can
 // narrow a shared folder by words in the folder path
-// (project.driveFolderFilter). Rules in driveMapping.js.
+// (project.driveFolderFilter), or hide the drive folders that are not in the
+// project's log (project.driveHideUnlogged). Rules in driveMapping.js.
 // v29 (19 Sep 2026, later) — Team-based project visibility (Phase C,
 // 22 Aug) is DROPPED: too much cross-office staffing (SME India works every
 // office's projects; admin/accounting work everywhere) made office-based
@@ -2012,8 +2013,9 @@ async function saveDriveMap(id, btn, useNumber) {
   const ed = state.driveMapEdit[id] || {};
   const dn = useNumber != null ? useNumber : (ed.dn != null ? ed.dn : (row.drive_number || ""));
   const ff = useNumber === "" ? "" : (ed.ff != null ? ed.ff : (row.folder_filter || ""));
+  const hide = useNumber === "" ? false : (ed.hide != null ? !!ed.hide : row.hide_unlogged === true);
   await withBtn(btn, "saving…", "saved", async () => {
-    const saved = await sb("POST", "/rest/v1/rpc/pms_admin_set_project_drive", { p_project_id: id, p_drive_number: dn, p_folder_filter: ff });
+    const saved = await sb("POST", "/rest/v1/rpc/pms_admin_set_project_drive", { p_project_id: id, p_drive_number: dn, p_folder_filter: ff, p_hide_unlogged: hide });
     if (!saved || !saved.id) throw new Error("The save returned nothing. Refresh and check the row.");
     state.driveMap = state.driveMap.map((r) => (r.id === id ? saved : r));
     delete state.driveMapEdit[id];
@@ -2043,6 +2045,8 @@ function driveMapDetail(r) {
   const shown = filtered ? `shows ${r.shown_folders} of ${r.used_folders} folder(s) and ${r.shown_ca} of ${r.used_ca} RFI/submittal folder(s)` : n(r.used_folders, r.used_ca);
   return `Uses <b>${esc(r.drive_number || r.number)}</b>: ${shown}.`
     + (r.drive_number && !r.used_is_project ? ` <span style="color:var(--red)">${esc(r.drive_number)} is not a PMS project, so its files may not open.</span>` : "")
+    + (r.shares_with ? ` ${r.shares_with} other project(s) use the same folder${r.hide_unlogged ? "" : ", so each lists the others' RFI and submittal folders as not logged"}.` : "")
+    + (r.hide_unlogged ? " Folders not in its log are hidden." : "")
     + (r.drive_number && r.own_files ? ` <span style="color:var(--amber)">Its own number also has files on the drive, which are not shown while this is set.</span>` : "");
 }
 async function renderDriveMap() {
@@ -2062,6 +2066,7 @@ async function renderDriveMap() {
     const ed = state.driveMapEdit[r.id] || {};
     const dn = ed.dn != null ? ed.dn : (r.drive_number || "");
     const ff = ed.ff != null ? ed.ff : (r.folder_filter || "");
+    const hide = ed.hide != null ? !!ed.hide : r.hide_unlogged === true;
     const id = esc(r.id);
     return `<tr>
       <td><b>${esc(r.number)}</b><div style="font-size:12px">${esc(r.name || "")}</div>
@@ -2074,8 +2079,10 @@ async function renderDriveMap() {
           <input id="dmf_${id}" value="${esc(ff)}" placeholder="Show only folders containing…" style="min-width:200px;flex:1" title="Texts separated by commas or semicolons. A drive folder is shown when its path contains any one of them. Empty = show all."
             oninput="driveMapEdit('${id}','ff',this.value)">
           <button class="btn btn-primary" onclick="saveDriveMap('${id}',this)">Save</button>
-          ${r.drive_number || r.folder_filter ? `<button class="btn" onclick="saveDriveMap('${id}',this,'')" title="Back to the project's own number, showing every folder">Clear</button>` : ""}
-        </div></td>
+          ${r.drive_number || r.folder_filter || r.hide_unlogged ? `<button class="btn" onclick="saveDriveMap('${id}',this,'')" title="Back to the project's own number, showing every folder">Clear</button>` : ""}
+        </div>
+        <label style="display:block;font-size:12px;color:var(--dim);margin-top:5px;cursor:pointer" title="On the project's RFI and Submittals tabs, hide the list 'On the network drive, not in this log'. Drive badges on logged items stay. Use it when several projects share one drive folder.">
+          <input type="checkbox" id="dmh_${id}" ${hide ? "checked" : ""} onchange="driveMapEdit('${id}','hide',this.checked)"> Hide drive folders that are not in this project's log</label></td>
     </tr>`;
   }).join("");
   const opt = (k, label) => `<option value="${k}" ${state.driveMapShow === k ? "selected" : ""}>${label}</option>`;
@@ -2087,7 +2094,9 @@ async function renderDriveMap() {
         A task or package that is filed inside another project's folder (usually the <b>.00</b> one) shows no drive files until you name
         that number here. <b>Show only folders containing</b> then narrows a shared folder to this project's part, by words in the folder
         path: <i>Package A; Kissena</i> shows a folder whose path contains either. It can only tell folders apart by their names, so it does
-        nothing where every package's RFIs sit in one unlabelled folder. It applies to the PMS project page (RFI, Submittals, Overview and
+        nothing where every package's RFIs sit in one unlabelled folder; for that, tick <b>Hide drive folders that are not in this
+        project's log</b>, which removes the "On the network drive, not in this log" list from that project's RFI and Submittals tabs
+        (logged items keep their drive badges). The folder text applies to the PMS project page (RFI, Submittals, Overview and
         Photos drive rows, and drive file search); Field Photos, Site Report and Claude still see the whole folder.
         Nothing is moved or renamed on the drive. This list reads the hourly drive index, not the drive itself.
       </div>
@@ -2096,7 +2105,7 @@ async function renderDriveMap() {
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
         <select onchange="state.driveMapShow=this.value;render()">
           ${opt("attention", `Needs attention (${counts.attention})`)}
-          ${opt("mapped", `Has a setting (${all.filter((r) => r.drive_number || r.folder_filter).length})`)}
+          ${opt("mapped", `Has a setting (${all.filter((r) => r.drive_number || r.folder_filter || r.hide_unlogged).length})`)}
           ${opt("all", `All (${counts.total})`)}
         </select>
         <select onchange="state.driveMapTeam=this.value;render()">
@@ -2107,7 +2116,7 @@ async function renderDriveMap() {
         <button class="btn" onclick="state.driveMap=null;state.driveMapEdit={};render()">↻ Refresh</button>
         <span style="font-size:12px;color:var(--muted)">${rows.length} shown · ${counts.suggest} with a fix offered · ${counts.missing} with no folder · ${counts.broken + counts.hidden} with a setting that finds nothing</span>
       </div>
-      <div style="overflow-x:auto"><table><thead><tr><th>Project</th><th>On the drive</th><th>Drive folder number · show only folders containing</th></tr></thead>
+      <div style="overflow-x:auto"><table><thead><tr><th>Project</th><th>On the drive</th><th>Drive folder number · show only folders containing · hide unlogged</th></tr></thead>
       <tbody>${body || `<tr><td colspan="3" class="empty">${state.driveMapShow === "attention" && !state.driveMapQ ? "Every project here has a drive folder." : "No projects match."}</td></tr>`}</tbody></table></div>
     </div>`;
 }

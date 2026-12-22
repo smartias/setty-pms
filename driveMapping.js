@@ -4,7 +4,9 @@
    network drive index has a folder for it (pms_admin_drive_mapping, migration
    20261222160000). A project is found on the drive by its own number unless
    project.driveNumber names another one; project.driveFolderFilter then
-   narrows which of that folder's subfolders the PMS pages show.
+   narrows which of that folder's subfolders the PMS pages show, and
+   project.driveHideUnlogged hides the RFI and submittal folders that are not
+   in the project's log (migration 20261222160100).
 
    This file only decides how a report row is labelled, sorted and filtered,
    and reads the filter text the same way the database does
@@ -62,7 +64,8 @@
     return list[0] || null;
   }
 
-  // show: "attention" | "mapped" (a drive number or folder text is set) | "all".
+  // show: "attention" | "mapped" (a drive number, a folder text or the
+  // hide-unlogged switch is set) | "all".
   // q: every word must appear in the number, name, team, status, drive number
   // or folder text.
   function driveMapFilterRows(rows, opts) {
@@ -72,7 +75,7 @@
     var out = (rows || []).filter(function (r) {
       if (team && String(r.team || "").toUpperCase() !== team) return false;
       if (o.show === "attention" && !driveMapNeedsAttention(r)) return false;
-      if (o.show === "mapped" && !(String(r.drive_number || "").trim() || driveFilterTerms(r.folder_filter).length)) return false;
+      if (o.show === "mapped" && !(String(r.drive_number || "").trim() || driveFilterTerms(r.folder_filter).length || r.hide_unlogged === true)) return false;
       if (!words.length) return true;
       var text = [r.number, r.name, r.team, r.status, r.drive_number, r.folder_filter].join(" ").toLowerCase();
       return words.every(function (w) { return text.indexOf(w) >= 0; });

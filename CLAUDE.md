@@ -271,6 +271,10 @@ browser (PMS pages) or from the connector (app permissions).
   still see the whole folder. It tells folders apart by name, so it cannot
   split one unlabelled RFI folder between packages (SAPX256010.00: 1 of 79
   folders names a package).
+  For that case `project.driveHideUnlogged` (same tab, migration
+  20261222160100) hides "On the network drive, not in this log" on the
+  project's RFI and Submittals tabs (`DriveUnloggedPanel hidden`): one line
+  still says how many, and logged items keep their drive badges.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

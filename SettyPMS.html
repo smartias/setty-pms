@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v305-overview-cleanup";
+    window.__appVersion = "2026-12-22-pms-v306-hide-unlogged-drive";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12830,7 +12830,10 @@ function DriveFileSearch({ projectNumber }) {
 // not counted as overdue until a person opens it, sets the status and dates
 // and presses Confirm. One item per click, never a bulk import: the folder
 // gives a number and a title, not a status.
-function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber }) {
+// project.driveHideUnlogged (Admin console, Drive folders tab) hides the list
+// on a project that shares its drive folder with other projects, where most
+// of these belong to someone else's log. One line still says how many.
+function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber, hidden }) {
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [q, setQ] = useState("");
@@ -12839,6 +12842,13 @@ function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber }) {
     [index, isRFI, items]
   );
   if (!all.length) return null;
+  if (hidden) {
+    return (
+      <div style={{ marginBottom: 16, fontSize: 12, color: P.textDim }}>
+        🗄 {all.length} {isRFI ? "RFI" : "submittal"} folder{all.length === 1 ? "" : "s"} on the network drive with no entry here {all.length === 1 ? "is" : "are"} hidden for this project, because it shares its drive folder with other projects. An admin can change that in the Admin console, Drive folders tab.
+      </div>
+    );
+  }
   const needle = q.trim().toLowerCase();
   const found = needle ? all.filter(u => (u.number + " " + u.title).toLowerCase().indexOf(needle) !== -1) : all;
   const shown = showAll || needle ? found.slice(0, 200) : found.slice(0, 10);
@@ -16222,7 +16232,7 @@ function RFIsView({ project, onChange, staff, clients }) {
       </div>
 
       <CaPrimePanel project={project} type="rfi" onChange={onChange} onOpen={setEditing} />
-      <DriveUnloggedPanel index={driveGhosts} isRFI={true} items={rfis} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} />
+      <DriveUnloggedPanel index={driveGhosts} isRFI={true} items={rfis} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />
 
       {/* Controls */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
@@ -16440,7 +16450,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
       </div>
 
       <CaPrimePanel project={project} type="submittal" onChange={onChange} onOpen={setEditing} />
-      <DriveUnloggedPanel index={driveGhosts} isRFI={false} items={subs} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} />
+      <DriveUnloggedPanel index={driveGhosts} isRFI={false} items={subs} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />
 
       {/* Controls */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
