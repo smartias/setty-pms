@@ -170,6 +170,11 @@ browser (PMS pages) or from the connector (app permissions).
   The PMS Photos tab has the same button under each drive preview
   (`saveDrivePictureToSp`, through `ensureSpSubfolder`): same folder, same
   rules. Keep the two in step.
+  The connector's `view_photos` reads the same previews, read-only, with the
+  service key after its project gate: `previews: true` skims up to 24 per
+  call, and a drive picture it cannot decode (HEIC) falls back to its kept
+  preview. `drivePhotoThumbKey.ts` is a port of the naming rule in
+  `drivePhotoImport.js`; `drivePhotoThumbKey.test.mjs` fails if they differ.
   The listing and preview code is `drivePhotoThumbs.js`
   (`createDrivePhotoThumbs`, `drivePhotoThumbs.test.mjs`, `?v=` bumped with
   `DRIVE_PHOTO_THUMBS_VERSION`), shared with `SiteReport.html`: its photo
