@@ -182,7 +182,7 @@ import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, Packe
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
 } from "./zipMembers.ts";
-import { MSG_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles } from "./msgFile.ts";
+import { MSG_MAX_BYTES, MSG_PICTURE_EXTS, MSG_PICTURE_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles, msgPicturesToShow } from "./msgFile.ts";
 import {
   SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, matchDriveCandidates, projectNameAliases,
 } from "./projectSearch.ts";
@@ -4952,7 +4952,11 @@ async function packetBytesToText(name: string, key: string, bytes: Uint8Array, o
     // An email saved out of Outlook: the message, and what is attached to it.
     const email = parseMsg(bytes);
     const atts = msgAttachmentPaths(email).filter((x) => !x.att.inline).map((x) => x.att.name);
-    return { text: msgText(email, htmlToText) + (atts.length ? "\n\nAttachments: " + atts.join(", ") : "") };
+    const pics = msgPicturesToShow(email).length;
+    return {
+      text: msgText(email, htmlToText) + (atts.length ? "\n\nAttachments: " + atts.join(", ") : ""),
+      ...(pics ? { note: `${pics} picture(s) are pasted into this email's body (a photo or sketch, or a signature logo): read_document {itemId} on the email shows them.` } : {}),
+    };
   }
   if (ext === "docx") {
     const { unzipSync, strFromU8 } = await import("npm:fflate@0.8.2");
@@ -6595,7 +6599,8 @@ mcp.tool("read_document", {
     "list of files inside it, each with its own itemId ('<zip id>#zip:<file>'): pass that id back here, or to view_drawing, to open " +
     "the file as if it were filed on its own; nothing has to be downloaded or unzipped. AN OUTLOOK EMAIL (.msg, an email dragged out of " +
     "Outlook into the folder; an RFI is often filed as one) returns who sent it, to whom, when, the message text, any email attached to it, " +
-    "and its attachments, each with its own itemId ('<email id>#msg:<file>') that opens the same way. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
+    "and its attachments, each with its own itemId ('<email id>#msg:<file>') that opens the same way. PICTURES PASTED INTO THE MESSAGE " +
+    "(a site photo, a marked-up sketch) come back as IMAGES after the text, the largest four; read_document on a picture's own itemId shows any other. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
     "truncated:true with nextRead {sheet, rows}; call again with those two values and keep going until nextRead is gone, or the comments past " +
     "the first screenful are never read. `sheets` lists every sheet with its row count and the rows shown so far; find:'Mandatory' returns only " +
     "the rows that contain a word (with the headings row). Also handles " +
@@ -6902,12 +6907,29 @@ mcp.tool("read_document", {
         } catch (e) {
           return asText({ ...base, ext, error: "Could not open the zip: " + String((e as any)?.message ?? e), nextStep: "Ask for it to be unzipped into the project folder, then read the files there." });
         }
+      } else if (zm && zm.kind === "msg" && MSG_PICTURE_EXTS.has(ext)) {
+        // A picture out of an email (pasted into the body, or attached): shown, not described.
+        const bytes = new Uint8Array(await res!.arrayBuffer());
+        const small = bytes.byteLength <= MSG_PICTURE_MAX_BYTES ? await downscaleForView(bytes) : null;
+        if (!small) return asText({ ...base, ext, note: "This picture could not be drawn here (too large, or a format the connector cannot decode). Open the email in Outlook to see it, or ask for the picture to be saved into the project folder." });
+        return { content: [...asText({ ...base, ext, note: "The picture is attached as an image (scaled down to 900 px on its long side)." }).content, { type: "image" as const, data: small.data, mimeType: small.mimeType }] };
       } else if (ext === "msg") {
         // An email saved out of Outlook (msgFile.ts): the message as text, and
         // each attachment with an id that opens it.
         try {
           const email = parseMsg(new Uint8Array(await res!.arrayBuffer()));
-          return asText({ ...base, ...msgReadResult(pdfCacheKey, email, { htmlToText, maxChars: MAX_DOC_CHARS }) });
+          // Pictures pasted into the body ride after the text, downscaled, one
+          // at a time (a decoded photo is tens of MB while it is being shrunk).
+          const shown: string[] = [], failed: string[] = [];
+          const pictures: Array<{ data: string; mimeType: string }> = [];
+          for (const pic of msgPicturesToShow(email)) {
+            const small = pic.att.data ? await downscaleForView(pic.att.data) : null;
+            if (small) { pictures.push(small); shown.push(pic.path); } else failed.push(pic.path);
+          }
+          const ans = asText({ ...base, ...msgReadResult(pdfCacheKey, email, { htmlToText, maxChars: MAX_DOC_CHARS, shown, failed }) });
+          return pictures.length
+            ? { content: [...ans.content, ...pictures.map((im) => ({ type: "image" as const, data: im.data, mimeType: im.mimeType }))] }
+            : ans;
         } catch (e) {
           return asText({ ...base, ext, error: "Could not read the email: " + String((e as any)?.message ?? e), nextStep: "Open it in Outlook through its link. If it has to be read here, save it from Outlook again (File > Save As > Outlook Message Format - Unicode) or print it to PDF, and file that in the project." });
         }

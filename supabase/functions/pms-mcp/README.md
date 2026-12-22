@@ -1615,10 +1615,14 @@ text extractor for .msg". Now:
   attachments as files (three emails per packet, 24 MB each).
 - Visibility is decided on the filed `.msg` (`memberRootId`, then the same
   gates as a zip), never on the attachment id.
-- Pictures shown inside the message body are listed as `inlinePictures`, not
-  as attachments. Most are signature logos, but a photo pasted into the
-  message is one too, and the connector cannot show it yet: the answer says so
-  rather than passing the email off as fully read.
+- Pictures shown inside the message body (a pasted site photo or sketch, and
+  every signature logo) are listed as `inlinePictures`, apart from the real
+  attachments. The four largest (3 KB to 15 MB each) come back as images after
+  the text, scaled to 900 px (`msgPicturesToShow`, `downscaleForView`); size is
+  the only thing that tells a photo from a logo. Any other, and any picture
+  attached to the email, opens by its own id with `read_document`. A format
+  that cannot be decoded (`.emz`, HEIC) is named in the note, not skipped
+  silently.
 - The body is the plain text Outlook stored; a message with only HTML or only
   rich text is converted. Not read: an `.eml` file, and encrypted (S/MIME)
   mail, whose body is not in the file as text.
