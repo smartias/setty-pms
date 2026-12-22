@@ -256,36 +256,45 @@ export function openCostDocFlags(project) {
 
 // The same estimate is often copied into several Outgoing packages, and each
 // copy is its own file with its own flag (one project had ten open flags for
-// four estimates). Two flags are the same document when the NAME and the SIZE
-// in bytes both match; a name alone is not enough, since a revised estimate is
-// often saved again under the old name. A flag with no size on it (flagged
-// before sizes were kept) stands alone until the nightly sync fills it in.
+// four estimates). costDocFlagKey (NAME and SIZE in bytes) says two files are
+// the very same copy: the sync uses it so an identical copy is not flagged
+// twice, while a same-named file of another size (a revised estimate) still
+// is. What the tab SHOWS as one line is wider: see groupCostDocFlags.
 const flagSize = (f) => { const n = Number(f && f.size); return Number.isFinite(n) && n > 0 ? n : 0; };
 export function costDocFlagKey(f) {
   const size = flagSize(f);
   return size ? String((f && f.name) || "").trim().toLowerCase() + "|" + size : "";
 }
-// Open flags, one entry per document: { key, flag, copies: [flag...], itemIds,
-// folders }. `flag` is the copy to show: one with a link if any has one, else
-// the first seen. The order of first appearance is kept.
+// Open flags, one entry per document NAME: { key, flag, copies: [flag...],
+// itemIds, folders, versions }. Grouping is by file name alone (trimmed,
+// without case): the copies an estimate leaves in each Outgoing package are
+// re-saved, so their sizes differ by a few bytes (River Run: five copies of one
+// Plumbing estimate, five sizes) and name plus size told almost none of them
+// apart. `flag` is the copy to show: the newest seen, and of two as new the
+// one with a link. `versions` counts the different known sizes, so the line
+// can say when the copies are not all the same file. The order of first
+// appearance is kept.
+const flagSeen = (f) => String((f && (f.seenAt || f.flaggedAt)) || "");
 export function groupCostDocFlags(flags) {
   const groups = [], byKey = new Map();
   for (const f of Array.isArray(flags) ? flags : []) {
     if (!f || !f.itemId) continue;
-    const key = costDocFlagKey(f);
+    const key = String(f.name || "").trim().toLowerCase();
     let g = key ? byKey.get(key) : null;
     if (!g) {
-      g = { key: key || "id:" + f.itemId, flag: f, copies: [] };
+      g = { key: key ? "name:" + key : "id:" + f.itemId, flag: f, copies: [] };
       groups.push(g);
       if (key) byKey.set(key, g);
     }
     g.copies.push(f);
-    if (!g.flag.webUrl && f.webUrl) g.flag = f;
+    const a = flagSeen(f), b = flagSeen(g.flag);
+    if (a > b || (a === b && !g.flag.webUrl && f.webUrl)) g.flag = f;
   }
   return groups.map((g) => ({
     ...g,
     itemIds: g.copies.map((f) => f.itemId),
     folders: g.copies.map((f) => f.folderPath).filter((v, i, a) => v && a.indexOf(v) === i),
+    versions: g.copies.map(flagSize).filter((v, i, a) => v && a.indexOf(v) === i).length,
   }));
 }
 

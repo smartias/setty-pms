@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-21-pms-v290-cost-doc-copies-one-line";
+    window.__appVersion = "2026-12-22-pms-v291-cost-docs-one-line-per-name";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -8960,8 +8960,8 @@ function ConstructionCostPanel({ project, onChange }) {
   if (!CC) return null;
   const latest = CC.latestConstructionCost(project);
   const pending = CC.pendingCostChecks(project)[0] || null;
-  // One line per document: copies of one file (same name, same size) saved in
-  // several folders are one entry, with its copies inside.
+  // One line per file name: the copies an estimate leaves in several folders
+  // are one entry (the newest is the one shown), with its copies inside.
   const docFlags = CC.groupCostDocFlags ? CC.groupCostDocFlags(CC.openCostDocFlags(project)) : CC.openCostDocFlags(project).map(f => ({ key: f.itemId, flag: f, copies: [f], itemIds: [f.itemId], folders: [] }));
   const due = !!pending || docFlags.length > 0;
   const log = CC.costLogOf(project);
@@ -9059,7 +9059,7 @@ function ConstructionCostPanel({ project, onChange }) {
           <div style={{ fontSize: 12, color: P.text }}>
             {f.manual ? "Cost document added" + (f.addedBy ? " by " + f.addedBy : "") : "Cost document saved"} {fmtDate(String(f.seenAt || f.flaggedAt || "").slice(0, 10))}:{" "}
             {f.webUrl ? <a href={f.webUrl} target="_blank" rel="noopener noreferrer" style={{ color: P.accentLight, fontWeight: 600 }}>{f.name}</a> : <strong>{f.name}</strong>}
-            {g.copies.length > 1 ? <span style={{ color: P.textDim }} title={g.folders.join("\n")}> (saved in {g.folders.length > 1 ? g.folders.length + " folders" : g.copies.length + " places"})</span> : null}
+            {g.copies.length > 1 ? <span style={{ color: P.textDim }} title={g.folders.join("\n")}> ({g.copies.length} copies{g.folders.length > 1 ? " in " + g.folders.length + " folders" : ""}{g.versions > 1 ? ", not all identical" : ""}; this is the newest)</span> : null}
             . Does it change the construction cost?
           </div>
           <button style={btn} onClick={() => { setDoc(f.name); setSource("cost-estimate"); setOpen(true); setErr(""); }}>Enter its figure</button>

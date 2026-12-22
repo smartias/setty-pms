@@ -412,26 +412,29 @@ test("the connector looks for cost documents by folder as well as name, and on r
   assert.match(src, /costDocumentsOnRelatedProjects: onRelated/);
 });
 
-test("copies of one estimate in several folders are one line; a same-named file of another size is not", () => {
-  const f = (itemId, name, size, folderPath, webUrl) => ({ itemId, name, size, folderPath, webUrl: webUrl || null, status: "open" });
+test("copies of one estimate are one line by file name, whatever their size", () => {
+  const f = (itemId, name, size, folderPath, seenAt, webUrl) => ({ itemId, name, size, folderPath, seenAt, webUrl: webUrl || null, status: "open" });
   const flags = [
-    f("a1", "Electrical 80%.xlsx", 1000, "OUTGOING/2026-06-29"),
-    f("p1", "Plumbing 80%.xlsx", 2000, "OUTGOING/2026-06-29"),
-    f("a2", "electrical 80%.XLSX", 1000, "OUTGOING/2026-07-10"),
-    f("a3", "Electrical 80%.xlsx", 1000, "Outgoing/2026-08-28", "https://x/y"),
-    f("a4", "Electrical 80%.xlsx", 1500, "OUTGOING/2026-10-16"),   // revised, same name
-    f("n1", "Electrical 80%.xlsx", undefined, "OUTGOING/old"),      // no size yet: stands alone
+    f("a1", "Electrical 80%.xlsx", 48937, "OUTGOING/2026-06-29", "2026-06-29"),
+    f("p1", "Plumbing 80%.xlsx", 265311, "OUTGOING/2026-06-29", "2026-06-29"),
+    f("a2", " electrical 80%.XLSX", 48937, "OUTGOING/2026-07-10", "2026-07-10"),
+    f("a3", "Electrical 80%.xlsx", 49159, "Outgoing/2026-08-28", "2026-08-28"),   // re-saved: another size
+    f("a4", "Electrical 80%.xlsx", undefined, "Outgoing/2026-08-28", "2026-08-28", "https://x/y"),
+    f("e9", "Electrical 90%.xlsx", 48937, "OUTGOING/2026-10-16", "2026-10-16"),   // another name: its own line
   ];
   const g = groupCostDocFlags(flags);
-  assert.deepEqual(g.map((x) => x.itemIds), [["a1", "a2", "a3"], ["p1"], ["a4"], ["n1"]]);
-  assert.equal(g[0].flag.itemId, "a3", "the copy with a link is the one shown");
+  assert.deepEqual(g.map((x) => x.itemIds), [["a1", "a2", "a3", "a4"], ["p1"], ["e9"]]);
+  assert.equal(g[0].flag.itemId, "a4", "the newest copy is shown, and of two as new the one with a link");
   assert.equal(g[0].folders.length, 3);
+  assert.equal(g[0].versions, 2, "two known sizes among the copies");
+  assert.equal(g[1].versions, 1);
   assert.equal(costDocFlagKey({ name: "x.pdf" }), "");
+  assert.deepEqual(groupCostDocFlags([{ itemId: "z", name: "" }, { itemId: "y", name: "" }]).map((x) => x.key), ["id:z", "id:y"]);
 
   // "Not a cost estimate" on the line closes every copy, and nothing else.
   const p = { costDocFlags: flags };
   const d = dismissCostDocFlag(p, g[0].itemIds);
-  assert.deepEqual(openCostDocFlags(d).map((x) => x.itemId), ["p1", "a4", "n1"]);
+  assert.deepEqual(openCostDocFlags(d).map((x) => x.itemId), ["p1", "e9"]);
   assert.equal(dismissCostDocFlag(d, g[0].itemIds), d);
 });
 
