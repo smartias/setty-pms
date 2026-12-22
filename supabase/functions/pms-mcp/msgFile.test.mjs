@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
   MSG_ATTACHMENT_SEP, isCompoundFile, parseMsg, msgAttachmentId, msgAttachmentPaths, pickMsgAttachment,
-  msgText, msgReadResult, msgPacketFiles, decompressRtf, rtfBody,
+  msgText, msgReadResult, msgPacketFiles, msgPicturesToShow, decompressRtf, rtfBody,
 } from "./msgFile.ts";
 import { parseZipMemberId, memberRootId } from "./zipMembers.ts";
 import { fileRank, pickFilesToRead } from "./caReviewPacket.ts";
@@ -217,7 +217,10 @@ test("read_document's answer: the message, and an id for each attachment", () =>
     { name: "RFI 012 Sketch SK-4.pdf", ext: "pdf", size: 9000, itemId: id + "#msg:RFI 012 Sketch SK-4.pdf" },
     { name: "notes.txt", ext: "txt", size: 35, itemId: id + "#msg:notes.txt" },
   ]);
-  assert.deepEqual(r.inlinePictures, [{ name: "image001.png", size: 9 }, { name: "site photo.jpg", size: 17 }]);
+  assert.deepEqual(r.inlinePictures, [
+    { name: "image001.png", ext: "png", size: 9, itemId: id + "#msg:image001.png" },
+    { name: "site photo.jpg", ext: "jpg", size: 17, itemId: id + "#msg:site photo.jpg" },
+  ], "each body picture can be opened by its own id");
   assert.match(r.text, /^From: Dana Ortiz <dortiz@builder\.example>\nTo: Sam Reyes <sreyes@setty\.example>\nCc: pm@architect\.example\nDate: 2026-12-18T15:42:10\.000Z\nSubject: RFI 012 – Duct size at grid C\/4\n\nSam,/);
   assert.match(r.note, /2 attachment\(s\)/);
   assert.match(r.note, /view_drawing/);
@@ -356,6 +359,37 @@ test("what is not an email, or not a whole one, says so in words a person can ac
   assert.throws(() => parseMsg(loop), /damaged/);
 });
 
+test("pictures pasted into the body: all are shown but the tiny ones, within what one answer holds", () => {
+  const pic = (n) => { const b = new Uint8Array(n); b.set(latin("\x89PNG")); return b; };
+  const email = parseMsg(makeMsg({ subject: "photos", body: "See the photos below.", attachments: [
+    { name: "image001.png", data: pic(2000) },                 // a logo: under 3 KB
+    { name: "image002.jpg", data: pic(60000) },
+    { name: "image003.png", data: pic(5000) },
+    { name: "image004.jpg", data: pic(90000) },
+    { name: "image005.jpg", data: pic(40000) },
+    { name: "image006.jpg", data: pic(70000) },
+    { name: "pasted.emz", data: pic(50000), hidden: true },    // not a picture format that can be drawn
+    { name: "Site photo.jpg", data: pic(80000) },              // a real attachment, not in the body
+  ] }));
+  assert.deepEqual(msgPicturesToShow(email).map((x) => x.path), ["image002.jpg", "image003.png", "image004.jpg", "image005.jpg", "image006.jpg"], "every body picture over 3 KB, in the email's own order");
+  const picks = msgPicturesToShow(email, 4);
+  assert.deepEqual(picks.map((x) => x.path), ["image002.jpg", "image004.jpg", "image005.jpg", "image006.jpg"], "over the count: the largest, still in the email's order");
+  assert.deepEqual(msgPicturesToShow(email, 20, 140000).map((x) => x.path), ["image003.png", "image004.jpg", "image005.jpg"], "over the size one answer can decode: what fits, largest first");
+  assert.equal(picks[1].att.data.length, 90000);
+  assert.deepEqual(msgPicturesToShow(email, 1).map((x) => x.path), ["image004.jpg"]);
+
+  const r = msgReadResult("D|1", email, { htmlToText, maxChars: 5000, shown: ["image002.jpg", "image004.jpg", "image006.jpg"], failed: ["image005.jpg"] });
+  assert.match(r.note, /7 picture\(s\) shown inside the message body are listed as inlinePictures\. 3 of them are attached after this text as image\(s\), in this order: image002\.jpg, image004\.jpg, image006\.jpg\./);
+  assert.match(r.note, /image005\.jpg could not be drawn here/);
+  assert.match(r.note, /The other 3 are not attached \(a tiny icon or logo, or more than one answer can carry\): read_document \{itemId\} shows any one of them\./);
+  assert.deepEqual(r.inlinePictures.filter((p) => p.shown).map((p) => p.name), ["image002.jpg", "image004.jpg", "image006.jpg"]);
+  assert.deepEqual(r.attachments.map((a) => a.name), ["Site photo.jpg"]);
+  // Nothing attached (logos only): the note does not claim otherwise.
+  const logos = msgReadResult("D|1", parseMsg(makeMsg(RFI)), { htmlToText, maxChars: 5000 });
+  assert.deepEqual(msgPicturesToShow(parseMsg(makeMsg(RFI))), []);
+  assert.match(logos.note, /The other 2 are not attached \(a tiny icon or logo, or more than one answer can carry\): read_document \{itemId\} shows any one of them\./);
+});
+
 test("the review packet: the email is read, its attachments are listed as files", () => {
   const msg = { itemId: "D|9", name: "RFI 012.msg", path: "IN", modified: "2026-12-18T16:00:00Z", webUrl: "https://sp/x" };
   const rows = msgPacketFiles(msg, parseMsg(makeMsg(RFI)));
@@ -379,6 +413,8 @@ test("index.ts: an Outlook email is read, and its attachments open by id", () =>
   assert.match(zmb, /memberRootId\(memberId\)[\s\S]*azurePathProject[\s\S]*pdfCacheGet\(memberId\)/, "visibility is decided on the filed file, before the cache");
   assert.match(zmb, /zm\.kind === "msg"[\s\S]*pickMsgAttachment\(parseMsg\(zip\), zm\.entry\)/, "an attachment comes out of the email");
   assert.match(zmb, /parseZipMemberId\(zm\.zipId\) \? await zipMemberBytes\(zm\.zipId\)/, "a zip attached to an email is opened through it");
+  assert.match(rd, /msgPicturesToShow\(email\)[\s\S]*downscaleForView\(pic\.att\.data\)[\s\S]*type: "image"/, "pictures pasted into the body ride after the text");
+  assert.match(rd, /zm\.kind === "msg" && MSG_PICTURE_EXTS\.has\(ext\)[\s\S]{0,400}downscaleForView\(bytes\)/, "a picture out of an email opens as an image");
   assert.match(fn("packetBytesToText"), /ext === "msg"[\s\S]*msgText\(email, htmlToText\)/, "the review packet reads a filed .msg");
   assert.match(src, /extOf\(f\.name\) === "msg"[\s\S]{0,900}msgPacketFiles\(f, parseMsg\(got\.bytes\)\)/, "and lists what is attached to it");
 });
