@@ -46,7 +46,7 @@ test("the setting is read off the same project the region is: exact number, then
   assert.equal(pickFileStorage(null, "x"), "auto");
 });
 
-test("projectTree plans its walk from the setting, and the PMS page writes the same values", () => {
+test("projectTree plans its walk from the setting, and the PMS page no longer sets it", () => {
   const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.ok(shipped.includes("storageWalkPlan(await fileStorageFor(numPrefix), region.kind, region.shares.length > 0)"));
   assert.ok(shipped.includes("fileStorage:project->>fileStorage"));
@@ -54,9 +54,9 @@ test("projectTree plans its walk from the setting, and the PMS page writes the s
   // Drawings: the drive is the fallback, never a second copy of the same set.
   assert.ok(shipped.includes("if (plan.drive && !plan.sharepoint && team) return azureDrawingScope("));
   assert.ok(shipped.includes("if (!resolved && plan.drive && team) {"));
+  // The Overview tab's selector was removed on 2026-12-22 (1 of 678 projects
+  // had ever set it). The connector still honours a stored value; the page
+  // must not write the key.
   const page = readFileSync(new URL("../../../SettyPMS.html", import.meta.url), "utf8");
-  for (const v of ["sharepoint", "drive", "both"]) {
-    assert.ok(page.includes(`<option value="${v}">`), "the Overview tab offers " + v);
-  }
-  assert.ok(page.includes('onUpdate("fileStorage", e.target.value)'));
+  assert.ok(!page.includes("fileStorage"), "the PMS page no longer sets project.fileStorage");
 });
