@@ -1055,6 +1055,13 @@ Construction Costs tab loads (`constructionCostDrift.test.mjs`).
   `name`. A drawing or spec set sent TO the estimator ("Cost Estimating Set",
   "Bid Set to Cost Estimator", a sheet or spec-section file name) does not.
   Flags raised before this change are not re-judged.
+- Tightened 2026-12-22, after the folder rule raised about 100 lines in a day
+  of which 4 were estimates: on the folder alone a file counts only IN the
+  estimate-named folder or one subfolder below it (`COST_DOC_FOLDER_DEPTH`),
+  and never when the path has a supporting-material folder (LCCA, TRACE,
+  SUPPORT, CALC, exports, quotes, review comments; `COST_DOC_SUPPORT_FOLDER`).
+  A file named "quote" is never an estimate. A file whose own name says
+  estimate still counts wherever it is.
 - Copies of one estimate (the same file saved in several Outgoing packages):
   the Construction Costs tab shows one line per file NAME (`groupCostDocFlags`),
   whatever the sizes, because each package's copy is re-saved and a few bytes

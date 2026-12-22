@@ -199,8 +199,9 @@ const COST_DOC_EXT = ["pdf", "xlsx", "xls", "xlsm", "docx", "doc", "csv"];
 const COST_DOC_STRONG = /cost est|construction (cost|budget|estimate)|probable (construction )?cost|opinion of (probable )?cost|\bopcc?\b|cost plan|cost model|bid tab|budget estimate|\bgmp\b/;
 const COST_DOC_WEAK = /\bestimates?\b/;
 // Estimates of something else, and the firm's own commercial paper.
-const COST_DOC_NEVER = /\bfees?\b|proposal|invoice/;
-const COST_DOC_NOT_WEAK = /\bloads?\b|energy|\bhours?\b|labor|schedule|\btime\b|\bflow\b|demand|\bfault\b/;
+// A vendor's quote for one piece of equipment is not an estimate of the job.
+const COST_DOC_NEVER = /\bfees?\b|proposal|invoice|\bquotes?\b|quotation/;
+const COST_DOC_NOT_WEAK = /\bloads?\b|energy|\bhours?\b|labor|schedule|\btime\b|\bflow\b|demand|\bfault\b|square f(oo|ee)t|footage|quantit/;
 const COST_DOC_NOT_FOLDER = /proposal|contract|invoice|billing|\bfees?\b|accounting/;
 // What goes to the estimator, in a file or folder name: the set, not the estimate.
 const COST_DOC_FOR_ESTIMATOR = /estimating|estimates? set|\bto (the )?(cost )?estimators?\b|check sets?/;
@@ -210,6 +211,16 @@ const COST_DOC_SET_NAME = /\bdwgs?\b|\bdrawings?\b|\bspecs?\b|specifications?/;
 // PLAN") or a spec section ("260533 FL - Raceways") is part of a set.
 const COST_DOC_SHEET_OR_SPEC = /^([a-z]{1,3} ?\d{3}\b|\d{6}\b)/;
 // The folder the PMS creates under the project folder for uploaded estimates.
+// Folders that hold what SUPPORTS an estimate (a life-cycle cost study, energy
+// model exports, vendor quotes, the designers' review comments), not the
+// estimate. One of these anywhere in the path switches the folder rules off;
+// a file whose own NAME says estimate still counts.
+const COST_DOC_SUPPORT_FOLDER = /\blcca\b|\btrace\b|\bsupport\b|\bcalcs?\b|\bexports?\b|\bquotes?\b|quotations?|review comments/;
+// How far below an estimate-named folder a file still counts on the folder
+// alone: in it, or in one subfolder (the drive files estimates as
+// "50-..._COST EST/<date and phase>/file"). Deeper is working material: on
+// 2026-12-22 one "Individual files" folder three levels down raised 29 lines.
+const COST_DOC_FOLDER_DEPTH = 1;
 export const COST_DOC_FOLDER_NAME = "Cost Estimates";
 const COST_DOC_FOLDER = /(^|\/| )cost estimates?($|\/)/;
 export const COST_DOC_FLAG_MAX = 50;
@@ -219,15 +230,15 @@ const words = (v) => String(v == null ? "" : v).toLowerCase().replace(/[_\-.,()\
 // True when one folder in the path is named for an estimate: its name ENDS in
 // "cost est", "cost estimate(s)", "cost estimation" or "... estimate(s)".
 export function isCostEstimateFolder(folderPath) {
-  return String(folderPath == null ? "" : folderPath).split(/[\\/]+/).some((raw) => {
-    const seg = words(raw);
-    if (!seg || COST_DOC_FOR_ESTIMATOR.test(seg) || COST_DOC_NOT_FOLDER.test(seg)) return false;
-    if (/\bcost est(imates?|imation)?$/.test(seg)) return true;
-    return /\bestimates?$/.test(seg) && !COST_DOC_NOT_WEAK.test(seg);
+  const segs = String(folderPath == null ? "" : folderPath).split(/[\\/]+/).map(words).filter(Boolean);
+  if (segs.some((seg) => COST_DOC_SUPPORT_FOLDER.test(seg))) return false;
+  let at = -1;
+  segs.forEach((seg, i) => {
+    if (COST_DOC_FOR_ESTIMATOR.test(seg) || COST_DOC_NOT_FOLDER.test(seg)) return;
+    if (/\bcost est(imates?|imation)?$/.test(seg) || (/\bestimates?$/.test(seg) && !COST_DOC_NOT_WEAK.test(seg))) at = i;
   });
+  return at >= 0 && segs.length - 1 - at <= COST_DOC_FOLDER_DEPTH;
 }
-
-// doc: { name, folderPath, ext }
 export function looksLikeCostDocument(doc) {
   if (!doc || !doc.name) return false;
   const raw = String(doc.name);
@@ -240,7 +251,7 @@ export function looksLikeCostDocument(doc) {
   const sheetOrSpec = COST_DOC_SHEET_OR_SPEC.test(name);
   // Anything saved in a "Cost Estimates" folder counts, whatever it is called:
   // that is where the PMS upload puts them.
-  if (COST_DOC_FOLDER.test(folder) && !forEstimator && !sheetOrSpec) return true;
+  if (COST_DOC_FOLDER.test(folder) && !forEstimator && !sheetOrSpec && !COST_DOC_SUPPORT_FOLDER.test(folder)) return true;
   if (COST_DOC_NOT_FOLDER.test(folder) || forEstimator) return false;
   if (COST_DOC_STRONG.test(name)) return true;
   if (COST_DOC_WEAK.test(name) && !COST_DOC_NOT_WEAK.test(name)) return true;

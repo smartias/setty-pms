@@ -389,6 +389,39 @@ test("a document in a folder named for an estimate counts, whatever it is called
   for (const [name, folderPath] of no) assert.equal(looksLikeCostDocument({ name, folderPath }), false, name + " in " + folderPath);
 });
 
+test("what supports an estimate, or sits deep below its folder, is not flagged on the folder alone", () => {
+  const no = [
+    // a life-cycle cost study and its energy model, inside the estimate folder
+    ["Room Checksums.pdf", "50-X_COST EST/LCCA/SUPPORT/01-21-2019/TRACE ENERGY ANALYSIS/H&C Exports"],
+    ["Energy Cost Budget.pdf", "50-X_COST EST/LCCA/TRACE/H&C Exports"],
+    ["A1 - First Floor Plan.pdf", "50-X_COST EST/LCCA/SUPPORT/01-21-2019/TRACE ENERGY ANALYSIS/New folder"],
+    ["Design Cooling Capacity.pdf", "23-X_M/05-CALC/99_Archive/TRACE/2019-01-28_TRACE Classroom Estimate/Exports"],
+    ["Heating_Estimation Cost.pdf", "23-X_M/02-SUPPORT/SME/2024-11-20_Pool water heating estimate"],
+    // vendor quotes
+    ["UPS Quote.pdf", "50-X_COST EST/Sole Source Products Quote/IT"],
+    ["Fire Alarm.pdf", "50-X_COST EST/Sole Source Products Quote/Electrical"],
+    ["Electric Duct Heater Quote.pdf", "02-X_PM/Cost Estimates/100% Final Cost Estimates"],
+    // the designers' comments on the estimate
+    ["M&E Updates_65% - Response.pdf", "50-X_COST_EST/2024-12-23_ Cost Estimate 65%/Review comments - Designers/Civil"],
+    // a report printed one section per file, three levels down
+    ["01 23-1183a_90%_SETTY.pdf", "50-X_COST EST/2025-06-04 90% Fr Estimator/01 PDFs/Individual files"],
+    ["03 - summary.pdf", "50-X_COST EST/2026-01-22 100% CD/Print in PDF"],
+    // an estimate of something else
+    ["Club Level Flooring.xlsx", "01-X_INCOMING/Procurement/Square Footage Estimates"],
+  ];
+  for (const [name, folderPath] of no) assert.equal(looksLikeCostDocument({ name, folderPath }), false, name + " in " + folderPath);
+  const yes = [
+    ["23-1183a_90%_SETTY.xlsm", "50-X_COST EST/2025-06-04 90% Fr Estimator"],
+    ["19-0543g_PRE BID_ASHM.xlsm", "23-X_M/14-Comments Response/2020-12-30_Pre Bid Estimate"],
+    ["100%CD _ rev_AR Markup.pdf", "99-X_OUT/2020-03-13 Revised Final CD and front end/cost estimate"],
+    ["23-1183a_100%_SETTY.xlsm", "50-X_COST EST/2025-12-23 100% cost est/00 from Estimator"],
+    // the file's own name still decides, wherever it is
+    ["2025-06-04 Setty cost estimate 90%.pdf", "50-X_COST EST/2025-06-04 90% Fr Estimator/01 PDFs"],
+    ["Cost Estimate Cover Sheet.pdf", "50-X_COST EST/LCCA/SUPPORT"],
+  ];
+  for (const [name, folderPath] of yes) assert.equal(looksLikeCostDocument({ name, folderPath }), true, name + " in " + folderPath);
+});
+
 test("a drawing or spec set sent to the estimator is not an estimate", () => {
   const no = [
     ["SCA Q578_100% CD Cost Estimating Set_FP.pdf", "99-X_OUTGOING/2026-08-03"],
