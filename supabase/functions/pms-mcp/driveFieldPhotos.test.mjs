@@ -65,8 +65,9 @@ const has = (needle, label) => check(shipped.includes(needle), `${label} has DRI
 has("const DRIVE_PHOTO_SESSION_RE = /^(\\d{4}[-_.]\\d{2}[-_.]\\d{2})[\\s_-]*(.*)$/;", "the session-folder regex");
 has("function parseDriveSessionFolderName(name: string): { date: string | null; label: string | null } {",
   "parseDriveSessionFolderName is defined");
-has("async function driveFieldPhotoRows(projectQuery: string): Promise<any[]> {", "driveFieldPhotoRows is defined");
-has('if (region.kind === "sharepoint") return [];', "driveFieldPhotoRows skips SharePoint regions (Supabase already covers those)");
+has("async function driveFieldPhotoRows(projectQuery: string, opts?: { anyStorage?: boolean }): Promise<any[]> {", "driveFieldPhotoRows is defined");
+has('if (region.kind === "sharepoint" && !opts?.anyStorage) return [];', "driveFieldPhotoRows skips SharePoint regions (Supabase already covers those), unless the tagging plan asks for every drive");
+has("await driveFieldPhotoRows(project)", "search_field_photos still asks without anyStorage");
 has('const picturesName = resolveChildFolder(photosDir.entries, "Pictures");', "the Pictures subfolder is found via the same alias resolver every other drive tool uses, not a bespoke regex");
 has("if (!photoCount) continue; // an empty scaffold folder is not a session", "empty session folders are skipped, not surfaced as zero-photo sessions");
 has('...(r.source === "drive" ? { folderId: r.folder_id } : { folderUrl: r.folder_url }),',
