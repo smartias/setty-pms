@@ -171,6 +171,7 @@ import { type SetCandidate, pickLatestSets, newestDatedFolders, SET_DISCIPLINES 
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
 import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
+  otherDriveNumber, driveFilesToAdd,
 } from "./documentSearch.ts";
 import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
 import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
@@ -198,7 +199,7 @@ import {
   resolveBackupRoot, createBackupUploadSession, listBackupFolder, BackupRequestError,
   type BackupGraph, type BackupRoot,
 } from "./backupExport.ts";
-import { makeWithRelated, mergedRelatedNote } from "./relatedSearch.ts";
+import { makeWithRelated, makeWithDriveFolderProject, mergedRelatedNote } from "./relatedSearch.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -1187,6 +1188,19 @@ async function azureProjectHits(team: string, num: string): Promise<{ hits: Arra
   }
   return { hits, problems, labels: (await siteForTeam(team)).shares.map((s) => s.label) };
 }
+// The same, falling back to the project's drive folder number
+// (project.driveNumber, when the caller can see that project) if nothing sits
+// under its own number. For READING one project's drive files only. The file
+// index and the drawing index must not use it: their rows are keyed by file,
+// so a folder indexed under two project numbers would flip between them.
+async function azureProjectHitsDn(team: string, num: string): Promise<{ hits: Array<{ ctx: AzureCtx; folder: string }>; problems: string[]; labels: string[]; filedUnder?: string }> {
+  const own = await azureProjectHits(team, num);
+  if (own.hits.length) return own;
+  const other = await visibleDriveNumber(num).catch(() => null);
+  if (!other) return own;
+  const alt = await azureProjectHits(other.team || team, other.number);
+  return alt.hits.length ? { ...alt, filedUnder: other.number.toUpperCase() } : own;
+}
 function azureFolderPointer(h: { ctx: AzureCtx; folder: string }): Record<string, unknown> {
   return { share: h.ctx.label, projectFolder: h.folder, folderId: encodeAzId(h.ctx.team, h.folder, h.ctx.label), sharePath: sharePathOf(h.ctx.share, h.folder) };
 }
@@ -1305,12 +1319,37 @@ async function azureListing(ctx: AzureCtx, folderRel: string): Promise<Record<st
     note: AZURE_ITEM_NOTE,
   };
 }
+// project.driveNumber: the other number a project's files sit under on the
+// drive, with that number's team (its share may be another region's). Null
+// unless that number is a registered project the CALLER can see: its files
+// are opened through azurePathProject, which gates on that project, so a
+// caller who cannot see it is not shown its file names either.
+async function visibleDriveNumber(num: string): Promise<{ number: string; team: string } | null> {
+  const all = await getProjectsUnfiltered();
+  const dn = otherDriveNumber(all.find((x: any) => sameProjectNumber(x?.projectNumber, num)));
+  if (!dn) return null;
+  const host = all.find((x: any) => sameProjectNumber(x?.projectNumber, dn));
+  if (!host || !(await projectRefVisible(dn))) return null;
+  return { number: dn, team: String(host.team || "").toUpperCase().trim() };
+}
 // For a SharePoint region with a drive annex: does this project also have a
 // legacy folder on the drive? A pointer, not a listing — the caller opens it.
 async function azureAnnexFor(team: string | null, num: string): Promise<Record<string, unknown>> {
   const t = String(team || "").toUpperCase().trim();
   const { hits, problems, labels } = await azureProjectHits(t, num);
   if (!hits.length) {
+    // Nothing under the project's own number: look under its drive folder number.
+    const other = await visibleDriveNumber(num).catch(() => null);
+    if (other) {
+      const alt = await azureProjectHits(other.team || t, other.number).catch(() => null);
+      if (alt?.hits.length) {
+        return {
+          available: true, folders: alt.hits.map(azureFolderPointer), filedUnder: other.number.toUpperCase(),
+          note: `This project's files on the office network drive sit in project ${other.number.toUpperCase()}'s folder (its "Network drive folder number"), which other projects may share. ` +
+            "Call list_project_documents with a folderId from `folders` to browse it; read_document opens any file by its id.",
+        };
+      }
+    }
     return { available: false, sharesSearched: labels,
       reason: problems.length && problems.length === labels.length ? problems.join(" | ") : `No folder starting with "${num}" at the root of region ${t}'s drive share${labels.length === 1 ? "" : "s"} (${labels.join(", ")}).`,
       ...(problems.length && problems.length !== labels.length ? { problems } : {}) };
@@ -2627,6 +2666,28 @@ function relatedSearchNoteText(group: any, siblings: any[], included: boolean): 
 // construction changes, closeout, billing, QA findings and cost estimates carry
 // totals and statuses that would be wrong if two records were added together.
 const withRelated = makeWithRelated({ resolveProjectId, getProjectById, siblingProjectsOf, asText });
+// The drawing tools also read the project whose drive folder this one is filed
+// in (project.driveNumber): the drawing index is keyed by file, so that
+// folder's sheets are indexed under THAT project and reach this one the way a
+// sibling's do. Through getProjects(), so a project the caller cannot see is
+// never read.
+async function drawingSiblingsOf(p: any): Promise<any[]> {
+  const sibs = await siblingProjectsOf(p);
+  const dn = otherDriveNumber(p);
+  if (!dn) return sibs;
+  const host = (await getProjects()).find((x: any) => sameProjectNumber(x?.projectNumber, dn));
+  return host && host.id !== p.id && !sibs.some((s: any) => s.id === host.id) ? [...sibs, host] : sibs;
+}
+const withRelatedDrawings = makeWithRelated({ resolveProjectId, getProjectById, siblingProjectsOf: drawingSiblingsOf, asText });
+// The tools that answer for ONE project (current set, sheet index, a sheet's
+// schedules): when the named project has nothing, the project whose drive
+// folder it is filed in answers instead, marked as that project's answer.
+async function driveFolderProjectOf(p: any): Promise<any | null> {
+  const dn = otherDriveNumber(p);
+  if (!dn) return null;
+  return (await getProjects()).find((x: any) => sameProjectNumber(x?.projectNumber, dn)) ?? null;
+}
+const withDriveFolderProject = makeWithDriveFolderProject({ resolveProjectId, getProjectById, driveFolderProjectOf });
 const INCLUDE_RELATED = z.boolean().optional()
   .describe("With a project in a Related Projects group: also read its sibling records (default true)");
 const RELATED_DESC = " A project in a Related Projects group (phases, sister buildings, task orders) is read together with its siblings by default: ";
@@ -4479,7 +4540,7 @@ mcp.tool("list_milestones", {
 type DriveCaItem = { name: string; discipline: string | null; folderId: string; sharePath: string; modified: string | null; share: string; rel: string; ctx: AzureCtx };
 const CA_MAX_LISTINGS = 30;
 async function azureCaItems(team: string, num: string, kind: "rfi" | "submittal"): Promise<{ items: DriveCaItem[]; caFolders: Array<{ share: string; folderId: string; sharePath: string }>; truncated: boolean }> {
-  const { hits } = await azureProjectHits(team, num);
+  const { hits } = await azureProjectHitsDn(team, num);
   const items: DriveCaItem[] = []; const caFolders: Array<{ share: string; folderId: string; sharePath: string }> = [];
   let listings = 0; let truncated = false;
   const list = async (ctx: AzureCtx, rel: string): Promise<AzEntry[] | null> => {
@@ -5870,7 +5931,7 @@ mcp.tool("get_current_set", {
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
     discipline: z.string().optional().describe("Return the newest set containing this discipline, e.g. 'M', 'E', 'FP'. Omit for the newest set overall."),
   }),
-  handler: async ({ projectNumber, discipline }) => {
+  handler: withDriveFolderProject(async ({ projectNumber, discipline }) => {
     const pid = await resolveProjectId(projectNumber);
     if (!pid) {
       return asText({
@@ -6164,7 +6225,7 @@ mcp.tool("get_current_set", {
         nextStep: "This is a lookup failure, not proof that nothing was issued.",
       });
     }
-  },
+  }, { what: "current set", isMiss: (b: any) => !!b.error || b.current === null }),
 });
 
 // ─── RFI/SUBMITTAL → SHEET REFERENCES (trace_references) ────────────────────
@@ -7896,6 +7957,29 @@ mcp.tool("find_document", {
         nextStep: "This is a lookup failure, not an empty project. Retry, or browse with list_project_documents.",
       });
     }
+    // project.driveNumber: the drive files filed under that other number are
+    // searched too. Its own rows (labels, phase) are kept beside the project's.
+    let driveNumberUsed: { number: string; added: number } | null = null;
+    let extraRows: Map<string, any> | null = null;
+    try {
+      const other = await visibleDriveNumber(String(project));
+      if (other) {
+        let extra: Awaited<ReturnType<typeof documentsFromTable>> = null;
+        if (FIND_DOCUMENT_USE_TABLE) {
+          try { extra = await documentsFromTable(other.number, q.tokens, wantDocType, wantDisc); } catch { extra = null; }
+        }
+        const src = extra ? { files: extra.files as any[], truncated: extra.truncated } : await projectTree(other.number);
+        const add = driveFilesToAdd(tree.files as any[], src.files as any[]);
+        if (add.length) {
+          tree = { ...tree, files: (tree.files as any[]).concat(add), truncated: tree.truncated || src.truncated };
+          if (extra) extraRows = extra.rows;
+        }
+        driveNumberUsed = { number: other.number.toUpperCase(), added: add.length };
+      }
+    } catch (e) {
+      console.warn("[find_document] drive folder number not searched:", String((e as any)?.message ?? e));
+    }
+    const indexRow = (id: string) => table?.rows.get(id) ?? extraRows?.get(id) ?? null;
     if (!tree.files.length) {
       if (table) {
         return asText({
@@ -7921,7 +8005,7 @@ mcp.tool("find_document", {
     const scored = tree.files
       .map((f: any) => ({ f, s: scoreDocument(f, q, now) }))
       .filter((r) => r.s > 0)
-      .map((r) => ({ ...r, missing: unlabelledFor(table?.rows.get(r.f.itemId), { docType: wantDocType, discipline: wantDisc }) }))
+      .map((r) => ({ ...r, missing: unlabelledFor(indexRow(r.f.itemId), { docType: wantDocType, discipline: wantDisc }) }))
       // Files carrying the label asked for come first; a file the index could
       // not label is a maybe, however well its name scores.
       .sort((a, b) => (a.missing.length ? 1 : 0) - (b.missing.length ? 1 : 0) ||
@@ -7960,7 +8044,7 @@ mcp.tool("find_document", {
     }
     // On the table path the phase was derived once at sync time and stored; on the
     // live path it is read off the folder name per call, as before.
-    const rowOf = (f: any) => table?.rows.get(f.itemId) ?? null;
+    const rowOf = (f: any) => indexRow(f.itemId);
     const phaseOf = (f: any): { phase: string; basis: string } | null => {
       const row = rowOf(f);
       if (row) return row.design_phase ? { phase: row.design_phase, basis: "derived when the file was indexed (set folder name)" } : null;
@@ -8054,7 +8138,12 @@ mcp.tool("find_document", {
         docType: q.wantType, discipline: q.wantDisc,
         recencyPreferred: q.wantsCurrent,
       },
-      searched: { files: table ? table.fileCount : tree.files.length, libraries: tree.libraries },
+      searched: { files: table ? table.fileCount + (driveNumberUsed?.added ?? 0) : tree.files.length, libraries: tree.libraries },
+      ...(driveNumberUsed ? { driveFolderNumber: {
+        number: driveNumberUsed.number, filesAdded: driveNumberUsed.added,
+        note: `This project's network drive files sit in project ${driveNumberUsed.number}'s folder, so that folder's drive files were searched too. ` +
+          "Other projects may share it: a result whose folderPath names that number is not necessarily this project's.",
+      } } : {}),
       source: table
         ? { kind: "pms_documents", indexedAt: table.indexedAt, note: "Answered from the derived file index (refreshed about daily). A file added since indexedAt will not appear; list_project_documents reads live." }
         : { kind: "live-walk", note: "Read from the live folder walk. discipline and docType were used as ranking hints here, not hard filters." },
@@ -8662,7 +8751,7 @@ mcp.tool("extract_sheet_index", {
     maxFiles: z.number().optional().describe("Max PDFs to open (default 25)"),
     maxPages: z.number().optional().describe("Max pages to parse across all files (default 120)"),
   }),
-  handler: async ({ projectNumber, subfolder, offset, maxFiles, maxPages }) => {
+  handler: withDriveFolderProject(async ({ projectNumber, subfolder, offset, maxFiles, maxPages }) => {
     const fileCap = Math.min(Math.max(maxFiles ?? 25, 1), 60);
     const pageCap = Math.min(Math.max(maxPages ?? 120, 1), 300);
     const pid = await resolveProjectId(projectNumber);
@@ -9053,7 +9142,7 @@ mcp.tool("extract_sheet_index", {
       note: "Revision comes from each sheet's own revision block; an empty block means base issue, revision 0. " +
         "Rows are NOT written anywhere — this is a read-only extraction for review.",
     });
-  },
+  }, { what: "sheet index", isMiss: (b: any) => !!b.error || (b.count === 0 && Array.isArray(b.disciplines) && !b.disciplines.length) }),
 });
 
 // ─── DRAWING INTELLIGENCE PHASE 2: per-page text index + search_drawings ─────
@@ -10051,7 +10140,7 @@ mcp.tool("search_drawings", {
     indexOnly: z.boolean().optional().describe("Only fill the index, do not search. Use it to pre-load a project before a run of questions."),
     includeRelated: INCLUDE_RELATED,
   }),
-  handler: withRelated(async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
+  handler: withRelatedDrawings(async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
     const t0 = Date.now();
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -10337,7 +10426,7 @@ async function driveFieldPhotoRows(projectQuery: string, opts?: { anyStorage?: b
   if (region.kind === "sharepoint" && !opts?.anyStorage) return [];
 
   let hits: Array<{ ctx: AzureCtx; folder: string }>;
-  try { ({ hits } = await azureProjectHits(team, num.toLowerCase())); } catch { return []; }
+  try { ({ hits } = await azureProjectHitsDn(team, num.toLowerCase())); } catch { return []; }
 
   const rows: any[] = [];
   for (const h of hits) {
@@ -10540,6 +10629,15 @@ mcp.tool("search_field_photos", {
       } catch { /* the named project's sessions still stand */ }
     }
     const has = (v: unknown, needle: string) => String(v ?? "").toLowerCase().includes(needle);
+    // One drive folder can answer for two records (a package filed in its
+    // sibling's folder through project.driveNumber): list it once.
+    const seenDriveFolders = new Set<string>();
+    driveRows = driveRows.filter((r: any) => {
+      const k = String(r?.folder_id || "");
+      if (!k) return true;
+      if (seenDriveFolders.has(k)) return false;
+      seenDriveFolders.add(k); return true;
+    });
     let out = [...rows, ...driveRows];
     if (project) {
       const pq = project.toLowerCase().trim();
@@ -10819,7 +10917,8 @@ mcp.tool("save_photo_tags", {
           const dec = decodeAzId(raw);
           if (!azFileIdOk(dec)) { no("malformed drive file id"); continue; }
           const gate = await azurePathProject(dec.team, dec.relPath);
-          if (!gate.ok || !sameProjectNumber(gate.projectNumber, w.num)) { no("this photo is not in that project's drive folder"); continue; }
+          // project.driveNumber: the folder this project's drive files sit in.
+          if (!gate.ok || !(sameProjectNumber(gate.projectNumber, w.num) || sameProjectNumber(gate.projectNumber, w.project?.driveNumber))) { no("this photo is not in that project's drive folder"); continue; }
           const az = await azureCtxForTeam(dec.team, dec.label);
           if (!az.ok) { no(az.error); continue; }
           folder = dec.relPath.split("/").slice(0, -1).join("/");
@@ -12075,7 +12174,7 @@ mcp.tool("read_drawing_schedule", {
     refresh: z.boolean().optional().describe("Parse the PDF again even if this page's schedules are already saved. Use when a value looks wrong and the sheet may have been re-plotted."),
     readPictures: z.boolean().optional().describe("Default true: schedules pasted on the sheet as pictures are attached as cropped images for you to read. false reads the text layer only (smaller answer)."),
   }),
-  handler: async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
+  handler: withDriveFolderProject(async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
     let fileId = "", pageInFile = 1;
     let source: Record<string, unknown> = {};
     let indexRow: any | null = null; // the drawing-index row in sheet mode: what the cache row is labelled with
@@ -12197,7 +12296,7 @@ mcp.tool("read_drawing_schedule", {
     });
     if (!pictureImages.length) return answer;
     return { content: [...answer.content, ...pictureImages.map((im) => ({ type: "image" as const, data: im.b64, mimeType: im.mimeType }))] };
-  },
+  }, { what: "drawing schedule for that sheet" }),
 });
 
 // ── find_equipment: the equipment tag registry (derived, never stored) ───────
@@ -12241,7 +12340,7 @@ mcp.tool("find_equipment", {
     subfolder: z.string().optional().describe("Limit to ONE set folder, spelled as list_project_documents reports it, e.g. '09 ✅ QAQC/2026-11-10_100% CD QAQC' or 'Outgoing/2026-04-17_Bulletin #13'. Required to see a pre-issuance QA set; omit for the issued drawings."),
     includeRelated: INCLUDE_RELATED,
   }),
-  handler: withRelated(async ({ projectNumber, tag, minHits, subfolder }) => {
+  handler: withRelatedDrawings(async ({ projectNumber, tag, minHits, subfolder }) => {
     const folder = subfolder?.trim() ? subfolder.trim().replace(/^\/+|\/+$/g, "") : null;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -12638,7 +12737,7 @@ const LIVE_CHECK_SET_FOLDERS = 3;   // newest dated subfolders opened per discip
 const LIVE_QAQC_SUBFOLDERS = 8;
 async function liveSetCandidates(team: string, num: string): Promise<{ cands: SetCandidate[]; read: string[]; problems: string[] }> {
   const cands: SetCandidate[] = []; const read: string[] = []; const problems: string[] = [];
-  const { hits, problems: shareProblems } = await azureProjectHits(team, num);
+  const { hits, problems: shareProblems } = await azureProjectHitsDn(team, num);
   problems.push(...shareProblems);
   for (const { ctx, folder } of hits) {
     const pdfsIn = async (relInProject: string) => {

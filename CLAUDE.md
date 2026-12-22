@@ -232,8 +232,23 @@ browser (PMS pages) or from the connector (app permissions).
   keep passing the project's own number. The "office drive" pictures on Field
   Photos and Site Report ask `pms_project_drive_number` first
   (`photoFolders` in `drivePhotoThumbs.js`), because they find the project's
-  folder by the number in its path. Not covered yet: the connector's document
-  search.
+  folder by the number in its path. The connector's `find_document` searches
+  that number's DRIVE files as well, and `list_project_documents` points at
+  its folder (`visibleDriveNumber` in `index.ts`: only when that number is a
+  project the caller can see, because its files open through that project's
+  gate). The connector's readers of ONE project's drive folder
+  (`azureProjectHitsDn`: `search_field_photos`, `photo_tagging_plan`,
+  `find_latest_drawing_sets`' live check sets, the RFI / submittal drive
+  folders) fall back to that number's folder when the project's own number has
+  none, and `save_photo_tags` accepts a picture in it. `search_drawings` and
+  `find_equipment` read that project as a sibling (`drawingSiblingsOf`),
+  because the drawing index is keyed by file (`pms_drawing_index_files`
+  primary key `item_id`): do NOT point `projectTree` or `azureDrawingScope` at
+  the other number, or a folder indexed under two project numbers flips
+  between them. `get_current_set`, `extract_sheet_index` and
+  `read_drawing_schedule` answer for the named project first and, only when
+  that is a miss, give the other project's answer marked `driveFolderProject`
+  (`withDriveFolderProject`, `relatedSearch.ts`).
   A submittal's drive folder matches its log entry whatever the zero padding of
   the LAST part of the number (`caDriveKey`: `-001` = `-1`).
 - Encode Graph paths per segment with `encodeSpPath`, not one

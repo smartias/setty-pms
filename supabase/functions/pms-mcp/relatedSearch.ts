@@ -83,7 +83,11 @@ export function makeWithRelated(deps: RelatedDeps) {
         if (!all.length) return primary;
         const group = String(proj.relatedGroup ?? "").trim();
         const names = all.map(siblingLabel).join(", ");
-        const lead = `This project is in the Related Projects group "${group}" with sibling record(s) ${names}. `;
+        // No group: the sibling is the project whose network drive folder this
+        // one's files are filed in (project.driveNumber), read by the drawing tools.
+        const lead = group
+          ? `This project is in the Related Projects group "${group}" with sibling record(s) ${names}. `
+          : `This project's network drive files are filed in the folder of ${names}, which is read as a sibling here. `;
 
         if (args?.includeRelated === false) {
           return deps.asText({ ...body, relatedProjects: {
@@ -137,4 +141,81 @@ export function mergedRelatedNote(group: unknown, siblings: any[], included: boo
   return included
     ? `Includes ${what} from sibling project(s) ${names} in the Related Projects group "${group}". Each row's project says which record it came from. Pass includeRelated: false to read only the named project.`
     : `This project is in the Related Projects group "${group}" with sibling record(s) ${names}. Their ${what} are NOT included (includeRelated: false).`;
+}
+
+// ── A project filed in another project's network drive folder ───────────────
+// project.driveNumber names the project whose drive folder holds this one's
+// files. The drawing index is keyed by file, so that folder's sheets are
+// indexed under THAT project. A tool wrapped here answers for the named
+// project first; only when that answer is a miss does it ask the same question
+// of the folder's project, and return that answer marked with whose it is.
+// The named project's own answer always wins, and a lookup failure costs
+// nothing.
+export type DriveFolderDeps = {
+  resolveProjectId: (identifier: string) => Promise<string | null>;
+  getProjectById: (pid: string) => Promise<any | null>;
+  /** The project whose drive folder this one is filed in, if the caller can see it. */
+  driveFolderProjectOf: (project: any) => Promise<any | null>;
+};
+export type DriveFolderOptions = {
+  projectArg?: string;
+  /** What the answer is, for the note: "current set", "sheet index". */
+  what: string;
+  /** Is this answer a miss? Default: it carries `error`. */
+  isMiss?: (body: Record<string, unknown>) => boolean;
+};
+
+/** The first content item that is one JSON object, with its position. */
+function firstJsonItem(res: unknown): { at: number; body: Record<string, unknown> } | null {
+  const content = (res as ToolResult | null)?.content;
+  if (!Array.isArray(content)) return null;
+  for (let i = 0; i < content.length; i++) {
+    const c = content[i];
+    if (!c || c.type !== "text" || typeof c.text !== "string") continue;
+    try {
+      const v = JSON.parse(c.text);
+      if (v && typeof v === "object" && !Array.isArray(v)) return { at: i, body: v };
+    } catch { /* not this one */ }
+    return null; // the answer's own text comes first; anything else is not ours to read
+  }
+  return null;
+}
+
+export function makeWithDriveFolderProject(deps: DriveFolderDeps) {
+  return function withDriveFolderProject(handler: (args: any, ...rest: any[]) => Promise<unknown>, opts: DriveFolderOptions) {
+    const projectArg = opts.projectArg ?? "projectNumber";
+    const isMiss = opts.isMiss ?? ((b: Record<string, unknown>) => !!b.error);
+    return async (args: any, ...rest: any[]) => {
+      const primary = await handler(args, ...rest);
+      try {
+        const named = String(args?.[projectArg] ?? "").trim();
+        if (!named) return primary;
+        const mine = firstJsonItem(primary);
+        if (!mine || !isMiss(mine.body)) return primary;
+        const pid = await deps.resolveProjectId(named);
+        const proj = pid ? await deps.getProjectById(pid) : null;
+        if (!proj) return primary;
+        const host = await deps.driveFolderProjectOf(proj);
+        if (!host || !host.id || host.id === proj.id) return primary;
+        const other = await handler({ ...args, [projectArg]: String(host.id) }, ...rest);
+        const theirs = firstJsonItem(other);
+        if (!theirs || isMiss(theirs.body)) return primary;
+        const label = siblingLabel(host);
+        const marked = {
+          driveFolderProject: {
+            project: host.projectNumber || host.name || String(host.id),
+            askedFor: proj.projectNumber || named,
+            note: `${proj.projectNumber || named} had no ${opts.what} of its own. Its network drive files are filed in the folder of ${label}, ` +
+              `so this is ${label}'s ${opts.what}. Other projects may share that folder: say whose answer this is.`,
+          },
+          ...theirs.body,
+        };
+        const content = [...(other as ToolResult).content];
+        content[theirs.at] = { type: "text", text: JSON.stringify(marked, null, 2) };
+        return { ...(other as any), content };
+      } catch {
+        return primary;
+      }
+    };
+  };
 }

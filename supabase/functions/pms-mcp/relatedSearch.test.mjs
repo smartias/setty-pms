@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 
-import { makeWithRelated, parseToolResult, mergedRelatedNote, RELATED_MAX_SIBLINGS } from "./relatedSearch.ts";
+import { makeWithRelated, makeWithDriveFolderProject, parseToolResult, mergedRelatedNote, RELATED_MAX_SIBLINGS } from "./relatedSearch.ts";
 
 const asText = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
 const P = {
@@ -108,4 +108,85 @@ test("the merged-list note names the siblings either way, and is absent with non
   assert.equal(mergedRelatedNote("G", [], true, "notes"), null);
   assert.match(mergedRelatedNote("G", [P.b], true, "notes"), /Includes notes from sibling project\(s\) SAPX1\.01 \(Task 2\)/);
   assert.match(mergedRelatedNote("G", [P.b], false, "notes"), /Their notes are NOT included/);
+});
+
+test("a drive-folder sibling with no Related Projects group is read, and the note says what it is", async () => {
+  const host = { id: "h", projectNumber: "SAPX7.00", name: "Base" };
+  const pkg = { id: "k", projectNumber: "SAPX7.01", name: "Package A", relatedGroup: "", driveNumber: "SAPX7.00" };
+  const wr = makeWithRelated({
+    resolveProjectId: async (x) => (x === "SAPX7.01" || x === "k" ? "k" : x === "h" ? "h" : null),
+    getProjectById: async (id) => (id === "k" ? pkg : id === "h" ? host : null),
+    siblingProjectsOf: async (p) => (p.id === "k" ? [host] : []),
+    asText,
+  });
+  const t = wr(async ({ projectNumber }) => asText({ project: projectNumber, count: projectNumber === "h" ? 3 : 0 }), { what: "drawing hits" });
+  const out = parseToolResult(await t({ projectNumber: "SAPX7.01" }));
+  assert.equal(out.count, 0, "the named project's own answer is unchanged");
+  assert.equal(out.relatedProjects.results[0].project, "SAPX7.00");
+  assert.equal(out.relatedProjects.results[0].count, 3);
+  assert.match(out.relatedProjects.note, /network drive files are filed in the folder of SAPX7\.00/);
+  assert.doesNotMatch(out.relatedProjects.note, /Related Projects group ""/);
+});
+
+// ── A project filed in another project's drive folder ───────────────────────
+const HOST = { id: "h", projectNumber: "SAPX7.00", name: "Base" };
+const PKG = { id: "k", projectNumber: "SAPX7.01", name: "Package A", driveNumber: "SAPX7.00" };
+const SOLO = { id: "s", projectNumber: "SAPX8.00", name: "Solo" };
+const dfDeps = (hostFor = (p) => (p.id === "k" ? HOST : null)) => ({
+  resolveProjectId: async (x) => [HOST, PKG, SOLO].find((p) => p.id === x || p.projectNumber === x)?.id ?? null,
+  getProjectById: async (id) => [HOST, PKG, SOLO].find((p) => p.id === id) ?? null,
+  driveFolderProjectOf: async (p) => hostFor(p),
+});
+const sheetTool = (answers) => async ({ projectNumber, sheet }) => {
+  const id = (await dfDeps().resolveProjectId(projectNumber));
+  const a = answers[id];
+  return typeof a === "function" ? a(sheet) : a;
+};
+
+test("a miss on a project filed in another's drive folder is answered from that project, and says so", async () => {
+  const seen = [];
+  const base = async (args) => { seen.push(args.projectNumber); return sheetTool({
+    k: asText({ project: "SAPX7.01", error: "Sheet M-601 is not indexed." }),
+    h: asText({ project: "SAPX7.00", sheet: "M-601", tables: [1] }),
+  })(args); };
+  const t = makeWithDriveFolderProject(dfDeps())(base, { what: "schedule" });
+  const out = parseToolResult(await t({ projectNumber: "SAPX7.01", sheet: "M-601" }));
+  assert.deepEqual(seen, ["SAPX7.01", "h"], "the folder's project is asked by row id, with the same arguments");
+  assert.equal(out.project, "SAPX7.00");
+  assert.deepEqual(out.tables, [1]);
+  assert.equal(out.driveFolderProject.project, "SAPX7.00");
+  assert.equal(out.driveFolderProject.askedFor, "SAPX7.01");
+  assert.equal(Object.keys(out)[0], "driveFolderProject", "whose answer it is comes first");
+});
+
+test("the named project's own answer wins, and a project with no drive folder number is untouched", async () => {
+  const mine = asText({ project: "SAPX7.01", tables: [9] });
+  let calls = 0;
+  const t = makeWithDriveFolderProject(dfDeps())(async () => { calls++; return mine; }, { what: "schedule" });
+  assert.equal(await t({ projectNumber: "SAPX7.01" }), mine);
+  assert.equal(calls, 1);
+  const miss = asText({ project: "SAPX8.00", error: "nothing" });
+  const t2 = makeWithDriveFolderProject(dfDeps())(async () => miss, { what: "schedule" });
+  assert.equal(await t2({ projectNumber: "SAPX8.00" }), miss);
+  assert.equal(await t2({ itemId: "x" }), miss, "no project named: passed through");
+});
+
+test("a miss on both, a hidden folder project and a lookup failure all return the named project's answer", async () => {
+  const miss = asText({ project: "SAPX7.01", current: null });
+  const isMiss = (b) => !!b.error || b.current === null;
+  const both = makeWithDriveFolderProject(dfDeps())(async () => miss, { what: "current set", isMiss });
+  assert.equal(await both({ projectNumber: "SAPX7.01" }), miss);
+  const hidden = makeWithDriveFolderProject(dfDeps(() => null))(async () => miss, { what: "current set", isMiss });
+  assert.equal(await hidden({ projectNumber: "SAPX7.01" }), miss);
+  const broken = makeWithDriveFolderProject(dfDeps(() => { throw new Error("down"); }))(async () => miss, { what: "current set", isMiss });
+  assert.equal(await broken({ projectNumber: "SAPX7.01" }), miss);
+});
+
+test("pictures attached to the folder project's answer are kept", async () => {
+  const withPics = { content: [{ type: "text", text: JSON.stringify({ project: "SAPX7.00", tables: [] }) }, { type: "image", data: "AAAA", mimeType: "image/png" }] };
+  const t = makeWithDriveFolderProject(dfDeps())(sheetTool({ k: asText({ error: "not indexed" }), h: withPics }), { what: "schedule" });
+  const res = await t({ projectNumber: "SAPX7.01" });
+  assert.equal(res.content.length, 2);
+  assert.equal(res.content[1].type, "image");
+  assert.equal(JSON.parse(res.content[0].text).driveFolderProject.project, "SAPX7.00");
 });
