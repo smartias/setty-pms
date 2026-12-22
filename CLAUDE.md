@@ -129,7 +129,7 @@ browser (PMS pages) or from the connector (app permissions).
   Read the RFP, Scope, Fee, Finalize, Send). The strip stores nothing: `proposalProgress`
   reads `scopeContent`, `proposalFeeData`, `proposalFinalized` and the status.
   Tab names are keys (deep links, `tab === "..."`): regroup, never rename.
-- After award the Scope tab opens as `ScopeReference` (the scope to read, fee
+- After award, once the scope is locked, the Scope tab opens as `ScopeReference` (the scope to read, fee
   by phase, alternates, approved change orders; `scopeReference.test.mjs`),
   not the editor: `scopeAsReference` in `ProjectDetail`. "Edit scope /
   proposal tools" opens `ScopeView` until the person leaves the project. It

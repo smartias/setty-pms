@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v309-scope-reference-view";
+    window.__appVersion = "2026-12-22-pms-v310-scope-reference-when-locked";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -25690,11 +25690,12 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
   // Bumped by the Proposal strip's "Read the RFP" step; ScopeView opens its
   // Generate Draft panel and sets it back to 0.
   const [rfpDraftSignal, setRfpDraftSignal] = useState(0);
-  // After award the Scope tab opens as a page to read (ScopeReference); the
-  // editor is one click away and stays open until the person leaves the project.
-  // A project with no scope text goes straight to the editor.
+  // After award, once the scope is LOCKED, the Scope tab opens as a page to
+  // read (ScopeReference); the editor is one click away and stays open until
+  // the person leaves the project. An unlocked scope, or one with no text,
+  // goes straight to the editor.
   const [scopeEditing, setScopeEditing] = useState(false);
-  const scopeAsReference = !isPipeline(project) && !scopeEditing && proposalProgress(project).words > 0;
+  const scopeAsReference = !isPipeline(project) && !!project.scopeLocked && !scopeEditing && proposalProgress(project).words > 0;
   const [tab, setTab] = useState(() => {
     // An item deep link (#project:<id>:rfi:<number>) lands on the right tab;
     // the RFIs/Submittals view then opens the item's modal and clears the stash.
@@ -26719,7 +26720,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Directory" && <ProjectDirectoryView project={project} onChange={onUpdate} clients={clients} />}
         {tab === "QA Reviews" && <ProjectQAReviewsView project={project} onChange={onUpdate} />}
         {tab === "Scope" && scopeAsReference && <ScopeReference project={project} onEdit={() => setScopeEditing(true)} onGo={setTab} />}
-        {tab === "Scope" && !scopeAsReference && scopeEditing && !isPipeline(project) && (
+        {tab === "Scope" && !scopeAsReference && scopeEditing && !isPipeline(project) && !!project.scopeLocked && (
           <button onClick={() => setScopeEditing(false)} style={{ background: "none", border: "none", color: P.accent, cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0, marginBottom: 12 }}>← Back to the scope as it stands</button>
         )}
         {tab === "Scope" && !scopeAsReference && <ScopeView project={project} onChange={onUpdate} clients={clients} staff={staff} openDraftSignal={rfpDraftSignal} onDraftSignalHandled={() => setRfpDraftSignal(0)} />}
@@ -32760,7 +32761,7 @@ function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClos
   );
 }
 
-// What an awarded project shows on the Scope tab: the scope as it stands, to
+// What an awarded project with a LOCKED scope shows on the Scope tab: the scope as it stands, to
 // read. No editor, no proposal tools; "Edit scope / proposal tools" opens
 // ScopeView. It writes nothing and renders the same boxes the documents print
 // (Internal Notes folded, team only). Pipeline projects never see it.
