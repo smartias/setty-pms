@@ -26269,7 +26269,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
               ⏸ On Hold — hidden from dashboards &amp; digests
             </span>
           )}
-          <select value={project.status} onChange={e => handleStatusChange(e.target.value)} style={{ fontSize: 13 }}>
+          <select value={project.status} onChange={e => handleStatusChange(e.target.value)} aria-label="Project status" title="Project status" style={{ fontSize: 13 }}>
             <optgroup label="Pipeline">{PIPELINE_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
             <optgroup label="Awarded">{PROJECT_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
           </select>
@@ -26405,13 +26405,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 inputProps={{ style: { width: "100%" } }} />
               {numberMsg && <div style={{ fontSize: 11, marginTop: 4, color: P.yellow }}>{numberMsg}</div>}
             </Field>
-            <Field label="Project Status">
-              <select value={project.status} onChange={e => handleStatusChange(e.target.value)} style={{ width: "100%" }}>
-                <optgroup label="Pipeline">{PIPELINE_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
-                <optgroup label="Awarded">{PROJECT_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
-              </select>
-            </Field>
-            <Field label="Project Address" style={{ gridColumn: "1 / -1" }}>
+            <Field label="Project Address">
               <input value={project.projectAddress || ""} onChange={e => updateField("projectAddress", e.target.value)} style={{ width: "100%" }} placeholder="Street address" />
             </Field>
             <Field label="City"><input value={project.projectCity || ""} onChange={e => updateField("projectCity", e.target.value)} style={{ width: "100%" }} /></Field>
