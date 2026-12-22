@@ -190,7 +190,10 @@ browser (PMS pages) or from the connector (app permissions).
   discipline, nameplate text). The connector's `POST /pms-mcp/photo-tags`
   labels ONE picture per call from a small JPEG the page sends (`photoTags.ts`,
   `photoTags.test.mjs`; README "Photo tags"): the caller needs `projects.edit`,
-  600 photos per project per day, model `claude-haiku-5-5`. Each call is paid,
+  600 photos per project per day, model `claude-haiku-5-5`. The edit
+  check and the read rules ask by project NUMBER (`pms_can_view_project_id`,
+  migration 20261222140100): the permission tables are keyed by number, and a
+  record id handed to `pms_has_cap` silently ignores per-project rules. Each call is paid,
   so never loop it without a person choosing the folders first. The PMS Photos tab's "🏷 Tag photos" button (`TagPhotosDialog` in
   `SettyPMS.html`, `photoTagsButton.test.mjs`) is the only caller: the person
   picks folders (none ticked to start), sees the count and a warning, ticks

@@ -21,12 +21,11 @@ const body = (over = {}, photo = {}) => ({
   photo: { source: "drive", key: DRIVE_KEY, folder: "05-PHOTOS/2024-03-15", name: "IMG_0001.JPG", ...photo }, ...over,
 });
 
-test("a good request is read, trimmed, and not a retag unless asked", () => {
+test("a good request is read and trimmed, and there is no way to ask for a second tagging", () => {
   const r = parsePhotoTagBody(body());
   assert.equal(r.ok, true);
-  assert.deepEqual({ ...r.req, image: "" }, { projectNumber: "SAPX196006.00", source: "drive", key: DRIVE_KEY, folder: "05-PHOTOS/2024-03-15", name: "IMG_0001.JPG", image: "", retag: false });
-  assert.equal(parsePhotoTagBody(body({ retag: true })).req.retag, true);
-  assert.equal(parsePhotoTagBody(body({ retag: "yes" })).req.retag, false);
+  assert.deepEqual({ ...r.req, image: "" }, { projectNumber: "SAPX196006.00", source: "drive", key: DRIVE_KEY, folder: "05-PHOTOS/2024-03-15", name: "IMG_0001.JPG", image: "" });
+  assert.equal("retag" in parsePhotoTagBody(body({ retag: true })).req, false);
   assert.equal(parsePhotoTagBody(body({ image: "data:image/jpeg;base64," + JPEG })).ok, true);
   assert.equal(parsePhotoTagBody(body({}, { source: "sharepoint", key: "sp:01ABCDEF!23_x-y" })).ok, true);
 });
@@ -92,4 +91,15 @@ test("the route checks sign-in, then edit rights, then the cap, before it pays f
   const fn = index.slice(index.indexOf("async function callerMayEditProject("), at);
   assert.ok(fn.includes("rpc/pms_has_cap") && fn.includes("Authorization: `Bearer ${jwt}`"));
   assert.ok(fn.includes('"projects.edit"'));
+});
+
+test("the route asks about edit rights by project NUMBER, stores under the record id, and never tags twice", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const route = src.slice(src.indexOf('app.post("/pms-mcp/photo-tags"'), src.indexOf("// ── Drive discovery"));
+  assert.match(route, /const projectId = String\(project\?\.id \|\| ""\)/);
+  assert.match(route, /callerMayEditProject\(jwt, String\(project\.projectNumber \|\| ""\)\)/);
+  assert.ok(!/retag/.test(route), "a tagged photo cannot be sent again, so rows count paid calls");
+  // getProjectsUnfiltered() returns `id`; `pid` exists only on resolveProjectRef results.
+  assert.ok(!/getProjectsUnfiltered\(\)\)\.find\([^\n]*\n[^\n]*\n?[^\n]*\?\.pid/.test(src));
+  assert.match(src, /async function projectIdForNumber[\s\S]{0,400}return String\(p\?\.id \|\| ""\)/);
 });

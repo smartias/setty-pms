@@ -53,7 +53,6 @@ export type PhotoTagRequest = {
   folder: string;
   name: string;
   image: string;   // base64, no data: prefix
-  retag: boolean;
 };
 
 const clean = (v: unknown, max: number) =>
@@ -81,7 +80,7 @@ export function parsePhotoTagBody(body: unknown): { ok: true; req: PhotoTagReque
   if (Math.floor(image.length * 3 / 4) > PHOTO_TAG_MAX_IMAGE_BYTES) {
     return { ok: false, error: "image is too large: send a copy about 1,000 pixels on its long side." };
   }
-  return { ok: true, req: { projectNumber, source, key, folder: clean(p.folder, 400), name, image, retag: b.retag === true } };
+  return { ok: true, req: { projectNumber, source, key, folder: clean(p.folder, 400), name, image } };
 }
 
 export function photoTagSystemPrompt(): string {

@@ -1739,14 +1739,14 @@ a person can open a drive file from the browser without the VPN.
 The PMS Photos tab's "Tag photos" button labels a project's photos with Claude.
 One call labels one picture; the page loops.
 
-- **Body:** `{ projectNumber, photo: { source: "sharepoint"|"drive", key, folder, name }, image, retag? }`.
+- **Body:** `{ projectNumber, photo: { source: "sharepoint"|"drive", key, folder, name }, image }`.
   `image` is a base64 JPEG copy about 1,000 px on its long side (700 KB at most),
   made by the page: the browser already has the picture and can convert HEIC.
   `key` is `sp:<item id>` or `drive:<folder hash>/<picture hash>` (the two
   hashes of the picture's kept preview).
 - **Answer:** `{ tag: { photo_key, description, tags, discipline, nameplate, ... }, already }`.
-  A picture that already has tags is answered from the table with no new call
-  unless `retag` is true.
+  A picture that already has tags is answered from the table with no new
+  call. A photo cannot be tagged twice, so the rows count the paid calls.
 - **Who:** the page's Supabase session. The caller must see the project and
   hold `projects.edit` on it (`pms_has_cap`, asked as that person). 403 otherwise.
 - **Cost guard:** 600 tagged photos per project per rolling 24 hours (429 with

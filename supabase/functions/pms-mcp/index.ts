@@ -10442,7 +10442,9 @@ async function savedDrivePreview(f: Extract<PhotoFile, { source: "drive" }>): Pr
 // no preview is looked for).
 async function projectIdForNumber(projectNumber: string): Promise<string> {
   const p = (await getProjectsUnfiltered()).find((x: any) => sameProjectNumber(x?.projectNumber, projectNumber));
-  return String(p?.pid || "");
+  // getProjectsUnfiltered() names the record id `id` (the query's `pid` alias
+  // is gone by then).
+  return String(p?.id || "");
 }
 
 mcp.tool("view_photos", {
@@ -17999,17 +18001,18 @@ app.post("/pms-mcp/drive-browse", async (c) => {
 // be able to see the project AND to edit it (asked of the database as that
 // person, the same rule the PMS page saves under), and the project must be
 // under its daily ceiling. A picture that already has tags is answered from
-// the table without a new call unless `retag` is set.
+// the table without a new call. There is no way to tag a photo twice.
 //
 // The page names the picture (photo.key); the connector does not fetch it, so
 // someone who can edit a project could store tags under a key of their own
 // making for THAT project. Tags are a finding aid, not a record.
-async function callerMayEditProject(jwt: string, projectId: string): Promise<boolean> {
+async function callerMayEditProject(jwt: string, projectNumber: string): Promise<boolean> {
+  if (!projectNumber) return false;
   try {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/pms_has_cap`, {
       method: "POST",
       headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ p_cap: "projects.edit", p_project: projectId }),
+      body: JSON.stringify({ p_cap: "projects.edit", p_project: projectNumber }),
     });
     if (!res.ok) { await res.body?.cancel(); return false; }
     return (await res.json()) === true;
@@ -18051,19 +18054,20 @@ app.post("/pms-mcp/photo-tags", async (c) => {
   try { body = await c.req.json(); } catch { /* reported by the parser below */ }
   const parsed = parsePhotoTagBody(body);
   if (!parsed.ok) return c.json({ error: parsed.error }, 400, DRIVE_BROWSE_CORS);
-  const { projectNumber, source, key, folder, name, image, retag } = parsed.req;
+  const { projectNumber, source, key, folder, name, image } = parsed.req;
   const refused = () => c.json({ error: "You need edit access to this project to tag its photos." }, 403, DRIVE_BROWSE_CORS);
   try {
     return await callerStore.run({ kind: "user", email, name: null, oid: null }, async () => {
       const project = (await getProjectsUnfiltered()).find((p: any) => sameProjectNumber(p?.projectNumber, projectNumber));
-      const projectId = String(project?.pid || "");
+      const projectId = String(project?.id || "");
       if (!project || !projectId || !(await projectRefVisible(project.projectNumber))) return refused();
-      if (!(await callerMayEditProject(jwt, projectId))) return refused();
+      // The permission tables are keyed by project NUMBER, as stored.
+      if (!(await callerMayEditProject(jwt, String(project.projectNumber || "")))) return refused();
       const where = `project_id=eq.${encodeURIComponent(projectId)}`;
-      if (!retag) {
-        const have = await sbGet(`pms_photo_tags?select=${PHOTO_TAG_COLS}&${where}&photo_key=eq.${encodeURIComponent(key)}&limit=1`);
-        if (have?.[0]) return c.json({ tag: have[0], already: true }, 200, DRIVE_BROWSE_CORS);
-      }
+      // A tagged photo is never sent again: one row is one paid call, which
+      // is what lets the count below stand for the day's spending.
+      const have = await sbGet(`pms_photo_tags?select=${PHOTO_TAG_COLS}&${where}&photo_key=eq.${encodeURIComponent(key)}&limit=1`);
+      if (have?.[0]) return c.json({ tag: have[0], already: true }, 200, DRIVE_BROWSE_CORS);
       const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
       const today = await sbGet(`pms_photo_tags?select=photo_key&${where}&tagged_at=gt.${encodeURIComponent(since)}&limit=${PHOTO_TAG_DAILY_CAP}`);
       if ((today?.length ?? 0) >= PHOTO_TAG_DAILY_CAP) {
