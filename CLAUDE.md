@@ -185,6 +185,14 @@ browser (PMS pages) or from the connector (app permissions).
   `DrivePhotoGrid` in `SettyPMS.html`): "Show files" draws the pictures as
   previews and keeps videos and other files as rows; other drive panels pass
   no `previews` and are unchanged.
+- Photo tags (in progress, 2026-12-22): `pms_photo_tags` holds what Claude
+  says one project photo shows (description, tags from a fixed list,
+  discipline, nameplate text). The connector's `POST /pms-mcp/photo-tags`
+  labels ONE picture per call from a small JPEG the page sends (`photoTags.ts`,
+  `photoTags.test.mjs`; README "Photo tags"): the caller needs `projects.edit`,
+  600 photos per project per day, model `claude-haiku-5-5`. Each call is paid,
+  so never loop it without a person choosing the folders first. The PMS
+  Photos tab's button and the connector's photo search do not use it yet.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
