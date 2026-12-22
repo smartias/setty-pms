@@ -196,7 +196,9 @@ browser (PMS pages) or from the connector (app permissions).
   record id handed to `pms_has_cap` silently ignores per-project rules. Each call is paid,
   so never loop it without a person choosing the folders first. The PMS Photos tab's "🏷 Tag photos" button (`TagPhotosDialog` in
   `SettyPMS.html`, `photoTagsButton.test.mjs`) is the only caller of that route: the person
-  picks folders (none ticked to start), sees the count and a warning, ticks
+  picks folders (none ticked to start; on the drive a "Pictures" folder, or a
+  PHOTOS folder's only subfolder, is opened so each visit folder inside it can
+  be picked on its own, `photoTagIsPicturesFolder`), sees the count and a warning, ticks
   "I understand", and only then are photos sent, two at a time, at most
   `PHOTO_TAG_RUN_MAX` (300) per press; already-tagged photos are skipped. The
   browser makes the small JPEG (so a HEIC can be tagged). The tab's search box

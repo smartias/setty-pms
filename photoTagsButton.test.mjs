@@ -70,3 +70,15 @@ test("a tagged photo says so on its tile and in its hover card", () => {
   assert.match(src, /claude=\{tagMap \? tagMap\.get\("sp:" \+ item\.id\) : null\}/);
   assert.match(body("DrivePhotoTile"), /\(opens in a new tab\)" \+ \(claude \?/);
 });
+
+test("the drive's Pictures folder is opened so one visit can be picked", () => {
+  const isPics = new Function(body("photoTagIsPicturesFolder") + "; return photoTagIsPicturesFolder;")();
+  for (const n of ["Pictures", "01-Pictures", "01_PICTURES", "Site Pics", "picture"]) assert.equal(isPics(n), true, n);
+  for (const n of ["2026-01-06 Sam's Photos", "02-Videos", "Epics", ""]) assert.equal(isPics(n), false, n);
+  const f = body("photoTagFolders");
+  assert.match(f, /photoTagIsPicturesFolder\(sf\.name\) \|\| subs\.length === 1/);
+  assert.match(f, /visits\.forEach\(v => out\.push\(/);
+  // A folder that cannot be opened, or holds no folders, is still offered whole.
+  assert.match(f, /catch \(_\) \{ out\.push\(whole\); continue; \}/);
+  assert.match(f, /if \(!visits\.length\) \{ out\.push\(whole\); continue; \}/);
+});

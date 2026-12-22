@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v302-drive-folder-number";
+    window.__appVersion = "2026-12-22-pms-v303-photo-tag-pictures-folder";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -24267,6 +24267,14 @@ async function tagOnePhoto(projectNumber, photo, jpegBlob) {
 // The folders that can be tagged: the project's SharePoint photo folders
 // (already listed by the tab) and the drive's PHOTOS folder with its first
 // level of subfolders. Each entry lists its own pictures when asked.
+// On the drive the visits usually sit one level further down, in a
+// "Pictures" folder ("01-Pictures"): that folder, or a PHOTOS folder's only
+// subfolder, is opened and ITS folders are offered, so one visit can be
+// picked without taking every photo on the drive. The connector's
+// photo_tagging_plan lists the same folders (driveFieldPhotoRows).
+function photoTagIsPicturesFolder(name) {
+  return /(^|[^a-z0-9])(pictures?|pics)([^a-z0-9]|$)/i.test(String(name || ""));
+}
 async function photoTagFolders(project, groups) {
   const out = [];
   (groups || []).forEach(g => out.push({ id: "sp:" + g.id, source: "sharepoint", label: g.name, where: "SharePoint", spId: g.id, about: Math.max(0, (g.folder && g.folder.childCount) || 0) }));
@@ -24280,7 +24288,18 @@ async function photoTagFolders(project, groups) {
       const top = String(r.folder).split("/").pop();
       const own = (listing.files || []).filter(f => PHOTO_TAG_PICTURE_RE.test(f.name)).length;
       if (own) out.push({ id: "drive:" + r.drive + "|" + r.folder + "|.", source: "drive", label: top + " (pictures directly in it)", where, drive: r.drive, folder: r.folder, shallow: true, about: own });
-      (listing.folders || []).forEach(sf => out.push({ id: "drive:" + r.drive + "|" + sf.folder, source: "drive", label: top + " / " + sf.name, where, drive: r.drive, folder: sf.folder, about: null }));
+      const subs = listing.folders || [];
+      for (const sf of subs) {
+        const whole = { id: "drive:" + r.drive + "|" + sf.folder, source: "drive", label: top + " / " + sf.name, where, drive: r.drive, folder: sf.folder, about: null };
+        if (!(photoTagIsPicturesFolder(sf.name) || subs.length === 1)) { out.push(whole); continue; }
+        let inner = null;
+        try { inner = await driveBrowse(number, r.drive, sf.folder); } catch (_) { out.push(whole); continue; }
+        const visits = inner.folders || [];
+        if (!visits.length) { out.push(whole); continue; }
+        const loose = (inner.files || []).filter(f => PHOTO_TAG_PICTURE_RE.test(f.name)).length;
+        if (loose) out.push({ id: "drive:" + r.drive + "|" + sf.folder + "|.", source: "drive", label: top + " / " + sf.name + " (pictures directly in it)", where, drive: r.drive, folder: sf.folder, shallow: true, about: loose });
+        visits.forEach(v => out.push({ id: "drive:" + r.drive + "|" + v.folder, source: "drive", label: top + " / " + sf.name + " / " + v.name, where, drive: r.drive, folder: v.folder, about: null }));
+      }
     }
   }
   return out;
