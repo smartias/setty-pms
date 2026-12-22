@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v306-subtab-band";
+    window.__appVersion = "2026-12-22-pms-v306-project-header-tabs";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3107,6 +3107,18 @@ function Badge({ color, text }) {
       {text}
     </span>
   );
+}
+
+// The row of actions under a project's title (Ask Claude, Copy Link, the
+// folder buttons, Search drive files). They were dim grey outlines at 12px and
+// people did not see them: they are now solid buttons in the normal text
+// colour, and Ask Claude, the one that opens a menu, is the filled one.
+function projectActionStyle(primary) {
+  return {
+    background: primary ? P.accent : P.card, border: `1px solid ${primary ? P.accent : P.border}`, borderRadius: 6,
+    color: primary ? "#fff" : P.text, cursor: "pointer", fontSize: 13, fontWeight: primary ? 600 : 500, padding: "7px 12px",
+    whiteSpace: "nowrap", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 5,
+  };
 }
 
 function Btn({ onClick, children, variant = "primary", small, disabled, title, style: s = {}, "aria-label": ariaLabel }) {
@@ -25270,6 +25282,31 @@ const TAB_GROUPS = [
   { name: "Financials",                  tabs: ["Financials", "Reimbursables", "Projections"] },
   { name: "Photos",                      tabs: ["Photos"] },
 ];
+// One small line icon per section tab, drawn here (no icon library): 24x24
+// paths stroked in the tab's own colour, so they turn blue with the active
+// tab. Sections only; the pages inside a section stay text. A section with no
+// entry here simply shows no icon.
+const TAB_GROUP_ICONS = {
+  "Overview":                    ["M4 4h6v6H4z", "M14 4h6v6h-6z", "M14 14h6v6h-6z", "M4 14h6v6H4z"],
+  "Project Record":              ["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M12 7v5l3 2"],
+  "Fee":                         ["M12 2v20", "M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"],
+  "Team":                        ["M9 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z", "M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6", "M16 4.6a3.5 3.5 0 0 1 0 6.8", "M18 14.3c2.1.7 3.5 2.6 3.5 5.7"],
+  "Schedule":                    ["M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", "M3 10h18", "M8 3v4", "M16 3v4"],
+  "QA":                          ["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M8 12.5l2.8 2.8L16 9.5"],
+  "Construction Administration": ["M2 18h20", "M5 18v-3a7 7 0 0 1 14 0v3", "M10 8.3V5h4v3.3"],
+  "Subconsultants":              ["M6 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z", "M18 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z", "M12 15.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z", "M6 8.5v1.5a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V8.5", "M12 13v2.5"],
+  "Financials":                  ["M2 20h20", "M5 20V11", "M11 20V4", "M17 20v-7"],
+  "Photos":                      ["M4 8h3l2-3h6l2 3h3v11H4z", "M12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"],
+};
+function TabGroupIcon({ name }) {
+  const paths = TAB_GROUP_ICONS[name];
+  if (!paths) return null;
+  return (
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+      {paths.map((d, i) => <path key={i} d={d} />)}
+    </svg>
+  );
+}
 const PIPELINE_HIDDEN_TABS = ["Change Orders", "RFIs", "Submittals", "Construction Changes", "Closeout", "Gantt"];
 
 // ── Project Timeline ─────────────────────────────────────────────────────────
@@ -25740,10 +25777,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
   // the copy-path fallback instead of a link their script can't parse.
   const nDriveOneClick = explorerHandlerSupportsNDrive();
 
-  const pct = projectOverallPct(project);
   const statusColor = STATUS_COLORS[project.status] || STATUS_COLORS["Not Started"];
-  const totalFee = (project.phases || []).filter(p => p.billable && p.fee > 0).reduce((a, p) => a + p.fee, 0);
-  const totalInvoiced = (project.invoices || []).reduce((a, inv) => a + inv.amount, 0);
   const openNoteActions = openActionItemCount(project);
 
   return (
@@ -26148,8 +26182,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 if (btn) { const orig = btn.textContent; btn.textContent = "✓ Copied!"; setTimeout(() => btn.textContent = orig, 1500); }
               }).catch(() => alert("Could not copy link — please copy manually:\n" + url));
             }}
-            style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-              color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap" }}>
+            style={projectActionStyle()}>
             🔗 Copy Link
           </button>
           {/* Ad-hoc transmittal — launches transmittal.html with project context but
@@ -26161,9 +26194,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             target="_blank"
             rel="noreferrer"
             title="Open a blank transmittal for this project — not tied to a milestone. You'll point it at any SharePoint folder when it loads."
-            style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-              color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap",
-              textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
+            style={projectActionStyle()}>
             📄 Ad-hoc Transmittal
           </a>
           {/* Local-folder bridge: SharePoint Online links are no good for real
@@ -26181,9 +26212,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
           {explorerOneClick && (
             <a href={"settypms:open?folder=" + encodeURIComponent(explorerFolderName)}
               title="Open this project's local synced folder in File Explorer (one-click handler from My Settings)"
-              style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-                color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap",
-                textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
+              style={projectActionStyle()}>
               📂 Open in Explorer
             </a>
           )}
@@ -26212,8 +26241,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 if (btn) { const orig = btn.textContent; btn.textContent = "✓ Copied — Win+E, paste"; setTimeout(() => btn.textContent = orig, 2500); }
               }).catch(() => alert("Could not copy — the path is:\n" + path));
             }}
-            style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-              color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap" }}>
+            style={projectActionStyle()}>
             📂 Explorer Path
           </button>
           )}
@@ -26230,9 +26258,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
           {nDrivePath && nDriveOneClick && (
             <a href={"settypms:ndrive?path=" + encodeURIComponent(nDrivePath)}
               title="Open this project's N: drive folder in File Explorer"
-              style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-                color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap",
-                textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
+              style={projectActionStyle()}>
               🗂 Open N: Drive
             </a>
           )}
@@ -26245,16 +26271,14 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 if (btn) { const orig = btn.textContent; btn.textContent = "✓ Copied — Win+E, paste"; setTimeout(() => btn.textContent = orig, 2500); }
               }).catch(() => alert("Could not copy — the path is:\n" + nDrivePath));
             }}
-            style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-              color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap" }}>
+            style={projectActionStyle()}>
             🗂 N: Drive Path
           </button>
           )}
           {String(project.projectNumber || "").trim() && (
             <button title="Search this project's files on the network drive by file name, and open them without the VPN"
               onClick={() => setDriveSearchOpen(true)}
-              style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-                color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap" }}>
+              style={projectActionStyle()}>
               🔎 Search drive files
             </button>
           )}
@@ -26298,19 +26322,6 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             {project.archived ? "Unarchive" : "Archive"}
           </Btn>
         </div>
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: pmsCan("fees.view") ? "1fr 1fr 1fr" : "1fr", gap: 14, marginBottom: 20 }}>
-        <Card>
-          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>Overall Progress</div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: P.accent }}>{pct}%</div>
-          </div>
-          <ProgressBar pct={pct} />
-        </Card>
-        {pmsCan("fees.view") && <KpiBox label="Total Fee" val={fmt(totalFee)} color={P.green} />}
-        {pmsCan("fees.view") && <KpiBox label="Total Invoiced" val={fmt(totalInvoiced)} color={P.purple}
-          sub={`Open: ${fmt(totalFee - totalInvoiced)}`} />}
       </div>
 
 	      {(() => {
@@ -26363,6 +26374,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	                    aria-current={isActive ? "page" : undefined}
 	                    title={pages > 1 ? g.name + ": " + pages + " pages (" + g.visibleTabs.join(", ") + ")" : undefined}
 	                    style={{ padding: "8px 16px", background: isActive && pages > 1 ? pAlpha(P.accentLight, 9) : "none", border: "none", borderRadius: "6px 6px 0 0", color: isActive ? P.accentLight : P.textMuted, borderBottom: isActive ? `2px solid ${P.accentLight}` : "2px solid transparent", fontWeight: isActive ? 600 : 400, fontSize: 13, cursor: "pointer", marginBottom: -1, whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 6 }}>
+	                    <TabGroupIcon name={g.name} />
 	                    {g.name}
 	                    {pages > 1 && (
 	                      <span aria-hidden="true" style={{ fontSize: 10.5, fontWeight: 600, lineHeight: 1, padding: "2px 6px", borderRadius: 9, background: isActive ? pAlpha(P.accentLight, 18) : pAlpha(P.textMuted, 14), color: isActive ? P.accentLight : P.textMuted }}>{pages}</span>
@@ -28910,14 +28922,13 @@ function AskClaudeMenu({ project }) {
     <div style={{ position: "relative" }}>
       <button onClick={() => setOpen(o => !o)}
         title="Open your own Claude seat with a prefilled prompt for this project — uses the Setty PMS connector"
-        style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6,
-          color: P.textDim, cursor: "pointer", fontSize: 12, padding: "5px 10px", whiteSpace: "nowrap",
-          display: "inline-flex", alignItems: "center", gap: 5 }}>
+        aria-haspopup="menu" aria-expanded={open}
+        style={projectActionStyle(true)}>
         💬 Ask Claude {open ? "▴" : "▾"}
       </button>
       {open && (
         <div style={{
-          position: "absolute", top: "calc(100% + 4px)", right: 0,
+          position: "absolute", top: "calc(100% + 4px)", left: 0,
           background: P.card, border: `1px solid ${P.border}`, borderRadius: 6,
           padding: 4, minWidth: 300, maxWidth: 380, zIndex: 1000,
           boxShadow: "0 6px 20px rgba(0,0,0,0.4)",
