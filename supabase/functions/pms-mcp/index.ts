@@ -6657,7 +6657,7 @@ mcp.tool("read_document", {
         try {
           const got = await zipMemberBytes(itemId);
           name = got.name;
-          base = { itemId, name, size: got.bytes.byteLength, insideZip: zm.zipId };
+          base = { itemId, name, size: got.bytes.byteLength, ...(zm.kind === "msg" ? { insideEmail: zm.zipId } : { insideZip: zm.zipId }) };
           pdfCacheKey = itemId;
           if (extOf(name) === "pdf") pdfBytes = got.bytes; else res = new Response(got.bytes as unknown as BodyInit);
         } catch (e) {
