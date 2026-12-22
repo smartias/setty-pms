@@ -167,6 +167,10 @@ browser (PMS pages) or from the connector (app permissions).
   picker has an "Office drive" view, and a picture picked there goes into the
   report without being uploaded to SharePoint (`pickedPhotoSource = "drive"`).
   Neither page keeps its own copy of that code (the test fails one that does).
+  The PMS Photos tab's drive row uses it too (`DriveFolderGhosts previews`,
+  `DrivePhotoGrid` in `SettyPMS.html`): "Show files" draws the pictures as
+  previews and keeps videos and other files as rows; other drive panels pass
+  no `previews` and are unchanged.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

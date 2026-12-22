@@ -110,11 +110,11 @@ test("the full picture's download reports the drive's own refusal", async () => 
   await assert.rejects(api.fullBlob(ctx, FILE), /link has expired/);
 });
 
-test("both pages load the two helpers, import rules first, with the versions the files carry", () => {
+test("every page that shows drive pictures loads the two helpers, import rules first, with the versions the files carry", () => {
   const g = {};
   vm.runInNewContext(read("drivePhotoImport.js"), g);
   vm.runInNewContext(read("drivePhotoThumbs.js"), g);
-  for (const page of ["SettyFieldPhotos.html", "SiteReport.html"]) {
+  for (const page of ["SettyFieldPhotos.html", "SiteReport.html", "SettyPMS.html"]) {
     const html = read(page);
     const a = /<script src="drivePhotoImport\.js\?v=([^"]+)"><\/script>/.exec(html);
     const b = /<script src="drivePhotoThumbs\.js\?v=([^"]+)"><\/script>/.exec(html);
