@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v294-tag-photos";
+    window.__appVersion = "2026-12-22-pms-v296-tag-photos";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -5104,12 +5104,27 @@ async function copyTemplateToTeamsSP(tpl, project) {
     .filter(Boolean).join(" - ")
     .replace(/[/\\?*<>:|"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 128);
 
-  // Ensure project subfolder exists (409 = already exists, ignore)
-  try {
-    await graphFetch("POST", `/drives/${teamsDriveId}/root/children`, {
-      name: folderName, folder: {}, "@microsoft.graph.conflictBehavior": "fail"
-    });
-  } catch(e) { /* folder already exists */ }
+  // Ensure the project's folder exists at the root of the Teams library: GET
+  // first, create only if missing, re-check on a 409, and say why if it is
+  // still not there (graphFetch returns null on 404 rather than throwing).
+  if (!folderName) throw new Error("Add a project number or name first.");
+  const folderAt = `/drives/${teamsDriveId}/root:/${encodeURIComponent(folderName)}?$select=id`;
+  if (!(await graphFetch("GET", folderAt))?.id) {
+    let made = null;
+    try {
+      made = await graphFetch("POST", `/drives/${teamsDriveId}/root/children`, {
+        name: folderName, folder: {}, "@microsoft.graph.conflictBehavior": "fail"
+      });
+    } catch (e) {
+      // 409: someone else made it between the GET and the POST. Anything else is a real failure.
+      if (!/Graph 409/.test(String(e && e.message))) {
+        throw new Error('Could not create the folder "' + folderName + '" in the Teams library: ' + String((e && e.message) || e).slice(0, 200));
+      }
+    }
+    if (!made?.id && !(await graphFetch("GET", folderAt))?.id) {
+      throw new Error('Could not create the folder "' + folderName + '" in the Teams library.');
+    }
+  }
 
   // Download template via pre-auth URL or Graph /content
   let blob;
@@ -13680,14 +13695,40 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   }
   // Two buttons that survive Outlook: it ignores padding on a link, so the
   // colour and padding sit on a table cell.
-  function caEmailButtons() {
+  // driveRows: the item's folders on the office drive (caDriveFor), passed
+  // only by the email to Setty's own reviewer. When the files are there, the
+  // SharePoint folder is the empty one, so the email gives the drive path in
+  // its place. The email to a subconsultant passes nothing: an outside firm
+  // cannot reach the drive.
+  function caEmailButtons(driveRows) {
+    const onDrive = Array.isArray(driveRows) && driveRows.length > 0;
     const cell = (href, primary, label) => "<td" + (primary ? " bgcolor='#111827'" : "") + " style='" + (primary ? "background:#111827;border:1px solid #111827" : "border:1px solid #D1D5DB") + ";padding:8px 16px'>"
       + "<a href='" + String(href).replace(/'/g, "%27") + "' style='color:" + (primary ? "#ffffff" : "#111827") + ";text-decoration:none;font-size:13px'><span style='color:" + (primary ? "#ffffff" : "#111827") + "'>" + label + "</span></a></td>";
     const cells = [];
     if (caDeepLink) cells.push(cell(caDeepLink, true, "Open in the PMS"));
-    if (form.spFolderUrl) cells.push(cell(form.spFolderUrl, !caDeepLink, "SharePoint folder"));
-    if (!cells.length) return "";
-    return "<table cellspacing='0' cellpadding='0' border='0' style='border-collapse:separate;margin:18px 0'><tr>" + cells.join("<td width='8' style='width:8px'>&nbsp;</td>") + "</tr></table>";
+    if (form.spFolderUrl && !onDrive) cells.push(cell(form.spFolderUrl, !caDeepLink, "SharePoint folder"));
+    const buttons = cells.length
+      ? "<table cellspacing='0' cellpadding='0' border='0' style='border-collapse:separate;margin:18px 0'><tr>" + cells.join("<td width='8' style='width:8px'>&nbsp;</td>") + "</tr></table>"
+      : "";
+    return buttons + (onDrive ? caEmailDriveBlock(driveRows, !!buttons) : "");
+  }
+  // Where the files are on the office drive. A browser cannot open a drive,
+  // but desktop Outlook follows a file: link on the office network or VPN, so
+  // a drive-letter path is one. The path is also plain text, for Outlook on
+  // the web and for a share that has a name and no letter (Baltimore SAOP).
+  function caEmailDriveBlock(rows, underButtons) {
+    return "<div style='margin:" + (underButtons ? "0 0 18px" : "18px 0") + ";font-size:12px;color:#6B7280;line-height:1.5'>"
+      + rows.map(r => {
+          const path = window.caDrivePath(r);
+          const n = Number(r.files) || 0;
+          const href = /^[A-Za-z]:\\/.test(path)
+            ? "file:///" + encodeURI(path.replace(/\\/g, "/")).replace(/#/g, "%23").replace(/\?/g, "%3F").replace(/'/g, "%27")
+            : "";
+          const shown = "<span style='font-family:Consolas,monospace;color:#111827'>" + caNl(path) + "</span>";
+          return "<div style='margin-bottom:4px'>The files are on the " + caNl(window.caDriveName(r)) + (n ? " (" + n + " file" + (n === 1 ? "" : "s") + ")" : "") + ", not in SharePoint:<br>"
+            + (href ? "<a href='" + href + "' style='color:#111827'>" + shown + "</a>" : shown) + "</div>";
+        }).join("")
+      + "<div>Paste the path into File Explorer on the office network or VPN" + (caDeepLink ? ", or press Show files on the item in the PMS, which needs no VPN" : "") + ".</div></div>";
   }
   // Small grey caption used above each block of an email.
   const caEmailLabel = t => "<div style='font-size:11px;color:#6B7280;letter-spacing:.6px;text-transform:uppercase;margin-bottom:6px'>" + t + "</div>";
@@ -13823,6 +13864,13 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     setEmailStatus("sending");
     const draftWin = preWin && !preWin.closed ? preWin : window.open("", "_blank");
     const typLabel = isRFI ? "RFI" : "Submittal";
+    // Asked for here, not read from the window's own copy: the list's "Email
+    // reviewer" button makes this email as the window opens, before that copy
+    // has loaded. Kept 5 minutes and never throws (loadCaDriveFiles).
+    const driveRows = typeof window.caDriveFor === "function"
+      ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), isRFI ? "rfi" : "submittal", form.number)
+      : [];
+    const driveNames = driveRows.map(r => window.caDriveName(r)).filter((d, i, a) => a.indexOf(d) === i).join(" and the ");
     const esc = v => String(v == null ? "" : v).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
     // Order: what it is and when it is due, the two links, the contractor's
     // question, Claude's review, and only then the how-to (three short steps).
@@ -13838,7 +13886,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       + caEmailLabel("How to answer")
       + "<ol style='margin:0 0 8px 18px;padding:0'>"
       + li(ai ? "Check Claude's suggestion against the current set, red flags first."
-              : "Read the " + (isRFI ? "question" : "submittal") + " and its attachments in the SharePoint folder" + (form.spFolderUrl ? "" : " (no link on the item yet; ask " + who + ")") + ".")
+              : driveRows.length
+                ? "Read the " + (isRFI ? "question" : "submittal") + " and its attachments in the folder on the " + esc(driveNames) + " (path above)."
+                : "Read the " + (isRFI ? "question" : "submittal") + " and its attachments in the SharePoint folder" + (form.spFolderUrl ? "" : " (no link on the item yet; ask " + who + ")") + ".")
       + li(isRFI ? "Write your answer in the Response field in the PMS" + (ai ? "; Copy into Response starts it from Claude's suggestion" : "") + ". Internal notes never leave the office."
                  : "Pick the stamp and write the review comments in the PMS. Internal notes never leave the office.")
       + li("When it is final, issue it yourself (the Issue it panel shows how; this job uses " + esc(issueGuide.where) + "), or press Answer ready and " + (esc(pmName) || "the CA coordinator") + " issues it.")
@@ -13849,7 +13899,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       + "<div style='font-size:20px;font-weight:600;color:#111827;line-height:1.3'>" + itemLabel + " &middot; " + esc(isRFI ? form.title : form.description) + "</div>"
       + (dateLine ? "<div style='font-size:14px;color:#111827;margin:8px 0 2px'>" + dateLine + "</div>" : "")
       + "<div style='font-size:12px;color:#6B7280'>" + metaLine + "</div>"
-      + caEmailButtons()
+      + caEmailButtons(driveRows)
       + questionEmailBlock()
       + aiEmailSection(true)
       + stepsHtml
@@ -30849,12 +30899,9 @@ async function fileProposalDocx(project, bytes, fileName) {
   if (folderUrl) {
     const { driveId } = await resolveSpIdsFor(project);
     const projectFolderName = safeDecodeFolderUrl(folderUrl.replace(/\/+$/, "").split("/").pop());
-    // Ensure /Proposals exists (POST children is idempotent with replace;
-    // a 409 just means it is already there).
-    try {
-      await graphFetch("POST", "/drives/" + driveId + "/root:/" + encodeURIComponent(projectFolderName) + ":/children",
-        { name: "Proposals", folder: {}, "@microsoft.graph.conflictBehavior": "replace" });
-    } catch (_) { /* exists */ }
+    // Ensure /Proposals exists: GET first, create only if missing, never
+    // "replace" (that can delete the folder and recreate it empty).
+    await ensureSpSubfolder(driveId, projectFolderName, "Proposals");
     const path = "/drives/" + driveId + "/root:/" + encodeURIComponent(projectFolderName) + "/Proposals/" + encodeURIComponent(safeName) + ":/content";
     const r = await put(path, "/drives/" + driveId);
     return { ...r, folderLabel: projectFolderName + "/Proposals" };
