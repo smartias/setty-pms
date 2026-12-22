@@ -365,6 +365,16 @@ browser (PMS pages) or from the connector (app permissions).
 - The parser's tests build their own section bytes. Never commit a real `.one`
   file: notebooks hold privileged correspondence.
 
+## Outlook .msg files (the connector reads them)
+
+- `read_document` reads an email saved out of Outlook (`msgFile.ts`; README
+  "Outlook emails"): the message as text, and each attachment under its own id
+  (`<email id>#msg:<name>`), which travels the same route as a file inside a
+  zip (`parseZipMemberId` returns `kind: "msg"`; `zipMemberBytes` takes it out).
+  Pictures pasted into the body are listed but cannot be looked at yet.
+- The tests build their own files. Never commit a real `.msg`: project
+  correspondence.
+
 ## Git / PR conventions
 
 - Merge commits (no squash) into `main`; PR titles are short imperative

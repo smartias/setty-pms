@@ -18,6 +18,8 @@
 //
 //   node --test supabase/functions/pms-mcp/zipMembers.test.mjs
 
+import { MSG_ATTACHMENT_SEP } from "./msgFile.ts";
+
 export const ZIP_MEMBER_SEP = "#zip:";
 export const ZIP_MAX_BYTES = 40 * 1024 * 1024;         // the archive itself
 export const ZIP_MEMBER_MAX_BYTES = 64 * 1024 * 1024;  // one file out of it (READ_PDF_MAX_BYTES)
@@ -36,12 +38,26 @@ export interface ZipEntry {
 
 export const zipMemberId = (zipItemId: string, entryPath: string): string => `${zipItemId}${ZIP_MEMBER_SEP}${entryPath}`;
 
-export function parseZipMemberId(itemId: unknown): { zipId: string; entry: string } | null {
+// An attachment of an Outlook .msg email is addressed the same way
+// ("<the email's itemId>#msg:<file name>", msgFile.ts) and comes back with
+// kind "msg"; `zipId` is then the email's id. The LAST marker in the id is the
+// one that counts, so a zip attached to an email opens too
+// ("<email>#msg:Shop drawings.zip#zip:K128.pdf").
+export function parseZipMemberId(itemId: unknown): { zipId: string; entry: string; kind?: "msg" } | null {
   const s = String(itemId ?? "");
-  const i = s.indexOf(ZIP_MEMBER_SEP);
+  const z = s.lastIndexOf(ZIP_MEMBER_SEP), m = s.lastIndexOf(MSG_ATTACHMENT_SEP);
+  const i = Math.max(z, m);
   if (i <= 0) return null;
-  const entry = s.slice(i + ZIP_MEMBER_SEP.length);
-  return entry ? { zipId: s.slice(0, i), entry } : null;
+  const entry = s.slice(i + (m > z ? MSG_ATTACHMENT_SEP : ZIP_MEMBER_SEP).length);
+  if (!entry) return null;
+  return m > z ? { zipId: s.slice(0, i), entry, kind: "msg" } : { zipId: s.slice(0, i), entry };
+}
+
+// The filed file a member id is inside of, however deep: what visibility is decided on.
+export function memberRootId(itemId: unknown): string {
+  const s = String(itemId ?? "");
+  const cuts = [s.indexOf(ZIP_MEMBER_SEP), s.indexOf(MSG_ATTACHMENT_SEP)].filter((i) => i > 0);
+  return cuts.length ? s.slice(0, Math.min(...cuts)) : s;
 }
 
 const extOfPath = (p: string): string => { const m = /\.([A-Za-z0-9]{1,8})$/.exec(p); return m ? m[1].toLowerCase() : ""; };

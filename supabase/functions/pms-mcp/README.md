@@ -1597,6 +1597,34 @@ extractor for .zip", and a review stopped there. Now:
 - The reader is our own (central directory + `DecompressionStream`), so only
   the file asked for is inflated and its size is capped while it streams.
 
+## Outlook emails (`msgFile.ts`, 2026-12-22)
+
+An email dragged out of Outlook into a project folder is a `.msg` file, and an
+RFI's IN folder often holds nothing else. `read_document` used to answer "No
+text extractor for .msg". Now:
+
+- `read_document` on a `.msg` (40 MB or less) returns who sent it, to whom,
+  when, the subject and the message text. An email attached to the email is
+  shown after it in the same text.
+- Each attachment has its own id, `<the email's itemId>#msg:<file name>`, and
+  opens like a file inside a zip: `read_document` for the text, `view_drawing`
+  for a PDF page. A zip attached to an email opens through it
+  (`…#msg:Shop drawings.zip#zip:K128.pdf`). `download_document` still serves
+  only the `.msg` itself.
+- `get_ca_review_packet` reads a `.msg` in the item's folder and lists its
+  attachments as files (three emails per packet, 24 MB each).
+- Visibility is decided on the filed `.msg` (`memberRootId`, then the same
+  gates as a zip), never on the attachment id.
+- Pictures shown inside the message body are listed as `inlinePictures`, not
+  as attachments. Most are signature logos, but a photo pasted into the
+  message is one too, and the connector cannot show it yet: the answer says so
+  rather than passing the email off as fully read.
+- The body is the plain text Outlook stored; a message with only HTML or only
+  rich text is converted. Not read: an `.eml` file, and encrypted (S/MIME)
+  mail, whose body is not in the file as text.
+- The reader is our own (the compound-file container, then the message's
+  properties). Its tests build their own files; never commit a real `.msg`.
+
 ## One page of a large PDF (`pdfPageExtract.ts`, 1.33.0)
 
 `view_drawing` refused any PDF over 40MB and `read_document` any over 64MB,
