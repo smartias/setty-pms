@@ -7,8 +7,10 @@
 // SharePoint folder at all and keep everything on N:, so find_document and the
 // document index, which walked SharePoint only for a NY project, saw nothing.
 //
-// `project.fileStorage` is the per-project answer. The PMS Overview tab sets
-// it ("Claude searches documents in"):
+// `project.fileStorage` is the per-project answer. The PMS Overview tab had a
+// selector for it until 2026-12-22 (removed: the region's rule already reads
+// both places for NY, and 1 project of 678 had set it). A stored value is still
+// honoured; set one by SQL if a project ever needs it:
 //
 //   ""  / "auto"   the region's rule: SharePoint, plus the drive when the
 //                  region has one registered (NY); a drive region, its drive

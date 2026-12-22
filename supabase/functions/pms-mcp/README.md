@@ -91,8 +91,9 @@ request.
 
 A region says where its projects' files live (SharePoint, or a network-drive
 share). `project.fileStorage` overrides that for one project: `sharepoint`,
-`drive` or `both`; empty means the region's rule, as before. The PMS Overview
-tab sets it ("Claude searches documents in"). `projectTree` reads it, so it
+`drive` or `both`; empty means the region's rule, as before. No page sets it
+since 2026-12-22 (the Overview tab's selector was removed as unused; set it by
+SQL if a project needs it). `projectTree` reads it, so it
 changes what `find_document` and the nightly document index (`pms_documents`)
 cover: a NY project kept on the N: drive is searchable once it is set to
 `drive` or `both`. Drive files come back with `az:` ids and open with

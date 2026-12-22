@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v304-drive-number-photos";
+    window.__appVersion = "2026-12-22-pms-v305-overview-cleanup";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -26398,26 +26398,26 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 
       <Card>
         {tab === "Overview" && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", columnGap: 16, rowGap: 4 }}>
+            <OverviewSection title="Project" first />
             <Field label="Project Number">
               <CommitInput value={project.projectNumber || ""} onCommit={commitProjectNumber}
                 inputProps={{ style: { width: "100%" } }} />
               {numberMsg && <div style={{ fontSize: 11, marginTop: 4, color: P.yellow }}>{numberMsg}</div>}
             </Field>
-            <Field label="Prime (top of contracting chain)">
-              <CompanyTypeahead
-                value={project.prime || ""}
-                onChange={val => updateField("prime", val)}
-                clients={clients}
-                filter="prime"
-                placeholder="Top-level firm on the contract with the owner"
-                onAddClient={onAddClient}
-              />
-              <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
-                The firm holding the prime contract with the project owner. Chain: <em>Owner → Prime → (possible intermediate sub) → Setty</em>.
-              </div>
+            <Field label="Project Status">
+              <select value={project.status} onChange={e => handleStatusChange(e.target.value)} style={{ width: "100%" }}>
+                <optgroup label="Pipeline">{PIPELINE_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
+                <optgroup label="Awarded">{PROJECT_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
+              </select>
             </Field>
-            <Field label="Prime's Project Number"><input value={project.primeProjectNumber || ""} onChange={e => updateField("primeProjectNumber", e.target.value)} style={{ width: "100%" }} placeholder="Prime's internal project #" /></Field>
+            <Field label="Project Address" style={{ gridColumn: "1 / -1" }}>
+              <input value={project.projectAddress || ""} onChange={e => updateField("projectAddress", e.target.value)} style={{ width: "100%" }} placeholder="Street address" />
+            </Field>
+            <Field label="City"><input value={project.projectCity || ""} onChange={e => updateField("projectCity", e.target.value)} style={{ width: "100%" }} /></Field>
+            <Field label="State"><input value={project.projectState || ""} onChange={e => updateField("projectState", e.target.value)} style={{ width: "100%" }} placeholder="e.g. VA" /></Field>
+
+            <OverviewSection title="Contracting chain" hint={isPipeline(project) ? "Owner → Prime → Client → Setty. The Client is whoever hires Setty; usually the Prime." : "Owner → Prime → (possible intermediate sub) → Setty"} />
             <Field label="Owner / Agency">
               <CompanyTypeahead
                 value={project.owner || ""}
@@ -26427,54 +26427,93 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 placeholder="Owner / agency at top of chain (e.g. NYCEDC, SUNY)"
                 onAddClient={onAddClient}
               />
+            </Field>
+            <Field label="Prime">
+              <CompanyTypeahead
+                value={project.prime || ""}
+                onChange={val => updateField("prime", val)}
+                clients={clients}
+                filter="prime"
+                placeholder="Firm holding the contract with the owner"
+                onAddClient={onAddClient}
+              />
+            </Field>
+            <Field label="Prime's Project Number"><input value={project.primeProjectNumber || ""} onChange={e => updateField("primeProjectNumber", e.target.value)} style={{ width: "100%" }} placeholder="Prime's internal project #" /></Field>
+            {isPipeline(project) && (
+            <Field label="Client (who hires Setty)">
+              <CompanyTypeahead
+                value={project.clientName || ""}
+                onChange={val => updateField("clientName", val)}
+                clients={clients}
+                filter="client"
+                placeholder="Firm that contracts Setty directly"
+                onAddClient={onAddClient}
+              />
+              {!(project.clientName || "").trim() && (project.prime || "").trim() && !isSettyFirm(project.prime) && (
+                <button type="button" onClick={() => updateField("clientName", (project.prime || "").trim())}
+                  title="Use the Prime as Client (most common — 1-tier sub)"
+                  style={{ marginTop: 6, background: P.accentDim, border: `1px solid ${P.accent}`, borderRadius: 6, color: P.accentLight, cursor: "pointer", fontSize: 11, padding: "3px 10px" }}>
+                  ↑ Same as Prime
+                </button>
+              )}
               <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
-                The project owner / public agency — sits above the Prime. Shows as a gold chip in the directory and the contracting chain.
+                Whoever Setty contracts with directly. Usually = Prime (1-tier sub). For 2nd-tier subs, the Client is itself a sub to the Prime.
               </div>
             </Field>
-
-            {isPipeline(project) ? (
-              <Field label="Proposal Folder (SharePoint)" style={{ gridColumn: "1 / -1" }}>
-                <ProposalFolderField project={project} onUpdate={updateField} />
-              </Field>
-            ) : (
-              <Field label="Project Folder (SharePoint)" style={{ gridColumn: "1 / -1" }}>
-                <SharePointFolderField project={project} onUpdate={updateField} onEagerSave={onEagerSave} clients={clients} projects={projects} onUpdateClient={onUpdateClient} />
-              </Field>
             )}
 
-            {!isPipeline(project) && (
-              <DriveFolderGhosts project={project} areas={["Project Management"]} title="Project management folder on the network drive" inGrid
-                hint="The project's PM folder on the drive: contracts and change orders, correspondence, meeting minutes, review comments." />
-            )}
-
-            {!isPipeline(project) && (
-              <Field label="Network drive folder number" style={{ gridColumn: "1 / -1" }}>
-                <DriveNumberField project={project} onUpdate={updateField} />
-              </Field>
-            )}
-
-            {!isPipeline(project) && (
-              <Field label="Claude searches documents in" style={{ gridColumn: "1 / -1" }}>
-                <FileStorageField project={project} onUpdate={updateField} />
-              </Field>
-            )}
-
-            <Field label="External Sites & Links" style={{ gridColumn: "1 / -1" }}>
-              <ExternalLinksField project={project} onChange={onUpdate} />
+            <OverviewSection title={isPipeline(project) ? "Proposal & fee" : "Contract & fee"} />
+            <div style={{ gridColumn: "1 / -1", display: "grid", gridTemplateColumns: isPipeline(project) ? "1fr 1fr" : "1fr 1fr 1fr", columnGap: 16, rowGap: 4 }}>
+            {isPipeline(project) ? (<>
+            <Field label="Proposal Due Date">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input type="date" value={project.proposalDueDate || ""} onChange={e => { updateField("proposalDueDate", e.target.value); setProposalSyncState("idle"); }} style={{ flex: 1 }} />
+                <button onClick={syncProposalDueDate} disabled={!project.proposalDueDate || proposalSyncState === "syncing"}
+                  title="Sync to NYC Shared Calendar"
+                  style={{ background: proposalSyncState === "synced" ? P.greenDim : P.accentDim, border: `1px solid ${proposalSyncState === "synced" ? P.green : P.accent}`, borderRadius: 6, color: proposalSyncState === "synced" ? P.green : P.accentLight, cursor: "pointer", fontSize: 12, padding: "4px 10px", whiteSpace: "nowrap" }}>
+                  {proposalSyncState === "syncing" ? "⏳" : proposalSyncState === "synced" ? "✓ 📅" : "📅 Sync"}
+                </button>
+              </div>
+              {proposalSyncMsg && (
+                <div role="status" style={{ fontSize: 11, marginTop: 4, color: proposalSyncMsg.startsWith("✓") ? P.green : proposalSyncMsg.startsWith("⚠") ? P.yellow : P.red }}>
+                  {proposalSyncMsg}
+                </div>
+              )}
             </Field>
+            <Field label="Probability %">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input type="number" min={0} max={100} value={project.probability ?? 50} onChange={e => updateField("probability", +e.target.value)} style={{ width: 80 }} />
+                <span style={{ color: P.textMuted }}>%</span>
+              </div>
+            </Field>
+            </>) : (
+              <Field label="Contract Status">
+                <select value={project.contractStatus} onChange={e => updateField("contractStatus", e.target.value)} style={{ width: "100%" }}>
+                  {CONTRACT_STATUSES.map(s => <option key={s}>{s}</option>)}
+                </select>
+              </Field>
+            )}
+            <Field label="Fee Type">
+              <select value={project.feeType || "Lump Sum"} onChange={e => updateField("feeType", e.target.value)} style={{ width: "100%" }}>
+                <option>Lump Sum</option>
+                <option>Hourly</option>
+                <option>Hourly Not-to-Exceed</option>
+                <option>Unit Price</option>
+              </select>
+            </Field>
+            <Field label="Billing Method">
+              <select value={project.billingMethod || ""} onChange={e => updateField("billingMethod", e.target.value)} style={{ width: "100%" }}>
+                <option value="">— Select —</option>
+                <option>Milestone</option>
+                <option>Percent Complete</option>
+                <option>Hourly</option>
+                <option>Unit Price</option>
+                <option>Mixed</option>
+              </select>
+            </Field>
+            </div>
 
-            {!isPipeline(project) && (<>
-              <Field label="OneNote (via Teams)" style={{ gridColumn: "1 / -1" }}>
-                <TeamsOneNoteField project={project} onUpdate={onUpdate} />
-              </Field>
-              <Field label="Teams Notifications" style={{ gridColumn: "1 / -1" }}>
-                <TeamsNotificationsField project={project} onUpdate={onUpdate} />
-              </Field>
-              <Field label="Templates" style={{ gridColumn: "1 / -1" }}>
-                <TemplatesPanel project={project} staff={staff} />
-              </Field>
-            </>)}
-
+            <OverviewSection title="Contacts" />
             <Field label="PM / Project Contact" style={{ gridColumn: "1 / -1" }}>
               <POCSection
                 pocList={(project.projectContacts || {}).pm || []}
@@ -26494,86 +26533,40 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
               />
             </Field>
 
-            <Field label="Fee Type">
-              <select value={project.feeType || "Lump Sum"} onChange={e => updateField("feeType", e.target.value)} style={{ width: "100%" }}>
-                <option>Lump Sum</option>
-                <option>Hourly</option>
-                <option>Hourly Not-to-Exceed</option>
-                <option>Unit Price</option>
-              </select>
-            </Field>
-
-            <Field label="Billing Method">
-              <select value={project.billingMethod || ""} onChange={e => updateField("billingMethod", e.target.value)} style={{ width: "100%" }}>
-                <option value="">— Select —</option>
-                <option>Milestone</option>
-                <option>Percent Complete</option>
-                <option>Hourly</option>
-                <option>Unit Price</option>
-                <option>Mixed</option>
-              </select>
-            </Field>
-            <Field label="Project Address" style={{ gridColumn: "1 / -1" }}>
-              <input value={project.projectAddress || ""} onChange={e => updateField("projectAddress", e.target.value)} style={{ width: "100%" }} placeholder="Street address" />
-            </Field>
-            <Field label="City"><input value={project.projectCity || ""} onChange={e => updateField("projectCity", e.target.value)} style={{ width: "100%" }} /></Field>
-            <Field label="State"><input value={project.projectState || ""} onChange={e => updateField("projectState", e.target.value)} style={{ width: "100%" }} placeholder="e.g. VA" /></Field>
-            <Field label="Project Status">
-              <select value={project.status} onChange={e => handleStatusChange(e.target.value)} style={{ width: "100%" }}>
-                <optgroup label="Pipeline">{PIPELINE_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
-                <optgroup label="Awarded">{PROJECT_STATUSES.map(s => <option key={s}>{s}</option>)}</optgroup>
-              </select>
-            </Field>
-            {isPipeline(project) && (<>
-              <Field label="Client (who hires Setty)">
-                <CompanyTypeahead
-                  value={project.clientName || ""}
-                  onChange={val => updateField("clientName", val)}
-                  clients={clients}
-                  filter="client"
-                  placeholder="Firm that contracts Setty directly"
-                  onAddClient={onAddClient}
-                />
-                {!(project.clientName || "").trim() && (project.prime || "").trim() && !isSettyFirm(project.prime) && (
-                  <button type="button" onClick={() => updateField("clientName", (project.prime || "").trim())}
-                    title="Use the Prime as Client (most common — 1-tier sub)"
-                    style={{ marginTop: 6, background: P.accentDim, border: `1px solid ${P.accent}`, borderRadius: 6, color: P.accentLight, cursor: "pointer", fontSize: 11, padding: "3px 10px" }}>
-                    ↑ Same as Prime
-                  </button>
-                )}
-                <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
-                  Whoever Setty contracts with directly. Usually = Prime (1-tier sub). For 2nd-tier subs, the Client is itself a sub to the Prime.
-                </div>
+            <OverviewSection title="Files & links" />
+            {isPipeline(project) ? (
+              <Field label="Proposal Folder (SharePoint)" style={{ gridColumn: "1 / -1" }}>
+                <ProposalFolderField project={project} onUpdate={updateField} />
               </Field>
-              <Field label="Proposal Due Date">
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <input type="date" value={project.proposalDueDate || ""} onChange={e => { updateField("proposalDueDate", e.target.value); setProposalSyncState("idle"); }} style={{ flex: 1 }} />
-                  <button onClick={syncProposalDueDate} disabled={!project.proposalDueDate || proposalSyncState === "syncing"}
-                    title="Sync to NYC Shared Calendar"
-                    style={{ background: proposalSyncState === "synced" ? P.greenDim : P.accentDim, border: `1px solid ${proposalSyncState === "synced" ? P.green : P.accent}`, borderRadius: 6, color: proposalSyncState === "synced" ? P.green : P.accentLight, cursor: "pointer", fontSize: 12, padding: "4px 10px", whiteSpace: "nowrap" }}>
-                    {proposalSyncState === "syncing" ? "⏳" : proposalSyncState === "synced" ? "✓ 📅" : "📅 Sync"}
-                  </button>
-                </div>
-                {proposalSyncMsg && (
-                  <div role="status" style={{ fontSize: 11, marginTop: 4, color: proposalSyncMsg.startsWith("✓") ? P.green : proposalSyncMsg.startsWith("⚠") ? P.yellow : P.red }}>
-                    {proposalSyncMsg}
-                  </div>
-                )}
-              </Field>
-              <Field label="Probability %">
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <input type="number" min={0} max={100} value={project.probability ?? 50} onChange={e => updateField("probability", +e.target.value)} style={{ width: 80 }} />
-                  <span style={{ color: P.textMuted }}>%</span>
-                </div>
-              </Field>
-            </>)}
-            {!isPipeline(project) && (
-              <Field label="Contract Status">
-                <select value={project.contractStatus} onChange={e => updateField("contractStatus", e.target.value)} style={{ width: "100%" }}>
-                  {CONTRACT_STATUSES.map(s => <option key={s}>{s}</option>)}
-                </select>
+            ) : (
+              <Field label="Project Folder (SharePoint)" style={{ gridColumn: "1 / -1" }}>
+                <SharePointFolderField project={project} onUpdate={updateField} onEagerSave={onEagerSave} clients={clients} projects={projects} onUpdateClient={onUpdateClient} />
               </Field>
             )}
+
+            {!isPipeline(project) && (
+              <DriveFolderGhosts project={project} areas={["Project Management"]} title="Project management folder on the network drive" inGrid
+                hint="The project's PM folder on the drive: contracts and change orders, correspondence, meeting minutes, review comments." />
+            )}
+
+            {!isPipeline(project) && <DriveNumberField project={project} onUpdate={updateField} />}
+
+            <Field label="External Sites & Links" style={{ gridColumn: "1 / -1" }}>
+              <ExternalLinksField project={project} onChange={onUpdate} />
+            </Field>
+
+            {!isPipeline(project) && (<>
+              <OverviewSection title="Teams, OneNote & templates" />
+              <Field label="Teams Notifications" style={{ gridColumn: "1 / -1" }}>
+                <TeamsNotificationsField project={project} onUpdate={onUpdate} />
+              </Field>
+              <Field label="OneNote (via Teams)" style={{ gridColumn: "1 / -1" }}>
+                <TeamsOneNoteField project={project} onUpdate={onUpdate} />
+              </Field>
+              <Field label="Templates" style={{ gridColumn: "1 / -1" }}>
+                <TemplatesPanel project={project} staff={staff} />
+              </Field>
+            </>)}
           </div>
         )}
         {tab === "Overview" && <CurrentSetPanel project={project} />}
@@ -35899,7 +35892,7 @@ function TeamsOneNoteField({ project, onUpdate }) {
   }
 
   if (!hasTeams) {
-    return <span style={{ fontSize: 12, color: P.textDim }}>Enable Teams Notifications below to auto-link a OneNote notebook.</span>;
+    return <span style={{ fontSize: 12, color: P.textDim }}>Enable Teams Notifications above to auto-link a OneNote notebook.</span>;
   }
 
   if (notebookId) {
@@ -36355,49 +36348,41 @@ function TermContractFolderField({ termContract, onUpdate }) {
   );
 }
 
-// Where the Claude connector looks for THIS project's documents. Stored as
-// project.fileStorage: "" (the region's rule), "sharepoint", "drive" or
-// "both". The connector reads it in projectTree (pms-mcp projectStorage.ts);
-// it changes what "find a document" and the nightly document index cover, and
-// nothing else: no file moves, and the PMS keeps saving where it always did.
-// The index is rebuilt about once a day, so a change shows in searches by the
-// next day.
-// The number this project's folder carries on the network drive, when it is
-// not the project's own. Stored as project.driveNumber; the database functions
-// behind every drive panel read it (pms_project_drive_number, migration
-// 20261222150000). Empty = the project's own number.
-function DriveNumberField({ project, onUpdate }) {
-  const own = String(project.projectNumber || "").trim();
+// A heading that starts a group of fields on the Overview tab. It spans the
+// whole form grid; `first` drops the rule above the first group.
+function OverviewSection({ title, hint, first }) {
   return (
-    <div>
-      <CommitInput value={project.driveNumber || ""}
-        onCommit={v => { const next = String(v || "").trim(); if (next !== String(project.driveNumber || "")) onUpdate("driveNumber", next.toLowerCase() === own.toLowerCase() ? "" : next); }}
-        inputProps={{ type: "text", placeholder: own || "Same as the project number", "aria-label": "Network drive folder number", style: { fontSize: 13, minWidth: 260 } }} />
-      <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
-        Leave empty when the drive folder uses this project's number. Fill it in when the files are under another number
-        (a task or package whose folder is the .00 project's). Nothing is moved on the drive. Reload the page after saving to see the drive folders.
-      </div>
+    <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", marginTop: first ? 0 : 10, paddingTop: first ? 0 : 16, borderTop: first ? "none" : `1px solid ${P.border}`, marginBottom: 12 }}>
+      <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: P.text }}>{title}</h3>
+      {hint && <span style={{ fontSize: 11, color: P.textDim }}>{hint}</span>}
     </div>
   );
 }
 
-function FileStorageField({ project, onUpdate }) {
-  const value = ["sharepoint", "drive", "both"].includes(project.fileStorage) ? project.fileStorage : "";
-  const team = (project.team || "").trim().toUpperCase();
+// The number this project's folder carries on the network drive, when it is
+// not the project's own. Stored as project.driveNumber; the database functions
+// behind every drive panel read it (pms_project_drive_number, migration
+// 20261222150000). Empty = the project's own number. Few projects need it
+// (a task or package filed under the .00 project), so it sits folded shut
+// unless a number is set.
+function DriveNumberField({ project, onUpdate }) {
+  const own = String(project.projectNumber || "").trim();
+  const set = String(project.driveNumber || "").trim();
   return (
-    <div>
-      <select value={value} onChange={e => onUpdate("fileStorage", e.target.value)}
-        aria-label="Where Claude searches this project's documents" style={{ fontSize: 13, minWidth: 260 }}>
-        <option value="">Automatic (the {team || "office"} default)</option>
-        <option value="sharepoint">SharePoint folder only</option>
-        <option value="drive">Network drive only</option>
-        <option value="both">SharePoint and network drive</option>
-      </select>
-      <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
-        Pick where this project's files really are. It only changes what Claude's document search covers; no file is moved.
-        A change shows up in searches within about a day.
+    <details open={!!set || undefined} style={{ gridColumn: "1 / -1", marginBottom: 14 }}>
+      <summary style={{ fontSize: 12, color: P.textMuted, cursor: "pointer" }}>
+        {set ? <>Network drive folder number: <strong style={{ color: P.text }}>{set}</strong></> : "Files are under a different project number on the network drive?"}
+      </summary>
+      <div style={{ marginTop: 8 }}>
+        <CommitInput value={project.driveNumber || ""}
+          onCommit={v => { const next = String(v || "").trim(); if (next !== String(project.driveNumber || "")) onUpdate("driveNumber", next.toLowerCase() === own.toLowerCase() ? "" : next); }}
+          inputProps={{ type: "text", placeholder: own || "Same as the project number", "aria-label": "Network drive folder number", style: { fontSize: 13, minWidth: 260 } }} />
+        <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
+          Leave empty when the drive folder uses this project's number. Fill it in when the files are under another number
+          (a task or package whose folder is the .00 project's). Nothing is moved on the drive. Reload the page after saving to see the drive folders.
+        </div>
       </div>
-    </div>
+    </details>
   );
 }
 
