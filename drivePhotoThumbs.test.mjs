@@ -126,3 +126,12 @@ test("every page that shows drive pictures loads the two helpers, import rules f
     assert.ok(!/storage\/v1\/object\/authenticated\/"? ?\+? ?"?drive-photo-thumbs/.test(html) && !html.includes("drive-photo-thumbs/"), page + " reads previews only through drivePhotoThumbs.js");
   }
 });
+
+test("the HEIC converter is the same pinned file Field Photos loads", () => {
+  const js = fs.readFileSync(new URL("./drivePhotoThumbs.js", import.meta.url), "utf8");
+  const page = fs.readFileSync(new URL("./SettyFieldPhotos.html", import.meta.url), "utf8");
+  const url = /HEIC_LIB_URL = "([^"]+)"/.exec(js)[1];
+  const hash = /HEIC_LIB_HASH = "([^"]+)"/.exec(js)[1];
+  assert.ok(page.includes(`src="${url}" integrity="${hash}"`), "change the URL and hash in both places");
+});
+

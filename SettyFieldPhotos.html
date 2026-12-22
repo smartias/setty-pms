@@ -22,7 +22,7 @@
   // Visible version stamp — shown in the page footer + queryable from console
   // as window.__appVersion. Update this string on every deploy. Lets users
   // self-diagnose "am I on the new code?" without F12 console gymnastics.
-  window.__appVersion = "2026-12-22-fieldphotos-v14-drive-shared";
+  window.__appVersion = "2026-12-22-fieldphotos-v15-drive-save-one";
 
   // ── Auto-update check ──────────────────────────────────────────────────
   // Critical for iOS "Add to Home Screen" web clips, which cache the HTML
@@ -97,7 +97,7 @@
 <script src="drivePhotoImport.js?v=2"></script>
 <!-- Drive pictures as thumbnails, shared with SiteReport.html
      (drivePhotoThumbs.test.mjs). Bump ?v= with DRIVE_PHOTO_THUMBS_VERSION. -->
-<script src="drivePhotoThumbs.js?v=1"></script>
+<script src="drivePhotoThumbs.js?v=2"></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js" integrity="sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js" integrity="sha384-KrOocIA+lZcNUz2MDavnT/FuX+CbTREJihUi0bp8QUSwhE2AkGTNpv2b7yMbBkx5" crossorigin="anonymous"></script>
@@ -526,7 +526,7 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
       </select>
       <input type="text" id="galSearch" aria-label="Search photos" placeholder="Search photos..." oninput="filterGallery()" style="max-width:180px;" />
       <div class="spacer"></div>
-      <button class="btn-ghost" id="driveGalleryBtn" onclick="openDrivePhotos(true)" style="white-space:nowrap;">&#128193; Office drive</button>
+      <button class="btn-ghost" id="driveGalleryBtn" onclick="openDrivePhotos(true)" style="white-space:nowrap;" title="Look at this project's pictures on the office network drive. They stay on the drive.">&#128193; Photos on the office drive</button>
       <button class="btn-ghost" onclick="refreshGallery()" style="white-space:nowrap;">&#8635; Refresh</button>
     </div>
     <!-- Filled by openDrivePhotos(true): the chosen project's PHOTOS folder on
@@ -1212,7 +1212,7 @@ async function openDrivePhotos(fromGallery) {
   if (fromGallery) {
     const val = document.getElementById("galProject").value;
     project = val ? allProjects.find(p => (p.projectNumber || p.name) === val) : null;
-    if (!project) { toast("Choose one project in the list on the left first, then press Office drive.", "error"); return; }
+    if (!project) { toast("Choose one project in the list on the left first, then press Photos on the office drive.", "error"); return; }
   }
   const number = String((project && project.projectNumber) || "").trim();
   if (!number) { toast(fromGallery ? "This project has no project number, which is how its folder on the drive is found." : "Pick the project first: its number is how the folder on the drive is found.", "error"); return; }
@@ -1390,7 +1390,7 @@ function driveThumbPump() {
 function driveThumbShow(thumb, url, name, why) {
   thumb.textContent = "";
   if (!url) {
-    const s = drivePhotoEl("span", "No preview");
+    const s = drivePhotoEl("span", /\.hei[cf]$/i.test(name) ? "iPhone picture (HEIC): no preview, download to see it" : "No preview");
     s.title = why || "";
     thumb.appendChild(s);
     return;
@@ -1399,6 +1399,12 @@ function driveThumbShow(thumb, url, name, why) {
   img.alt = name; img.src = url;
   thumb.appendChild(img);
 }
+// Shown under the gallery's "nothing in SharePoint" messages: many projects
+// keep their pictures only on the office drive, and the toolbar button is
+// easy to miss.
+const DRIVE_GALLERY_HINT = '<p style="margin-top:18px;">This project may have pictures on the office network drive instead.</p>'
+  + '<button class="btn-primary" style="margin-top:8px;padding:10px 18px;border-radius:8px;cursor:pointer;" onclick="openDrivePhotos(true)">&#128193; Look at photos on the office drive</button>'
+  + '<p style="margin-top:8px;font-size:12px;">Choose one project in the list on the left first. The pictures stay on the drive.</p>';
 // The photo viewer, showing drive pictures. lbDrive is null while the viewer
 // shows SharePoint photos (galleryData).
 let lbDrive = null; // { ctx, pictures, i }
@@ -1441,11 +1447,80 @@ async function renderDriveLightbox() {
     return;
   }
   if (!same()) return;
+  // A picture this browser cannot draw full size (HEIC outside Safari) keeps
+  // its small preview on screen instead of a broken image.
+  const small = img.src;
+  img.onerror = () => { img.onerror = null; if (same() && small) img.src = small; };
   img.src = url;
   const a = drivePhotoEl("a", "\u2B07 Download", "display:block;text-align:center;padding:10px;border-radius:8px;text-decoration:none;margin-top:20px;");
   a.className = "btn-primary"; a.href = url; a.target = "_blank"; a.rel = "noopener"; a.download = f.name;
   meta.appendChild(a);
-  if (/\.hei[cf]$/i.test(f.name)) meta.appendChild(drivePhotoEl("div", "HEIC pictures show only in Safari. In another browser, download it.", "font-size:12px;color:var(--dim);margin-top:8px;"));
+  const save = drivePhotoEl("button", "\uD83D\uDCBE Save to SharePoint", "display:block;width:100%;padding:10px;border-radius:8px;margin-top:8px;cursor:pointer;");
+  save.type = "button"; save.className = "btn-ghost";
+  const saveNote = drivePhotoEl("div", "Copies this one picture into the project's Photos folder.", "font-size:12px;color:var(--dim);margin-top:6px;overflow-wrap:anywhere;");
+  save.onclick = () => saveDrivePhotoToSharePoint(view.ctx, f, save, saveNote);
+  meta.appendChild(save); meta.appendChild(saveNote);
+  if (/\.hei[cf]$/i.test(f.name)) meta.appendChild(drivePhotoEl("div", "This is an iPhone (HEIC) picture. Outside Safari only the small preview shows here: download it for the full picture, or save it to SharePoint, which converts it to a JPEG.", "font-size:12px;color:var(--dim);margin-top:8px;"));
+}
+
+// Copies ONE drive picture into the project's SharePoint Photos folder, in a
+// subfolder "<date> - Office drive" (the date in the drive folder's name, else
+// the file's own date). The picture on the drive is not touched. A picture of
+// the same name already there is left alone, never replaced.
+async function saveDrivePhotoToSharePoint(ctx, f, btn, note) {
+  const project = drivePhotoProject;
+  const say = (text, bad) => { note.textContent = text; note.style.color = bad ? "var(--red)" : "var(--dim)"; };
+  if (!project || !project.projectFolderUrl) { say("This project has no SharePoint folder yet. Create one in the PMS (Overview tab) first.", true); return; }
+  btn.disabled = true;
+  try {
+    const driveId = driveIdFor(project);
+    const root = safeDecodeFolderUrl(project.projectFolderUrl.replace(/\/+$/, "").split("/").pop());
+    const when = Date.parse(f.modified || "");
+    const date = drivePhotoFolderDate(ctx.folder) || (when ? localDateStr(new Date(when)) : localDateStr(new Date()));
+    const sub = date + " - Office drive";
+    say("Downloading from the drive\u2026");
+    const blob = await driveThumbs.fullBlob(ctx, f);
+    const file = new File([blob], f.name, { type: drivePictureMime(f.name) || blob.type });
+    const quality = parseInt(document.getElementById("compQuality").value);
+    const maxWidth = parseInt(document.getElementById("compWidth").value);
+    const out = await normalizeToBlob(file, quality, maxWidth);
+    const raw = out === file; // a HEIC this browser could not convert: saved as it is
+    let name = f.name.replace(/[^a-zA-Z0-9._\- ]/g, "_");
+    if (!raw) name = name.replace(/\.[A-Za-z0-9]+$/, "") + ".jpg";
+    say("Saving to SharePoint\u2026");
+    // GET first, create only what is missing, never replace a folder.
+    const makeFolder = async (parent, folderName) => {
+      const path = parent + "/" + folderName;
+      const at = `/drives/${driveId}/root:/${encodePath(path)}`;
+      if ((await graphFetch("GET", at + "?$select=id"))?.id) return path;
+      let made = null;
+      try {
+        made = await graphFetch("POST", `/drives/${driveId}/root:/${encodePath(parent)}:/children`,
+          { name: folderName, folder: {}, "@microsoft.graph.conflictBehavior": "fail" });
+      } catch (e) {
+        if (!/Graph 409/.test(String(e && e.message))) throw e; // 409: someone made it just now
+      }
+      if (!made?.id && !(await graphFetch("GET", at + "?$select=id"))?.id) throw new Error("SharePoint would not create the folder \"" + folderName + "\".");
+      return path;
+    };
+    if (!(await graphFetch("GET", `/drives/${driveId}/root:/${encodePath(root)}?$select=id`))?.id) throw new Error("The project's SharePoint folder was not found.");
+    const folder = await makeFolder(await makeFolder(root, "Photos"), sub);
+    const filePath = folder + "/" + name;
+    if ((await graphFetch("GET", `/drives/${driveId}/root:/${encodePath(filePath)}?$select=id`))?.id) {
+      say("Already in SharePoint: Photos / " + sub + " / " + name + ". Nothing was changed.");
+      return;
+    }
+    const saved = await putWithRetry(driveId, await getToken(), encodePath(filePath), await out.arrayBuffer(), raw ? "image/heic" : "image/jpeg");
+    if (!saved?.id) throw new Error("SharePoint did not confirm the save.");
+    say("Saved to SharePoint: Photos / " + sub + " / " + name);
+    toast("Saved " + name + " to SharePoint.", "success");
+    btn.textContent = "\u2713 Saved to SharePoint";
+    return;
+  } catch (e) {
+    say("Not saved. " + String((e && e.message) || e), true);
+    window.settyReportError?.(e, "saving one drive picture to SharePoint");
+  }
+  btn.disabled = false;
 }
 
 async function addDrivePhotos(number, drive, folder, files, listing, btn, status, panel) {
@@ -2130,7 +2205,7 @@ async function loadGallery() {
   }
 
   if (!projectsToLoad.length) {
-    body.innerHTML = '<div class="gallery-empty"><div class="empty-icon">&#128248;</div><p>No projects with SharePoint folders found.</p></div>';
+    body.innerHTML = '<div class="gallery-empty"><div class="empty-icon">&#128248;</div><p>No projects with SharePoint folders found.</p>' + DRIVE_GALLERY_HINT + '</div>';
     return;
   }
 
@@ -2199,7 +2274,7 @@ function renderGallery() {
   });
 
   if (!groups.length) {
-    body.innerHTML = '<div class="gallery-empty"><div class="empty-icon">&#128248;</div><p>No photo folders found. Try adjusting your filters or upload some photos first.</p></div>';
+    body.innerHTML = '<div class="gallery-empty"><div class="empty-icon">&#128248;</div><p>No photo folders found in SharePoint. Try adjusting your filters or upload some photos first.</p>' + DRIVE_GALLERY_HINT + '</div>';
     return;
   }
 

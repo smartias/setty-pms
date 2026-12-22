@@ -78,7 +78,7 @@
        the naming rules and comes first. Bump each ?v= with the version its
        file carries (drivePhotoThumbs.test.mjs checks them). -->
   <script src="drivePhotoImport.js?v=2"></script>
-  <script src="drivePhotoThumbs.js?v=1"></script>
+  <script src="drivePhotoThumbs.js?v=2"></script>
   <script src="proposalDeliverables.js"></script>
   <script src="coverLetter.js"></script>
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
@@ -12480,7 +12480,7 @@ function DrivePhotoTile({ ctx, file, root, onOpen, busy }) {
       <div style={{ position: "relative", width: "100%", paddingTop: "100%", background: P.border }}>
         {url
           ? <img src={url} alt={file.name} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
-          : <div title={why} style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: P.textDim, textAlign: "center", padding: 4 }}>{busy === file.name ? "Opening…" : why ? "No preview" : "…"}</div>}
+          : <div title={why} style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: P.textDim, textAlign: "center", padding: 4 }}>{busy === file.name ? "Opening…" : why ? (/\.hei[cf]$/i.test(file.name) ? "iPhone picture (HEIC): no preview, click to download" : "No preview") : "…"}</div>}
       </div>
       <div style={{ padding: "3px 6px", fontSize: 10, color: P.textDim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{file.name}</div>
     </button>
