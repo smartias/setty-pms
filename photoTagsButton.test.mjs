@@ -62,7 +62,10 @@ test("the chat route sends nothing from the page, and a missing API key stops th
 
 test("a tagged photo says so on its tile and in its hover card", () => {
   const t = body("PhotoThumb");
-  assert.match(t, /label: "What Claude sees", value: String\(claude\.description\)/);
+  assert.match(t, /label: "Description", value: String\(claude\.description\)/);
+  assert.match(t, /label: "Tags", value: claudeTags/);
+  assert.match(t, /"Folder tags" : "Tags"/, "the upload batch's tags are not shown under the same label");
+  assert.ok(!src.includes("What Claude sees") && !src.includes("Claude's tags"));
   assert.match(t, /aria-label="Tagged by Claude"/);
   assert.match(src, /claude=\{tagMap \? tagMap\.get\("sp:" \+ item\.id\) : null\}/);
   assert.match(body("DrivePhotoTile"), /\(opens in a new tab\)" \+ \(claude \?/);

@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v300-photo-tag-tooltips";
+    window.__appVersion = "2026-12-22-pms-v301-photo-tag-labels";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -24115,8 +24115,8 @@ function PhotoThumb({ item, meta, folderName, onClick, claude }) {
   if (claude) {
     const claudeTags = [claude.discipline].concat(claude.tags || []).filter(Boolean).join(", ");
     if (hasVal(claude.nameplate))   fields.unshift({ label: "Nameplate (read by Claude)", value: String(claude.nameplate) });
-    if (hasVal(claudeTags))         fields.unshift({ label: "Claude's tags", value: claudeTags });
-    if (hasVal(claude.description)) fields.unshift({ label: "What Claude sees", value: String(claude.description) });
+    if (hasVal(claudeTags))         fields.unshift({ label: "Tags", value: claudeTags });
+    if (hasVal(claude.description)) fields.unshift({ label: "Description", value: String(claude.description) });
   }
 
   const REST = [
@@ -24125,7 +24125,8 @@ function PhotoThumb({ item, meta, folderName, onClick, claude }) {
     { key: "photographer",  label: "Photographer" },
     { key: "createdBy",     label: "Uploaded By" },
     { key: "notes",         label: "Notes" },
-    { key: "tags",          label: "Tags" },
+    // The upload batch's own tags: "Folder tags" when the picture has its own.
+    { key: "tags",          label: claude && [claude.discipline].concat(claude.tags || []).filter(Boolean).length ? "Folder tags" : "Tags" },
     { key: "photoCount",    label: "Photos in Batch" },
     { key: "projectNumber", label: "Project #" },
     { key: "projectName",   label: "Project" },
@@ -24687,8 +24688,11 @@ function PhotosView({ project }) {
         ].filter(f => f.value);
         const claude = tagMap && tagMap.get("sp:" + item.id);
         if (claude) {
-          [{ label: "What Claude sees", value: claude.description },
-           { label: "Claude's tags", value: [claude.discipline].concat(claude.tags || []).filter(Boolean).join(", ") },
+          const ownTags = [claude.discipline].concat(claude.tags || []).filter(Boolean).join(", ");
+          // The upload batch's own tags make way for the picture's.
+          if (ownTags) lbFields.forEach(f => { if (f.label === "Tags") f.label = "Folder tags"; });
+          [{ label: "Description", value: claude.description },
+           { label: "Tags", value: ownTags },
            { label: "Nameplate (read by Claude)", value: claude.nameplate }].forEach(f => { if (f.value) lbFields.push(f); });
         }
         return (
