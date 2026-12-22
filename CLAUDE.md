@@ -263,6 +263,28 @@ browser (PMS pages) or from the connector (app permissions).
   (`withDriveFolderProject`, `relatedSearch.ts`).
   A submittal's drive folder matches its log entry whatever the zero padding of
   the LAST part of the number (`caDriveKey`: `-001` = `-1`).
+  The Admin console's "Drive folders" tab is where this is maintained
+  (`pms_admin_drive_mapping`, `pms_admin_set_project_drive`, migration
+  20261222160000; labels and sort in `driveMapping.js`,
+  `driveMapping.test.mjs`, `?v=` bumped with `DRIVE_MAPPING_VERSION`): every
+  active project against the drive index, the ones with no folder first, with
+  the same-base number offered as the fix. The save function edits the two
+  keys in place and bumps `version`. The report unpacks each project document
+  once with `jsonb_to_record` (migration 20261222160200): a signed-in user's
+  statements are cut off at 8 s, and reading `project->>'x'` per field on
+  every project passed that. Time a new report as `authenticated`, not as the
+  database owner. `project.driveFolderFilter` ("show only
+  folders containing": texts split on `,` `;` or a new line, a folder is kept
+  when its path contains any one) narrows a shared folder inside
+  `pms_ca_drive_files`, `pms_project_drive_folders` and
+  `pms_project_drive_search` only: Field Photos, Site Report and the connector
+  still see the whole folder. It tells folders apart by name, so it cannot
+  split one unlabelled RFI folder between packages (SAPX256010.00: 1 of 79
+  folders names a package).
+  For that case `project.driveHideUnlogged` (same tab, migration
+  20261222160100) hides "On the network drive, not in this log" on the
+  project's RFI and Submittals tabs (`DriveUnloggedPanel hidden`): one line
+  still says how many, and logged items keep their drive badges.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
