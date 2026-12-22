@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v308-proposal-steps-rfp-facts";
+    window.__appVersion = "2026-12-22-pms-v309-scope-reference-view";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -25690,6 +25690,11 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
   // Bumped by the Proposal strip's "Read the RFP" step; ScopeView opens its
   // Generate Draft panel and sets it back to 0.
   const [rfpDraftSignal, setRfpDraftSignal] = useState(0);
+  // After award the Scope tab opens as a page to read (ScopeReference); the
+  // editor is one click away and stays open until the person leaves the project.
+  // A project with no scope text goes straight to the editor.
+  const [scopeEditing, setScopeEditing] = useState(false);
+  const scopeAsReference = !isPipeline(project) && !scopeEditing && proposalProgress(project).words > 0;
   const [tab, setTab] = useState(() => {
     // An item deep link (#project:<id>:rfi:<number>) lands on the right tab;
     // the RFIs/Submittals view then opens the item's modal and clears the stash.
@@ -26713,7 +26718,11 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Team" && <TeamView project={project} onChange={onUpdate} staff={staff} onAddStaff={onAddStaff} />}
         {tab === "Directory" && <ProjectDirectoryView project={project} onChange={onUpdate} clients={clients} />}
         {tab === "QA Reviews" && <ProjectQAReviewsView project={project} onChange={onUpdate} />}
-        {tab === "Scope" && <ScopeView project={project} onChange={onUpdate} clients={clients} staff={staff} openDraftSignal={rfpDraftSignal} onDraftSignalHandled={() => setRfpDraftSignal(0)} />}
+        {tab === "Scope" && scopeAsReference && <ScopeReference project={project} onEdit={() => setScopeEditing(true)} onGo={setTab} />}
+        {tab === "Scope" && !scopeAsReference && scopeEditing && !isPipeline(project) && (
+          <button onClick={() => setScopeEditing(false)} style={{ background: "none", border: "none", color: P.accent, cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0, marginBottom: 12 }}>← Back to the scope as it stands</button>
+        )}
+        {tab === "Scope" && !scopeAsReference && <ScopeView project={project} onChange={onUpdate} clients={clients} staff={staff} openDraftSignal={rfpDraftSignal} onDraftSignalHandled={() => setRfpDraftSignal(0)} />}
         {tab === "Gantt" && <GanttView project={project} />}
         {tab === "Timeline" && <TimelineView project={project} />}
         {tab === "Notes" && <NotesView project={project} onChange={onUpdate} />}
@@ -32748,6 +32757,96 @@ function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClos
         <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
       </div>
     </Modal>
+  );
+}
+
+// What an awarded project shows on the Scope tab: the scope as it stands, to
+// read. No editor, no proposal tools; "Edit scope / proposal tools" opens
+// ScopeView. It writes nothing and renders the same boxes the documents print
+// (Internal Notes folded, team only). Pipeline projects never see it.
+function ScopeReference({ project, onEdit, onGo }) {
+  const secs = scopeSectionsOf(project);
+  const clean = (h) => { try { return sanitizePastedHtml(String(h || "")); } catch (_) { return ""; } };
+  const fin = project.proposalFinalized || null;
+  const finDate = fin && fin.at ? fmtDate(String(fin.at).slice(0, 10)) : "";
+  const finBy = fin && fin.by ? (typeof fin.by === "string" ? fin.by : (fin.by.name || fin.by.email || "")) : "";
+  const editedSince = !!fin && String(fin.scopeContent || "") !== String(project.scopeContent || "");
+  const showFees = pmsCan("fees.view");
+  let fee = null;
+  if (showFees) { try { fee = proposalFeeData(project); } catch (_) { fee = null; } }
+  const alternates = (project.proposalAlternates || []).filter(a => a && (a.name || a.scope));
+  const chip = (bg, fg, text) => <span style={{ fontSize: 11, fontWeight: 600, background: bg, color: fg, border: "1px solid " + fg, borderRadius: 8, padding: "2px 8px" }}>{text}</span>;
+  const h = { fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: P.textMuted, margin: "22px 0 8px", paddingBottom: 6, borderBottom: "1px solid " + P.border };
+  const body = { fontSize: 14, lineHeight: 1.6, color: P.text, overflowWrap: "anywhere" };
+  const row = { display: "flex", justifyContent: "space-between", gap: 16, padding: "5px 0", fontSize: 13, borderBottom: "1px solid " + pAlpha(P.border, 60) };
+  const mono = { fontFamily: "JetBrains Mono", whiteSpace: "nowrap" };
+  return (
+    <div style={{ paddingBottom: 24 }}>
+      <style>{".scope-reference-body ul, .scope-reference-body ol { padding-left: 24px; margin: 6px 0; } .scope-reference-body p { margin: 0 0 8px; } .scope-reference-body h1, .scope-reference-body h2, .scope-reference-body h3 { font-size: 14px; margin: 12px 0 6px; }"}</style>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>Scope of Services</div>
+            {project.scopeLocked && chip(P.greenDim, P.green, "🔒 Locked")}
+            {fin && !editedSince && chip(P.greenDim, P.green, "✅ Approved" + (finDate ? " " + finDate : ""))}
+            {fin && editedSince && chip(P.yellowDim, P.yellow, "Edited since it was approved" + (finDate ? " " + finDate : ""))}
+          </div>
+          <div style={{ fontSize: 12, color: P.textDim }}>
+            The scope as it stands, to read.{finBy ? " Approved by " + finBy + "." : ""}{project.rfpReference ? " Answers " + project.rfpReference + (project.rfpDate ? " (" + fmtDate(project.rfpDate) + ")" : "") + "." : ""} Changes after award belong in Change Orders.
+          </div>
+        </div>
+        <Btn variant="ghost" small onClick={onEdit} title="Opens the editor with the proposal tools: edit, lock or unlock, print, Word, send">✏️ Edit scope / proposal tools</Btn>
+      </div>
+
+      {SCOPE_SECTIONS.filter(sc => !sc.internal).map(sc => {
+        const html = clean(secs[sc.key]);
+        if (!html.replace(/<[^>]*>/g, "").trim()) return null;
+        return (
+          <section key={sc.key}>
+            <div style={h}>{sc.label}</div>
+            <div className="scope-reference-body" style={body} dangerouslySetInnerHTML={{ __html: html }} />
+          </section>
+        );
+      })}
+
+      {alternates.length > 0 && (
+        <section>
+          <div style={h}>Alternates</div>
+          {alternates.map((a, i) => (
+            <div key={i} style={{ marginBottom: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 16, fontSize: 13, fontWeight: 600 }}>
+                <span>{a.name || "Alternate " + (i + 1)}</span>
+                {showFees && <span style={mono}>{Number(a.fee) > 0 ? fmt(Number(a.fee)) : "priced upon request"}</span>}
+              </div>
+              {a.scope ? <div className="scope-reference-body" style={{ ...body, fontSize: 13 }} dangerouslySetInnerHTML={{ __html: clean(a.scope) }} /> : null}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {fee && (fee.billable.length > 0 || fee.changeOrders.length > 0) && (
+        <section>
+          <div style={{ ...h, display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+            <span>Fee{project.feeScheduleFinalized ? " · schedule locked 🔒" : ""}</span>
+            <button onClick={() => onGo("Fee Calculator")} style={{ background: "none", border: "none", color: P.accent, cursor: "pointer", fontSize: 11, fontWeight: 600, textTransform: "none", letterSpacing: 0 }}>Open the Fee page →</button>
+          </div>
+          {fee.billable.map(ph => (
+            <div key={ph.id || ph.code || ph.name} style={row}><span>{ph.name}</span><span style={mono}>{fmt(ph.fee)}</span></div>
+          ))}
+          {fee.changeOrders.map((co, i) => (
+            <div key={"co" + i} style={row}><span>Change Order: {co.name || co.number}</span><span style={mono}>{fmt(co.fee || 0)}</span></div>
+          ))}
+          <div style={{ ...row, fontWeight: 700, borderBottom: "none" }}><span>Total</span><span style={mono}>{fmt(fee.total)}</span></div>
+        </section>
+      )}
+
+      {clean(secs.internal).replace(/<[^>]*>/g, "").trim() && (
+        <details style={{ marginTop: 22, border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", background: P.bg }}>
+          <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 600, color: P.textMuted }}>Internal notes (team only, never in a document)</summary>
+          <div className="scope-reference-body" style={{ ...body, fontSize: 13, marginTop: 8 }} dangerouslySetInnerHTML={{ __html: clean(secs.internal) }} />
+        </details>
+      )}
+    </div>
   );
 }
 
