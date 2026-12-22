@@ -133,3 +133,26 @@ test("tagging from a chat: the connector stores what the caller saw, for a proje
   const route = src.slice(src.indexOf('app.post("/pms-mcp/photo-tags"'));
   assert.ok(route.indexOf("notConfigured: true") > 0 && route.indexOf("notConfigured: true") < route.indexOf("callPhotoTagger(folder"));
 });
+
+test("an equipment mark matches whole, not as the start of another mark", () => {
+  const rows = [
+    row({ photo_key: "sp:a", description: "Nameplate of RTU-20." }),
+    row({ photo_key: "sp:b", description: "Unit RTU-2A on the east curb." }),
+    row({ photo_key: "sp:c", nameplate: "TAG: RTU 2" }),
+    row({ photo_key: "sp:d", name: "RTU2_nameplate.jpg" }),
+    row({ photo_key: "sp:e", description: "ERTU-2 heat recovery unit." }),
+  ];
+  const r = photosBearingOn(rows, "Clearance at RTU-2 is short.", PHOTO_TAGS);
+  assert.deepEqual(r.hits.map((h) => h.row.photo_key).sort(), ["sp:c", "sp:d"]);
+});
+
+test("untagged-only paging ends: failures are skipped cumulatively and an exhausted folder says so", () => {
+  const src = readFileSync(join(here, "index.ts"), "utf8");
+  const tool = src.slice(src.indexOf('mcp.tool("view_photos"'), src.indexOf("// ── view_drawing: put an actual SHEET"));
+  assert.match(tool, /const tagNext = start \+ failed\.length;/);
+  assert.match(tool, /if \(alreadyTagged != null && !page\.length\)/, "past the last photo it answers done, not an empty page");
+  assert.match(tool, /couldNotBeShown/);
+  const plan = src.slice(src.indexOf('mcp.tool("photo_tagging_plan"'), src.indexOf('mcp.tool("save_photo_tags"'));
+  assert.match(plan, /driveFieldPhotoRows\(w\.num, \{ anyStorage: true \}\)/, "drive folders are listed for a SharePoint-region project too");
+  assert.match(plan, /nextOffset/);
+});

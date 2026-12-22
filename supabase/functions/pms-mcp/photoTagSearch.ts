@@ -94,7 +94,13 @@ export function equipmentMarksIn(text: unknown): string[] {
   return [...out].slice(0, 12);
 }
 
-const squash = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+// A mark is matched WHOLE: "RTU-2" fits "RTU 2", "RTU2" and "RTU-2", never
+// "RTU-20", "RTU-2A" or "ERTU-2".
+function markIn(text: string, mark: string): boolean {
+  const m = /^([A-Z]+)-(\d+[A-Z]?)$/.exec(mark);
+  if (!m) return false;
+  return new RegExp("(^|[^A-Z0-9])" + m[1] + "[\\s._-]*" + m[2] + "(?![A-Z0-9])").test(text);
+}
 
 export function photosBearingOn(
   rows: PhotoTagRow[], text: unknown, tagList: readonly string[],
@@ -106,8 +112,8 @@ export function photosBearingOn(
     if (!row || !row.photo_key) return;
     const why: string[] = [];
     let score = 0;
-    const hay = squash([row.description, row.nameplate, row.name].join(" "));
-    for (const mk of marks) if (hay.includes(squash(mk))) { why.push(mk); score += 5; }
+    const hay = [row.description, row.nameplate, row.name].join(" ; ").toUpperCase();
+    for (const mk of marks) if (markIn(hay, mk)) { why.push(mk); score += 5; }
     for (const tg of tags) if ((row.tags || []).includes(tg)) { why.push(tg); score += 2; }
     if (score) scored.push({ row, why, score, i });
   });

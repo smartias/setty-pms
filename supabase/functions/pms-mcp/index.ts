@@ -10224,7 +10224,7 @@ function parseDriveSessionFolderName(name: string): { date: string | null; label
   const m = DRIVE_PHOTO_SESSION_RE.exec(String(name || ""));
   return { date: m ? m[1].replace(/[_.]/g, "-") : null, label: (m ? m[2] : name).trim() || null };
 }
-async function driveFieldPhotoRows(projectQuery: string): Promise<any[]> {
+async function driveFieldPhotoRows(projectQuery: string, opts?: { anyStorage?: boolean }): Promise<any[]> {
   const pid = await resolveProjectId(projectQuery);
   if (!pid) return [];
   const proj = await getProjectById(pid);
@@ -10233,7 +10233,9 @@ async function driveFieldPhotoRows(projectQuery: string): Promise<any[]> {
   const team = String(proj?.team || (await teamForProject(num)) || "").toUpperCase().trim();
   if (!team) return [];
   const region = await effectiveRegionForTeam(team, num);
-  if (region.kind === "sharepoint") return [];
+  // A SharePoint-region project can still keep photos on a registered drive
+  // (the PMS Photos tab lists them): the tagging plan asks for those too.
+  if (region.kind === "sharepoint" && !opts?.anyStorage) return [];
 
   let hits: Array<{ ctx: AzureCtx; folder: string }>;
   try { ({ hits } = await azureProjectHits(team, num.toLowerCase())); } catch { return []; }
@@ -10657,7 +10659,7 @@ mcp.tool("photo_tagging_plan", {
       }
     } catch (e) { problems.push(`SharePoint photo folders could not be listed: ${String((e as any)?.message ?? e).slice(0, 160)}`); }
     try {
-      for (const r of await driveFieldPhotoRows(w.num)) {
+      for (const r of await driveFieldPhotoRows(w.num, { anyStorage: true })) {
         folders.push({ name: [r.photo_date, r.location].filter(Boolean).join(" ") || "drive folder", where: "office drive", folderId: r.folder_id, files: r.photo_count });
       }
     } catch (e) { problems.push(`Office-drive photo folders could not be listed: ${String((e as any)?.message ?? e).slice(0, 160)}`); }
@@ -10673,7 +10675,7 @@ mcp.tool("photo_tagging_plan", {
         "For each folder: view_photos { folderUrl or folderId, untaggedOnly: true, count: " + VIEW_PHOTOS_MAX + " }.",
         "Look at every photo returned. For each, write one plain sentence of what it shows, pick up to " + PHOTO_TAGS_PER_PHOTO + " tags from tagList only, one discipline, and copy any nameplate text you can actually read (make, model, serial, ratings). Do not guess text you cannot read.",
         "save_photo_tags { projectNumber, photos: [{ itemId, description, tags, discipline, nameplate }] } with each photo's itemId from `showing`.",
-        "Call view_photos again with offset 0 until it answers done: true, then move to the next folder.",
+        "Call view_photos again with the `nextOffset` it returned (0 unless some photos could not be shown) until it answers done: true, then move to the next folder. `couldNotBeShown` in that answer lists photos left untagged: report them.",
       ],
     });
   },
@@ -10792,7 +10794,7 @@ mcp.tool("view_photos", {
     offset: z.number().optional().describe("Skip this many images (folder mode) — pass the previous result's nextOffset to continue."),
     count: z.number().optional().describe("Images to return this call (default 4, max " + VIEW_PHOTOS_MAX + "; with previews, default 12, max " + PREVIEW_PAGE_MAX + ")"),
     previews: z.boolean().optional().describe("Network-drive photos only: return small kept previews to skim many photos at once. Ignored for SharePoint photos."),
-    untaggedOnly: z.boolean().optional().describe("Folder mode, for TAGGING: leave out photos that already have tags (pms_photo_tags). Call with offset 0 each time: a photo drops off the list once save_photo_tags saves it. Do not combine with previews (a 320 px preview is too small to tag from)."),
+    untaggedOnly: z.boolean().optional().describe("Folder mode, for TAGGING: leave out photos that already have tags (pms_photo_tags). Save every shown photo's tags, then call again with the `nextOffset` returned (it skips photos that could not be shown). Do not combine with previews (a 320 px preview is too small to tag from)."),
   }),
   handler: async ({ folderUrl, folderId, itemId, offset, count, previews, untaggedOnly }) => {
     const skim = previews === true;
@@ -10894,6 +10896,12 @@ mcp.tool("view_photos", {
       if (!files.length) return asText({ folder: folderNote, totalImages: 0, alreadyTagged, done: true, note: "Every photo in this folder already has tags." });
     }
     const page = files.slice(start, start + cap);
+    // Tagging: past the last untagged photo. What is left before `start` are
+    // the ones earlier calls could not show.
+    if (alreadyTagged != null && !page.length) {
+      return asText({ folder: folderNote, done: true, alreadyTagged, couldNotBeShown: files.slice(0, start).map((f) => f.name).slice(0, 50), couldNotBeShownCount: Math.min(start, files.length),
+        note: "Every photo that can be shown is tagged. The ones listed could not be opened (for example an iPhone HEIC with no kept preview) and stay untagged." });
+    }
     const itemIdByName = new Map(page.map((f) => [f.name, photoItemIdOf(f)]));
     const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
     const shown: Array<{ n: number; file: string; smallPreview?: true }> = [];
@@ -10949,20 +10957,23 @@ mcp.tool("view_photos", {
     }
 
     const consumed = start + page.length;
+    // Tagging: a shown photo leaves the list once saved, a failed one stays,
+    // so the next call skips every failure so far, this page's included.
+    const tagNext = start + failed.length;
     const summary = {
       ...(folderNote ? { folder: folderNote } : {}),
       totalImages: files.length,
       ...(alreadyTagged != null ? { untaggedOnly: true, alreadyTagged } : {}),
       showing: shown.map((x) => ({ ...x, itemId: itemIdByName.get(x.file) })),
       ...(failed.length ? { failed } : {}),
-      nextOffset: consumed < files.length ? consumed : null,
+      nextOffset: alreadyTagged != null ? tagNext : (consumed < files.length ? consumed : null),
       note: "Images below are in `showing` order — refer to photos by FILENAME so a teammate can find " +
         "the original. These are downscaled/thumbnail copies for viewing; the session's folderUrl or " +
         "sharePath holds full resolution." +
         (shown.some((x) => x.smallPreview) ? " Photos marked smallPreview are 320 px previews kept by the PMS: enough to recognise a scene, not to read small text." : "") +
         (alreadyTagged != null
-          ? " TAGGING: save what each photo shows with save_photo_tags (its itemId is in `showing`), then call again with offset 0 for the next untagged photos." +
-            (failed.length ? ` ${failed.length} could not be shown: to get past them, call with offset:${failed.length}.` : "")
+          ? ` TAGGING: save what each photo shows with save_photo_tags (its itemId is in \`showing\`), then call again with offset:${tagNext} until the answer says done.` +
+            (failed.length ? ` ${failed.length} on this page could not be shown and are skipped by that offset.` : "")
           : (consumed < files.length ? ` ${files.length - consumed} more image(s) — call again with offset:${consumed}.` : "")),
     };
     return { content: [{ type: "text" as const, text: JSON.stringify(summary, null, 2) }, ...images] };
