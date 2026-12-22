@@ -26573,6 +26573,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             )}
 
             <OverviewSection title={isPipeline(project) ? "Proposal & fee" : "Contract & fee"} />
+            <Field label="RFP / RFQ"><input value={project.rfpReference || ""} onChange={e => updateField("rfpReference", e.target.value)} style={{ width: "100%" }} placeholder="Name and number of the request this proposal answers" /></Field>
+            <Field label="RFP / RFQ Date"><input type="date" value={project.rfpDate || ""} onChange={e => updateField("rfpDate", e.target.value)} style={{ width: "100%" }} /></Field>
             <div style={{ gridColumn: "1 / -1", display: "grid", gridTemplateColumns: isPipeline(project) ? "1fr 1fr" : "1fr 1fr 1fr", columnGap: 16, rowGap: 4 }}>
             {isPipeline(project) ? (<>
             <Field label="Proposal Due Date">
@@ -33077,6 +33079,9 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
     firm("owner", "Owner / agency", dp.owner);
     firm("prime", "Prime", dp.prime);
     if (isPipeline(project)) firm("clientName", "Client (hires Setty)", dp.client);
+    add("rfpReference", "RFP / RFQ", String(dp.rfpReference || "").replace(/\s+/g, " ").trim().slice(0, 200), project.rfpReference);
+    const issued = rfpDate(dp.rfpDate);
+    if (issued) add("rfpDate", "RFP / RFQ date", issued, project.rfpDate);
     const due = rfpDate(dp.proposalDueDate);
     if (due) add("proposalDueDate", "Proposal due", due, project.proposalDueDate);
     // A pipeline project's start date is an estimate (award resets it), so the
@@ -33396,7 +33401,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
       "- Project record facts (project.address, city, state, squareFootage, buildingCategory, projectType, constructionBudget): I review these and apply them to the project record, so report only what the RFP or teaming email states. Use null (or \"\" for text) for anything not stated; never estimate, never infer a square footage from a budget or the reverse. address is the street address only, city is the city, state is the two-letter code. squareFootage is a number: the gross area of the work in this proposal's scope (if the RFP gives several buildings or areas, use the one Setty's scope covers, or null and say why in flaggedForReview). constructionBudget is a number in dollars (construction cost only, not total project cost or A/E fee), or null; if the RFP gives a range, use null and note the range in understanding. buildingCategory is the kind of building and sets the cost per square foot; it must be exactly one of: " + Object.keys(RS_MEANS_COST_PER_SF).map(t => '"' + t + '"').join(", ") + ", or null (a college or university building is \"University\"; if none fits or the RFP covers several kinds, use null and say so in internalNotes). projectType must be exactly one of: " + PROJECT_TYPES.map(t => '"' + t + '"').join(", ") + ", or null. If the RFP does not make the type clear, use null and say so in internalNotes.",
       "- Do not set {{DISCIPLINE_LIST}}, {{DISCIPLINE_ABBR}} or {{DISCIPLINE_MEP}}: the PMS fills them from the project.",
       "- HTML fields allow only p, h3, ul, ol, li, strong, em, u, br.",
-      "- People and dates for the project record (project.owner, prime, client, proposalDueDate, anticipatedStartDate, scheduleDates): I review these too, so report only what the RFP or teaming email states, \"\" when it is not stated, never a guess. owner is the building owner or agency. prime is the firm Setty would work under when Setty is a subconsultant (\"\" when Setty is the prime). client is the firm that would hire Setty. Give each firm's name as the document writes it, with no contact person. proposalDueDate is the date the proposal or fee is due and anticipatedStartDate is the stated design start or notice-to-proceed date: both are \"YYYY-MM-DD\", and \"\" unless the document gives a full calendar date (a month with no day, a duration, or \"two weeks after award\" is not a date: put it in openItems or understanding). Every other dated schedule item the document gives (design submissions, bid date, construction start and completion) goes in scheduleDates as { \"label\": \"\", \"date\": \"YYYY-MM-DD\" }, in the document's order; [] when it gives none.",
+      "- People and dates for the project record (project.owner, prime, client, rfpReference, rfpDate, proposalDueDate, anticipatedStartDate, scheduleDates): I review these too, so report only what the RFP or teaming email states, \"\" when it is not stated, never a guess. owner is the building owner or agency. prime is the firm Setty would work under when Setty is a subconsultant (\"\" when Setty is the prime). client is the firm that would hire Setty. Give each firm's name as the document writes it, with no contact person. rfpReference is the solicitation as it names itself: RFP, RFQ or task order title with its number (the teaming email's subject when there is no formal document). rfpDate is the date printed on that document or email, \"YYYY-MM-DD\". proposalDueDate is the date the proposal or fee is due and anticipatedStartDate is the stated design start or notice-to-proceed date: both are \"YYYY-MM-DD\", and \"\" unless the document gives a full calendar date (a month with no day, a duration, or \"two weeks after award\" is not a date: put it in openItems or understanding). Every other dated schedule item the document gives (design submissions, bid date, construction start and completion) goes in scheduleDates as { \"label\": \"\", \"date\": \"YYYY-MM-DD\" }, in the document's order; [] when it gives none.",
       "- Uncertainty is data: anything you could not map, verify or understand goes in flaggedForReview with a one-line reason.",
       "- internalNotes is for our team only and is never sent to the client: record the thinking behind the scope. What you assumed and why, which clauses you picked or skipped and the reason, what I adjusted during our back-and-forth (before and after), and anything a colleague picking this up later should know. Keep it a compact bulleted list.",
       "",
@@ -33404,7 +33409,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
       "{",
       "  \"schemaVersion\": 1,",
       "  \"kind\": \"proposal-draft\",",
-      "  \"project\": { \"name\": \"\", \"client\": \"\", \"owner\": \"\", \"prime\": \"\", \"location\": \"\", \"rfpReference\": \"\", \"proposalDueDate\": \"\", \"anticipatedStartDate\": \"\", \"scheduleDates\": [], \"constructionBudget\": null, \"address\": \"\", \"city\": \"\", \"state\": \"\", \"squareFootage\": null, \"buildingCategory\": null, \"projectType\": null },",
+      "  \"project\": { \"name\": \"\", \"client\": \"\", \"owner\": \"\", \"prime\": \"\", \"location\": \"\", \"rfpReference\": \"\", \"rfpDate\": \"\", \"proposalDueDate\": \"\", \"anticipatedStartDate\": \"\", \"scheduleDates\": [], \"constructionBudget\": null, \"address\": \"\", \"city\": \"\", \"state\": \"\", \"squareFootage\": null, \"buildingCategory\": null, \"projectType\": null },",
       "  \"understanding\": \"<p>HTML</p>\",",
       "  \"approach\": \"<p>HTML</p>\",",
       "  \"clauses\": [ { \"key\": \"inc-predesign-visit\", \"params\": { \"VISIT_COUNT\": \"Two (2)\" } } ],",
@@ -34557,8 +34562,8 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                         <input type="checkbox" checked={!!f.apply} disabled={scopeLocked}
                           onChange={e => { const on = e.target.checked; setImportParsed(prev => prev && ({ ...prev, recordFields: prev.recordFields.map(x => x.key === f.key ? { ...x, apply: on } : x) })); }} />
                         <span style={{ minWidth: 120, fontWeight: 600 }}>{f.label}</span>
-                        <span>{typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate") ? fmtDate(f.proposed) : f.proposed}</span>
-                        {f.current ? <span style={{ color: P.yellow }}>(replaces {typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current) : typeof f.current === "number" ? f.current.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate") ? fmtDate(f.current) : f.current})</span> : null}
+                        <span>{typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate" || f.key === "rfpDate") ? fmtDate(f.proposed) : f.proposed}</span>
+                        {f.current ? <span style={{ color: P.yellow }}>(replaces {typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current) : typeof f.current === "number" ? f.current.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate" || f.key === "rfpDate") ? fmtDate(f.current) : f.current})</span> : null}
                         {f.note ? <span style={{ color: P.textDim }}>{f.note}</span> : null}
                       </label>
                     ))}

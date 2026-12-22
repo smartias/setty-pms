@@ -54,7 +54,7 @@ test("both prompts ask for the people and dates, with the same rule", () => {
   assert.ok(pageRule && edgeRule, "rule not found in both prompts");
   assert.equal(pageRule[1], edgeRule[1]);
   assert.equal(pageRule[2].replace(/\\"/g, '"'), edgeRule[2]);
-  for (const key of ["prime", "proposalDueDate", "anticipatedStartDate", "scheduleDates"]) {
+  for (const key of ["prime", "rfpReference", "rfpDate", "proposalDueDate", "anticipatedStartDate", "scheduleDates"]) {
     assert.ok(page.includes('\\"' + key + '\\": '), "app schema lacks " + key);
     assert.ok(edge.includes('"' + key + '": '), "edge schema lacks " + key);
   }
@@ -63,6 +63,8 @@ test("both prompts ask for the people and dates, with the same rule", () => {
 test("the import offers owner, prime, due date and start date, and only full dates", () => {
   assert.ok(page.includes('firm("owner", "Owner / agency", dp.owner);'));
   assert.ok(page.includes('firm("prime", "Prime", dp.prime);'));
+  assert.ok(page.includes('add("rfpReference", "RFP / RFQ",'), "the RFP's name is not offered");
+  assert.ok(page.includes('updateField("rfpReference", e.target.value)') && page.includes('updateField("rfpDate", e.target.value)'), "Overview lacks the RFP fields");
   assert.ok(page.includes('add("proposalDueDate", "Proposal due", due, project.proposalDueDate);'));
   assert.ok(page.includes('if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);'), "a new start date must rebuild the schedule, not be written as a bare field");
   const src = page.match(/function rfpDate\(v\) \{[\s\S]*?\n  \}/);

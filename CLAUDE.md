@@ -458,7 +458,7 @@ browser (PMS pages) or from the connector (app permissions).
   `supabase/functions/proposal-draft/index.ts`.
 - Facts the draft reads from the RFP for the project record (`draft.project`:
   address, area, category, type, construction cost, and since 2026-12-22
-  owner, prime, client, `proposalDueDate`, `anticipatedStartDate`,
+  owner, prime, client, `rfpReference`, `rfpDate`, `proposalDueDate`, `anticipatedStartDate`,
   `scheduleDates`) are offered as tick boxes in the import preview
   (`buildRecordFields`); nothing is written unticked. A start date goes through
   `projectWithRebuiltSchedule`, never as a bare field. A firm not in the
