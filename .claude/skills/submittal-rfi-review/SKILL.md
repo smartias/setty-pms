@@ -355,6 +355,15 @@ say once what you could not and why, and make every remaining bullet a real
 judgment call for the engineer — not a chore you skipped (open the attachment
 yourself) and not doubt about what the plans plainly show.
 
+**A file on the network drive is not a filing gap.** A spec section, sheet or
+set that you opened and read from the N: drive (or another region's drive) is
+linked as it is: pass `{label, driveId, kind}` in `docLinks`, with `driveId` =
+the `az:` id the listing gave you (`itemId`, or `folderId` for a set folder),
+and no `url`. The PMS opens it for the signed-in person without the VPN. Do
+NOT write a FILING line asking for it to be copied to SharePoint "so it can be
+linked"; that was the rule before drive links existed and it sent people to do
+a chore the link now does.
+
 **Filing gaps are findings, not footnotes.** When a document could not be
 opened because of WHERE or HOW it is filed — a structural set that exists only
 on the N: drive as 40–100 MB combined volumes, a model export sitting in an
@@ -469,7 +478,9 @@ polish**).
 
 - **Always pass `docLinks`** — the clickable references the modal and the
   assignment emails render: one `{label, url, kind}` per document the review
-  leaned on. Link EVERY sheet and spec section cited ANYWHERE in the
+  leaned on (`{label, driveId, kind}` for a file that is only on the network
+  drive: its `az:` id, no `url`). Read `linksNotSaved` in the result: it names
+  any link the tool refused and why. Link EVERY sheet and spec section cited ANYWHERE in the
   `suggestedResponse`, `internalNotes`, or `redFlags` — not just the flagged
   ones. A response that says "verify against M506" with no M506 link sends
   the reviewer back to hunting in SharePoint, which is the exact thing the
@@ -479,8 +490,8 @@ polish**).
   `'M601'`), `search_drawings` hits carry a `webUrl` per sheet, and the spec
   book found via `find_document` gives the spec link (kind `'spec'`, label =
   the section, e.g. `'23 21 13'`). Label sheets with the bare sheet number so
-  the modal can match them to the flags' sheet citations. https URLs only —
-  anything else is dropped on save. The assign/forward email drafts carry
+  the modal can match them to the flags' sheet citations. A `url` must be
+  https; a drive file goes in as `driveId`. Anything else is dropped on save. The assign/forward email drafts carry
   these links (with the suggested response, and — internal assignments only —
   the internal notes) so the actual reviewer opens the cited sheet in one
   click.

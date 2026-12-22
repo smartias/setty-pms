@@ -211,8 +211,11 @@ Call **`save_comment_responses`** once per comment log (up to 50 responses a
 call): `projectNumber`, `respondingSet`, and for each row `findingId`,
 `disposition`, `responseText`, `evidence` (the verification from Step 2),
 `sheets` with revisions, `needsVerify` where anything is unconfirmed, and
-`docLinks` for every sheet and spec the response cites (`webUrl` from
-`get_current_set`, `search_drawings`, or `find_document`; https only).
+`docLinks` for every sheet and spec the response cites (`url` = the `webUrl`
+from `get_current_set`, `search_drawings`, or `find_document`, https only; for
+a file that is only on the network drive pass `driveId` = its `az:` id instead
+and no `url`. The PMS opens it without the VPN, so it does not need copying to
+SharePoint first).
 
 - It writes each row's `ai_response` block. The QA Reviews tab shows it as a
   **draft with Accept / Edit & accept** on the row; accepting writes the human

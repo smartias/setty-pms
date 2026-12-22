@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v298-tag-photos-chat";
+    window.__appVersion = "2026-12-22-pms-v299-drive-review-links";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12443,6 +12443,58 @@ async function openDriveFile(file, tab) {
     throw e;
   }
 }
+// Reference links a Claude review saved (docLinks on an RFI / submittal review
+// or a comment-response draft). Two kinds are drawn, nothing else: an https
+// address, and a file on the project's office drive, stored as { drive, path }
+// with no url. The second opens through driveBrowse as the signed-in person,
+// so a spec book that is only on the N: drive is linkable where it is and
+// nobody has to copy it to SharePoint first (connector: docLinkDrive.ts).
+function reviewDocLinks(ai) {
+  const list = ai && Array.isArray(ai.docLinks) ? ai.docLinks : [];
+  return list.filter(l => l && (/^https:\/\//i.test(String(l.url || "")) || (!l.url && l.drive && l.path)));
+}
+function reviewDocLinkPath(link) {
+  const row = { drive: link.drive, folder: link.path };
+  return typeof window.caDrivePath === "function" ? window.caDrivePath(row) : String(link.drive || "") + ": " + String(link.path || "");
+}
+async function openDriveDocLink(projectNumber, link) {
+  const path = String(link.path || "").replace(/^\/+|\/+$/g, "");
+  const cut = path.lastIndexOf("/");
+  const name = path.slice(cut + 1);
+  const shown = reviewDocLinkPath(link);
+  const viewable = typeof window.caDriveViewType === "function" && window.caDriveViewType(name);
+  const tab = viewable ? window.open("", "_blank") : null;
+  if (tab) { try { tab.document.title = name; tab.document.body.textContent = "Loading " + name + " from the drive…"; } catch (_) { /* the tab still loads the file */ } }
+  const closeTab = () => { if (tab) { try { tab.close(); } catch (_) { /* already closed */ } } };
+  try {
+    if (cut < 0) throw new Error("The saved path is incomplete.");
+    const listing = await driveBrowse(projectNumber, link.drive, path.slice(0, cut));
+    const file = (listing.files || []).find(f => f.name === name);
+    if (file) { await openDriveFile(file, tab); return; }
+    closeTab();
+    if ((listing.folders || []).some(f => f.name === name)) {
+      // A folder (a set) has no single file to open: hand over its path.
+      let copied = false;
+      try { await navigator.clipboard.writeText(shown); copied = true; } catch (_) { /* the notice still shows the path */ }
+      pmsNotice("That is a folder on the office drive" + (copied ? " (path copied)" : "") + ": " + shown);
+      return;
+    }
+    throw new Error(listing.truncated
+      ? "Its folder is too large to list here. Open it from File Explorer: " + shown
+      : "It is no longer at " + shown + ".");
+  } catch (e) {
+    closeTab();
+    pmsNotice("Could not open " + (link.label || name) + ". " + String((e && e.message) || e));
+  }
+}
+function ReviewDocLink({ link, projectNumber, style, children }) {
+  if (link.url) return <a href={link.url} target="_blank" rel="noreferrer" style={style}>{children}</a>;
+  return (
+    <a href="#" role="button" style={style}
+      title={"On the office drive: " + reviewDocLinkPath(link) + ". Opens here, no VPN needed."}
+      onClick={e => { e.preventDefault(); openDriveDocLink(projectNumber, link); }}>{children}</a>
+  );
+}
 // Previews of a drive folder's pictures (the Photos tab). The drive makes no
 // thumbnails, so the first browser to show a picture makes a small one and it
 // is kept in the private `drive-photo-thumbs` bucket for everyone after; the
@@ -13655,15 +13707,16 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     setF("aiReview", undefined);
   }
   // Clickable references saved by save_ca_review (docLinks: set folder, cited
-  // sheets, spec sections — https-only, filtered again here before rendering).
-  const aiLinks = Array.isArray(ai?.docLinks) ? ai.docLinks.filter(l => l && /^https:\/\//i.test(l.url)) : [];
-  const aiSetUrl = (aiLinks.find(l => l.kind === "set") || {}).url || null;
+  // sheets, spec sections: an https address or a file on the office drive,
+  // filtered again here before rendering; reviewDocLinks).
+  const aiLinks = reviewDocLinks(ai);
+  const aiSetLink = aiLinks.find(l => l.kind === "set") || null;
   // A flag cites "M601 Rev 11" while the link is labeled "M601" — match the
   // label exactly or as the citation's leading token.
   function aiLinkFor(label) {
     const t = String(label || "").toLowerCase();
     const hit = aiLinks.find(l => { const k = String(l.label || "").toLowerCase(); return k && (t === k || t.startsWith(k + " ")); });
-    return hit ? hit.url : null;
+    return hit || null;
   }
   // The review travels with the item when it goes out for review: assignment
   // drafts carry the suggestion, the internal notes, and the reference links;
@@ -13764,7 +13817,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     if (ai.suggestedResponse) h += sub("Suggested " + (isRFI ? "response" : "review comments")) + "<div>" + nl(ai.suggestedResponse) + "</div>";
     if (!isRFI && ai.suggestedStamp) h += sub("Suggested stamp") + "<div>" + nl(ai.suggestedStamp) + "</div>";
     if (includeInternalNotes && ai.internalNotes) h += sub("Internal notes &middot; verify before returning") + "<div>" + nl(ai.internalNotes) + "</div>";
-    if (aiLinks.length) h += sub("References") + "<div style='font-size:12px'>" + aiLinks.map(l => "<a href='" + String(l.url).replace(/'/g, "%27") + "' style='color:#1D4ED8'>" + nl((l.kind === "spec" ? "Spec " : "") + l.label) + "</a>").join(" &middot; ") + "</div>";
+    if (aiLinks.length) h += sub("References") + "<div style='font-size:12px'>" + aiLinks.map(l => l.url
+      ? "<a href='" + String(l.url).replace(/'/g, "%27") + "' style='color:#1D4ED8'>" + nl((l.kind === "spec" ? "Spec " : "") + l.label) + "</a>"
+      : nl((l.kind === "spec" ? "Spec " : "") + l.label + " (office drive: " + reviewDocLinkPath(l) + ")")).join(" &middot; ") + "</div>";
     h += "</div>";
     return h;
   }
@@ -14517,7 +14572,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
               <span style={{ fontWeight: 700, fontSize: 13 }}>🤖 Claude review</span>
               <span style={{ fontSize: 10.5, color: P.textDim }}>
-                {ai.by ? "by " + ai.by : ""}{ai.at ? " · " + String(ai.at).slice(0, 10) : ""}{ai.reviewedAgainstSet ? <span> · vs {aiSetUrl ? <a href={aiSetUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{ai.reviewedAgainstSet}</a> : ai.reviewedAgainstSet}</span> : ""}
+                {ai.by ? "by " + ai.by : ""}{ai.at ? " · " + String(ai.at).slice(0, 10) : ""}{ai.reviewedAgainstSet ? <span> · vs {aiSetLink ? <ReviewDocLink link={aiSetLink} projectNumber={project.projectNumber} style={{ color: P.accentLight }}>{ai.reviewedAgainstSet}</ReviewDocLink> : ai.reviewedAgainstSet}</span> : ""}
               </span>
               <span style={{ flex: 1 }} />
               {ai.ledgerReviewId && <span style={{ fontSize: 10.5, color: P.green }}>Tracked in QA Reviews</span>}
@@ -14563,7 +14618,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                         <span style={{ fontSize: 10, color: P.accentLight }}>
                           {f.sheets.map((sh, si) => {
                             const u = aiLinkFor(sh);
-                            return <span key={si}>{si > 0 ? " · " : ""}{u ? <a href={u} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{sh}</a> : sh}</span>;
+                            return <span key={si}>{si > 0 ? " · " : ""}{u ? <ReviewDocLink link={u} projectNumber={project.projectNumber} style={{ color: P.accentLight }}>{sh}</ReviewDocLink> : sh}</span>;
                           })}
                         </span>
                       )}
@@ -14615,9 +14670,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               <div style={{ fontSize: 11, marginBottom: 6 }}>
                 <span style={{ fontWeight: 700, color: P.textMuted, textTransform: "uppercase", letterSpacing: ".05em" }}>References </span>
                 {aiLinks.map((l, i) => (
-                  <a key={i} href={l.url} target="_blank" rel="noreferrer" style={{ color: P.accentLight, marginLeft: 8, textDecoration: "none" }}>
-                    {(l.kind === "spec" ? "Spec " : "") + l.label} ↗
-                  </a>
+                  <ReviewDocLink key={i} link={l} projectNumber={project.projectNumber} style={{ color: P.accentLight, marginLeft: 8, textDecoration: "none" }}>
+                    {(l.kind === "spec" ? "Spec " : "") + l.label} {l.url ? "↗" : "(office drive)"}
+                  </ReviewDocLink>
                 ))}
               </div>
             )}
@@ -19672,9 +19727,9 @@ function ProjectQAReviewsView({ project, onChange }) {
             <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{ai.responseText}</div>
             {ai.needsVerify && <div style={{ color: P.yellow, marginTop: 4 }}>Verify before it goes back: {ai.needsVerify}</div>}
             {ex && ai.evidence && <div style={{ color: P.textDim, marginTop: 4, whiteSpace: "pre-wrap" }}>Evidence: {ai.evidence}</div>}
-            {Array.isArray(ai.docLinks) && ai.docLinks.length > 0 && (
+            {reviewDocLinks(ai).length > 0 && (
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                {ai.docLinks.filter(l => l && /^https:\/\//i.test(String(l.url || ""))).map((l, i) => <a key={i} href={l.url} target="_blank" rel="noreferrer" style={{ fontSize: 10.5, color: P.accentLight }}>{l.label || l.url}</a>)}
+                {reviewDocLinks(ai).map((l, i) => <ReviewDocLink key={i} link={l} projectNumber={project.projectNumber} style={{ fontSize: 10.5, color: P.accentLight }}>{(l.label || l.url) + (l.url ? "" : " (office drive)")}</ReviewDocLink>)}
               </div>
             )}
           </div>

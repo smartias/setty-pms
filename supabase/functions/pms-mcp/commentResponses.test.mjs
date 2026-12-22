@@ -62,7 +62,9 @@ check(/sbPatch\("pms_qa_findings\?id=eq\." \+ id, \{ ai_response: block \}\)/.te
 check(!/sbPatch\([^)]*\{[^}]*status/.test(toolBody), "save_comment_responses never patches status");
 check(!/response_by|response_at|response_disposition/.test(toolBody.replace(/\/\/.*$/gm, "").replace(/"[^"]*"/g, '""')),
   "save_comment_responses never writes the human response columns");
-check(/\^https:\\\/\\\//.test(toolBody), "only https links are stored");
+// The rule itself (https, or a drive file inside the project) is in
+// docLinkDrive.ts and tested in docLinkDrive.test.mjs.
+check(/await docLinksForProject\(r\.docLinks, p\)/.test(toolBody), "only https links and the project's own drive files are stored");
 
 // ── 4. The human response goes through the RPC, signed in ───────────────────
 check(/revoke all on function public\.pms_qa_finding_set_response\(bigint, text, text\) from anon/.test(sql),
