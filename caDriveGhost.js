@@ -12,7 +12,7 @@
   // changes (the test fails if they differ). On 2026-12-21 a page that was two
   // versions newer than its cached copy of this file reported "caDriveGhost.js
   // did not load" when the new button called a function the old copy lacked.
-  var CA_DRIVE_GHOST_VERSION = "10";
+  var CA_DRIVE_GHOST_VERSION = "11";
   root.CA_DRIVE_GHOST_VERSION = CA_DRIVE_GHOST_VERSION;
 
   // How an item number is compared with the number on a drive folder. Letters
@@ -228,6 +228,19 @@
     return out;
   }
 
+  // Logging several at once ("Log selected" on the not-logged list). The most
+  // one press adds: each goes in Unreviewed with no dates, and a person still
+  // has to open every one, so a batch stays small enough to look over first.
+  var CA_DRIVE_BULK_MAX = 100;
+  // The entries of `all` (from caDriveUnlogged) whose number is ticked in
+  // `picked` ({ number: true }), in list order, at most `max`.
+  // { list, over }: over = how many ticked entries were left for another press.
+  function caDriveBulkPick(all, picked, max) {
+    var cap = max > 0 ? max : CA_DRIVE_BULK_MAX;
+    var hits = (Array.isArray(all) ? all : []).filter(function (u) { return !!(u && picked && picked[u.number] === true); });
+    return { list: hits.slice(0, cap), over: Math.max(0, hits.length - cap) };
+  }
+
   // ── File-name search ───────────────────────────────────────────────────────
   // The words a search will use, the same rule as the database function
   // pms_project_drive_search: up to 5 words of 2 or more characters, and at
@@ -242,6 +255,8 @@
   root.caDriveTitle = caDriveTitle;
   root.caDriveSpecSection = caDriveSpecSection;
   root.caDriveUnlogged = caDriveUnlogged;
+  root.CA_DRIVE_BULK_MAX = CA_DRIVE_BULK_MAX;
+  root.caDriveBulkPick = caDriveBulkPick;
   root.caDriveViewType = caDriveViewType;
   root.caDriveFileSize = caDriveFileSize;
   root.caDriveFolders = caDriveFolders;
