@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v300-drive-revision-padding";
+    window.__appVersion = "2026-12-22-pms-v301-drive-folder-number";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -26414,6 +26414,12 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             )}
 
             {!isPipeline(project) && (
+              <Field label="Network drive folder number" style={{ gridColumn: "1 / -1" }}>
+                <DriveNumberField project={project} onUpdate={updateField} />
+              </Field>
+            )}
+
+            {!isPipeline(project) && (
               <Field label="Claude searches documents in" style={{ gridColumn: "1 / -1" }}>
                 <FileStorageField project={project} onUpdate={updateField} />
               </Field>
@@ -36322,6 +36328,25 @@ function TermContractFolderField({ termContract, onUpdate }) {
 // nothing else: no file moves, and the PMS keeps saving where it always did.
 // The index is rebuilt about once a day, so a change shows in searches by the
 // next day.
+// The number this project's folder carries on the network drive, when it is
+// not the project's own. Stored as project.driveNumber; the database functions
+// behind every drive panel read it (pms_project_drive_number, migration
+// 20261222150000). Empty = the project's own number.
+function DriveNumberField({ project, onUpdate }) {
+  const own = String(project.projectNumber || "").trim();
+  return (
+    <div>
+      <CommitInput value={project.driveNumber || ""}
+        onCommit={v => { const next = String(v || "").trim(); if (next !== String(project.driveNumber || "")) onUpdate("driveNumber", next.toLowerCase() === own.toLowerCase() ? "" : next); }}
+        inputProps={{ type: "text", placeholder: own || "Same as the project number", "aria-label": "Network drive folder number", style: { fontSize: 13, minWidth: 260 } }} />
+      <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
+        Leave empty when the drive folder uses this project's number. Fill it in when the files are under another number
+        (a task or package whose folder is the .00 project's). Nothing is moved on the drive. Reload the page after saving to see the drive folders.
+      </div>
+    </div>
+  );
+}
+
 function FileStorageField({ project, onUpdate }) {
   const value = ["sharepoint", "drive", "both"].includes(project.fileStorage) ? project.fileStorage : "";
   const team = (project.team || "").trim().toUpperCase();
