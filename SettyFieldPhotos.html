@@ -22,7 +22,7 @@
   // Visible version stamp — shown in the page footer + queryable from console
   // as window.__appVersion. Update this string on every deploy. Lets users
   // self-diagnose "am I on the new code?" without F12 console gymnastics.
-  window.__appVersion = "2026-12-14-fieldphotos-v11-error-reporting";
+  window.__appVersion = "2026-12-21-fieldphotos-v12-pictures-from-drive";
 
   // ── Auto-update check ──────────────────────────────────────────────────
   // Critical for iOS "Add to Home Screen" web clips, which cache the HTML
@@ -92,6 +92,9 @@
 <!-- projectSpDriveChecked: which SharePoint library a project's folder is in
      (its region's own site, or NY). Shared with SettyPMS.html. -->
 <script src="spRegionDrive.js"></script>
+<!-- Rules for "Bring pictures from the office drive" (drivePhotoImport.test.mjs).
+     Bump ?v= with DRIVE_PHOTO_IMPORT_VERSION when the file changes. -->
+<script src="drivePhotoImport.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js" integrity="sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js" integrity="sha384-KrOocIA+lZcNUz2MDavnT/FuX+CbTREJihUi0bp8QUSwhE2AkGTNpv2b7yMbBkx5" crossorigin="anonymous"></script>
@@ -401,6 +404,12 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
         <p>JPEG, PNG, HEIC, MP4, MOV supported &bull; Multiple files OK</p>
         <input type="file" id="fileInput" multiple accept="image/*,video/*,.heic,.heif,.mp4,.mov,.avi,.m4v" aria-label="Select photos or videos to upload" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;" onchange="handleFiles(this.files)" />
       </div>
+      <div style="margin-top:8px;">
+        <button type="button" class="btn-ghost" id="driveImportBtn" onclick="openDrivePhotos()">&#128193; Bring pictures from the office drive</button>
+      </div>
+      <!-- Filled by openDrivePhotos(): the project's PHOTOS folder on its
+           region's network drive, listed live through the connector. -->
+      <div id="driveImportPanel" class="hidden" style="margin-top:8px;border:1px solid var(--border);border-radius:8px;padding:10px;font-size:13px;"></div>
       <div class="file-previews" id="filePreviews"></div>
       <div id="queueStatus" aria-live="polite" style="font-size:13px;color:var(--dim);margin-top:6px;"></div>
 
@@ -1104,6 +1113,224 @@ dropzone.addEventListener('drop', e => {
   dropzone.classList.remove('drag-over');
   handleFiles(e.dataTransfer.files);
 });
+
+// ---- Pictures from the office drive ----
+// Lists the project's PHOTOS folder on its region's network drive through the
+// connector's drive-browse route (the one the PMS "Show files" button uses,
+// running as the signed-in person, no VPN), downloads one folder's pictures
+// and hands them to handleFiles() exactly as if they had been picked from
+// this device. The normal form and Upload button do the rest. Read-only on
+// the drive. Rules: drivePhotoImport.js.
+const DRIVE_BROWSE_URL = SUPABASE_URL + "/functions/v1/pms-mcp/drive-browse";
+const DRIVE_LINK_FRESH_MS = 12 * 60 * 1000;   // links last 15 minutes
+let drivePhotoSeq = 0;      // a newer click wins over a slower earlier one
+let drivePhotoBusy = false; // one download run at a time
+
+async function drivePhotoPost(url, body) {
+  await settyAuthReady;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "apikey": SUPABASE_KEY, "Authorization": "Bearer " + settyAuth.token(), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !j || j.error) throw new Error((j && (j.error || j.message)) || ("the request answered " + res.status));
+  return j;
+}
+async function drivePhotoBrowse(projectNumber, drive, folder) {
+  const j = await drivePhotoPost(DRIVE_BROWSE_URL, { projectNumber, drive, folder });
+  j.at = Date.now();
+  return j;
+}
+function drivePhotoEl(tag, text, style) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (style) el.style.cssText = style;
+  return el;
+}
+function drivePhotoPathText(drive, folder) {
+  const path = String(folder || "").split("/").join("\\");
+  return /^[A-Za-z]$/.test(drive || "") ? drive.toUpperCase() + ":\\" + path : (drive ? drive + " drive: " : "") + path;
+}
+function closeDrivePhotos() {
+  if (drivePhotoBusy) return;
+  drivePhotoSeq++;
+  const panel = document.getElementById("driveImportPanel");
+  panel.textContent = "";
+  panel.classList.add("hidden");
+}
+function drivePhotoFrame(title) {
+  const panel = document.getElementById("driveImportPanel");
+  panel.textContent = "";
+  panel.classList.remove("hidden");
+  const head = drivePhotoEl("div", null, "display:flex;align-items:center;gap:8px;margin-bottom:6px;");
+  head.appendChild(drivePhotoEl("b", title, "flex:1;min-width:0;overflow-wrap:anywhere;"));
+  const x = drivePhotoEl("button", "Close");
+  x.type = "button"; x.className = "btn-ghost"; x.onclick = closeDrivePhotos;
+  head.appendChild(x);
+  panel.appendChild(head);
+  return panel;
+}
+function drivePhotoMessage(title, text, isError) {
+  const panel = drivePhotoFrame(title);
+  panel.appendChild(drivePhotoEl("div", text, "color:var(--" + (isError ? "red" : "dim") + ");"));
+  return panel;
+}
+
+async function openDrivePhotos() {
+  if (drivePhotoBusy) return;
+  const number = String((selectedProject && selectedProject.projectNumber) || "").trim();
+  if (!number) { toast("Pick the project first: its number is how the folder on the drive is found.", "error"); return; }
+  const seq = ++drivePhotoSeq;
+  const title = "Office drive pictures: " + number;
+  drivePhotoMessage(title, "Looking for the project's folder on the drive...");
+  try {
+    // The file index holds no pictures, so the PHOTOS folder itself may not
+    // be in it. Any indexed folder of the project gives the project's folder,
+    // and that one is listed live.
+    let rows = await drivePhotoPost(SUPABASE_URL + "/rest/v1/rpc/pms_project_drive_folders", { p_project_number: number });
+    let roots = driveProjectRoots(rows, number);
+    if (!roots.length) {
+      rows = await drivePhotoPost(SUPABASE_URL + "/rest/v1/rpc/pms_ca_drive_files", { p_project_number: number });
+      roots = driveProjectRoots(rows, number);
+    }
+    if (seq !== drivePhotoSeq) return;
+    if (!roots.length) {
+      drivePhotoMessage(title, "No folder is listed for this project on the office drive. The list is refreshed from the drive every hour, so a project folder made today may not be in it yet.");
+      return;
+    }
+    const found = [];
+    for (const r of roots) {
+      const listing = await drivePhotoBrowse(number, r.drive, r.folder);
+      if (seq !== drivePhotoSeq) return;
+      drivePhotoFolders(listing.folders).forEach(f => found.push({ drive: r.drive, folder: f.folder, name: f.name }));
+    }
+    if (found.length === 1) { await showDrivePhotoFolder(number, found[0].drive, found[0].folder, null); return; }
+    const panel = drivePhotoFrame(title);
+    if (!found.length) {
+      panel.appendChild(drivePhotoEl("div", "The project's folder on the drive (" + roots.map(r => drivePhotoPathText(r.drive, r.folder)).join(", ") + ") has no PHOTOS or Pictures folder.", "color:var(--dim);"));
+      return;
+    }
+    found.forEach(f => {
+      const row = drivePhotoEl("div", null, "padding:3px 0;");
+      const link = drivePhotoEl("a", "\uD83D\uDCC1 " + drivePhotoPathText(f.drive, f.folder), "cursor:pointer;color:var(--blue);");
+      link.onclick = () => { void showDrivePhotoFolder(number, f.drive, f.folder, null); };
+      row.appendChild(link);
+      panel.appendChild(row);
+    });
+  } catch (e) {
+    if (seq !== drivePhotoSeq) return;
+    drivePhotoMessage(title, "The drive could not be read: " + e.message, true);
+    window.settyReportError?.(e, "drive photo import: list");
+  }
+}
+
+// `up` is the folder to go back to (null at the PHOTOS folder itself).
+async function showDrivePhotoFolder(number, drive, folder, up) {
+  if (drivePhotoBusy) return;
+  const seq = ++drivePhotoSeq;
+  const shown = drivePhotoPathText(drive, folder);
+  drivePhotoMessage(shown, "Reading the drive...");
+  let listing;
+  try { listing = await drivePhotoBrowse(number, drive, folder); }
+  catch (e) {
+    if (seq !== drivePhotoSeq) return;
+    drivePhotoMessage(shown, "The drive could not be read: " + e.message, true);
+    return;
+  }
+  if (seq !== drivePhotoSeq) return;
+  const panel = drivePhotoFrame(shown);
+  if (up) {
+    const back = drivePhotoEl("button", "\u2190 Back");
+    back.type = "button"; back.className = "btn-ghost"; back.style.cssText = "margin-bottom:6px;";
+    back.onclick = () => { void showDrivePhotoFolder(number, drive, up.folder, up.up); };
+    panel.appendChild(back);
+  }
+  (listing.folders || []).forEach(sf => {
+    const row = drivePhotoEl("div", null, "padding:3px 0;");
+    const link = drivePhotoEl("a", "\uD83D\uDCC1 " + sf.name, "cursor:pointer;color:var(--blue);");
+    link.onclick = () => { void showDrivePhotoFolder(number, drive, sf.folder, { folder, up }); };
+    row.appendChild(link);
+    panel.appendChild(row);
+  });
+  const plan = drivePhotoPlan(listing.files);
+  const hasFolders = (listing.folders || []).length > 0;
+  const notes = [];
+  if (plan.videos) notes.push(plan.videos + " video" + (plan.videos === 1 ? "" : "s") + " in this folder will not be brought in (pictures only)");
+  if (plan.other) notes.push(plan.other + " other file" + (plan.other === 1 ? " is" : "s are") + " left out");
+  if (listing.truncated) notes.push("this folder is too large to list in full, so only its first part is shown");
+  if (hasFolders && plan.pictures.length) notes.push("pictures inside the subfolders above are not included; open a subfolder to bring its pictures");
+  if (!plan.pictures.length) {
+    panel.appendChild(drivePhotoEl("div", hasFolders ? "No pictures directly in this folder. Open a subfolder." : "No pictures in this folder.", "color:var(--dim);margin-top:4px;"));
+  } else {
+    panel.appendChild(drivePhotoEl("div", plan.pictures.length + " picture" + (plan.pictures.length === 1 ? "" : "s") + " (" + formatSize(plan.bytes) + "). They are added to the upload list below; set the date and phase, then press Upload.", "margin:6px 0;"));
+    const status = drivePhotoEl("div", "", "color:var(--dim);margin-top:6px;");
+    plan.batches.forEach(batch => {
+      const label = plan.batches.length === 1
+        ? "Add " + batch.files.length + " picture" + (batch.files.length === 1 ? "" : "s")
+        : "Add pictures " + batch.from + " to " + batch.to + " (" + formatSize(batch.bytes) + ")";
+      const btn = drivePhotoEl("button", label);
+      btn.type = "button"; btn.className = "btn-ghost"; btn.style.cssText = "margin:0 6px 6px 0;";
+      btn.onclick = () => { void addDrivePhotos(number, drive, folder, batch.files, listing, btn, status, panel); };
+      panel.appendChild(btn);
+    });
+    if (plan.batches.length > 1) notes.push("pictures are added " + DRIVE_PHOTO_BATCH + " at a time: upload one batch before adding the next");
+    panel.appendChild(status);
+  }
+  if (notes.length) panel.appendChild(drivePhotoEl("div", "Note: " + notes.join("; ") + ".", "font-size:12px;color:var(--dim);margin-top:6px;"));
+}
+
+async function addDrivePhotos(number, drive, folder, files, listing, btn, status, panel) {
+  if (drivePhotoBusy) return;
+  drivePhotoBusy = true;
+  const buttons = Array.from(panel.querySelectorAll("button"));
+  buttons.forEach(b => { b.disabled = true; });
+  let current = listing, added = 0;
+  const failed = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      status.textContent = "Downloading " + (i + 1) + " of " + files.length + ": " + f.name;
+      try {
+        if (Date.now() - current.at > DRIVE_LINK_FRESH_MS) current = await drivePhotoBrowse(number, drive, folder);
+        const hit = (current.files || []).find(x => x.name === f.name);
+        if (!hit) throw new Error("no longer in the drive folder");
+        const res = await fetch(hit.url);
+        if (!res.ok) {
+          const j = await res.json().catch(() => null);
+          throw new Error((j && j.error) || ("the drive answered " + res.status));
+        }
+        const blob = await res.blob();
+        const modified = Date.parse(f.modified || "") || Date.now();
+        // One at a time into the form, so a failure late in a batch keeps the
+        // pictures already downloaded.
+        handleFiles([new File([blob], f.name, { type: drivePictureMime(f.name), lastModified: modified })]);
+        added++;
+      } catch (e) {
+        failed.push(f.name + " (" + e.message + ")");
+      }
+    }
+  } finally {
+    drivePhotoBusy = false;
+    buttons.forEach(b => { b.disabled = false; });
+  }
+  if (added) {
+    btn.textContent = "\u2713 " + btn.textContent;
+    // The form's defaults, filled only where the user has not typed: the date
+    // the folder is named for (a picture's own date, read by handleFiles,
+    // replaces today's default the same way) and where the pictures came from.
+    const dateEl = document.getElementById("fDate");
+    const folderDate = drivePhotoFolderDate(folder);
+    if (folderDate && (dateEl.value === "" || dateEl.value === localDateStr())) dateEl.value = folderDate;
+    const notesEl = document.getElementById("fNotes");
+    if (notesEl && notesEl.value.trim() === "") notesEl.value = "Brought in from the office drive: " + drivePhotoPathText(drive, folder);
+    qdbSaveFormDebounced();
+  }
+  status.style.color = failed.length ? "var(--red)" : "var(--dim)";
+  status.textContent = added + " of " + files.length + " picture" + (files.length === 1 ? "" : "s") + " added to the upload list below."
+    + (failed.length ? " Not added: " + failed.slice(0, 5).join("; ") + (failed.length > 5 ? "; and " + (failed.length - 5) + " more" : "") + "." : "");
+  if (failed.length) window.settyReportError?.(new Error("drive photo import: " + failed.length + " of " + files.length + " failed"), "drive photo import: download");
+}
 
 // ---- EXIF helpers ----
 async function extractExifFromFile(file) {
