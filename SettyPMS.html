@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v293-drive-photo-save-one";
+    window.__appVersion = "2026-12-22-pms-v294-folder-get-first";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -5104,12 +5104,27 @@ async function copyTemplateToTeamsSP(tpl, project) {
     .filter(Boolean).join(" - ")
     .replace(/[/\\?*<>:|"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 128);
 
-  // Ensure project subfolder exists (409 = already exists, ignore)
-  try {
-    await graphFetch("POST", `/drives/${teamsDriveId}/root/children`, {
-      name: folderName, folder: {}, "@microsoft.graph.conflictBehavior": "fail"
-    });
-  } catch(e) { /* folder already exists */ }
+  // Ensure the project's folder exists at the root of the Teams library: GET
+  // first, create only if missing, re-check on a 409, and say why if it is
+  // still not there (graphFetch returns null on 404 rather than throwing).
+  if (!folderName) throw new Error("Add a project number or name first.");
+  const folderAt = `/drives/${teamsDriveId}/root:/${encodeURIComponent(folderName)}?$select=id`;
+  if (!(await graphFetch("GET", folderAt))?.id) {
+    let made = null;
+    try {
+      made = await graphFetch("POST", `/drives/${teamsDriveId}/root/children`, {
+        name: folderName, folder: {}, "@microsoft.graph.conflictBehavior": "fail"
+      });
+    } catch (e) {
+      // 409: someone else made it between the GET and the POST. Anything else is a real failure.
+      if (!/Graph 409/.test(String(e && e.message))) {
+        throw new Error('Could not create the folder "' + folderName + '" in the Teams library: ' + String((e && e.message) || e).slice(0, 200));
+      }
+    }
+    if (!made?.id && !(await graphFetch("GET", folderAt))?.id) {
+      throw new Error('Could not create the folder "' + folderName + '" in the Teams library.');
+    }
+  }
 
   // Download template via pre-auth URL or Graph /content
   let blob;
@@ -30487,12 +30502,9 @@ async function fileProposalDocx(project, bytes, fileName) {
   if (folderUrl) {
     const { driveId } = await resolveSpIdsFor(project);
     const projectFolderName = safeDecodeFolderUrl(folderUrl.replace(/\/+$/, "").split("/").pop());
-    // Ensure /Proposals exists (POST children is idempotent with replace;
-    // a 409 just means it is already there).
-    try {
-      await graphFetch("POST", "/drives/" + driveId + "/root:/" + encodeURIComponent(projectFolderName) + ":/children",
-        { name: "Proposals", folder: {}, "@microsoft.graph.conflictBehavior": "replace" });
-    } catch (_) { /* exists */ }
+    // Ensure /Proposals exists: GET first, create only if missing, never
+    // "replace" (that can delete the folder and recreate it empty).
+    await ensureSpSubfolder(driveId, projectFolderName, "Proposals");
     const path = "/drives/" + driveId + "/root:/" + encodeURIComponent(projectFolderName) + "/Proposals/" + encodeURIComponent(safeName) + ":/content";
     const r = await put(path, "/drives/" + driveId);
     return { ...r, folderLabel: projectFolderName + "/Proposals" };
