@@ -105,3 +105,11 @@ test("the hide switch: the Admin console sends it, the database stores it, the P
   // Hidden still says how many, so a PM knows something is there.
   assert.match(pms, /if \(hidden\) \{[\s\S]{0,400}all\.length/);
 });
+
+test("the report unpacks each project's document once (it timed out for a signed-in admin when it did not)", () => {
+  const sql = readFileSync(new URL("./supabase/migrations/20261222160200_pms_drive_mapping_fast.sql", import.meta.url), "utf8");
+  const body = sql.slice(sql.indexOf("create or replace function public.pms_admin_drive_mapping"));
+  assert.ok(body.includes("jsonb_to_record(p.project)"));
+  // A signed-in user's statement limit is 8 s; `project->>'x'` re-reads a ~1 MB document per field.
+  assert.equal((body.match(/project\s*->/g) || []).length, 0, "read fields from the unpacked record, not project->");
+});
