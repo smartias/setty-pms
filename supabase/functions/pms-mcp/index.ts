@@ -179,8 +179,9 @@ import {
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
-  ZIP_MAX_BYTES, parseZipMemberId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
+  ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
 } from "./zipMembers.ts";
+import { MSG_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles } from "./msgFile.ts";
 import {
   SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, matchDriveCandidates, projectNameAliases,
 } from "./projectSearch.ts";
@@ -821,7 +822,9 @@ const SHEET_OVERSIZE_BUDGET = 96 * 1024 * 1024;
 // 6 of its 43 sheets by rendering pages as images instead.
 const READ_PDF_MAX_BYTES = SHEET_MAX_BYTES;
 const readDocMaxBytes = (name: string) => /\.pdf$/i.test(String(name || "")) ? READ_PDF_MAX_BYTES
-  : /\.zip$/i.test(String(name || "")) ? ZIP_MAX_BYTES : MAX_DOC_BYTES;
+  : /\.zip$/i.test(String(name || "")) ? ZIP_MAX_BYTES
+  // An Outlook email is a few KB of text carrying its attachments (msgFile.ts).
+  : /\.msg$/i.test(String(name || "")) ? MSG_MAX_BYTES : MAX_DOC_BYTES;
 
 // ── Per-isolate PDF caches (2026-09-14) ─────────────────────────────────────
 // A CA review hammers the same files back to back: view_drawing full page,
@@ -4806,6 +4809,7 @@ mcp.tool("read_rfi_submittal", {
 const PACKET_FILE_MAX_BYTES = 12 * 1024 * 1024;   // an attachment larger than this is listed, not read
 const PACKET_ZIP_MAX_BYTES = 24 * 1024 * 1024;    // a zip larger than this is listed, not opened
 const PACKET_ZIPS_OPENED = 2;
+const PACKET_MSGS_OPENED = 3;                     // Outlook emails whose attachments are listed
 const PACKET_SPEC_MAX_BYTES = 32 * 1024 * 1024;   // a spec book: read only the pages that name the section
 const PACKET_SPEC_SCAN_PAGES = 300;
 const PACKET_FOLDER_LISTINGS = 14;                // item folder, IN, OUT and the per-email folders under them
@@ -4903,12 +4907,19 @@ async function packetFileBytes(itemId: string, o: { maxBytes: number; gated?: bo
 // own visibility gates are the ones that apply. A PDF taken out is cached
 // under its member id like any other PDF; as in loadPdfBytes, a drive id is a
 // typed path, so its gate runs before the cache is consulted.
+//
+// An attachment of an Outlook email ("<msg itemId>#msg:<name>", msgFile.ts)
+// comes out the same way, under the same gates. The file a member is in can
+// itself be a member (a zip attached to an email), so the gate is run on the
+// filed file at the root of the id.
 const ZIP_LIST_NEXT_STEP = "read_document with the zip's own itemId (the part before '#zip:') lists the files it holds.";
+const MSG_LIST_NEXT_STEP = "read_document with the email's own itemId (the part before '#msg:') shows the message and lists its attachments.";
 async function zipMemberBytes(memberId: string, zipBytes?: Uint8Array): Promise<{ name: string; key: string; bytes: Uint8Array }> {
   const zm = parseZipMemberId(memberId);
-  if (!zm) throw new Error("not the id of a file inside a zip");
-  if (isAzId(zm.zipId)) {
-    const dec = decodeAzId(zm.zipId);
+  if (!zm) throw new Error("not the id of a file inside a zip or an email");
+  const root = memberRootId(memberId);
+  if (isAzId(root)) {
+    const dec = decodeAzId(root);
     if (!azFileIdOk(dec)) throw new Error("malformed drive file id");
     const gate = await azurePathProject(dec.team, dec.relPath);
     if (!gate.ok) throw new Error("not visible to this caller");
@@ -4916,7 +4927,13 @@ async function zipMemberBytes(memberId: string, zipBytes?: Uint8Array): Promise<
   const name = zm.entry.split("/").pop() || zm.entry;
   const cached = extOf(name) === "pdf" ? pdfCacheGet(memberId) : null;
   if (cached) return { name, key: memberId, bytes: cached };
-  const zip = zipBytes ?? (await packetFileBytes(zm.zipId, { maxBytes: ZIP_MAX_BYTES })).bytes;
+  const zip = zipBytes ?? (parseZipMemberId(zm.zipId) ? await zipMemberBytes(zm.zipId) : await packetFileBytes(zm.zipId, { maxBytes: ZIP_MAX_BYTES })).bytes;
+  if (zm.kind === "msg") {
+    const att = pickMsgAttachment(parseMsg(zip), zm.entry);
+    if (!att || !att.data) throw new Error(`the email has no attachment named "${zm.entry}"`);
+    if (extOf(name) === "pdf") pdfCachePut(memberId, att.data);
+    return { name, key: memberId, bytes: att.data };
+  }
   const entry = pickZipEntry(listZipEntries(zip), zm.entry);
   if (!entry) throw new Error(`the zip holds no file named "${zm.entry}"`);
   const bytes = await readZipEntry(zip, entry);
@@ -4930,6 +4947,12 @@ async function packetBytesToText(name: string, key: string, bytes: Uint8Array, o
   const dec = () => new TextDecoder().decode(bytes);
   if (ext === "html" || ext === "htm") return { text: htmlToText(dec()) };
   if (["txt", "csv", "md", "json", "xml"].includes(ext)) return { text: dec() };
+  if (ext === "msg") {
+    // An email saved out of Outlook: the message, and what is attached to it.
+    const email = parseMsg(bytes);
+    const atts = msgAttachmentPaths(email).filter((x) => !x.att.inline).map((x) => x.att.name);
+    return { text: msgText(email, htmlToText) + (atts.length ? "\n\nAttachments: " + atts.join(", ") : "") };
+  }
   if (ext === "docx") {
     const { unzipSync, strFromU8 } = await import("npm:fflate@0.8.2");
     const docXml = unzipSync(bytes)["word/document.xml"];
@@ -5120,8 +5143,21 @@ mcp.tool("get_ca_review_packet", {
       listFiles: async () => {
         const listed = await packetListFiles(p, item, type);
         const files: PacketFile[] = [];
-        let opened = 0;
+        let opened = 0, emailsOpened = 0;
         for (const f of listed.files) {
+          if (extOf(f.name) === "msg") {
+            // An email saved into the folder: what is attached to it is listed
+            // with it, so the sketch on an RFI email is read like a filed file.
+            if (emailsOpened >= PACKET_MSGS_OPENED || (f.size ?? 0) > PACKET_ZIP_MAX_BYTES) { files.push(f); continue; }
+            emailsOpened++;
+            try {
+              const got = await packetFileBytes(f.itemId, { maxBytes: PACKET_ZIP_MAX_BYTES, gated: !isAzId(f.itemId), name: f.name, size: f.size ?? null });
+              const inside = msgPacketFiles(f, parseMsg(got.bytes));
+              zipOpened.set(f.itemId, got.bytes);
+              files.push(f, ...inside);
+            } catch { files.push(f); }   // reading it (fileText) says what is wrong with it
+            continue;
+          }
           if (extOf(f.name) !== "zip") { files.push(f); continue; }
           if (opened >= PACKET_ZIPS_OPENED || (f.size ?? 0) > PACKET_ZIP_MAX_BYTES) {
             files.push({ ...f, note: "Zip archive, not opened in this packet: read_document {itemId} lists the files inside, and each opens by its own itemId." });
@@ -5146,7 +5182,11 @@ mcp.tool("get_ca_review_packet", {
           const m = await zipMemberBytes(f.itemId, zipOpened.get(zm.zipId));
           return packetBytesToText(m.name, m.key, m.bytes, o);
         }
-        const got = await packetFileBytes(f.itemId, { maxBytes: PACKET_FILE_MAX_BYTES, gated: !isAzId(f.itemId), name: f.name, size: f.size ?? null });
+        // An email already opened for its attachments is not fetched twice;
+        // its size is its attachments', so it gets the zip's allowance.
+        const held = extOf(f.name) === "msg" ? zipOpened.get(f.itemId) : undefined;
+        if (held) return packetBytesToText(f.name, f.itemId, held, o);
+        const got = await packetFileBytes(f.itemId, { maxBytes: extOf(f.name) === "msg" ? PACKET_ZIP_MAX_BYTES : PACKET_FILE_MAX_BYTES, gated: !isAzId(f.itemId), name: f.name, size: f.size ?? null });
         return packetBytesToText(got.name, got.key, got.bytes, o);
       },
       sourceEmail: async () => {
@@ -6547,7 +6587,9 @@ mcp.tool("read_document", {
     "Handles PDF, Word (.docx), Excel (.xlsx/.xls — each sheet rendered as rows, every line starting with its Excel row number), " +
     "plain-text/HTML/CSV. A ZIP ARCHIVE (a portal's 'download all', the usual form of a contractor's submittal) returns the " +
     "list of files inside it, each with its own itemId ('<zip id>#zip:<file>'): pass that id back here, or to view_drawing, to open " +
-    "the file as if it were filed on its own; nothing has to be downloaded or unzipped. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
+    "the file as if it were filed on its own; nothing has to be downloaded or unzipped. AN OUTLOOK EMAIL (.msg, an email dragged out of " +
+    "Outlook into the folder; an RFI is often filed as one) returns who sent it, to whom, when, the message text, any email attached to it, " +
+    "and its attachments, each with its own itemId ('<email id>#msg:<file>') that opens the same way. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
     "truncated:true with nextRead {sheet, rows}; call again with those two values and keep going until nextRead is gone, or the comments past " +
     "the first screenful are never read. `sheets` lists every sheet with its row count and the rows shown so far; find:'Mandatory' returns only " +
     "the rows that contain a word (with the headings row). Also handles " +
@@ -6608,7 +6650,7 @@ mcp.tool("read_document", {
           pdfCacheKey = itemId;
           if (extOf(name) === "pdf") pdfBytes = got.bytes; else res = new Response(got.bytes as unknown as BodyInit);
         } catch (e) {
-          return asText({ itemId, error: "Could not read that file out of the zip: " + String((e as any)?.message ?? e), nextStep: ZIP_LIST_NEXT_STEP });
+          return asText({ itemId, error: `Could not read that file out of the ${zm.kind === "msg" ? "email" : "zip"}: ` + String((e as any)?.message ?? e), nextStep: zm.kind === "msg" ? MSG_LIST_NEXT_STEP : ZIP_LIST_NEXT_STEP });
         }
       } else if (isAzId(itemId)) {
         // Slice B: an `az:` id names a file on a region's drive share. Size
@@ -6848,11 +6890,20 @@ mcp.tool("read_document", {
         }
       } else if (ext === "zip") {
         // A zip is answered with what it holds; each file opens by its own id.
-        if (zm) return asText({ ...base, ext, note: "A zip inside a zip is not opened here. Ask for it to be unzipped into the project folder, then read the files there." });
+        if (zm && zm.kind !== "msg") return asText({ ...base, ext, note: "A zip inside a zip is not opened here. Ask for it to be unzipped into the project folder, then read the files there." });
         try {
           return asText({ ...base, ext, ...zipListing(pdfCacheKey, listZipEntries(new Uint8Array(await res!.arrayBuffer()))) });
         } catch (e) {
           return asText({ ...base, ext, error: "Could not open the zip: " + String((e as any)?.message ?? e), nextStep: "Ask for it to be unzipped into the project folder, then read the files there." });
+        }
+      } else if (ext === "msg") {
+        // An email saved out of Outlook (msgFile.ts): the message as text, and
+        // each attachment with an id that opens it.
+        try {
+          const email = parseMsg(new Uint8Array(await res!.arrayBuffer()));
+          return asText({ ...base, ...msgReadResult(pdfCacheKey, email, { htmlToText, maxChars: MAX_DOC_CHARS }) });
+        } catch (e) {
+          return asText({ ...base, ext, error: "Could not read the email: " + String((e as any)?.message ?? e), nextStep: "Open it in Outlook through its link. If it has to be read here, save it from Outlook again (File > Save As > Outlook Message Format - Unicode) or print it to PDF, and file that in the project." });
         }
       } else {
         return asText({ ...base, note: `No text extractor for .${ext} yet (likely a drawing/image or .doc/.ppt binary) — open via webUrl.` });
@@ -6973,6 +7024,7 @@ type FileMeta = {
 // branch already does via azurePathProject.
 async function fileMetaById(itemId: string): Promise<{ ok: true; meta: FileMeta } | { ok: false; res: any }> {
   if (parseZipMemberId(itemId)) {
+    if (parseZipMemberId(itemId)?.kind === "msg") return { ok: false, res: asText({ error: "That id names an attachment of an Outlook email. Only the email file itself can be downloaded or replaced.", nextStep: "read_document and view_drawing open the attachment directly by this id. For the bytes, download_document with the email's own itemId (the part before '#msg:')." }) };
     return { ok: false, res: asText({ error: "That id names a file inside a zip. Only the zip itself can be downloaded or replaced.", nextStep: "read_document and view_drawing open the file inside the zip directly by this id. For the bytes, download_document with the zip's own itemId (the part before '#zip:')." }) };
   }
   if (isAzId(itemId)) {
@@ -11275,7 +11327,7 @@ mcp.tool("view_drawing", {
     revision: z.string().optional().describe("Pin a revision by its label ('B', '2', '13'). Default: the newest indexed revision."),
     set: z.string().optional().describe("Pin the issue by folder-name substring, e.g. 'Bulletin #13' or '100% CD'."),
     region: z.enum(VIEW_DRAWING_REGIONS).optional().describe("Part of the sheet to render. Default 'full'; quadrants/center render at roughly double the effective resolution — use them to read small text."),
-    itemId: z.string().optional().describe("Direct mode: a 'driveId|itemId' composite of ONE PDF from list_project_documents (no index needed), or the itemId of a PDF inside a zip ('<zip id>#zip:<file>', as read_document lists a zip's files)."),
+    itemId: z.string().optional().describe("Direct mode: a 'driveId|itemId' composite of ONE PDF from list_project_documents (no index needed), or the itemId of a PDF inside a zip ('<zip id>#zip:<file>', as read_document lists a zip's files) or attached to an Outlook email ('<email id>#msg:<file>')."),
     page: z.number().optional().describe("Direct mode: 1-based page inside the itemId file (default 1). Ignored in sheet mode — the index knows the page."),
   }),
   handler: async ({ projectNumber, sheet, revision, set, region, itemId, page }) => {

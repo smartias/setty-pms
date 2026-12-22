@@ -48,7 +48,7 @@ export const PACKET_LIMITS = {
   ledgerRows: 10,
 };
 
-const TEXT_EXTS = new Set(["pdf", "html", "htm", "txt", "md", "csv", "docx", "json", "xml"]);
+const TEXT_EXTS = new Set(["pdf", "html", "htm", "msg", "txt", "md", "csv", "docx", "json", "xml"]);
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic"]);
 
 export function extOfName(name: string): string {
@@ -72,7 +72,7 @@ export function fileRank(f: PacketFile): number {
   else if (/\/out\//.test(p)) r = 70;
   if (ext === "pdf") r += 0;
   else if (ext === "docx") r += 2;
-  else if (ext === "html" || ext === "htm") r += 4;
+  else if (ext === "html" || ext === "htm" || ext === "msg") r += 4;   // the email itself, filed by the add-in or dragged from Outlook
   else if (TEXT_EXTS.has(ext)) r += 6;
   else r += 20;
   return r;
