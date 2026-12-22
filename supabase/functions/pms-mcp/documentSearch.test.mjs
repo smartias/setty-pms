@@ -6,7 +6,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   safeTokens, buildDocumentsQuery, tableIsFresh, rowToFile, fullFolderPath, unlabelledFor,
-  DOCS_TABLE_MAX_AGE_MS, DOCS_TABLE_MAX_ROWS, otherDriveNumber, driveFilesToAdd,
+  DOCS_TABLE_MAX_AGE_MS, DOCS_TABLE_MAX_ROWS, otherDriveNumber, unownedDriveNumber, driveFilesToAdd,
 } from "./documentSearch.ts";
 import { norm, normaliseDocType, normaliseDiscipline, DOC_TYPES } from "./documentMeta.ts";
 
@@ -187,4 +187,18 @@ test("the photo, drawing-set and CA readers fall back to the drive folder number
   const sib = body("drawingSiblingsOf", "const withRelatedDrawings");
   assert.match(sib, /await getProjects\(\)/, "visibility-filtered list");
   assert.equal((src.match(/handler: withRelatedDrawings\(/g) || []).length, 2, "search_drawings and find_equipment");
+});
+
+test("a drive folder number that no live record carries belongs to the project that names it", () => {
+  const ca = { projectNumber: "SAPX216001.01", driveNumber: "SAPX216001.00" };
+  // No record numbered .00: this project indexes and answers for the folder.
+  assert.equal(unownedDriveNumber(ca, [ca, { projectNumber: "SAPX256010.00" }]), "sapx216001.00");
+  // A live record carries it: that record indexes its own folder (the Public Restroom case).
+  assert.equal(unownedDriveNumber(ca, [ca, { projectNumber: " sapx216001.00 " }]), null);
+  // An archived record is not indexed, so it does not own the folder.
+  assert.equal(unownedDriveNumber(ca, [ca, { projectNumber: "SAPX216001.00", archived: true }]), "sapx216001.00");
+  // No drive folder number, or its own: nothing to take over.
+  assert.equal(unownedDriveNumber({ projectNumber: "SAPX216001.01" }, []), null);
+  assert.equal(unownedDriveNumber({ projectNumber: "SAPX216001.01", driveNumber: "sapx216001.01" }, []), null);
+  assert.equal(unownedDriveNumber(null, []), null);
 });
