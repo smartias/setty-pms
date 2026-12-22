@@ -245,8 +245,10 @@ browser (PMS pages) or from the connector (app permissions).
   because the drawing index is keyed by file (`pms_drawing_index_files`
   primary key `item_id`): do NOT point `projectTree` or `azureDrawingScope` at
   the other number, or a folder indexed under two project numbers flips
-  between them. Not covered: `read_drawing_schedule`, `extract_sheet_index`
-  and `get_current_set` (ask them by the other project's number).
+  between them. `get_current_set`, `extract_sheet_index` and
+  `read_drawing_schedule` answer for the named project first and, only when
+  that is a miss, give the other project's answer marked `driveFolderProject`
+  (`withDriveFolderProject`, `relatedSearch.ts`).
   A submittal's drive folder matches its log entry whatever the zero padding of
   the LAST part of the number (`caDriveKey`: `-001` = `-1`).
 - Encode Graph paths per segment with `encodeSpPath`, not one

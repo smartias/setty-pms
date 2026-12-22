@@ -199,7 +199,7 @@ import {
   resolveBackupRoot, createBackupUploadSession, listBackupFolder, BackupRequestError,
   type BackupGraph, type BackupRoot,
 } from "./backupExport.ts";
-import { makeWithRelated, mergedRelatedNote } from "./relatedSearch.ts";
+import { makeWithRelated, makeWithDriveFolderProject, mergedRelatedNote } from "./relatedSearch.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -2679,6 +2679,15 @@ async function drawingSiblingsOf(p: any): Promise<any[]> {
   return host && host.id !== p.id && !sibs.some((s: any) => s.id === host.id) ? [...sibs, host] : sibs;
 }
 const withRelatedDrawings = makeWithRelated({ resolveProjectId, getProjectById, siblingProjectsOf: drawingSiblingsOf, asText });
+// The tools that answer for ONE project (current set, sheet index, a sheet's
+// schedules): when the named project has nothing, the project whose drive
+// folder it is filed in answers instead, marked as that project's answer.
+async function driveFolderProjectOf(p: any): Promise<any | null> {
+  const dn = otherDriveNumber(p);
+  if (!dn) return null;
+  return (await getProjects()).find((x: any) => sameProjectNumber(x?.projectNumber, dn)) ?? null;
+}
+const withDriveFolderProject = makeWithDriveFolderProject({ resolveProjectId, getProjectById, driveFolderProjectOf });
 const INCLUDE_RELATED = z.boolean().optional()
   .describe("With a project in a Related Projects group: also read its sibling records (default true)");
 const RELATED_DESC = " A project in a Related Projects group (phases, sister buildings, task orders) is read together with its siblings by default: ";
@@ -5922,7 +5931,7 @@ mcp.tool("get_current_set", {
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
     discipline: z.string().optional().describe("Return the newest set containing this discipline, e.g. 'M', 'E', 'FP'. Omit for the newest set overall."),
   }),
-  handler: async ({ projectNumber, discipline }) => {
+  handler: withDriveFolderProject(async ({ projectNumber, discipline }) => {
     const pid = await resolveProjectId(projectNumber);
     if (!pid) {
       return asText({
@@ -6216,7 +6225,7 @@ mcp.tool("get_current_set", {
         nextStep: "This is a lookup failure, not proof that nothing was issued.",
       });
     }
-  },
+  }, { what: "current set", isMiss: (b: any) => !!b.error || b.current === null }),
 });
 
 // ─── RFI/SUBMITTAL → SHEET REFERENCES (trace_references) ────────────────────
@@ -8742,7 +8751,7 @@ mcp.tool("extract_sheet_index", {
     maxFiles: z.number().optional().describe("Max PDFs to open (default 25)"),
     maxPages: z.number().optional().describe("Max pages to parse across all files (default 120)"),
   }),
-  handler: async ({ projectNumber, subfolder, offset, maxFiles, maxPages }) => {
+  handler: withDriveFolderProject(async ({ projectNumber, subfolder, offset, maxFiles, maxPages }) => {
     const fileCap = Math.min(Math.max(maxFiles ?? 25, 1), 60);
     const pageCap = Math.min(Math.max(maxPages ?? 120, 1), 300);
     const pid = await resolveProjectId(projectNumber);
@@ -9133,7 +9142,7 @@ mcp.tool("extract_sheet_index", {
       note: "Revision comes from each sheet's own revision block; an empty block means base issue, revision 0. " +
         "Rows are NOT written anywhere — this is a read-only extraction for review.",
     });
-  },
+  }, { what: "sheet index", isMiss: (b: any) => !!b.error || (b.count === 0 && Array.isArray(b.disciplines) && !b.disciplines.length) }),
 });
 
 // ─── DRAWING INTELLIGENCE PHASE 2: per-page text index + search_drawings ─────
@@ -12165,7 +12174,7 @@ mcp.tool("read_drawing_schedule", {
     refresh: z.boolean().optional().describe("Parse the PDF again even if this page's schedules are already saved. Use when a value looks wrong and the sheet may have been re-plotted."),
     readPictures: z.boolean().optional().describe("Default true: schedules pasted on the sheet as pictures are attached as cropped images for you to read. false reads the text layer only (smaller answer)."),
   }),
-  handler: async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
+  handler: withDriveFolderProject(async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
     let fileId = "", pageInFile = 1;
     let source: Record<string, unknown> = {};
     let indexRow: any | null = null; // the drawing-index row in sheet mode: what the cache row is labelled with
@@ -12287,7 +12296,7 @@ mcp.tool("read_drawing_schedule", {
     });
     if (!pictureImages.length) return answer;
     return { content: [...answer.content, ...pictureImages.map((im) => ({ type: "image" as const, data: im.b64, mimeType: im.mimeType }))] };
-  },
+  }, { what: "drawing schedule for that sheet" }),
 });
 
 // ── find_equipment: the equipment tag registry (derived, never stored) ───────
