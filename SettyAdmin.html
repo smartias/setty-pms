@@ -2003,7 +2003,7 @@ async function deleteRegion(team) {
 // the save are database functions (pms_admin_drive_mapping,
 // pms_admin_set_project_drive, migration 20261222160000); the labels and the
 // sort are driveMapping.js. Nothing on the drive is moved or renamed.
-const DRIVE_MAP_PILL = { broken: ["bad", "Wrong number"], suggest: ["warn", "No folder: fix offered"], missing: ["warn", "No folder"],
+const DRIVE_MAP_PILL = { broken: ["bad", "Not indexed"], suggest: ["warn", "No folder: fix offered"], missing: ["warn", "No folder"],
                          hidden: ["bad", "All folders hidden"], mapped: ["info", "Other number"], ok: ["ok", "Own folder"] };
 async function loadDriveMap() { state.driveMap = await sb("POST", "/rest/v1/rpc/pms_admin_drive_mapping", {}) || []; }
 function driveMapEdit(id, field, value) { state.driveMapEdit[id] = { ...(state.driveMapEdit[id] || {}), [field]: value }; }
@@ -2020,7 +2020,7 @@ async function saveDriveMap(id, btn, useNumber) {
     state.driveMap = state.driveMap.map((r) => (r.id === id ? saved : r));
     delete state.driveMapEdit[id];
     const st = driveMapState(saved);
-    toast(st === "broken" ? `${saved.number}: saved, but nothing is indexed under ${saved.drive_number}. Check the number.`
+    toast(st === "broken" ? `${saved.number}: saved. Nothing is indexed under ${saved.drive_number} yet: the index visits a project about once a day. If it stays this way, check the number.`
       : st === "hidden" ? `${saved.number}: saved, but that folder text hides every folder. Check the spelling.`
       : `${saved.number}: saved. The PMS pages now show ${saved.shown_folders} folder(s) and ${saved.shown_ca} RFI/submittal folder(s). Anyone with the project open should reload.`,
       st === "broken" || st === "hidden" ? "error" : "success");
@@ -2033,7 +2033,7 @@ function driveMapDetail(r) {
   const sp = r.sharepoint ? "It has a SharePoint folder." : "It has no SharePoint folder either.";
   const filtered = driveFilterTerms(r.folder_filter).length > 0;
   if (st === "ok" && !filtered) return r.own_folders || r.own_ca ? n(r.own_folders, r.own_ca) : "Files are indexed, none in the folders the PMS lists.";
-  if (st === "broken") return `Set to <b>${esc(r.drive_number)}</b>, but nothing is indexed under that number.`;
+  if (st === "broken") return `Set to <b>${esc(r.drive_number)}</b>, but the drive index holds no files under that number${r.used_is_project ? "" : " and no PMS record carries it"}. A new setting takes up to a day to be read; after that, check the number and that the folder is on this office's drive.`;
   if (st === "missing") return `Nothing is indexed under this number, and no other number with the same base has a folder. ${sp}`;
   if (st === "suggest") {
     const best = driveMapSuggestion(r);

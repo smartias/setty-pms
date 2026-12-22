@@ -141,6 +141,21 @@ export function otherDriveNumber(p: { projectNumber?: string | null; driveNumber
   return dn && dn !== own ? dn : null;
 }
 
+// The same number, but only when NO live project carries it: the drive folder
+// belongs to no PMS record of its own (the base ".00" job was never a record,
+// only its ".01" add-service is). Then this project is the one that indexes
+// the folder and answers for it. An archived record does not count as an
+// owner: the file index skips archived projects.
+export function unownedDriveNumber(
+  p: { projectNumber?: string | null; driveNumber?: string | null } | null | undefined,
+  all: Array<{ projectNumber?: string | null; archived?: boolean }>,
+): string | null {
+  const dn = otherDriveNumber(p);
+  if (!dn) return null;
+  const owned = (all || []).some((x) => !x?.archived && String(x?.projectNumber || "").toLowerCase().trim() === dn);
+  return owned ? null : dn;
+}
+
 // The files that other number adds to a search: DRIVE files only (az: ids).
 // Its SharePoint files belong to that project alone, and a file already in the
 // list is not repeated.

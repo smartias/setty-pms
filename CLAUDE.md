@@ -286,6 +286,13 @@ browser (PMS pages) or from the connector (app permissions).
   still see the whole folder. It tells folders apart by name, so it cannot
   split one unlabelled RFI folder between packages (SAPX256010.00: 1 of 79
   folders names a package).
+  A drive folder number that NO live record carries (the base `.00` job has
+  no record, only its `.01` add-service does) is indexed by the project that
+  names it: `unownedDriveNumber` (`documentSearch.ts`), used by the file
+  index (`startDocsWalk`; the rows go in under the folder's number), by
+  `visibleDriveNumber` and by the path gate `azurePathProject`. Do not create
+  a shell record only to get a folder indexed. The index reads the drive of
+  the record's own team, about once a day per project.
   For that case `project.driveHideUnlogged` (same tab, migration
   20261222160100) hides "On the network drive, not in this log" on the
   project's RFI and Submittals tabs (`DriveUnloggedPanel hidden`): one line

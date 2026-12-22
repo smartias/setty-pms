@@ -171,7 +171,7 @@ import { type SetCandidate, pickLatestSets, newestDatedFolders, SET_DISCIPLINES 
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
 import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
-  otherDriveNumber, driveFilesToAdd,
+  otherDriveNumber, unownedDriveNumber, driveFilesToAdd,
 } from "./documentSearch.ts";
 import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
 import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
@@ -1326,10 +1326,14 @@ async function azureListing(ctx: AzureCtx, folderRel: string): Promise<Record<st
 // caller who cannot see it is not shown its file names either.
 async function visibleDriveNumber(num: string): Promise<{ number: string; team: string } | null> {
   const all = await getProjectsUnfiltered();
-  const dn = otherDriveNumber(all.find((x: any) => sameProjectNumber(x?.projectNumber, num)));
+  const own = all.find((x: any) => sameProjectNumber(x?.projectNumber, num));
+  const dn = otherDriveNumber(own);
   if (!dn) return null;
   const host = all.find((x: any) => sameProjectNumber(x?.projectNumber, dn));
-  if (!host || !(await projectRefVisible(dn))) return null;
+  // No record carries that number at all: the folder is this project's own
+  // (unownedDriveNumber), read on this project's drive and behind its gate.
+  if (!host) return (await projectRefVisible(num)) ? { number: dn, team: String(own?.team || "").toUpperCase().trim() } : null;
+  if (!(await projectRefVisible(dn))) return null;
   return { number: dn, team: String(host.team || "").toUpperCase().trim() };
 }
 // For a SharePoint region with a drive annex: does this project also have a
@@ -1378,7 +1382,7 @@ const KB_EXCLUDE = parseKbExclude(Deno.env.get("KB_EXCLUDE"));
 function azFileIdOk(dec: { team: string; relPath: string } | null): dec is { team: string; label: string | null; relPath: string } {
   return !!dec && (dec.relPath.includes("/") || (isKbTeam(dec.team) && dec.relPath.length > 0));
 }
-async function azurePathProject(team: string, relPath: string): Promise<{ ok: true; projectNumber: string } | { ok: false; res: any }> {
+async function azurePathProject(team: string, relPath: string): Promise<{ ok: true; projectNumber: string; driveFolderNumber?: string } | { ok: false; res: any }> {
   // The Knowledgebase holds no projects: any signed-in caller reads it (the
   // endpoint already requires sign-in), minus the KB_EXCLUDE folders. Denials
   // are the same not-found shape as everywhere else.
@@ -1396,8 +1400,19 @@ async function azurePathProject(team: string, relPath: string): Promise<{ ok: tr
     return { ok: false, res: asText({ error: "The share root is not browsable.", nextStep: "Call list_project_documents with a projectNumber; it returns that project's folder id." }) };
   }
   const notFound = { ok: false as const, res: asText({ error: `No project matching "${first}".`, nextStep: "search_projects finds projects by number or name; list_project_documents with projectNumber returns browsable ids." }) };
-  const p = projectForFolderName(first, await getProjectsUnfiltered());
-  if (!p) return notFound;
+  const everyProject = await getProjectsUnfiltered();
+  const p = projectForFolderName(first, everyProject);
+  if (!p) {
+    // A folder no record is numbered after, named by a live project as its
+    // drive folder number (project.driveNumber): that project is its gate.
+    for (const x of everyProject) {
+      const dn = x?.archived ? null : otherDriveNumber(x);
+      if (!dn || String(x.team || "").toUpperCase().trim() !== team) continue;
+      if (!projectForFolderName(first, [{ ...x, projectNumber: dn }])) continue;
+      if (await projectRefVisible(String(x.projectNumber))) return { ok: true, projectNumber: String(x.projectNumber), driveFolderNumber: dn };
+    }
+    return notFound;
+  }
   if (String(p.team || "").toUpperCase().trim() !== team) return notFound;
   if (!(await projectRefVisible(String(p.projectNumber)))) return notFound;
   return { ok: true, projectNumber: String(p.projectNumber) };
@@ -18521,7 +18536,8 @@ app.post("/pms-mcp/drive-browse", async (c) => {
       const gate = await azurePathProject(team, folder);
       // project.driveNumber: the number this project's folder carries on the
       // drive when it is not its own (migration 20261222150000).
-      if (!gate.ok || !(sameProjectNumber(gate.projectNumber, project.projectNumber) || sameProjectNumber(gate.projectNumber, project.driveNumber))) return notFound();
+      if (!gate.ok || !(sameProjectNumber(gate.projectNumber, project.projectNumber) || sameProjectNumber(gate.projectNumber, project.driveNumber) ||
+        (gate.driveFolderNumber && sameProjectNumber(gate.driveFolderNumber, project.driveNumber)))) return notFound();
       const az = await azureCtxForTeam(team, drive);
       if (!az.ok) return c.json({ error: az.error }, 502, DRIVE_BROWSE_CORS);
       let listed;
@@ -19029,6 +19045,11 @@ async function loadDocsWalkState(scope: string): Promise<{ resumable: boolean; c
 // share, the way projectTree does. SharePoint roots are read before the drive
 // (the queue is taken from its end). A library or share that could not be
 // looked in counts as an error, so its files are not tombstoned as "unseen".
+// project.driveNumber when no live record carries that number (lower case).
+async function docsUnownedDriveNumber(scope: string): Promise<string | null> {
+  const every = await getProjectsUnfiltered();
+  return unownedDriveNumber(every.find((x: any) => !x?.archived && sameProjectNumber(x?.projectNumber, scope)), every);
+}
 async function startDocsWalk(scope: string, passStartedAt: string): Promise<WalkCursor> {
   const team = await teamForProject(scope);
   const region = await effectiveRegionForTeam(team, scope);
@@ -19062,6 +19083,17 @@ async function startDocsWalk(scope: string, passStartedAt: string): Promise<Walk
       console.warn("[documents-sync] drive problems for", scope, problems.join("; ").slice(0, 300));
     }
     for (const h of hits) az.push({ root: { k: "az", l: h.ctx.label, pf: h.folder }, id: h.folder });
+    // Nothing under its own number, and it names a drive folder number that
+    // no live record carries: this project indexes that folder (its rows are
+    // stored under the folder's number, see syncProjectDocuments).
+    if (!hits.length) {
+      const dn = await docsUnownedDriveNumber(scope);
+      if (dn) {
+        const alt = await azureProjectHits(String(team).toUpperCase().trim(), dn);
+        if (alt.problems.length) { errors += alt.problems.length; console.warn("[documents-sync] drive problems for", scope, "under", dn, alt.problems.join("; ").slice(0, 300)); }
+        for (const h of alt.hits) az.push({ root: { k: "az", l: h.ctx.label, pf: h.folder }, id: h.folder });
+      }
+    }
   }
   const all = [...sp, ...az];
   const start: WalkNode[] = [];
@@ -19165,12 +19197,19 @@ async function syncProjectDocuments(p: any): Promise<DocsScopeResult> {
 
     const now = new Date().toISOString();
     let skippedImages = 0;
+    // Drive files from a folder this project indexes for a number no record
+    // carries go in under THAT number: pms_project_drive_number sends the
+    // pages there. The walk reads that folder only when the project has none
+    // of its own, so then every az: row of the pass is from it.
+    const dnPrefix = await docsUnownedDriveNumber(scope).catch(() => null);
+    const azPrefix = dnPrefix && !cursor.roots.some((r: any) => r.k === "az" &&
+      projectForFolderName(String(r.pf || "").split("/").pop() || "", [{ projectNumber: scope }])) ? dnPrefix : scope;
     const rows: Record<string, unknown>[] = [];
     for (const f of seg.files as unknown as DocFile[]) {
       if (!isIndexable(f)) { skippedImages++; continue; }
       const v: any = idx ? fileSupersessionStatus(f.name, f.folderPath, idx) : null;
       rows.push(deriveDocumentRow(f, {
-        scope, projectPrefix: scope, now, emailFolders,
+        scope, projectPrefix: String((f as any).itemId || "").startsWith("az:") ? azPrefix : scope, now, emailFolders,
         verdict: v ? {
           status: v.status, sheetNo: v.sheetNo ?? null, revision: v.revision ?? null,
           discipline: v.discipline ?? null, transmittalNumber: v.transmittalNumber ?? null,
