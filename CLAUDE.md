@@ -251,6 +251,20 @@ browser (PMS pages) or from the connector (app permissions).
   (`withDriveFolderProject`, `relatedSearch.ts`).
   A submittal's drive folder matches its log entry whatever the zero padding of
   the LAST part of the number (`caDriveKey`: `-001` = `-1`).
+  The Admin console's "Drive folders" tab is where this is maintained
+  (`pms_admin_drive_mapping`, `pms_admin_set_project_drive`, migration
+  20261222160000; labels and sort in `driveMapping.js`,
+  `driveMapping.test.mjs`, `?v=` bumped with `DRIVE_MAPPING_VERSION`): every
+  active project against the drive index, the ones with no folder first, with
+  the same-base number offered as the fix. The save function edits the two
+  keys in place and bumps `version`. `project.driveFolderFilter` ("show only
+  folders containing": texts split on `,` `;` or a new line, a folder is kept
+  when its path contains any one) narrows a shared folder inside
+  `pms_ca_drive_files`, `pms_project_drive_folders` and
+  `pms_project_drive_search` only: Field Photos, Site Report and the connector
+  still see the whole folder. It tells folders apart by name, so it cannot
+  split one unlabelled RFI folder between packages (SAPX256010.00: 1 of 79
+  folders names a package).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

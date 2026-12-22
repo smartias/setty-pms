@@ -153,6 +153,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.23.0/lib/msal-browser.min.js" integrity="sha384-leLuz4IOcklwCqvHdLBqO4nJyhJRCq7ZMxv0Pxa8U91EHPzte5Z4l9cCIZDQ9PnN" crossorigin="anonymous"></script>
 <script src="setty-auth.js"></script>
 <script src="timesheetImport.js"></script>
+<script src="driveMapping.js?v=1"></script>
 <script type="module">import * as Onboarding from "./onboarding.js"; window.Onboarding = Onboarding;</script>
 <script>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -228,6 +229,11 @@
 // (caller_email lands per call since Phase A). Also corrects the tab's stale
 // "any authorized caller sees all PMS data" claims and the Phase-5 rollout
 // banners that predated slice 5 landing.
+// v30 (22 Dec 2026) — "Drive folders" tab: every active project against the
+// network drive index, with the projects that have no folder first. An admin
+// names the number a project is filed under (project.driveNumber) and can
+// narrow a shared folder by words in the folder path
+// (project.driveFolderFilter). Rules in driveMapping.js.
 // v29 (19 Sep 2026, later) — Team-based project visibility (Phase C,
 // 22 Aug) is DROPPED: too much cross-office staffing (SME India works every
 // office's projects; admin/accounting work everywhere) made office-based
@@ -386,6 +392,7 @@ const TABS = [
   { key: "integration", label: "🔗 Integration" },
   { key: "regions", label: "🌎 Regions" },
   { key: "discovery", label: "📥 Drive discovery" },
+  { key: "drivemap", label: "🗂 Drive folders" },
   { key: "library", label: "📚 Proposal Library" },
   { key: "accolades", label: "🏆 Accolades" },
   { key: "qachecklist", label: "✅ QA Checklist" },
@@ -400,6 +407,7 @@ const state = { tab: "signins", qaRoutine: null, qaItemsFilter: { q: "", section
                 teamProjects: null, mcpAudit: null,
                 regions: null, regionEdit: null,
                 cands: null, candFilter: "new", candTeam: "", candSearch: "", candEdit: {}, discoScan: {},
+                driveMap: null, driveMapShow: "attention", driveMapTeam: "", driveMapQ: "", driveMapEdit: {},
                 bulkStaff: null, bulkProj: null, discoProjects: null, nearCache: null, linkChoice: null, renum: null, renumForm: null,
                 regionOnb: null, regionProbe: null,
                 lib: null, libEditKey: null, libNew: false, libClients: null, libClientQ: "", libClientSel: null,
@@ -626,7 +634,7 @@ function render() {
   $("tabs").innerHTML = TABS.map(t =>
     `<button type="button" class="tab ${state.tab === t.key ? "active" : ""}" onclick="setTab('${t.key}')">${t.label}</button>`).join("");
   ({ signins: renderSignins, roles: renderRoles, backups: renderBackups, filing: renderFiling, integration: renderIntegration,
-     regions: renderRegions, discovery: renderDiscovery, library: renderLibrary, accolades: renderAccolades, qachecklist: renderQaChecklist, guide: renderGuide, mcp: renderMcp })[state.tab]();
+     regions: renderRegions, discovery: renderDiscovery, drivemap: renderDriveMap, library: renderLibrary, accolades: renderAccolades, qachecklist: renderQaChecklist, guide: renderGuide, mcp: renderMcp })[state.tab]();
   // Restore focus/caret if the focused element was rebuilt (cached renderers
   // set #view synchronously, so the replacement element exists by now).
   if (_focusId) {
@@ -1986,6 +1994,124 @@ async function deleteRegion(team) {
 }
 
 // ── Integration (PMS ↔ SETTYfy billing loop) ─────────────────────────────────
+// ── Drive folders (22 Dec 2026) ──────────────────────────────────────────────
+// Which network drive folder each project uses. A project is found on the
+// drive by its own number; a task or package filed in another project's folder
+// names that number in project.driveNumber, and project.driveFolderFilter
+// narrows which of that folder's subfolders the PMS pages show. The report and
+// the save are database functions (pms_admin_drive_mapping,
+// pms_admin_set_project_drive, migration 20261222160000); the labels and the
+// sort are driveMapping.js. Nothing on the drive is moved or renamed.
+const DRIVE_MAP_PILL = { broken: ["bad", "Wrong number"], suggest: ["warn", "No folder: fix offered"], missing: ["warn", "No folder"],
+                         hidden: ["bad", "All folders hidden"], mapped: ["info", "Other number"], ok: ["ok", "Own folder"] };
+async function loadDriveMap() { state.driveMap = await sb("POST", "/rest/v1/rpc/pms_admin_drive_mapping", {}) || []; }
+function driveMapEdit(id, field, value) { state.driveMapEdit[id] = { ...(state.driveMapEdit[id] || {}), [field]: value }; }
+async function saveDriveMap(id, btn, useNumber) {
+  const row = (state.driveMap || []).find((r) => r.id === id);
+  if (!row) return;
+  const ed = state.driveMapEdit[id] || {};
+  const dn = useNumber != null ? useNumber : (ed.dn != null ? ed.dn : (row.drive_number || ""));
+  const ff = useNumber === "" ? "" : (ed.ff != null ? ed.ff : (row.folder_filter || ""));
+  await withBtn(btn, "saving…", "saved", async () => {
+    const saved = await sb("POST", "/rest/v1/rpc/pms_admin_set_project_drive", { p_project_id: id, p_drive_number: dn, p_folder_filter: ff });
+    if (!saved || !saved.id) throw new Error("The save returned nothing. Refresh and check the row.");
+    state.driveMap = state.driveMap.map((r) => (r.id === id ? saved : r));
+    delete state.driveMapEdit[id];
+    const st = driveMapState(saved);
+    toast(st === "broken" ? `${saved.number}: saved, but nothing is indexed under ${saved.drive_number}. Check the number.`
+      : st === "hidden" ? `${saved.number}: saved, but that folder text hides every folder. Check the spelling.`
+      : `${saved.number}: saved. The PMS pages now show ${saved.shown_folders} folder(s) and ${saved.shown_ca} RFI/submittal folder(s). Anyone with the project open should reload.`,
+      st === "broken" || st === "hidden" ? "error" : "success");
+    render();
+  });
+}
+function driveMapDetail(r) {
+  const st = driveMapState(r);
+  const n = (a, b) => `${a} folder(s), ${b} RFI/submittal folder(s)`;
+  const sp = r.sharepoint ? "It has a SharePoint folder." : "It has no SharePoint folder either.";
+  const filtered = driveFilterTerms(r.folder_filter).length > 0;
+  if (st === "ok" && !filtered) return r.own_folders || r.own_ca ? n(r.own_folders, r.own_ca) : "Files are indexed, none in the folders the PMS lists.";
+  if (st === "broken") return `Set to <b>${esc(r.drive_number)}</b>, but nothing is indexed under that number.`;
+  if (st === "missing") return `Nothing is indexed under this number, and no other number with the same base has a folder. ${sp}`;
+  if (st === "suggest") {
+    const best = driveMapSuggestion(r);
+    return `Nothing is indexed under this number. ${sp}<div style="margin-top:5px">` + (r.same_base || []).slice(0, 3).map((s) =>
+      `<div style="margin-bottom:4px"><button class="btn ${best && s.number === best.number ? "btn-primary" : ""}" style="margin-right:6px" onclick="saveDriveMap('${esc(r.id)}',this,'${esc(s.number)}')"
+        title="${s.is_project ? "" : "Not a PMS project: the folders will list, but their files may not open."}">Use ${esc(s.number)}</button>
+       <span style="font-size:11px;color:var(--muted)">${n(s.folders, s.ca)}${s.is_project ? "" : " · not a PMS project"}</span></div>`).join("") + "</div>";
+  }
+  const shown = filtered ? `shows ${r.shown_folders} of ${r.used_folders} folder(s) and ${r.shown_ca} of ${r.used_ca} RFI/submittal folder(s)` : n(r.used_folders, r.used_ca);
+  return `Uses <b>${esc(r.drive_number || r.number)}</b>: ${shown}.`
+    + (r.drive_number && !r.used_is_project ? ` <span style="color:var(--red)">${esc(r.drive_number)} is not a PMS project, so its files may not open.</span>` : "")
+    + (r.drive_number && r.own_files ? ` <span style="color:var(--amber)">Its own number also has files on the drive, which are not shown while this is set.</span>` : "");
+}
+async function renderDriveMap() {
+  const v = $("view");
+  if (!state.driveMap) {
+    v.innerHTML = '<div class="empty">Checking every project against the drive index…</div>';
+    try { await loadDriveMap(); }
+    catch (e) { v.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
+    if (state.tab !== "drivemap") return;
+  }
+  const all = state.driveMap;
+  const counts = driveMapCounts(all);
+  const teams = [...new Set(all.map((r) => r.team).filter(Boolean))].sort();
+  const rows = driveMapFilterRows(all, { show: state.driveMapShow, team: state.driveMapTeam, q: state.driveMapQ });
+  const body = rows.map((r) => {
+    const st = driveMapState(r);
+    const ed = state.driveMapEdit[r.id] || {};
+    const dn = ed.dn != null ? ed.dn : (r.drive_number || "");
+    const ff = ed.ff != null ? ed.ff : (r.folder_filter || "");
+    const id = esc(r.id);
+    return `<tr>
+      <td><b>${esc(r.number)}</b><div style="font-size:12px">${esc(r.name || "")}</div>
+        <div style="font-size:11px;color:var(--muted)">${esc(r.team || "no team")} · ${esc(r.status || "no status")}${r.log_items ? ` · ${r.log_items} RFIs/submittals logged` : ""}</div></td>
+      <td><span class="pill ${DRIVE_MAP_PILL[st][0]}">${DRIVE_MAP_PILL[st][1]}</span>
+        <div style="font-size:12px;color:var(--dim);margin-top:4px;line-height:1.45">${driveMapDetail(r)}</div></td>
+      <td><div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+          <input id="dmn_${id}" value="${esc(dn)}" placeholder="${esc(r.number)} (its own)" style="width:170px" title="The project number whose drive folder holds this project's files. Empty = its own number."
+            oninput="driveMapEdit('${id}','dn',this.value)">
+          <input id="dmf_${id}" value="${esc(ff)}" placeholder="Show only folders containing…" style="min-width:200px;flex:1" title="Texts separated by commas or semicolons. A drive folder is shown when its path contains any one of them. Empty = show all."
+            oninput="driveMapEdit('${id}','ff',this.value)">
+          <button class="btn btn-primary" onclick="saveDriveMap('${id}',this)">Save</button>
+          ${r.drive_number || r.folder_filter ? `<button class="btn" onclick="saveDriveMap('${id}',this,'')" title="Back to the project's own number, showing every folder">Clear</button>` : ""}
+        </div></td>
+    </tr>`;
+  }).join("");
+  const opt = (k, label) => `<option value="${k}" ${state.driveMapShow === k ? "selected" : ""}>${label}</option>`;
+  v.innerHTML = `
+    <div class="card">
+      <h3 style="margin:0 0 4px">Drive folders</h3>
+      <div style="color:var(--dim);font-size:12.5px;line-height:1.5">
+        Which network drive folder each active project uses. The PMS finds a project's drive folder by its <b>project number</b>.
+        A task or package that is filed inside another project's folder (usually the <b>.00</b> one) shows no drive files until you name
+        that number here. <b>Show only folders containing</b> then narrows a shared folder to this project's part, by words in the folder
+        path: <i>Package A; Kissena</i> shows a folder whose path contains either. It can only tell folders apart by their names, so it does
+        nothing where every package's RFIs sit in one unlabelled folder. It applies to the PMS project page (RFI, Submittals, Overview and
+        Photos drive rows, and drive file search); Field Photos, Site Report and Claude still see the whole folder.
+        Nothing is moved or renamed on the drive. This list reads the hourly drive index, not the drive itself.
+      </div>
+    </div>
+    <div class="card">
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <select onchange="state.driveMapShow=this.value;render()">
+          ${opt("attention", `Needs attention (${counts.attention})`)}
+          ${opt("mapped", `Has a setting (${all.filter((r) => r.drive_number || r.folder_filter).length})`)}
+          ${opt("all", `All (${counts.total})`)}
+        </select>
+        <select onchange="state.driveMapTeam=this.value;render()">
+          <option value="">Every team</option>
+          ${teams.map((t) => `<option value="${esc(t)}" ${state.driveMapTeam === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+        </select>
+        <input id="driveMapQ" type="search" value="${esc(state.driveMapQ || "")}" placeholder="Search number or name…" style="min-width:220px;flex:1;max-width:340px" oninput="state.driveMapQ=this.value;render()">
+        <button class="btn" onclick="state.driveMap=null;state.driveMapEdit={};render()">↻ Refresh</button>
+        <span style="font-size:12px;color:var(--muted)">${rows.length} shown · ${counts.suggest} with a fix offered · ${counts.missing} with no folder · ${counts.broken + counts.hidden} with a setting that finds nothing</span>
+      </div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Project</th><th>On the drive</th><th>Drive folder number · show only folders containing</th></tr></thead>
+      <tbody>${body || `<tr><td colspan="3" class="empty">${state.driveMapShow === "attention" && !state.driveMapQ ? "Every project here has a drive folder." : "No projects match."}</td></tr>`}</tbody></table></div>
+    </div>`;
+}
+
 // ── Drive discovery (v22) ────────────────────────────────────────────────────
 // Projects that exist on a drive but not in the PMS are invisible to every
 // tool (routing and the visibility gate start from the PMS record), so the
