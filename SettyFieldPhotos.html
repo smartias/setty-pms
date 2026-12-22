@@ -22,7 +22,7 @@
   // Visible version stamp — shown in the page footer + queryable from console
   // as window.__appVersion. Update this string on every deploy. Lets users
   // self-diagnose "am I on the new code?" without F12 console gymnastics.
-  window.__appVersion = "2026-12-22-fieldphotos-v15-drive-save-one";
+  window.__appVersion = "2026-12-22-fieldphotos-v16-folder-get-first";
 
   // ── Auto-update check ──────────────────────────────────────────────────
   // Critical for iOS "Add to Home Screen" web clips, which cache the HTML
@@ -1488,23 +1488,9 @@ async function saveDrivePhotoToSharePoint(ctx, f, btn, note) {
     let name = f.name.replace(/[^a-zA-Z0-9._\- ]/g, "_");
     if (!raw) name = name.replace(/\.[A-Za-z0-9]+$/, "") + ".jpg";
     say("Saving to SharePoint\u2026");
-    // GET first, create only what is missing, never replace a folder.
-    const makeFolder = async (parent, folderName) => {
-      const path = parent + "/" + folderName;
-      const at = `/drives/${driveId}/root:/${encodePath(path)}`;
-      if ((await graphFetch("GET", at + "?$select=id"))?.id) return path;
-      let made = null;
-      try {
-        made = await graphFetch("POST", `/drives/${driveId}/root:/${encodePath(parent)}:/children`,
-          { name: folderName, folder: {}, "@microsoft.graph.conflictBehavior": "fail" });
-      } catch (e) {
-        if (!/Graph 409/.test(String(e && e.message))) throw e; // 409: someone made it just now
-      }
-      if (!made?.id && !(await graphFetch("GET", at + "?$select=id"))?.id) throw new Error("SharePoint would not create the folder \"" + folderName + "\".");
-      return path;
-    };
+    // ensureFolder is GET first, creates only what is missing, never replaces a folder.
     if (!(await graphFetch("GET", `/drives/${driveId}/root:/${encodePath(root)}?$select=id`))?.id) throw new Error("The project's SharePoint folder was not found.");
-    const folder = await makeFolder(await makeFolder(root, "Photos"), sub);
+    const folder = await ensureFolder(driveId, await ensureFolder(driveId, root, "Photos"), sub);
     const filePath = folder + "/" + name;
     if ((await graphFetch("GET", `/drives/${driveId}/root:/${encodePath(filePath)}?$select=id`))?.id) {
       say("Already in SharePoint: Photos / " + sub + " / " + name + ". Nothing was changed.");
@@ -1836,12 +1822,30 @@ function encodePath(p) {
   return p.split('/').map(s => encodeURIComponent(s)).join('/');
 }
 
+// Make sure <parent>/<name> exists and return its path. GET first, create only
+// what is missing, and never "replace" a folder: on current Graph that can
+// delete the folder and recreate it empty. graphFetch returns null on 404, so
+// a POST against a missing parent comes back null rather than throwing.
 async function ensureFolder(driveId, parent, name) {
+  const path = parent + '/' + name;
+  const at = `/drives/${driveId}/root:/${encodePath(path)}?$select=id`;
+  if ((await graphFetch('GET', at))?.id) return path;
+  let made = null;
   try {
-    await graphFetch('POST', `/drives/${driveId}/root:/${encodePath(parent)}:/children`,
-      { name, folder: {}, '@microsoft.graph.conflictBehavior': 'replace' });
-  } catch(e) { /* folder may already exist */ }
-  return parent + '/' + name;
+    made = await graphFetch('POST', `/drives/${driveId}/root:/${encodePath(parent)}:/children`,
+      { name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' });
+  } catch (e) {
+    // 409: someone else made it between the GET and the POST. Anything else is a real failure.
+    if (!/Graph 409/.test(String(e && e.message))) {
+      throw new Error('SharePoint would not create the folder "' + name + '": ' + String((e && e.message) || e).slice(0, 200));
+    }
+  }
+  if (made?.id) return path;
+  if ((await graphFetch('GET', at))?.id) return path;
+  if (!(await graphFetch('GET', `/drives/${driveId}/root:/${encodePath(parent)}?$select=id`))?.id) {
+    throw new Error('SharePoint folder "' + parent + '" was not found, so "' + name + '" could not be created in it.');
+  }
+  throw new Error('SharePoint would not create the folder "' + name + '".');
 }
 
 // Returns a unique session folder path. If "2026-04-14 - Phase" already has a sidecar

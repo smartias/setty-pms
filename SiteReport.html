@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-sitereport-v8-heic-previews";
+    window.__appVersion = "2026-12-22-sitereport-v9-folder-get-first";
 
     // Auto-update banner — same pattern as transmittal.html / SettyFieldPhotos.
     async function _checkForUpdate() {
@@ -1752,12 +1752,29 @@ function encodePath(p) { return p.split("/").map(encodeURIComponent).join("/"); 
 
 // Idempotent folder create. Graph returns 409 / similar if the folder already
 // exists; we swallow it and return the path either way.
+// Make sure <parentPath>/<name> exists and return its path. GET first, create
+// only what is missing, never "replace" a folder. graphFetch returns null on
+// 404, so a POST against a missing parent comes back null rather than throwing.
 async function ensureFolder(driveId, parentPath, name) {
+  const path = parentPath + "/" + name;
+  const at = `/drives/${driveId}/root:/${encodePath(path)}?$select=id`;
+  if ((await graphFetch("GET", at))?.id) return path;
+  let made = null;
   try {
-    await graphFetch("POST", `/drives/${driveId}/root:/${encodePath(parentPath)}:/children`,
+    made = await graphFetch("POST", `/drives/${driveId}/root:/${encodePath(parentPath)}:/children`,
       { name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" });
-  } catch (e) { /* already exists is fine */ }
-  return parentPath + "/" + name;
+  } catch (e) {
+    // 409: someone else made it between the GET and the POST. Anything else is a real failure.
+    if (!/Graph 409/.test(String(e && e.message))) {
+      throw new Error('SharePoint would not create the folder "' + name + '": ' + String((e && e.message) || e).slice(0, 200));
+    }
+  }
+  if (made?.id) return path;
+  if ((await graphFetch("GET", at))?.id) return path;
+  if (!(await graphFetch("GET", `/drives/${driveId}/root:/${encodePath(parentPath)}?$select=id`))?.id) {
+    throw new Error('SharePoint folder "' + parentPath + '" was not found, so "' + name + '" could not be created in it.');
+  }
+  throw new Error('SharePoint would not create the folder "' + name + '".');
 }
 
 // ─── PROJECT PHOTOS PICKER ───────────────────────────────────────────────────
