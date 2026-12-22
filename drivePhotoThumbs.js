@@ -14,7 +14,7 @@
 // Tests: drivePhotoThumbs.test.mjs. Plain script (not a module): each page
 // loads it with <script src> and bumps ?v= when this file changes.
 (function (root) {
-  var DRIVE_PHOTO_THUMBS_VERSION = "2";
+  var DRIVE_PHOTO_THUMBS_VERSION = "3";
   var BUCKET = "drive-photo-thumbs";
   // Same file and hash as the <script> tag in SettyFieldPhotos.html.
   var HEIC_LIB_URL = "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js";
@@ -57,11 +57,23 @@
     // and that one is listed live. `stale()` lets a caller abandon the walk.
     async function photoFolders(projectNumber, stale) {
       var gone = function () { return !!(stale && stale()); };
+      // A project can keep its files under ANOTHER number on the drive
+      // (project.driveNumber, e.g. a package filed in the .00 project's
+      // folder). The two functions below already answer for that number; the
+      // project's folder is then the path segment that carries IT, not the
+      // project's own number. Every later call still sends the project's own
+      // number: the connector's gate accepts both. An older database without
+      // the function answers 404, and the project's own number is used.
+      var onDrive = projectNumber;
+      try {
+        var n = await post(cfg.supabaseUrl + "/rest/v1/rpc/pms_project_drive_number", { p_project_number: projectNumber });
+        if (typeof n === "string" && n.trim()) onDrive = n.trim();
+      } catch (e) { /* the project's own number */ }
       var rows = await post(cfg.supabaseUrl + "/rest/v1/rpc/pms_project_drive_folders", { p_project_number: projectNumber });
-      var roots = root.driveProjectRoots(rows, projectNumber);
+      var roots = root.driveProjectRoots(rows, onDrive);
       if (!roots.length) {
         rows = await post(cfg.supabaseUrl + "/rest/v1/rpc/pms_ca_drive_files", { p_project_number: projectNumber });
-        roots = root.driveProjectRoots(rows, projectNumber);
+        roots = root.driveProjectRoots(rows, onDrive);
       }
       var found = [];
       for (var i = 0; i < roots.length && !gone(); i++) {

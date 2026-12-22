@@ -58,6 +58,22 @@ test("the project's PHOTOS folders are found from the index and a live listing",
   for (const c of calls) assert.equal(c.init.headers.Authorization, "Bearer TOKEN");
 });
 
+test("a project filed under another number on the drive finds that folder", async () => {
+  const { api, calls } = load({
+    "rpc/pms_project_drive_number": () => ({ status: 200, json: "x1.00" }),
+    "rpc/pms_project_drive_folders": () => ({ status: 200, json: [{ drive: "N", folder: "SAP/2025/X1.00/02-X1.00_PM/03-Correspondences" }] }),
+    "drive-browse": (url, init) => {
+      const body = JSON.parse(init.body);
+      assert.equal(body.folder, "SAP/2025/X1.00");
+      assert.equal(body.projectNumber, "X1.01", "the connector is still asked as the project itself");
+      return { status: 200, json: { folders: [{ name: "05-X1.00_PHOTOS", folder: "SAP/2025/X1.00/05-X1.00_PHOTOS" }], files: [] } };
+    },
+  }, { t: 0 });
+  const r = await api.photoFolders("X1.01");
+  assert.deepEqual(JSON.parse(JSON.stringify(r.found)), [{ drive: "N", folder: "SAP/2025/X1.00/05-X1.00_PHOTOS", name: "05-X1.00_PHOTOS" }]);
+  assert.ok(calls.some(c => /pms_project_drive_number/.test(c.url)));
+});
+
 test("a refused listing is an error with the connector's own words", async () => {
   const { api } = load({ "drive-browse": () => ({ status: 404, json: { error: "That folder was not found on the drive for this project." } }) }, { t: 0 });
   await assert.rejects(api.browse("X1.00", "N", "a/b"), /was not found on the drive/);

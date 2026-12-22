@@ -229,9 +229,11 @@ browser (PMS pages) or from the connector (app permissions).
   its own). `pms_project_drive_number` (migration 20261222150000) resolves it
   inside `pms_ca_drive_files`, `pms_project_drive_folders` and
   `pms_project_drive_search`, and the drive-browse gate accepts it, so pages
-  keep passing the project's own number. Not covered yet: the "office drive"
-  pictures on Field Photos and Site Report (`driveProjectRoots` looks for the
-  project's own number in the path) and the connector's document search.
+  keep passing the project's own number. The "office drive" pictures on Field
+  Photos and Site Report ask `pms_project_drive_number` first
+  (`photoFolders` in `drivePhotoThumbs.js`), because they find the project's
+  folder by the number in its path. Not covered yet: the connector's document
+  search.
   A submittal's drive folder matches its log entry whatever the zero padding of
   the LAST part of the number (`caDriveKey`: `-001` = `-1`).
 - Encode Graph paths per segment with `encodeSpPath`, not one
