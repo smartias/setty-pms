@@ -6600,7 +6600,7 @@ mcp.tool("read_document", {
     "the file as if it were filed on its own; nothing has to be downloaded or unzipped. AN OUTLOOK EMAIL (.msg, an email dragged out of " +
     "Outlook into the folder; an RFI is often filed as one) returns who sent it, to whom, when, the message text, any email attached to it, " +
     "and its attachments, each with its own itemId ('<email id>#msg:<file>') that opens the same way. PICTURES PASTED INTO THE MESSAGE " +
-    "(a site photo, a marked-up sketch) come back as IMAGES after the text, the largest four; read_document on a picture's own itemId shows any other. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
+    "(site photos, marked-up snips of a drawing) ALL come back as IMAGES after the text, in the order the message shows them (up to 20 per call; tiny icons are left out); read_document on a picture's own itemId shows any other. A LONG WORKBOOK (a comment matrix with hundreds of rows) DOES NOT FIT ONE CALL: the result then says " +
     "truncated:true with nextRead {sheet, rows}; call again with those two values and keep going until nextRead is gone, or the comments past " +
     "the first screenful are never read. `sheets` lists every sheet with its row count and the rows shown so far; find:'Mandatory' returns only " +
     "the rows that contain a word (with the headings row). Also handles " +

@@ -359,7 +359,7 @@ test("what is not an email, or not a whole one, says so in words a person can ac
   assert.throws(() => parseMsg(loop), /damaged/);
 });
 
-test("pictures pasted into the body: the largest few are shown, logos are left to their ids", () => {
+test("pictures pasted into the body: all are shown but the tiny ones, within what one answer holds", () => {
   const pic = (n) => { const b = new Uint8Array(n); b.set(latin("\x89PNG")); return b; };
   const email = parseMsg(makeMsg({ subject: "photos", body: "See the photos below.", attachments: [
     { name: "image001.png", data: pic(2000) },                 // a logo: under 3 KB
@@ -371,21 +371,23 @@ test("pictures pasted into the body: the largest few are shown, logos are left t
     { name: "pasted.emz", data: pic(50000), hidden: true },    // not a picture format that can be drawn
     { name: "Site photo.jpg", data: pic(80000) },              // a real attachment, not in the body
   ] }));
-  const picks = msgPicturesToShow(email);
-  assert.deepEqual(picks.map((x) => x.path), ["image002.jpg", "image004.jpg", "image005.jpg", "image006.jpg"], "the four largest, in the email's own order");
+  assert.deepEqual(msgPicturesToShow(email).map((x) => x.path), ["image002.jpg", "image003.png", "image004.jpg", "image005.jpg", "image006.jpg"], "every body picture over 3 KB, in the email's own order");
+  const picks = msgPicturesToShow(email, 4);
+  assert.deepEqual(picks.map((x) => x.path), ["image002.jpg", "image004.jpg", "image005.jpg", "image006.jpg"], "over the count: the largest, still in the email's order");
+  assert.deepEqual(msgPicturesToShow(email, 20, 140000).map((x) => x.path), ["image003.png", "image004.jpg", "image005.jpg"], "over the size one answer can decode: what fits, largest first");
   assert.equal(picks[1].att.data.length, 90000);
   assert.deepEqual(msgPicturesToShow(email, 1).map((x) => x.path), ["image004.jpg"]);
 
   const r = msgReadResult("D|1", email, { htmlToText, maxChars: 5000, shown: ["image002.jpg", "image004.jpg", "image006.jpg"], failed: ["image005.jpg"] });
   assert.match(r.note, /7 picture\(s\) shown inside the message body are listed as inlinePictures\. 3 of them are attached after this text as image\(s\), in this order: image002\.jpg, image004\.jpg, image006\.jpg\./);
   assert.match(r.note, /image005\.jpg could not be drawn here/);
-  assert.match(r.note, /The other 3 are smaller \(most often signature logos\): read_document \{itemId\} shows any one of them\./);
+  assert.match(r.note, /The other 3 are not attached \(a tiny icon or logo, or more than one answer can carry\): read_document \{itemId\} shows any one of them\./);
   assert.deepEqual(r.inlinePictures.filter((p) => p.shown).map((p) => p.name), ["image002.jpg", "image004.jpg", "image006.jpg"]);
   assert.deepEqual(r.attachments.map((a) => a.name), ["Site photo.jpg"]);
   // Nothing attached (logos only): the note does not claim otherwise.
   const logos = msgReadResult("D|1", parseMsg(makeMsg(RFI)), { htmlToText, maxChars: 5000 });
   assert.deepEqual(msgPicturesToShow(parseMsg(makeMsg(RFI))), []);
-  assert.match(logos.note, /The other 2 are not attached: read_document \{itemId\} shows any one of them\./);
+  assert.match(logos.note, /The other 2 are not attached \(a tiny icon or logo, or more than one answer can carry\): read_document \{itemId\} shows any one of them\./);
 });
 
 test("the review packet: the email is read, its attachments are listed as files", () => {

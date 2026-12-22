@@ -371,8 +371,8 @@ browser (PMS pages) or from the connector (app permissions).
   "Outlook emails"): the message as text, and each attachment under its own id
   (`<email id>#msg:<name>`), which travels the same route as a file inside a
   zip (`parseZipMemberId` returns `kind: "msg"`; `zipMemberBytes` takes it out).
-  Pictures pasted into the body come back as images after the text (the four
-  largest; a logo is small), and any picture in the email opens by its id.
+  Pictures pasted into the body all come back as images after the text (up to
+  20 per call, tiny icons left out), and any picture in the email opens by its id.
 - The tests build their own files. Never commit a real `.msg`: project
   correspondence.
 

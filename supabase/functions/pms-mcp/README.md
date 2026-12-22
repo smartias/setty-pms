@@ -1617,9 +1617,11 @@ text extractor for .msg". Now:
   gates as a zip), never on the attachment id.
 - Pictures shown inside the message body (a pasted site photo or sketch, and
   every signature logo) are listed as `inlinePictures`, apart from the real
-  attachments. The four largest (3 KB to 15 MB each) come back as images after
-  the text, scaled to 900 px (`msgPicturesToShow`, `downscaleForView`); size is
-  the only thing that tells a photo from a logo. Any other, and any picture
+  attachments. All of them over 3 KB come back as images after the text, in
+  the message's order, scaled to 900 px (`msgPicturesToShow`,
+  `downscaleForView`): up to 20 per call and 12 MB of source pictures, the
+  largest first when there are more. Only the tiny ones (icons, spacers) are
+  left out, so a logo over 3 KB is shown too. Any other, and any picture
   attached to the email, opens by its own id with `read_document`. A format
   that cannot be decoded (`.emz`, HEIC) is named in the note, not skipped
   silently.
