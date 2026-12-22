@@ -473,7 +473,10 @@ function buildSchedule(startDate, phases) {
     cursor = addWorkDays(ed, GAP_DAYS);
     const sdStr = sd.getFullYear() + "-" + String(sd.getMonth()+1).padStart(2,"0") + "-" + String(sd.getDate()).padStart(2,"0");
     const edStr = ed.getFullYear() + "-" + String(ed.getMonth()+1).padStart(2,"0") + "-" + String(ed.getDate()).padStart(2,"0");
-    return { ...ph, startDate: sdStr, endDate: edStr };
+    // A phase end someone pinned (📌) is theirs: keep it. The phases after it
+    // are still laid out from the computed end, as projectWithRebuiltSchedule
+    // has always done, so a rebuild and a fee edit give the same dates.
+    return { ...ph, startDate: sdStr, endDate: ph.endDateManual && ph.endDate ? ph.endDate : edStr };
   });
 }
 
@@ -33091,6 +33094,20 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
       out.push({ key: "startDate", label: "Start date", proposed: start, current: project.startDate || "",
         note: "Rebuilds the phase and milestone dates from this day.", apply: isPipeline(project) && !project.feeScheduleFinalized });
     }
+    // A date the RFP gives for the END of a phase this project carries can pin
+    // that phase's end (the 📌 of the Schedule tab). Only before the fee
+    // schedule is locked: after that the milestones exist and the Schedule tab
+    // is where dates move. The latest date wins when a phase is named twice.
+    if (!project.feeScheduleFinalized) {
+      const ends = {};
+      rfpScheduleDates(dp).forEach(x => { if (x.phase && (!ends[x.phase] || x.date > ends[x.phase].date)) ends[x.phase] = x; });
+      (project.phases || []).forEach(ph => {
+        const x = ends[String(ph.code || "").toUpperCase()];
+        if (!x || ph.billable === false || x.date === ph.endDate) return;
+        out.push({ key: "phaseEnd:" + ph.id, label: (ph.code || ph.name) + " ends", proposed: x.date, current: ph.endDateManual ? (ph.endDate || "") : "",
+          note: x.label + ". Pins this phase's end date (📌 on the Schedule tab).", apply: isPipeline(project) && !ph.endDateManual });
+      });
+    }
     return out;
   }
   // A full calendar date from a draft, or "". Anything else (a month, "TBD",
@@ -33107,7 +33124,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
   // kept in the Internal Notes box; nothing reschedules phases from them.
   function rfpScheduleDates(dp) {
     return (Array.isArray((dp || {}).scheduleDates) ? dp.scheduleDates : [])
-      .map(x => ({ label: String((x && x.label) || "").replace(/\s+/g, " ").trim().slice(0, 120), date: rfpDate(x && x.date) }))
+      .map(x => ({ label: String((x && x.label) || "").replace(/\s+/g, " ").trim().slice(0, 120), date: rfpDate(x && x.date), phase: String((x && x.phase) || "").trim().toUpperCase() }))
       .filter(x => x.label && x.date).slice(0, 30);
   }
   function buildDraftImport(text, lib) {
@@ -33401,7 +33418,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
       "- Project record facts (project.address, city, state, squareFootage, buildingCategory, projectType, constructionBudget): I review these and apply them to the project record, so report only what the RFP or teaming email states. Use null (or \"\" for text) for anything not stated; never estimate, never infer a square footage from a budget or the reverse. address is the street address only, city is the city, state is the two-letter code. squareFootage is a number: the gross area of the work in this proposal's scope (if the RFP gives several buildings or areas, use the one Setty's scope covers, or null and say why in flaggedForReview). constructionBudget is a number in dollars (construction cost only, not total project cost or A/E fee), or null; if the RFP gives a range, use null and note the range in understanding. buildingCategory is the kind of building and sets the cost per square foot; it must be exactly one of: " + Object.keys(RS_MEANS_COST_PER_SF).map(t => '"' + t + '"').join(", ") + ", or null (a college or university building is \"University\"; if none fits or the RFP covers several kinds, use null and say so in internalNotes). projectType must be exactly one of: " + PROJECT_TYPES.map(t => '"' + t + '"').join(", ") + ", or null. If the RFP does not make the type clear, use null and say so in internalNotes.",
       "- Do not set {{DISCIPLINE_LIST}}, {{DISCIPLINE_ABBR}} or {{DISCIPLINE_MEP}}: the PMS fills them from the project.",
       "- HTML fields allow only p, h3, ul, ol, li, strong, em, u, br.",
-      "- People and dates for the project record (project.owner, prime, client, rfpReference, rfpDate, proposalDueDate, anticipatedStartDate, scheduleDates): I review these too, so report only what the RFP or teaming email states, \"\" when it is not stated, never a guess. owner is the building owner or agency. prime is the firm Setty would work under when Setty is a subconsultant (\"\" when Setty is the prime). client is the firm that would hire Setty. Give each firm's name as the document writes it, with no contact person. rfpReference is the solicitation as it names itself: RFP, RFQ or task order title with its number (the teaming email's subject when there is no formal document). rfpDate is the date printed on that document or email, \"YYYY-MM-DD\". proposalDueDate is the date the proposal or fee is due and anticipatedStartDate is the stated design start or notice-to-proceed date: both are \"YYYY-MM-DD\", and \"\" unless the document gives a full calendar date (a month with no day, a duration, or \"two weeks after award\" is not a date: put it in openItems or understanding). Every other dated schedule item the document gives (design submissions, bid date, construction start and completion) goes in scheduleDates as { \"label\": \"\", \"date\": \"YYYY-MM-DD\" }, in the document's order; [] when it gives none.",
+      "- People and dates for the project record (project.owner, prime, client, rfpReference, rfpDate, proposalDueDate, anticipatedStartDate, scheduleDates): I review these too, so report only what the RFP or teaming email states, \"\" when it is not stated, never a guess. owner is the building owner or agency. prime is the firm Setty would work under when Setty is a subconsultant (\"\" when Setty is the prime). client is the firm that would hire Setty. Give each firm's name as the document writes it, with no contact person. rfpReference is the solicitation as it names itself: RFP, RFQ or task order title with its number (the teaming email's subject when there is no formal document). rfpDate is the date printed on that document or email, \"YYYY-MM-DD\". proposalDueDate is the date the proposal or fee is due and anticipatedStartDate is the stated design start or notice-to-proceed date: both are \"YYYY-MM-DD\", and \"\" unless the document gives a full calendar date (a month with no day, a duration, or \"two weeks after award\" is not a date: put it in openItems or understanding). Every other dated schedule item the document gives (design submissions, bid date, construction start and completion) goes in scheduleDates as { \"label\": \"\", \"date\": \"YYYY-MM-DD\", \"phase\": \"\" }, in the document's order; [] when it gives none. phase is the code of the design phase that date ENDS (its final submission), using the same phase codes as deliverables.items; \"\" for every other date (interim submissions, meetings, bid and construction dates).",
       "- Uncertainty is data: anything you could not map, verify or understand goes in flaggedForReview with a one-line reason.",
       "- internalNotes is for our team only and is never sent to the client: record the thinking behind the scope. What you assumed and why, which clauses you picked or skipped and the reason, what I adjusted during our back-and-forth (before and after), and anything a colleague picking this up later should know. Keep it a compact bulleted list.",
       "",
@@ -33558,15 +33575,19 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
     const recPatch = {};
     const recApplied = [];
     let newStart = "";
+    const phaseEnds = [];
     (importParsed.recordFields || []).forEach(f => {
       if (!f.apply) return;
       // The start date is not a plain field: phases and milestones hang off it.
-      if (f.key === "startDate") newStart = f.proposed; else recPatch[f.key] = f.proposed;
+      if (f.key === "startDate") newStart = f.proposed;
+      else if (f.key.indexOf("phaseEnd:") === 0) phaseEnds.push({ id: f.key.slice(9), date: f.proposed });
+      else recPatch[f.key] = f.proposed;
       recApplied.push(f.label);
     });
     if (recApplied.length) entry.note += " · record updated: " + recApplied.join(", ");
     let nextProject = { ...project, ...snapshotSections(), ...recPatch, proposalAlternates: nextAlts, scopeAuditLog: [...auditLog, entry] };
     if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);
+    phaseEnds.forEach(pe => { nextProject = projectWithSyncedPhaseEnd(nextProject, pe.id, pe.date); });
     onChange(nextProject);
     setWc(countScopeWords());
     setShowImport(false); setImportParsed(null);
@@ -34550,7 +34571,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                   )}
                   {r.basisOfFeeNote && <li>Basis-of-fee note: <em>{r.basisOfFeeNote}</em> <span style={{ color: P.textDim }}>(for the fee page, not inserted into the scope)</span></li>}
                   {(r.scheduleDates || []).length > 0 && (
-                    <li>Schedule dates in the RFP: {r.scheduleDates.map(x => x.label + " " + fmtDate(x.date)).join("; ")} <span style={{ color: P.textDim }}>(kept in the Internal Notes box; set phase dates yourself on the Schedule tab)</span></li>
+                    <li>Schedule dates in the RFP: {r.scheduleDates.map(x => x.label + " " + fmtDate(x.date)).join("; ")} <span style={{ color: P.textDim }}>(kept in the Internal Notes box; a date that ends a phase is offered below)</span></li>
                   )}
                 </ul>
                 {(importParsed.recordFields || []).length > 0 && (
@@ -34562,8 +34583,8 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                         <input type="checkbox" checked={!!f.apply} disabled={scopeLocked}
                           onChange={e => { const on = e.target.checked; setImportParsed(prev => prev && ({ ...prev, recordFields: prev.recordFields.map(x => x.key === f.key ? { ...x, apply: on } : x) })); }} />
                         <span style={{ minWidth: 120, fontWeight: 600 }}>{f.label}</span>
-                        <span>{typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate" || f.key === "rfpDate") ? fmtDate(f.proposed) : f.proposed}</span>
-                        {f.current ? <span style={{ color: P.yellow }}>(replaces {typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current) : typeof f.current === "number" ? f.current.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate" || f.key === "rfpDate") ? fmtDate(f.current) : f.current})</span> : null}
+                        <span>{typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : /Date$|^phaseEnd:/.test(f.key) ? fmtDate(f.proposed) : f.proposed}</span>
+                        {f.current ? <span style={{ color: P.yellow }}>(replaces {typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current) : typeof f.current === "number" ? f.current.toLocaleString() : /Date$|^phaseEnd:/.test(f.key) ? fmtDate(f.current) : f.current})</span> : null}
                         {f.note ? <span style={{ color: P.textDim }}>{f.note}</span> : null}
                       </label>
                     ))}

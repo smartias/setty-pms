@@ -75,3 +75,30 @@ test("the import offers owner, prime, due date and start date, and only full dat
     assert.equal(rfpDate(bad), "", String(bad));
   }
 });
+
+test("an RFP date that ends a phase pins it, and a rebuild keeps the pin", () => {
+  assert.ok(page.includes('nextProject = projectWithSyncedPhaseEnd(nextProject, pe.id, pe.date);'), "phase ends must go through projectWithSyncedPhaseEnd");
+  assert.ok(page.includes('if (!project.feeScheduleFinalized) {'), "phase ends are offered only before the fee schedule is locked");
+  assert.ok(page.includes('endDate: ph.endDateManual && ph.endDate ? ph.endDate : edStr'), "buildSchedule must keep a pinned phase end");
+});
+
+test("buildSchedule: a pinned phase end survives, the other phases are unchanged", () => {
+  const src = page.replace(/\r/g, "");
+  const grab = (re) => { const m = src.match(re); assert.ok(m, "not found: " + re); return m[0]; };
+  const code = [
+    grab(/const PHASE_DURATIONS_WD = \{[^}]*\};/),
+    grab(/function addWorkDays\([\s\S]*?\n\}/),
+    grab(/function buildSchedule\([\s\S]*?\n\}/),
+  ].join("\n");
+  const buildSchedule = new Function(code + "; return buildSchedule;")();
+  const phases = [
+    { code: "SD", billable: true, fee: 10 },
+    { code: "DD", billable: true, fee: 10 },
+  ];
+  const plain = buildSchedule("2027-03-01", phases);
+  const pinned = buildSchedule("2027-03-01", [{ ...phases[0], endDate: "2027-05-14", endDateManual: true }, phases[1]]);
+  assert.equal(pinned[0].endDate, "2027-05-14");
+  assert.equal(pinned[0].startDate, plain[0].startDate);
+  assert.deepEqual(pinned[1], plain[1]);
+  assert.notEqual(plain[0].endDate, "2027-05-14");
+});

@@ -462,8 +462,10 @@ browser (PMS pages) or from the connector (app permissions).
   `scheduleDates`) are offered as tick boxes in the import preview
   (`buildRecordFields`); nothing is written unticked. A start date goes through
   `projectWithRebuiltSchedule`, never as a bare field. A firm not in the
-  company directory starts unticked. `scheduleDates` only land in the Internal
-  Notes box. `proposalRecordFacts.test.mjs` fails if the two prompts differ.
+  company directory starts unticked. `scheduleDates` land in the Internal
+  Notes box; one that names the `phase` it ends is offered as a pin on that
+  phase's end (`projectWithSyncedPhaseEnd`), only before the fee schedule is
+  locked. `buildSchedule` keeps a pinned end (`endDateManual`). `proposalRecordFacts.test.mjs` fails if the two prompts differ.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are
