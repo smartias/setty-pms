@@ -236,8 +236,17 @@ browser (PMS pages) or from the connector (app permissions).
   that number's DRIVE files as well, and `list_project_documents` points at
   its folder (`visibleDriveNumber` in `index.ts`: only when that number is a
   project the caller can see, because its files open through that project's
-  gate). Not covered: the connector's drawing index and photo tools, which
-  still go by the project's own number.
+  gate). The connector's readers of ONE project's drive folder
+  (`azureProjectHitsDn`: `search_field_photos`, `photo_tagging_plan`,
+  `find_latest_drawing_sets`' live check sets, the RFI / submittal drive
+  folders) fall back to that number's folder when the project's own number has
+  none, and `save_photo_tags` accepts a picture in it. `search_drawings` and
+  `find_equipment` read that project as a sibling (`drawingSiblingsOf`),
+  because the drawing index is keyed by file (`pms_drawing_index_files`
+  primary key `item_id`): do NOT point `projectTree` or `azureDrawingScope` at
+  the other number, or a folder indexed under two project numbers flips
+  between them. Not covered: `read_drawing_schedule`, `extract_sheet_index`
+  and `get_current_set` (ask them by the other project's number).
   A submittal's drive folder matches its log entry whatever the zero padding of
   the LAST part of the number (`caDriveKey`: `-001` = `-1`).
 - Encode Graph paths per segment with `encodeSpPath`, not one

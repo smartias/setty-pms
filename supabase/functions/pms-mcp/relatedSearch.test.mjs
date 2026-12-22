@@ -109,3 +109,21 @@ test("the merged-list note names the siblings either way, and is absent with non
   assert.match(mergedRelatedNote("G", [P.b], true, "notes"), /Includes notes from sibling project\(s\) SAPX1\.01 \(Task 2\)/);
   assert.match(mergedRelatedNote("G", [P.b], false, "notes"), /Their notes are NOT included/);
 });
+
+test("a drive-folder sibling with no Related Projects group is read, and the note says what it is", async () => {
+  const host = { id: "h", projectNumber: "SAPX7.00", name: "Base" };
+  const pkg = { id: "k", projectNumber: "SAPX7.01", name: "Package A", relatedGroup: "", driveNumber: "SAPX7.00" };
+  const wr = makeWithRelated({
+    resolveProjectId: async (x) => (x === "SAPX7.01" || x === "k" ? "k" : x === "h" ? "h" : null),
+    getProjectById: async (id) => (id === "k" ? pkg : id === "h" ? host : null),
+    siblingProjectsOf: async (p) => (p.id === "k" ? [host] : []),
+    asText,
+  });
+  const t = wr(async ({ projectNumber }) => asText({ project: projectNumber, count: projectNumber === "h" ? 3 : 0 }), { what: "drawing hits" });
+  const out = parseToolResult(await t({ projectNumber: "SAPX7.01" }));
+  assert.equal(out.count, 0, "the named project's own answer is unchanged");
+  assert.equal(out.relatedProjects.results[0].project, "SAPX7.00");
+  assert.equal(out.relatedProjects.results[0].count, 3);
+  assert.match(out.relatedProjects.note, /network drive files are filed in the folder of SAPX7\.00/);
+  assert.doesNotMatch(out.relatedProjects.note, /Related Projects group ""/);
+});

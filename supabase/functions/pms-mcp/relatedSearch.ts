@@ -83,7 +83,11 @@ export function makeWithRelated(deps: RelatedDeps) {
         if (!all.length) return primary;
         const group = String(proj.relatedGroup ?? "").trim();
         const names = all.map(siblingLabel).join(", ");
-        const lead = `This project is in the Related Projects group "${group}" with sibling record(s) ${names}. `;
+        // No group: the sibling is the project whose network drive folder this
+        // one's files are filed in (project.driveNumber), read by the drawing tools.
+        const lead = group
+          ? `This project is in the Related Projects group "${group}" with sibling record(s) ${names}. `
+          : `This project's network drive files are filed in the folder of ${names}, which is read as a sibling here. `;
 
         if (args?.includeRelated === false) {
           return deps.asText({ ...body, relatedProjects: {
