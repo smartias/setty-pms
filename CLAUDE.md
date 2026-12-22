@@ -263,7 +263,11 @@ browser (PMS pages) or from the connector (app permissions).
   `driveMapping.test.mjs`, `?v=` bumped with `DRIVE_MAPPING_VERSION`): every
   active project against the drive index, the ones with no folder first, with
   the same-base number offered as the fix. The save function edits the two
-  keys in place and bumps `version`. `project.driveFolderFilter` ("show only
+  keys in place and bumps `version`. The report unpacks each project document
+  once with `jsonb_to_record` (migration 20261222160200): a signed-in user's
+  statements are cut off at 8 s, and reading `project->>'x'` per field on
+  every project passed that. Time a new report as `authenticated`, not as the
+  database owner. `project.driveFolderFilter` ("show only
   folders containing": texts split on `,` `;` or a new line, a folder is kept
   when its path contains any one) narrows a shared folder inside
   `pms_ca_drive_files`, `pms_project_drive_folders` and
