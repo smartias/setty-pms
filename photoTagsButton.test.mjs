@@ -1,0 +1,49 @@
+// The Photos tab's "Tag photos" button sends pictures to Claude, and every
+// call is paid. These checks keep the guards in place: nothing is sent until
+// a person has chosen folders and ticked the warning, one press is capped,
+// and already-tagged photos are skipped.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const body = (name) => {
+  const m = src.match(new RegExp("\\n(?:async )?function " + name + "\\([\\s\\S]*?\\n}\\n"));
+  assert.ok(m, name + " exists");
+  return m[0];
+};
+
+test("only the dialog's run step calls the paid route", () => {
+  assert.equal(src.split("tagOnePhoto(").length - 1, 2, "one definition and one call");
+  const dialog = body("TagPhotosDialog");
+  assert.ok(dialog.includes("tagOnePhoto("));
+  assert.equal(src.split("PHOTO_TAGS_URL").length - 1, 2, "the URL is used in one place");
+});
+
+test("nothing is sent before folders are chosen and the warning is ticked", () => {
+  const d = body("TagPhotosDialog");
+  assert.match(d, /useState\(\{\}\);\s*\n\s*const \[step/, "no folder is ticked to start");
+  assert.match(d, /<Btn onClick=\{count\} disabled=\{!chosen\.length\}>/);
+  assert.match(d, /<Btn onClick=\{run\} disabled=\{!agreed\}>Start tagging<\/Btn>/);
+  assert.match(d, /setAgreed\(false\);\s*\n\s*setStep\("confirm"\)/, "each count asks again");
+  assert.match(d, /role="alert"/);
+  assert.match(d, /paid request/);
+  // counting lists folders but never calls the tagger
+  const count = d.slice(d.indexOf("const count = async"), d.indexOf("const run = async"));
+  assert.ok(!count.includes("tagOnePhoto(") && !count.includes(".jpeg()"));
+});
+
+test("one press is capped, skips tagged photos and stops on a refusal", () => {
+  const d = body("TagPhotosDialog");
+  assert.match(src, /const PHOTO_TAG_RUN_MAX = 300;/);
+  assert.match(d, /plan\.todo\.slice\(0, PHOTO_TAG_RUN_MAX\)/);
+  assert.match(d, /all\.filter\(it => !have\.has\(it\.key\)\)/);
+  assert.match(d, /e\.status === 401 \|\| e\.status === 403 \|\| e\.status === 429/);
+  assert.match(d, /Promise\.all\(\[worker\(\), worker\(\)\]\)/, "two at a time, no more");
+});
+
+test("drive keys match the connector's rule", () => {
+  const k = body("drivePhotoTagKey");
+  assert.match(k, /drivePhotoThumbPath/);
+  assert.match(k, /"drive:" \+ path\.split\("\/"\)\.slice\(1\)/);
+});

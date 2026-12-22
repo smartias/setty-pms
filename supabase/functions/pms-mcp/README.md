@@ -1734,6 +1734,30 @@ a person can open a drive file from the browser without the VPN.
 - Read-only. At most 300 entries per folder; marker and litter files are left
   out. Pure half and tests: `driveBrowse.ts`, `driveBrowse.test.mjs`.
 
+## Photo tags (`POST /pms-mcp/photo-tags`)
+
+The PMS Photos tab's "Tag photos" button labels a project's photos with Claude.
+One call labels one picture; the page loops.
+
+- **Body:** `{ projectNumber, photo: { source: "sharepoint"|"drive", key, folder, name }, image }`.
+  `image` is a base64 JPEG copy about 1,000 px on its long side (700 KB at most),
+  made by the page: the browser already has the picture and can convert HEIC.
+  `key` is `sp:<item id>` or `drive:<folder hash>/<picture hash>` (the two
+  hashes of the picture's kept preview).
+- **Answer:** `{ tag: { photo_key, description, tags, discipline, nameplate, ... }, already }`.
+  A picture that already has tags is answered from the table with no new
+  call. A photo cannot be tagged twice, so the rows count the paid calls.
+- **Who:** the page's Supabase session. The caller must see the project and
+  hold `projects.edit` on it (`pms_has_cap`, asked as that person). 403 otherwise.
+- **Cost guard:** 600 tagged photos per project per rolling 24 hours (429 with
+  `capReached`). Model `claude-haiku-5-5`, thinking off, low effort.
+- **Stored in** `pms_photo_tags` (migration 20261222140000). Reading needs
+  `projects.view`; only the connector writes. The fixed tag list, the prompt and
+  the reply check are in `photoTags.ts` (`photoTags.test.mjs`): a tag or
+  discipline outside the lists is dropped before anything is stored.
+- The connector does not fetch the picture itself, so it cannot prove the image
+  matches the key. Tags are a finding aid, not a record.
+
 ## Raw file access (`download_document` / `upload_document`, 1.19.0)
 
 Every tool result is text on the way into the model, so `read_document` on an
