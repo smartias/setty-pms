@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v305-overview-cleanup";
+    window.__appVersion = "2026-12-22-pms-v306-subtab-band";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -26354,10 +26354,19 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	            <div style={{ display: "flex", gap: 2, marginBottom: hasSubTabs ? 0 : 20, borderBottom: `1px solid ${P.border}`, flexWrap: "wrap" }}>
 	              {visibleGroups.map(g => {
 	                const isActive = currentGroup && currentGroup.name === g.name;
+	                // A section with more than one page says so: the count
+	                // beside its name. The active one takes the same tint as
+	                // the band of pages below it, so the two read as one piece.
+	                const pages = g.visibleTabs.length;
 	                return (
 	                  <button key={g.name} onClick={() => setTab(g.visibleTabs[0])}
-	                    style={{ padding: "8px 16px", background: "none", border: "none", color: isActive ? P.accentLight : P.textMuted, borderBottom: isActive ? `2px solid ${P.accentLight}` : "2px solid transparent", fontWeight: isActive ? 600 : 400, fontSize: 13, cursor: "pointer", marginBottom: -1, whiteSpace: "nowrap" }}>
+	                    aria-current={isActive ? "page" : undefined}
+	                    title={pages > 1 ? g.name + ": " + pages + " pages (" + g.visibleTabs.join(", ") + ")" : undefined}
+	                    style={{ padding: "8px 16px", background: isActive && pages > 1 ? pAlpha(P.accentLight, 9) : "none", border: "none", borderRadius: "6px 6px 0 0", color: isActive ? P.accentLight : P.textMuted, borderBottom: isActive ? `2px solid ${P.accentLight}` : "2px solid transparent", fontWeight: isActive ? 600 : 400, fontSize: 13, cursor: "pointer", marginBottom: -1, whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 6 }}>
 	                    {g.name}
+	                    {pages > 1 && (
+	                      <span aria-hidden="true" style={{ fontSize: 10.5, fontWeight: 600, lineHeight: 1, padding: "2px 6px", borderRadius: 9, background: isActive ? pAlpha(P.accentLight, 18) : pAlpha(P.textMuted, 14), color: isActive ? P.accentLight : P.textMuted }}>{pages}</span>
+	                    )}
 	                  </button>
 	                );
 	              })}
@@ -26373,7 +26382,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	            </div>
 	            {/* Sub-tab row — only when the active section has more than one tab */}
 	            {hasSubTabs && (
-	              <div style={{ display: "flex", gap: 2, marginBottom: 20, paddingLeft: 8, paddingTop: 6 }}>
+	              <div role="navigation" aria-label={currentGroup.name + " pages"}
+	                style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 20, padding: "8px 10px", background: pAlpha(P.accentLight, 9), borderRadius: "0 0 8px 8px" }}>
 	                {currentGroup.visibleTabs.map(t => {
 	                  const isFeeTab = t === "Fee Calculator";
 	                  const isLocked = isFeeTab && project.feeScheduleFinalized;
@@ -26381,7 +26391,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	                  const isActive = tab === t;
 	                  return (
 	                    <button key={t} onClick={() => setTab(t)}
-	                      style={{ padding: "4px 12px", background: isActive ? pAlpha(P.accentLight, 13) : "transparent", border: `1px solid ${isActive ? P.accentLight : P.border}`, borderRadius: 4, color: isActive ? P.accentLight : P.textMuted, fontWeight: isActive ? 600 : 400, fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
+	                      aria-current={isActive ? "page" : undefined}
+	                      style={{ padding: "6px 14px", background: isActive ? P.accent : "transparent", border: "1px solid transparent", borderRadius: 6, color: isActive ? "#fff" : P.text, fontWeight: isActive ? 600 : 500, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
 	                      {t}
 	                      {isNotesTab && openNoteActions > 0 && (
 	                        <span title={`${openNoteActions} open action item${openNoteActions !== 1 ? "s" : ""}`} style={{ fontSize: 11 }}>🚩</span>
