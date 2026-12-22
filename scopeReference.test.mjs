@@ -23,8 +23,8 @@ test("stored HTML is cleaned before it is shown", () => {
   assert.ok(m[0].includes("const html = clean(secs[sc.key]);"));
 });
 
-test("only awarded projects with scope text open on it, and the editor stays one click away", () => {
-  assert.ok(page.includes("const scopeAsReference = !isPipeline(project) && !scopeEditing && proposalProgress(project).words > 0;"));
+test("only awarded projects with a locked scope open on it, and the editor stays one click away", () => {
+  assert.ok(page.includes("const scopeAsReference = !isPipeline(project) && !!project.scopeLocked && !scopeEditing && proposalProgress(project).words > 0;"));
   assert.ok(page.includes("onEdit={() => setScopeEditing(true)}"));
   assert.ok(page.includes('{tab === "Scope" && !scopeAsReference && <ScopeView '));
 });
