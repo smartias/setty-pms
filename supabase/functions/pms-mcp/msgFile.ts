@@ -536,12 +536,43 @@ export function msgText(e: MsgEmail, htmlToText: (html: string) => string, title
   return parts.join("\n\n");
 }
 
+// ── Pictures shown inside the message body ──────────────────────────────────
+// A photo or sketch pasted into an email is stored as a hidden attachment,
+// exactly like a signature logo. The answer carries all of them as images
+// except the tiny ones (icons, spacers), up to a count and a total size one
+// answer can hold; past that the largest go first, and each of the others
+// still opens by its own id.
+export const MSG_PICTURE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"]);
+export const MSG_PICTURES_SHOWN = 20;
+export const MSG_PICTURES_BUDGET_BYTES = 12 * 1024 * 1024;   // of source pictures decoded for one answer
+export const MSG_PICTURE_MIN_BYTES = 3 * 1024;          // smaller is an icon or a spacer
+export const MSG_PICTURE_MAX_BYTES = 15 * 1024 * 1024;
+
+// The body's pictures to attach to the answer, in the order the email holds
+// them: every one that fits `max` and `budget`, the largest chosen first.
+export function msgPicturesToShow(email: MsgEmail, max = MSG_PICTURES_SHOWN, budget = MSG_PICTURES_BUDGET_BYTES): Array<{ path: string; att: MsgAttachment }> {
+  const all = msgAttachmentPaths(email)
+    .map((x, i) => ({ ...x, i }))
+    .filter((x) => x.att.inline && MSG_PICTURE_EXTS.has(x.att.ext) && x.att.size >= MSG_PICTURE_MIN_BYTES && x.att.size <= MSG_PICTURE_MAX_BYTES);
+  const picked: typeof all = [];
+  let left = budget;
+  for (const x of all.sort((a, b) => b.att.size - a.att.size || a.i - b.i)) {
+    if (picked.length >= max) break;
+    if (x.att.size > left) continue;
+    left -= x.att.size;
+    picked.push(x);
+  }
+  return picked.sort((a, b) => a.i - b.i).map(({ path, att }) => ({ path, att }));
+}
+
 const mb = (n: number) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 
 export function msgReadResult(
   msgItemId: string, e: MsgEmail,
-  o: { htmlToText: (html: string) => string; maxChars: number },
+  // shown / failed: paths of the body pictures the caller attached as images, or could not draw.
+  o: { htmlToText: (html: string) => string; maxChars: number; shown?: string[]; failed?: string[] },
 ): Record<string, unknown> {
+  const shown = new Set(o.shown ?? []), failed = new Set(o.failed ?? []);
   const text = msgText(e, o.htmlToText);
   const all = msgAttachmentPaths(e);
   const files = all.filter((x) => !x.att.inline);
@@ -559,8 +590,12 @@ export function msgReadResult(
       + (pdfs ? ", view_drawing {itemId, page} to look at a PDF page" : "") + ". Nothing needs to be saved out of the email first.");
   }
   if (pictures.length) {
-    notes.push(`${pictures.length} picture(s) shown inside the message body are listed as inlinePictures. Most are signature logos, but a photo or sketch pasted into the message is one of these too and cannot be looked at here: `
-      + `if the text refers to a picture, say so and ask for it to be saved into the project folder (the larger ones are the likelier ones: ${pictures.slice().sort((a, b) => b.att.size - a.att.size).slice(0, 3).map((x) => `${x.att.name} ${mb(x.att.size)}`).join(", ")}).`);
+    const names = (paths: Set<string>) => pictures.filter((x) => paths.has(x.path)).map((x) => x.att.name).join(", ");
+    const rest = pictures.length - shown.size - failed.size;
+    notes.push(`${pictures.length} picture(s) shown inside the message body are listed as inlinePictures.`
+      + (shown.size ? ` ${shown.size} of them ${shown.size === 1 ? "is" : "are"} attached after this text as image(s), in this order: ${names(shown)}. LOOK at them: a photo or sketch pasted into the message is part of what it says.` : "")
+      + (failed.size ? ` ${names(failed)} could not be drawn here (a format the connector cannot decode): say so if the text refers to it.` : "")
+      + (rest > 0 ? ` The other ${rest} ${rest === 1 ? "is" : "are"} not attached (a tiny icon or logo, or more than one answer can carry): read_document {itemId} shows any one of them.` : ""));
   }
   if (!files.length && !pictures.length && !e.unread) notes.push("No attachments.");
   if (e.unread) notes.push(`${e.unread} attachment(s) named in the file could not be read out of it (the file may be cut short by an incomplete upload, or the email is nested too deep): open the email in Outlook through its link for those.`);
@@ -569,7 +604,7 @@ export function msgReadResult(
     ext: "msg",
     email: { subject: e.subject, from: e.from, to: e.to, ...(e.cc.length ? { cc: e.cc } : {}), ...(e.bcc.length ? { bcc: e.bcc } : {}), date: e.date },
     ...(files.length ? { attachments: files.map(row) } : {}),
-    ...(pictures.length ? { inlinePictures: pictures.map((x) => ({ name: x.att.name, size: x.att.size })) } : {}),
+    ...(pictures.length ? { inlinePictures: pictures.map((x) => ({ ...row(x), ...(shown.has(x.path) ? { shown: true } : {}) })) } : {}),
     note: notes.join(" "),
     chars: text.length, truncated,
     text: truncated ? text.slice(0, o.maxChars) + "\n…[truncated]" : text,
