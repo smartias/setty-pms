@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-sitereport-v6-error-reporting";
+    window.__appVersion = "2026-12-22-sitereport-v7-drive-photos";
 
     // Auto-update banner — same pattern as transmittal.html / SettyFieldPhotos.
     async function _checkForUpdate() {
@@ -484,7 +484,10 @@
         <h3 id="photoPickerTitle" style="font-size:16px; font-weight:700;">Pick a Project Photo</h3>
         <div id="photoPickerSub" style="font-size:12px; color:var(--dim); margin-top:2px;">Loading…</div>
       </div>
-      <button class="btn btn-ghost" id="closePhotoPickerBtn">Close</button>
+      <div style="display:flex; gap:8px; flex-shrink:0;">
+        <button class="btn btn-ghost" id="photoPickerSourceBtn" title="Switch between the project's SharePoint photos and its PHOTOS folder on the office drive">📁 Office drive</button>
+        <button class="btn btn-ghost" id="closePhotoPickerBtn">Close</button>
+      </div>
     </div>
     <div id="photoPickerGrid" style="flex:1; overflow-y:auto; padding:16px 20px;"></div>
   </div>
@@ -492,6 +495,11 @@
 
 <script src="setty-auth.js"></script>
 <script src="spRegionDrive.js"></script>
+<!-- Pictures on the office drive in the photo picker: naming rules, then the
+     shared listing and preview code (also used by SettyFieldPhotos.html).
+     Bump each ?v= with the version its file carries. -->
+<script src="drivePhotoImport.js?v=2"></script>
+<script src="drivePhotoThumbs.js?v=1"></script>
 <script>
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────
 // Same tenant + client ID used by transmittal.html and SettyFieldPhotos.html —
@@ -1583,8 +1591,13 @@ document.getElementById("newPhoto").onchange = async (e) => {
 document.getElementById("photoPreviewClear").onclick = clearPickedPhoto;
 
 document.getElementById("pickProjectPhotoBtn").onclick = openProjectPhotosPicker;
-document.getElementById("closePhotoPickerBtn").onclick = () =>
+document.getElementById("closePhotoPickerBtn").onclick = () => {
+  drivePickSeq++;   // stop any drive previews still loading
   document.getElementById("photoPickerModal").style.display = "none";
+};
+document.getElementById("photoPickerSourceBtn").onclick = () => {
+  if (photoPickerOnDrive) openProjectPhotosPicker(); else openDrivePhotosPicker();
+};
 
 // Keyboard support for the overlay dialogs: Escape closes, Tab cycles within
 // the dialog instead of tabbing into the page underneath.
@@ -1752,6 +1765,9 @@ async function openProjectPhotosPicker() {
   const modal = document.getElementById("photoPickerModal");
   const grid  = document.getElementById("photoPickerGrid");
   const sub   = document.getElementById("photoPickerSub");
+  drivePickSeq++;
+  photoPickerOnDrive = false;
+  document.getElementById("photoPickerSourceBtn").textContent = "📁 Office drive";
   modal.style.display = "flex";
   modal.focus();   // move focus into the dialog (container has tabindex="-1")
   grid.innerHTML = "";
@@ -1879,6 +1895,160 @@ async function pickFromProjectPhoto(file) {
     document.getElementById("photoPickerModal").style.display = "none";
   } catch (e) {
     sub.textContent = "Couldn't load that photo: " + e.message;
+  }
+}
+
+// ─── PHOTO PICKER: PICTURES ON THE OFFICE DRIVE ─────────────────────────────
+// The picker's second source. A project's PHOTOS folder on the network drive
+// can hold hundreds of pictures that were never copied into SharePoint; this
+// lists it live through the connector and shows previews without copying
+// (drivePhotoThumbs.js, shared with the Field Photos page). Picking one puts
+// that picture in the report like any other. It is NOT pushed to SharePoint:
+// the report keeps its own copy and the original stays on the drive.
+let photoPickerOnDrive = false;
+let drivePickSeq = 0;          // a newer click wins over a slower earlier one
+const DRIVE_PICK_WORKERS = 3;  // full pictures downloaded at once for previews
+const drivePickQueue = [];
+let drivePickActive = 0;
+const driveThumbs = createDrivePhotoThumbs({
+  supabaseUrl: SUPABASE_URL, apiKey: SUPABASE_ANON,
+  token: () => settyAuth.token(),
+  ready: settyAuthReady,
+  report: (e, what) => window.settyReportError?.(e, what),
+});
+function drivePickEl(tag, text, style) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (style) el.style.cssText = style;
+  return el;
+}
+function drivePickPathText(drive, folder) {
+  const path = String(folder || "").split("/").join("\\");
+  return /^[A-Za-z]$/.test(drive || "") ? drive.toUpperCase() + ":\\" + path : (drive ? drive + " drive: " : "") + path;
+}
+
+async function openDrivePhotosPicker() {
+  const grid = document.getElementById("photoPickerGrid");
+  const sub  = document.getElementById("photoPickerSub");
+  const seq = ++drivePickSeq;
+  photoPickerOnDrive = true;
+  document.getElementById("photoPickerSourceBtn").textContent = "🖼 SharePoint photos";
+  grid.innerHTML = "";
+  const number = String(selectedProject?.projectNumber || "").trim();
+  if (!number) { sub.textContent = "This project has no project number, which is how its folder on the office drive is found."; return; }
+  sub.textContent = "Looking for the project's folder on the office drive…";
+  try {
+    const { roots, found } = await driveThumbs.photoFolders(number, () => seq !== drivePickSeq);
+    if (seq !== drivePickSeq) return;
+    if (!roots.length) { sub.textContent = "No folder is listed for this project on the office drive. The list is refreshed from the drive every hour."; return; }
+    if (!found.length) { sub.textContent = "The project's folder on the drive (" + roots.map(r => drivePickPathText(r.drive, r.folder)).join(", ") + ") has no PHOTOS or Pictures folder."; return; }
+    if (found.length === 1) { await showDrivePickerFolder(number, found[0].drive, found[0].folder, null); return; }
+    sub.textContent = "Choose a folder on the office drive.";
+    found.forEach(f => grid.appendChild(drivePickFolderLink(drivePickPathText(f.drive, f.folder), () => showDrivePickerFolder(number, f.drive, f.folder, null))));
+  } catch (e) {
+    if (seq !== drivePickSeq) return;
+    sub.textContent = "The office drive could not be read: " + e.message;
+    window.settyReportError?.(e, "site report drive photos: list");
+  }
+}
+function drivePickFolderLink(text, go) {
+  const b = drivePickEl("button", "📁 " + text, "display:block; width:100%; text-align:left; font:inherit; color:#60a5fa; background:none; border:none; padding:5px 0; cursor:pointer; overflow-wrap:anywhere;");
+  b.type = "button";
+  b.onclick = () => { void go(); };
+  return b;
+}
+
+// `up` is the folder to go back to (null at the PHOTOS folder itself).
+async function showDrivePickerFolder(number, drive, folder, up) {
+  const grid = document.getElementById("photoPickerGrid");
+  const sub  = document.getElementById("photoPickerSub");
+  const seq = ++drivePickSeq;
+  drivePickQueue.length = 0;
+  grid.innerHTML = "";
+  sub.textContent = "Reading " + drivePickPathText(drive, folder) + "…";
+  let listing;
+  try { listing = await driveThumbs.browse(number, drive, folder); }
+  catch (e) {
+    if (seq !== drivePickSeq) return;
+    sub.textContent = "The office drive could not be read: " + e.message;
+    return;
+  }
+  if (seq !== drivePickSeq) return;
+  const plan = drivePhotoPlan(listing.files);
+  const n = plan.pictures.length;
+  sub.textContent = drivePickPathText(drive, folder) + " — " + (n ? n + " picture" + (n === 1 ? "" : "s") + ", click one to pick it. It stays on the drive." : "no pictures directly in this folder.")
+    + (listing.truncated ? " This folder is too large to list in full; only its first part is shown." : "");
+  if (up) grid.appendChild(drivePickFolderLink("← Back", () => showDrivePickerFolder(number, drive, up.folder, up.up)));
+  (listing.folders || []).forEach(sf => grid.appendChild(drivePickFolderLink(sf.name, () => showDrivePickerFolder(number, drive, sf.folder, { folder, up }))));
+  if (!n) return;
+  const ctx = { number, drive, folder, listing, seq, projectId: selectedProject?.id };
+  const inner = drivePickEl("div", null, "display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:12px; margin-top:10px;");
+  // A preview is fetched (or made) only when its card scrolls into view.
+  const io = ("IntersectionObserver" in window) ? new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      io.unobserve(en.target);
+      if (en.target._load) en.target._load();
+    });
+  }, { root: grid, rootMargin: "200px" }) : null;
+  plan.pictures.forEach(f => {
+    const card = drivePickEl("button", null, "display:block; width:100%; padding:0; text-align:left; font:inherit; color:inherit; background:var(--bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; cursor:pointer;");
+    card.type = "button";
+    card.setAttribute("aria-label", "Pick " + f.name);
+    const box = drivePickEl("div", null, "position:relative; width:100%; padding-top:100%; background:var(--border);");
+    const hold = drivePickEl("div", "…", "position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:10px; text-align:center; padding:6px;");
+    box.appendChild(hold);
+    const cap = drivePickEl("div", null, "padding:6px 8px; font-size:11px;");
+    cap.appendChild(drivePickEl("div", f.name, "white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--text);"));
+    card.appendChild(box); card.appendChild(cap);
+    card.onclick = () => { void pickFromDrivePhoto(ctx, f); };
+    card._load = () => { drivePickQueue.push({ ctx, file: f, box, hold }); drivePickPump(); };
+    inner.appendChild(card);
+    if (io) io.observe(card); else card._load();
+  });
+  grid.appendChild(inner);
+}
+function drivePickPump() {
+  while (drivePickActive < DRIVE_PICK_WORKERS && drivePickQueue.length) {
+    const job = drivePickQueue.shift();
+    if (job.ctx.seq !== drivePickSeq) continue; // that folder is no longer shown
+    drivePickActive++;
+    driveThumbs.thumbFor(job.ctx, job.file)
+      .then(url => {
+        const img = document.createElement("img");
+        img.alt = job.file.name; img.src = url;
+        img.style.cssText = "position:absolute; inset:0; width:100%; height:100%; object-fit:cover;";
+        job.hold.remove(); job.box.appendChild(img);
+      })
+      .catch(e => { job.hold.textContent = "no preview"; job.hold.title = (e && e.message) || ""; })
+      .finally(() => { drivePickActive--; drivePickPump(); });
+  }
+}
+
+async function pickFromDrivePhoto(ctx, file) {
+  const sub = document.getElementById("photoPickerSub");
+  const seq = drivePickSeq;
+  sub.textContent = "Downloading " + file.name + " from the office drive…";
+  try {
+    let blob = await driveThumbs.fullBlob(ctx, file);
+    if (/\.(heic|heif)$/i.test(file.name || "")) {
+      // Only Safari reads HEIC. Elsewhere the picture cannot be shown, saved
+      // (canvas compression would throw on every save) or put in the Word
+      // export, and the drive has no JPEG copy the way SharePoint does.
+      try { blob = await driveThumbs.shrink(blob, file.name, 2200, 0.85); }
+      catch (e) { throw new Error("this browser cannot read HEIC pictures. Open the report in Safari, or save the picture as a JPEG first"); }
+    } else if (!blob.type || !blob.type.startsWith("image/")) {
+      blob = new Blob([blob], { type: drivePictureMime(file.name) });
+    }
+    const dataUrl = await readFileAsDataUrl(blob);
+    if (seq !== drivePickSeq) return; // the picker was closed or moved on meanwhile
+    drivePickSeq++;
+    pickedPhotoSource = "drive"; // stays on the drive: no SharePoint upload
+    pickedPhotoCallback(dataUrl);
+    pickedPhotoCallback = setPickedPhoto; // reset to default after use
+    document.getElementById("photoPickerModal").style.display = "none";
+  } catch (e) {
+    sub.textContent = "Couldn't load that picture: " + e.message;
   }
 }
 

@@ -22,7 +22,7 @@
   // Visible version stamp — shown in the page footer + queryable from console
   // as window.__appVersion. Update this string on every deploy. Lets users
   // self-diagnose "am I on the new code?" without F12 console gymnastics.
-  window.__appVersion = "2026-12-22-fieldphotos-v13-drive-thumbnails";
+  window.__appVersion = "2026-12-22-fieldphotos-v14-drive-shared";
 
   // ── Auto-update check ──────────────────────────────────────────────────
   // Critical for iOS "Add to Home Screen" web clips, which cache the HTML
@@ -95,6 +95,9 @@
 <!-- Rules for "Bring pictures from the office drive" (drivePhotoImport.test.mjs).
      Bump ?v= with DRIVE_PHOTO_IMPORT_VERSION when the file changes. -->
 <script src="drivePhotoImport.js?v=2"></script>
+<!-- Drive pictures as thumbnails, shared with SiteReport.html
+     (drivePhotoThumbs.test.mjs). Bump ?v= with DRIVE_PHOTO_THUMBS_VERSION. -->
+<script src="drivePhotoThumbs.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js" integrity="sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js" integrity="sha384-KrOocIA+lZcNUz2MDavnT/FuX+CbTREJihUi0bp8QUSwhE2AkGTNpv2b7yMbBkx5" crossorigin="anonymous"></script>
@@ -1138,41 +1141,24 @@ dropzone.addEventListener('drop', e => {
 // them: a folder of 400 phone pictures is 1.5 GB, and most are only ever
 // looked at. The drive makes no thumbnails, so the first person to see a
 // picture makes a small one in the browser and it is kept in the private
-// Storage bucket `drive-photo-thumbs` for everyone after (driveThumb* below).
+// Storage bucket `drive-photo-thumbs` for everyone after (drivePhotoThumbs.js,
+// shared with the Site Report page's photo picker).
 // The panel opens in two places: the Upload tab (tick pictures to copy into
 // SharePoint) and the Gallery tab (look only: the upload form may be set to
 // another project).
-const DRIVE_BROWSE_URL = SUPABASE_URL + "/functions/v1/pms-mcp/drive-browse";
-const DRIVE_LINK_FRESH_MS = 12 * 60 * 1000;   // links last 15 minutes
 let drivePhotoSeq = 0;      // a newer click wins over a slower earlier one
 let drivePhotoBusy = false; // one download run at a time
 let drivePhotoHostId = "driveImportPanel"; // or "driveGalleryPanel"
 let drivePhotoProject = null;              // the project the open panel is for
-const DRIVE_THUMB_BUCKET = "drive-photo-thumbs";
 const DRIVE_THUMB_WORKERS = 3;             // full pictures downloaded at once
-const DRIVE_THUMB_MAX_BYTES = 60 * 1024 * 1024;
-const driveThumbUrls = new Map();          // Storage path (or drive key) -> blob: URL
-const driveThumbFailed = new Set();        // pictures this browser could not read
 const driveThumbQueue = [];
 let driveThumbActive = 0;
-let driveThumbSaveWarned = false;
-
-async function drivePhotoPost(url, body) {
-  await settyAuthReady;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "apikey": SUPABASE_KEY, "Authorization": "Bearer " + settyAuth.token(), "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const j = await res.json().catch(() => null);
-  if (!res.ok || !j || j.error) throw new Error((j && (j.error || j.message)) || ("the request answered " + res.status));
-  return j;
-}
-async function drivePhotoBrowse(projectNumber, drive, folder) {
-  const j = await drivePhotoPost(DRIVE_BROWSE_URL, { projectNumber, drive, folder });
-  j.at = Date.now();
-  return j;
-}
+const driveThumbs = createDrivePhotoThumbs({
+  supabaseUrl: SUPABASE_URL, apiKey: SUPABASE_KEY,
+  token: () => settyAuth.token(),
+  get ready() { return settyAuthReady; },
+  report: (e, what) => window.settyReportError?.(e, what),
+});
 function drivePhotoEl(tag, text, style) {
   const el = document.createElement(tag);
   if (text != null) el.textContent = text;
@@ -1237,25 +1223,11 @@ async function openDrivePhotos(fromGallery) {
   const title = "Office drive pictures: " + number;
   drivePhotoMessage(title, "Looking for the project's folder on the drive...");
   try {
-    // The file index holds no pictures, so the PHOTOS folder itself may not
-    // be in it. Any indexed folder of the project gives the project's folder,
-    // and that one is listed live.
-    let rows = await drivePhotoPost(SUPABASE_URL + "/rest/v1/rpc/pms_project_drive_folders", { p_project_number: number });
-    let roots = driveProjectRoots(rows, number);
-    if (!roots.length) {
-      rows = await drivePhotoPost(SUPABASE_URL + "/rest/v1/rpc/pms_ca_drive_files", { p_project_number: number });
-      roots = driveProjectRoots(rows, number);
-    }
+    const { roots, found } = await driveThumbs.photoFolders(number, () => seq !== drivePhotoSeq);
     if (seq !== drivePhotoSeq) return;
     if (!roots.length) {
       drivePhotoMessage(title, "No folder is listed for this project on the office drive. The list is refreshed from the drive every hour, so a project folder made today may not be in it yet.");
       return;
-    }
-    const found = [];
-    for (const r of roots) {
-      const listing = await drivePhotoBrowse(number, r.drive, r.folder);
-      if (seq !== drivePhotoSeq) return;
-      drivePhotoFolders(listing.folders).forEach(f => found.push({ drive: r.drive, folder: f.folder, name: f.name }));
     }
     if (found.length === 1) { await showDrivePhotoFolder(number, found[0].drive, found[0].folder, null); return; }
     const panel = drivePhotoFrame(title);
@@ -1284,7 +1256,7 @@ async function showDrivePhotoFolder(number, drive, folder, up) {
   const shown = drivePhotoPathText(drive, folder);
   drivePhotoMessage(shown, "Reading the drive...");
   let listing;
-  try { listing = await drivePhotoBrowse(number, drive, folder); }
+  try { listing = await driveThumbs.browse(number, drive, folder); }
   catch (e) {
     if (seq !== drivePhotoSeq) return;
     drivePhotoMessage(shown, "The drive could not be read: " + e.message, true);
@@ -1409,7 +1381,7 @@ function driveThumbPump() {
     const job = driveThumbQueue.shift();
     if (job.ctx.seq !== drivePhotoSeq) continue; // that folder is no longer shown
     driveThumbActive++;
-    driveThumbFor(job.ctx, job.file)
+    driveThumbs.thumbFor(job.ctx, job.file)
       .then(url => { driveThumbShow(job.thumb, url, job.file.name); })
       .catch(e => { driveThumbShow(job.thumb, "", job.file.name, e && e.message); })
       .finally(() => { driveThumbActive--; driveThumbPump(); });
@@ -1427,94 +1399,6 @@ function driveThumbShow(thumb, url, name, why) {
   img.alt = name; img.src = url;
   thumb.appendChild(img);
 }
-function driveThumbHeaders(extra) {
-  return Object.assign({ "apikey": SUPABASE_KEY, "Authorization": "Bearer " + settyAuth.token() }, extra || {});
-}
-// The signed link for one picture, from a listing no older than the links.
-async function driveFreshUrl(ctx, name) {
-  if (Date.now() - ctx.listing.at > DRIVE_LINK_FRESH_MS) ctx.listing = await drivePhotoBrowse(ctx.number, ctx.drive, ctx.folder);
-  const hit = (ctx.listing.files || []).find(x => x.name === name);
-  if (!hit) throw new Error("no longer in the drive folder");
-  return hit.url;
-}
-// A blob: URL of the picture's preview: the kept one, else made now from the
-// full picture and kept for the next person. Throws when this browser cannot
-// read the picture (HEIC outside Safari, a damaged file).
-async function driveThumbFor(ctx, file) {
-  const path = drivePhotoThumbPath(ctx.projectId, ctx.drive, ctx.folder, file);
-  const key = path || (ctx.drive + "|" + ctx.folder + "|" + file.name + "|" + file.size);
-  if (driveThumbUrls.has(key)) return driveThumbUrls.get(key);
-  if (driveThumbFailed.has(key)) throw new Error("this browser cannot read this picture");
-  await settyAuthReady;
-  if (path) {
-    try {
-      const kept = await fetch(SUPABASE_URL + "/storage/v1/object/authenticated/" + DRIVE_THUMB_BUCKET + "/" + path, { headers: driveThumbHeaders() });
-      if (kept.ok) {
-        const url = URL.createObjectURL(await kept.blob());
-        driveThumbUrls.set(key, url);
-        return url;
-      }
-    } catch (e) { /* not kept yet, or Storage is unreachable: make it below */ }
-  }
-  if ((Number(file.size) || 0) > DRIVE_THUMB_MAX_BYTES) { driveThumbFailed.add(key); throw new Error("too large to preview"); }
-  const res = await fetch(await driveFreshUrl(ctx, file.name));
-  if (!res.ok) throw new Error("the drive answered " + res.status);
-  let small;
-  try { small = await driveThumbMake(await res.blob(), file.name); }
-  catch (e) { driveThumbFailed.add(key); throw new Error("this browser cannot read this picture" + (/\.hei[cf]$/i.test(file.name) ? " (HEIC: open it in Safari, or download it)" : "")); }
-  const url = URL.createObjectURL(small);
-  driveThumbUrls.set(key, url);
-  if (path) {
-    // Kept for everyone else. A failure costs nothing now (the preview is on
-    // screen) but means it is made again next time, so it is reported once.
-    fetch(SUPABASE_URL + "/storage/v1/object/" + DRIVE_THUMB_BUCKET + "/" + path, {
-      method: "POST", headers: driveThumbHeaders({ "Content-Type": "image/jpeg" }), body: small,
-    }).then(async up => {
-      if (up.ok || up.status === 409) return;
-      const t = await up.text().catch(() => "");
-      if (/exist|duplicate/i.test(t)) return; // someone else kept it first
-      throw new Error("Storage answered " + up.status);
-    }).catch(e => {
-      if (driveThumbSaveWarned) return;
-      driveThumbSaveWarned = true;
-      console.warn("[FieldPhotos] drive preview not kept:", e.message);
-      window.settyReportError?.(e, "drive photo preview: save");
-    });
-  }
-  return url;
-}
-// A full picture shrunk to a JPEG of at most DRIVE_PHOTO_THUMB_PX. Turned the
-// way the camera held it (both decoders read the picture's own orientation).
-async function driveThumbMake(blob, name) {
-  const typed = blob.type && blob.type.startsWith("image/") ? blob : new Blob([blob], { type: drivePictureMime(name) });
-  let src, w, h, done = () => {};
-  if (typeof createImageBitmap === "function") {
-    try { src = await createImageBitmap(typed); w = src.width; h = src.height; done = () => src.close && src.close(); }
-    catch (e) { src = null; }
-  }
-  if (!src) {
-    const objUrl = URL.createObjectURL(typed);
-    done = () => URL.revokeObjectURL(objUrl);
-    src = await new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => { done(); reject(new Error("not readable")); };
-      img.src = objUrl;
-    });
-    w = src.naturalWidth; h = src.naturalHeight;
-  }
-  try {
-    const size = drivePhotoThumbSize(w, h, DRIVE_PHOTO_THUMB_PX);
-    if (!size.w || !size.h) throw new Error("not readable");
-    const canvas = document.createElement("canvas");
-    canvas.width = size.w; canvas.height = size.h;
-    canvas.getContext("2d").drawImage(src, 0, 0, size.w, size.h);
-    const out = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.72));
-    if (!out) throw new Error("not readable");
-    return out;
-  } finally { done(); }
-}
-
 // The photo viewer, showing drive pictures. lbDrive is null while the viewer
 // shows SharePoint photos (galleryData).
 let lbDrive = null; // { ctx, pictures, i }
@@ -1532,8 +1416,7 @@ async function renderDriveLightbox() {
   const same = () => lbDrive === view && view.pictures[view.i] === f;
   const img = document.getElementById("lbImg");
   document.getElementById("lightbox").setAttribute("aria-label", f.name);
-  const path = drivePhotoThumbPath(view.ctx.projectId, view.ctx.drive, view.ctx.folder, f);
-  img.src = driveThumbUrls.get(path || (view.ctx.drive + "|" + view.ctx.folder + "|" + f.name + "|" + f.size)) || "";
+  img.src = driveThumbs.urls.get(driveThumbs.keyFor(view.ctx, f)) || "";
   const meta = document.getElementById("lbMeta");
   meta.textContent = "";
   meta.appendChild(drivePhotoEl("h3", f.name));
@@ -1552,7 +1435,7 @@ async function renderDriveLightbox() {
   field("Size", formatSize(Number(f.size) || 0));
   field("Picture", (view.i + 1) + " of " + view.pictures.length);
   let url;
-  try { url = await driveFreshUrl(view.ctx, f.name); }
+  try { url = await driveThumbs.freshUrl(view.ctx, f.name); }
   catch (e) {
     if (same()) field("Problem", "The full picture could not be opened: " + e.message).style.color = "var(--red)";
     return;
@@ -1570,22 +1453,15 @@ async function addDrivePhotos(number, drive, folder, files, listing, btn, status
   drivePhotoBusy = true;
   const buttons = Array.from(panel.querySelectorAll("button"));
   buttons.forEach(b => { b.disabled = true; });
-  let current = listing, added = 0;
+  const ctx = { number, drive, folder, listing }; // listing is renewed as its links age
+  let added = 0;
   const failed = [];
   try {
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       status.textContent = "Downloading " + (i + 1) + " of " + files.length + ": " + f.name;
       try {
-        if (Date.now() - current.at > DRIVE_LINK_FRESH_MS) current = await drivePhotoBrowse(number, drive, folder);
-        const hit = (current.files || []).find(x => x.name === f.name);
-        if (!hit) throw new Error("no longer in the drive folder");
-        const res = await fetch(hit.url);
-        if (!res.ok) {
-          const j = await res.json().catch(() => null);
-          throw new Error((j && j.error) || ("the drive answered " + res.status));
-        }
-        const blob = await res.blob();
+        const blob = await driveThumbs.fullBlob(ctx, f);
         const modified = Date.parse(f.modified || "") || Date.now();
         // One at a time into the form, so a failure late in a batch keeps the
         // pictures already downloaded.

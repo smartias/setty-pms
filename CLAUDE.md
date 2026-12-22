@@ -161,6 +161,12 @@ browser (PMS pages) or from the connector (app permissions).
   `projects.view` on that project id, no update or delete). Do not make the
   bucket public or change the path's first segment: the rule reads it. HEIC
   shows "No preview" outside Safari.
+  The listing and preview code is `drivePhotoThumbs.js`
+  (`createDrivePhotoThumbs`, `drivePhotoThumbs.test.mjs`, `?v=` bumped with
+  `DRIVE_PHOTO_THUMBS_VERSION`), shared with `SiteReport.html`: its photo
+  picker has an "Office drive" view, and a picture picked there goes into the
+  report without being uploaded to SharePoint (`pickedPhotoSource = "drive"`).
+  Neither page keeps its own copy of that code (the test fails one that does).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
