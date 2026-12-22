@@ -463,6 +463,9 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     "projectCity:project->>projectCity,projectState:project->>projectState," +
     "buildingCategory:project->>buildingCategory,contractNumber:project->>contractNumber," +
     "primeProjectNumber:project->>primeProjectNumber," +
+    // The number the project's folder carries on the network drive when it is
+    // not its own (drive-browse gate; migration 20261222150000).
+    "driveNumber:project->>driveNumber," +
     // Secondary search fields (projectSearch.ts): folded into `searchExtras`
     // text below and not kept. The directory is ~1 MB across the portfolio,
     // against ~9 MB for the rest of this projection.
@@ -491,7 +494,7 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     prime: r.prime, clientName: r.clientName, projectType: r.projectType,
     projectCity: r.projectCity, projectState: r.projectState,
     buildingCategory: r.buildingCategory, contractNumber: r.contractNumber,
-    primeProjectNumber: r.primeProjectNumber,
+    primeProjectNumber: r.primeProjectNumber, driveNumber: r.driveNumber || "",
     isTaskOrder: r.isTaskOrder === true, taskOrderTermContractId: r.taskOrderTermContractId,
     relatedGroup: r.relatedGroup, relatedRole: r.relatedRole,
     team: r.team ?? null,
@@ -18417,7 +18420,9 @@ app.post("/pms-mcp/drive-browse", async (c) => {
       // The folder must belong to THIS project: a path under another project's
       // folder resolves to that project and is refused here, whoever asks.
       const gate = await azurePathProject(team, folder);
-      if (!gate.ok || !sameProjectNumber(gate.projectNumber, project.projectNumber)) return notFound();
+      // project.driveNumber: the number this project's folder carries on the
+      // drive when it is not its own (migration 20261222150000).
+      if (!gate.ok || !(sameProjectNumber(gate.projectNumber, project.projectNumber) || sameProjectNumber(gate.projectNumber, project.driveNumber))) return notFound();
       const az = await azureCtxForTeam(team, drive);
       if (!az.ok) return c.json({ error: az.error }, 502, DRIVE_BROWSE_CORS);
       let listed;

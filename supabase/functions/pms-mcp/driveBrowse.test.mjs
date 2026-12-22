@@ -82,6 +82,8 @@ test("the route keeps its guards (drift anchors)", () => {
   assert.match(route, /callerStore\.run\(\{ kind: "user", email/, "runs as the signed-in person");
   assert.match(route, /azurePathProject\(team, folder\)/, "applies the project gate");
   assert.match(route, /sameProjectNumber\(gate\.projectNumber, project\.projectNumber\)/, "folder must belong to the asked project");
+  assert.match(route, /sameProjectNumber\(gate\.projectNumber, project\.driveNumber\)/, "or to the number the project's drive folder carries");
+  assert.match(index, /"driveNumber:project->>driveNumber,"/, "the project list carries driveNumber, or the gate above never passes");
   assert.match(route, /by: email/, "links are minted under the person, so the gate re-runs on use");
   assert.ok(route.indexOf("azurePathProject(") < route.indexOf("listDirectory("), "gate runs before the share is read");
   assert.ok(DRIVE_BROWSE_LINK_MINUTES <= 30, "links are short-lived");
