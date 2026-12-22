@@ -116,12 +116,18 @@ browser (PMS pages) or from the connector (app permissions).
   the Outlook and Word panes now use it. The connector still does not. Admin
   onboarding (`grantSpAccess`, `spDrivesToGrant`) invites a new person on the
   three NY libraries plus every enabled region's own library.
-- Where the connector looks for one project's files is `project.fileStorage`
-  ("", `sharepoint`, `drive`, `both`; Overview tab, "Claude searches documents
-  in"). Empty means the region's rule (`pms_regions`): SharePoint, plus the
-  drive when the region has one registered (NY and N:). It only steers the
-  connector's folder walk (`projectStorage.ts`); PMS pages still save to
-  SharePoint.
+- Where the connector looks for one project's files is the region's rule
+  (`pms_regions`): SharePoint, plus the drive when the region has one
+  registered (NY and N:). `project.fileStorage` (`sharepoint`, `drive`, `both`)
+  still overrides it for one project in the connector's folder walk
+  (`projectStorage.ts`), but no page sets it: the Overview tab's selector was
+  removed on 2026-12-22 as unused (1 project of 678 had a value). Do not add
+  it back without a reason; set a value by SQL if one project needs it.
+- The Overview tab is grouped under `OverviewSection` headings (Project,
+  Contracting chain, Contract & fee, Contacts, Files & links; Teams, OneNote &
+  templates is an `OverviewFold`, shut by default). Put a
+  new field in the group it belongs to, not at the end; a setting few projects
+  need goes in a folded `<details>` the way `DriveNumberField` does.
 - Files that are only on a region's network drive show in the PMS as "ghost"
   rows (`caDriveGhost.js`; `pms_ca_drive_files`, `pms_project_drive_folders`,
   refreshed hourly from `pms_documents`). "Show files" on a row lists the
@@ -225,7 +231,7 @@ browser (PMS pages) or from the connector (app permissions).
   SharePoint only to link it.
 - A project whose files sit on the drive under ANOTHER number (a task or
   package filed in the `.00` project's folder) names that number in
-  `project.driveNumber` (Overview tab, "Network drive folder number"; empty =
+  `project.driveNumber` (Overview tab, Files & links, "Network drive folder number"; empty =
   its own). `pms_project_drive_number` (migration 20261222150000) resolves it
   inside `pms_ca_drive_files`, `pms_project_drive_folders` and
   `pms_project_drive_search`, and the drive-browse gate accepts it, so pages
