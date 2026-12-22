@@ -604,7 +604,9 @@ comment; this adds the RESPONSE side of the register (migration
 draft, written by `save_comment_responses` from the review-comment-responses
 skill: a disposition (`comply / partial / clarify / no-change / already-addressed
 / not-in-scope / defer`), the response text, the evidence it rests on, a
-`needsVerify` note, and https-only `docLinks`. `response` /
+`needsVerify` note, and `docLinks` (an https address, or a file on the
+project's network drive passed as `driveId` and stored as `{drive, path}`;
+`docLinkDrive.ts`, same rule as `save_ca_review`). `response` /
 `response_disposition` / `response_by` / `response_at` hold what a signed-in
 person accepted; they are written ONLY by the `pms_qa_finding_set_response`
 RPC from the QA Reviews tab (Accept / Edit & accept / Write response), which

@@ -212,6 +212,15 @@ browser (PMS pages) or from the connector (app permissions).
   `projects.edit`; stores what the chat's Claude saw, calls no model). The
   dialog's "Tag through Claude chat" step builds the request to paste. Both
   ways write the same keys (`photoTagKeyOf` = the page's `drivePhotoTagKey`).
+- A review's reference links (`docLinks` from `save_ca_review` and
+  `save_comment_responses`) are an https address OR a file on the project's
+  drive, stored as `{label, drive, path}` with no `url`
+  (`docLinkDrive.ts`, `docLinkDrive.test.mjs`; the tool takes the file's
+  `az:` id as `driveId` and keeps it only when the path is inside that
+  project). `ReviewDocLink` / `openDriveDocLink` in `SettyPMS.html` open one
+  through drive-browse; the Tracker shows the path. Do not render a stored
+  link any other way, and do not tell people to copy a drive file to
+  SharePoint only to link it.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

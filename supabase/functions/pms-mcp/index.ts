@@ -63,6 +63,8 @@ import {
 import {
   parseDriveBrowseBody, driveBrowseListing, sameProjectNumber, DRIVE_BROWSE_LINK_MINUTES,
 } from "./driveBrowse.ts";
+// Review reference links (docLinks): https, or a file on a region's drive. Pure.
+import { splitDocLinks, docLinksDroppedNote, type DocLinkInput, type DocLinkDrop } from "./docLinkDrive.ts";
 // A Graph 403/404 while resolving a REGION's site is a configuration fact
 // (Sites.Selected grant missing, or the row names the wrong site), not a
 // project problem; regionAccess.ts turns it into the fix. Pure; see its tests.
@@ -1357,6 +1359,26 @@ async function azurePathProject(team: string, relPath: string): Promise<{ ok: tr
   if (String(p.team || "").toUpperCase().trim() !== team) return notFound;
   if (!(await projectRefVisible(String(p.projectNumber)))) return notFound;
   return { ok: true, projectNumber: String(p.projectNumber) };
+}
+
+// The reference links a review may keep for one project (docLinkDrive.ts): an
+// https address as given, or a drive file named by its az: id, kept only when
+// its path is inside THIS project's folder and the caller can see the
+// project. Refused links come back with the reason.
+async function docLinksForProject(input: DocLinkInput[] | undefined, p: any): Promise<{ links: any[]; dropped: DocLinkDrop[] }> {
+  const team = String(p?.team || "").toUpperCase().trim();
+  const { web, drive, dropped } = splitDocLinks(input, team);
+  const links: any[] = [...web];
+  for (const d of drive) {
+    let inside = false;
+    try {
+      const gate = await azurePathProject(team, d.path);
+      inside = gate.ok && sameProjectNumber(gate.projectNumber, p?.projectNumber);
+    } catch { /* reported as refused below */ }
+    if (inside) links.push(d);
+    else dropped.push({ label: d.label, reason: "that drive path is not inside this project's folder" });
+  }
+  return { links, dropped };
 }
 
 // A SharePoint composite id (driveId|itemId) carries no project of its own —
@@ -14312,9 +14334,10 @@ mcp.tool("save_comment_responses", {
       needsVerify: z.string().optional().describe("What a person must confirm before this goes back: a field condition, a post-bid cost consequence, a sub's confirmation on a prime job. Rendered as a warning on the row."),
       docLinks: z.array(z.object({
         label: z.string().describe("Sheet number ('M601'), spec section ('23 21 13') or set name."),
-        url: z.string().describe("SharePoint webUrl (https only; anything else is dropped)."),
+        url: z.string().optional().describe("SharePoint webUrl (https only). Omit for a file that is only on the network drive."),
+        driveId: z.string().optional().describe("For a file that is only on the project's network drive: its az: id from a listing. The PMS opens it for the signed-in person; no copy to SharePoint is needed."),
         kind: z.enum(["set", "sheet", "spec"]).optional(),
-      })).optional().describe("Clickable references for the QA Reviews tab, one per sheet or spec cited in the response."),
+      })).optional().describe("Clickable references for the QA Reviews tab, one per sheet or spec cited in the response. Each needs a url or a driveId."),
     })).min(1).max(QA_RESPONSES_MAX_PER_CALL),
   }),
   handler: async ({ projectNumber, respondingSet, responses }) => {
@@ -14335,6 +14358,7 @@ mcp.tool("save_comment_responses", {
     const now = new Date().toISOString();
     const drafts: any[] = [];
     const failed: Array<{ findingId: number; reason: string }> = [];
+    const linksDropped: DocLinkDrop[] = [];
     for (const r of responses) {
       const id = Math.round(r.findingId);
       const row = byId.get(id);
@@ -14346,9 +14370,11 @@ mcp.tool("save_comment_responses", {
       }
       const text = r.responseText.trim();
       if (!text) { failed.push({ findingId: id, reason: "empty responseText" }); continue; }
-      // Only https links are stored: the QA tab renders them as anchors, and
-      // dropping anything else here means the UI never has to trust a scheme.
-      const links = (r.docLinks ?? []).filter((l) => /^https:\/\//i.test(l.url));
+      // Only https links and drive files inside this project are stored
+      // (docLinkDrive.ts): the QA tab renders the first as anchors and opens
+      // the second through drive-browse, so it never has to trust a scheme.
+      const { links, dropped } = await docLinksForProject(r.docLinks, p);
+      linksDropped.push(...dropped);
       const block = {
         by: who.email, at: now, respondingSet: respondingSet ?? null,
         disposition: r.disposition, responseText: text,
@@ -14368,6 +14394,7 @@ mcp.tool("save_comment_responses", {
     return asText({
       project, savedBy: who.email, respondingSet: respondingSet ?? null, saved: drafts.length, drafts,
       ...(failed.length ? { failed } : {}),
+      ...(linksDropped.length ? { linksNotSaved: docLinksDroppedNote(linksDropped) } : {}),
       note: "Drafts only: each row's ai_response shows in the QA Reviews tab as a suggestion the engineer accepts or edits (that click writes the human response with their name). Nothing was returned to the reviewer and no status moved. A row marked humanResponseExists already carries a person's response; the draft sits beside it and does not replace it. For 'comply' rows whose fix is on the newest revision, update_qa_finding to ready_to_backcheck with the evidence.",
     });
   },
@@ -14509,9 +14536,10 @@ mcp.tool("save_ca_review", {
     })).optional().describe("Cost/scope/coordination red flags. Keep them concrete and grounded in the documents."),
     docLinks: z.array(z.object({
       label: z.string().describe("What the link opens, matching how the review cites it: a sheet number ('M601'), a spec section ('23 21 13'), or the set name."),
-      url: z.string().describe("The document's SharePoint webUrl — from get_current_set (per-sheet webUrl and the set folder's webUrl), search_drawings hits, or find_document (spec book). https only; anything else is dropped."),
+      url: z.string().optional().describe("The document's SharePoint webUrl — from get_current_set (per-sheet webUrl and the set folder's webUrl), search_drawings hits, or find_document (spec book). https only. Omit for a file that is only on the network drive."),
+      driveId: z.string().optional().describe("For a document that is only on the project's network drive (no webUrl): its az: id (itemId, or folderId for a set folder) exactly as the listing returned it. The PMS opens it for the signed-in person without the VPN, so a spec book on the N: drive is linkable as it is; do NOT ask for it to be copied to SharePoint just to link it."),
       kind: z.enum(["set", "sheet", "spec"]).optional().describe("What the link is: the reviewed set's folder, one drawing sheet, or a spec document. Default 'sheet'."),
-    })).optional().describe("Clickable references for the review panel: the reviewed set folder, each cited sheet, the governing spec. The modal renders the set name, sheet chips, and spec sections as links when a label matches."),
+    })).optional().describe("Clickable references for the review panel: the reviewed set folder, each cited sheet, the governing spec. Each needs a url or a driveId. The modal renders the set name, sheet chips, and spec sections as links when a label matches. The result's linksNotSaved names any link that was refused."),
     sheets: z.array(z.string()).max(40).optional().describe("Every drawing sheet the review relied on, e.g. ['M-601 Rev 11','E-610']. Saved as structured links so find_related can answer 'what touched E-610' later."),
     equipmentTags: z.array(z.string()).max(30).optional().describe("Every equipment tag the item covers or the review checked, e.g. ['EF-7','RTU-1']. Saved as structured links, like sheets."),
     rootCause: z.object(ROOT_CAUSE_SHAPE).optional().describe("RFIs: why this RFI was asked and which QA check would have caught it. Pass it on EVERY RFI review: it is how the RFI log feeds the next project's QA review. Internal; never shown to the contractor."),
@@ -14524,10 +14552,12 @@ mcp.tool("save_ca_review", {
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
     const flags = redFlags ?? [];
-    // Only https links are stored: these render as anchors in the RFI/Submittal
-    // modal, and dropping anything else here means the UIs never have to trust
-    // a stored scheme.
-    const links = (docLinks ?? []).filter((l) => /^https:\/\//i.test(l.url));
+    // Only https links and drive files inside this project are stored
+    // (docLinkDrive.ts): the RFI/Submittal modal renders the first as anchors
+    // and opens the second through drive-browse, so the UIs never have to
+    // trust a stored scheme.
+    const { links, dropped: linksDropped } = await docLinksForProject(docLinks, await getProjectById(pid));
+    const linksNotSaved = docLinksDroppedNote(linksDropped);
     const now = new Date().toISOString();
     const fullBlock = {
       by: who.email, at: now,
@@ -14599,6 +14629,7 @@ mcp.tool("save_ca_review", {
         project, type, number: itemNumber, subject: itemSubject, savedBy: who.email,
         merged: true,
         ledger: { mirrored: 0, note: "merge without redFlags — ledger untouched" },
+        ...(linksNotSaved ? { linksNotSaved } : {}),
         note: "Merged into the existing aiReview (fields you passed overwrote their counterparts; everything else preserved). The modal shows it as an accept/dismiss suggestion; the human response/stamp was not changed.",
       });
     }
@@ -14702,6 +14733,7 @@ mcp.tool("save_ca_review", {
     return asText({
       project,
       type, number: itemNumber, subject: itemSubject, savedBy: who.email,
+      ...(linksNotSaved ? { linksNotSaved } : {}),
       redFlags: flags.length, ledger,
       ...(rootCauseResult ? { rootCause: rootCauseResult } : (type === "rfi" ? { rootCauseHint: "No rootCause passed. Tag why this RFI was asked (rootCause, or tag_rfi_root_causes) so the log feeds the next project's QA review." } : {})),
       ...(refs ? { links: refs } : { linksHint: "Pass sheets and equipmentTags so this review's basis is findable later (find_related)." }),

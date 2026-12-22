@@ -1105,11 +1105,18 @@ function caBackloadSeatUrl(kind, projName, projNum){
     "Use the Setty PMS connector and the submittal-rfi-review skill: identify the project by its number, find the filed "+(isRFI?"RFI":"submittal")+" PDF or the transmittal / Procore / Forma notification email in the project, extract the item's number and fields, log it with backload_ca_item, then review it against the current issued set and the governing spec section"+(isRFI?"":" — including reading the submitted cut sheet to confirm the MARKED selection (what's circled/highlighted/checked) against the spec and schedule basis of design")+" and save the suggestion with save_ca_review so it appears here for my sign-off. If you can't find the source, ask me for the item number or the file.",
   ]);
 }
+// A review's references to files on the office drive: { label, drive, path },
+// no url (the connector's docLinkDrive.ts). Shown as a path here.
+function caDriveDocRefs(ai){ return ai&&Array.isArray(ai.docLinks)?ai.docLinks.filter(l=>l&&!l.url&&l.drive&&l.path):[]; }
+function caDriveDocPath(l){ const p=String(l.path||"").replace(/^\/+|\/+$/g,"").replace(/\//g,"\\"); const d=String(l.drive||"").trim(); return /^[A-Za-z]$/.test(d)?d.toUpperCase()+":\\"+p:(d?d+" drive: ":"")+p; }
 function caAiPanelHtml(rec, kind){
   const ai=rec&&rec.aiReview; if(!ai) return "";
   const isRFI=kind==="rfi";
   // Clickable references saved by save_ca_review (https-only, filtered again here).
   const links=Array.isArray(ai.docLinks)?ai.docLinks.filter(l=>l&&/^https:\/\//i.test(l.url)):[];
+  // References to files on the office drive have a path, not an address. The
+  // PMS opens them (drive-browse); this page shows where they are.
+  const driveRefs=caDriveDocRefs(ai);
   const linkFor=(label)=>{const t=String(label||"").toLowerCase();const hit=links.find(l=>{const k=String(l.label||"").toLowerCase();return k&&(t===k||t.startsWith(k+" "));});return hit?hit.url:null;};
   const setUrl=(links.find(l=>l.kind==="set")||{}).url||null;
   let h=`<div id="aiPanel" style="margin:0 18px 4px;border:1px solid var(--accent);border-radius:10px;background:var(--card2);padding:12px 14px">`;
@@ -1150,7 +1157,7 @@ function caAiPanelHtml(rec, kind){
     h+=`<div style="margin-bottom:4px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px"><span class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em">Internal notes — verify before returning</span><button type="button" class="ghost" style="font-size:11px;padding:3px 8px" onclick="caAcceptNotes()">Append to Internal notes</button></div>`+
        `<div class="muted" style="font-size:12px;white-space:pre-wrap;background:var(--card);border-radius:6px;padding:8px 10px">${esc(ai.internalNotes)}</div></div>`;
   }
-  if(links.length) h+=`<div style="font-size:11px;margin-bottom:6px"><span class="muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.05em;font-size:10.5px">References</span> ${links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noreferrer" style="color:var(--accent);text-decoration:none;margin-left:8px">${esc((l.kind==="spec"?"Spec ":"")+l.label)} ↗</a>`).join("")}</div>`;
+  if(links.length||driveRefs.length) h+=`<div style="font-size:11px;margin-bottom:6px"><span class="muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.05em;font-size:10.5px">References</span> ${links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noreferrer" style="color:var(--accent);text-decoration:none;margin-left:8px">${esc((l.kind==="spec"?"Spec ":"")+l.label)} ↗</a>`).join("")}${driveRefs.map(l=>`<span class="muted" style="margin-left:8px" title="${esc("On the office drive: "+caDriveDocPath(l)+". Open this item in the PMS to open the file without the VPN.")}">${esc((l.kind==="spec"?"Spec ":"")+l.label)} (office drive)</span>`).join("")}</div>`;
   if(ai.coverage) h+=`<div class="muted" style="font-size:10.5px;font-style:italic">Coverage: ${esc(ai.coverage)}</div>`;
   h+=`</div>`; return h;
 }
@@ -1375,7 +1382,8 @@ function caAiEmailText(includeInternal){
   if(ai.suggestedResponse) t+="\nSuggested "+(EDIT.kind==="rfi"?"response":"review comments")+":\n"+ai.suggestedResponse+"\n";
   if(EDIT.kind!=="rfi"&&ai.suggestedStamp) t+="\nSuggested stamp: "+ai.suggestedStamp+"\n";
   if(includeInternal&&ai.internalNotes) t+="\nInternal notes - verify before returning:\n"+ai.internalNotes+"\n";
-  if(links.length) t+="\nReferences:\n"+links.map(l=>"  "+(l.kind==="spec"?"Spec ":"")+l.label+": "+l.url).join("\n")+"\n";
+  const refs=links.map(l=>"  "+(l.kind==="spec"?"Spec ":"")+l.label+": "+l.url).concat(caDriveDocRefs(ai).map(l=>"  "+(l.kind==="spec"?"Spec ":"")+l.label+": "+caDriveDocPath(l)));
+  if(refs.length) t+="\nReferences:\n"+refs.join("\n")+"\n";
   return t;
 }
 // Deep link into the main PMS app's item modal (#project:<id>:rfi:<number>) —
