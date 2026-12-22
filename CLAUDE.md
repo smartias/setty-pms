@@ -167,6 +167,9 @@ browser (PMS pages) or from the connector (app permissions).
   `Photos/<date> - Office drive` folder (`saveDrivePhotoToSharePoint`): GET
   first, folders created with `conflictBehavior: "fail"`, an existing file
   of that name is never replaced.
+  The PMS Photos tab has the same button under each drive preview
+  (`saveDrivePictureToSp`, through `ensureSpSubfolder`): same folder, same
+  rules. Keep the two in step.
   The listing and preview code is `drivePhotoThumbs.js`
   (`createDrivePhotoThumbs`, `drivePhotoThumbs.test.mjs`, `?v=` bumped with
   `DRIVE_PHOTO_THUMBS_VERSION`), shared with `SiteReport.html`: its photo

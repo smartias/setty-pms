@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v292-drive-photo-previews";
+    window.__appVersion = "2026-12-22-pms-v293-drive-photo-save-one";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12457,10 +12457,23 @@ function driveThumbPump() {
       .finally(() => { _driveThumbRunning--; driveThumbPump(); });
   }
 }
-function DrivePhotoTile({ ctx, file, root, onOpen, busy }) {
+function DrivePhotoTile({ ctx, file, root, onOpen, busy, project }) {
   const ref = React.useRef(null);
   const [url, setUrl] = useState("");
   const [why, setWhy] = useState("");
+  const [saving, setSaving] = useState("");   // "", "busy", "done"
+  const save = async () => {
+    setSaving("busy");
+    try {
+      const r = await saveDrivePictureToSp(project, ctx, file);
+      setSaving("done");
+      pmsNotice((r.already ? "Already in SharePoint, nothing was changed: " : "Saved to SharePoint: ") + r.where);
+    } catch (e) {
+      setSaving("");
+      pmsNotice("Could not save " + file.name + " to SharePoint. " + String((e && e.message) || e));
+      window.settyReportError?.(e, "saving one drive picture to SharePoint");
+    }
+  };
   useEffect(() => {
     let live = true;
     const start = () => {
@@ -12475,6 +12488,7 @@ function DrivePhotoTile({ ctx, file, root, onOpen, busy }) {
     return () => { live = false; io.disconnect(); };
   }, [file.name, file.size, file.modified, root]);
   return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
     <button ref={ref} type="button" disabled={!!busy} onClick={() => onOpen(file.name)} title={file.name + " (opens in a new tab)"}
       style={{ display: "block", padding: 0, textAlign: "left", font: "inherit", color: "inherit", background: P.card, border: "1px solid " + P.border, borderRadius: 6, overflow: "hidden", cursor: busy ? "wait" : "pointer" }}>
       <div style={{ position: "relative", width: "100%", paddingTop: "100%", background: P.border }}>
@@ -12484,26 +12498,65 @@ function DrivePhotoTile({ ctx, file, root, onOpen, busy }) {
       </div>
       <div style={{ padding: "3px 6px", fontSize: 10, color: P.textDim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{file.name}</div>
     </button>
+    {project && project.projectFolderUrl && (
+      <button type="button" disabled={saving !== ""} onClick={save}
+        title="Copies this one picture into the project's Photos folder in SharePoint. The picture on the drive is not touched."
+        style={{ padding: "3px 4px", fontSize: 10, color: P.textDim, background: "transparent", border: "1px solid " + P.border, borderRadius: 5, cursor: saving ? "default" : "pointer" }}>
+        {saving === "busy" ? "Saving…" : saving === "done" ? "✓ In SharePoint" : "💾 Save to SharePoint"}
+      </button>
+    )}
+    </div>
   );
 }
-function DrivePhotoGrid({ projectNumber, projectId, drive, folder, listing, pictures, onOpen, busy }) {
+// Copies ONE drive picture into the project's SharePoint Photos folder, in
+// "<date> - Office drive" (the date in the drive folder's name, else the
+// file's own date): the same place and rules as the Field Photos page's
+// button. Saved as a JPEG of at most 2400 px (a HEIC is converted); a file of
+// the same name already there is left alone.
+async function saveDrivePictureToSp(project, ctx, file) {
+  if (!project || !project.projectFolderUrl) throw new Error("This project has no SharePoint folder yet (Overview tab).");
+  const thumbs = pmsDriveThumbs();
+  const { driveId } = await resolveSpIdsFor(project);
+  const rootPath = safeDecodeFolderUrl(project.projectFolderUrl.replace(/\/+$/, "").split("/").pop());
+  const pad = n => (n < 10 ? "0" : "") + n;
+  const when = new Date(file.modified || "");
+  const d = isNaN(when) ? new Date() : when;
+  const date = (typeof window.drivePhotoFolderDate === "function" && window.drivePhotoFolderDate(ctx.folder))
+    || (d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()));
+  const full = await thumbs.fullBlob(ctx, file);
+  let out = full, name = String(file.name).replace(/[^a-zA-Z0-9._\- ]/g, "_");
+  try {
+    out = await thumbs.shrink(full, file.name, 2400, 0.8);
+    name = name.replace(/\.[A-Za-z0-9]+$/, "") + ".jpg";
+  } catch (_) { /* not readable here: saved as it is, under its own name */ }
+  const photos = await ensureSpSubfolder(driveId, rootPath, "Photos");
+  const sub = date + " - Office drive";
+  const folder = await ensureSpSubfolder(driveId, photos, sub);
+  const at = "/drives/" + driveId + "/root:/" + encodeSpPath(folder + "/" + name);
+  const where = "Photos / " + sub + " / " + name;
+  if ((await graphFetch("GET", at + "?$select=id"))?.id) return { already: true, where };
+  const saved = await graphFetch("PUT", at + ":/content", new Uint8Array(await out.arrayBuffer()));
+  if (!saved?.id) throw new Error("SharePoint did not confirm the save.");
+  return { already: false, where };
+}
+function DrivePhotoGrid({ projectNumber, projectId, project, drive, folder, listing, pictures, onOpen, busy }) {
   const [root, setRoot] = useState(null);
   // One object per folder: the shared code renews its listing as links age.
   const ctx = React.useMemo(() => ({ number: projectNumber, drive, folder, listing, projectId }), [projectNumber, drive, folder, projectId, listing]);
   return (
     <div style={{ margin: "4px 0 6px" }}>
       <div style={{ fontSize: 11, color: P.textDim, marginBottom: 4 }}>
-        {pictures.length} picture{pictures.length === 1 ? "" : "s"}. They stay on the drive: only a small preview of each is kept. Click one to open it.
+        {pictures.length} picture{pictures.length === 1 ? "" : "s"}. They stay on the drive: only a small preview of each is kept. Click one to open it, or save a copy of one to SharePoint.
       </div>
       <div ref={setRoot} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))", gap: 6, maxHeight: 460, overflowY: "auto", padding: 2 }}>
-        {root && pictures.map(f => <DrivePhotoTile key={f.name} ctx={ctx} file={f} root={root} onOpen={onOpen} busy={busy} />)}
+        {root && pictures.map(f => <DrivePhotoTile key={f.name} ctx={ctx} file={f} root={root} onOpen={onOpen} busy={busy} project={project} />)}
       </div>
     </div>
   );
 }
 // previews: show the folder's pictures as thumbnails (needs projectId, which
 // the preview bucket's access rule reads). Other files stay as rows.
-function DriveFolderFiles({ projectNumber, drive, folder, startOpen, previews, projectId }) {
+function DriveFolderFiles({ projectNumber, drive, folder, startOpen, previews, projectId, project }) {
   const [open, setOpen] = useState(!!startOpen);
   const [listing, setListing] = useState(null);
   const [error, setError] = useState("");
@@ -12569,11 +12622,11 @@ function DriveFolderFiles({ projectNumber, drive, folder, startOpen, previews, p
                 style={{ cursor: "pointer", fontSize: 12, color: P.text }}>
                 {subOpen[sf.name] ? "▾" : "▸"} 📁 {sf.name}
               </span>
-              {subOpen[sf.name] && <DriveFolderFiles projectNumber={projectNumber} drive={drive} folder={sf.folder} startOpen={true} previews={previews} projectId={projectId} />}
+              {subOpen[sf.name] && <DriveFolderFiles projectNumber={projectNumber} drive={drive} folder={sf.folder} startOpen={true} previews={previews} projectId={projectId} project={project} />}
             </div>
           ))}
           {listing && pictures.length > 0 && (
-            <DrivePhotoGrid projectNumber={projectNumber} projectId={projectId} drive={drive} folder={folder}
+            <DrivePhotoGrid projectNumber={projectNumber} projectId={projectId} project={project} drive={drive} folder={folder}
               listing={listing} pictures={pictures} onOpen={openFile} busy={busy} />
           )}
           {listing && listing.files.filter(f => pictures.indexOf(f) === -1).map(f => (
@@ -12907,7 +12960,7 @@ function DriveFolderGhosts({ project, areas, title, hint, top, liveOnly, inGrid,
                 </div>
                 <Btn small variant="ghost" onClick={() => copy(path)}>{copied === path ? "✓ Copied" : "📋 Copy path"}</Btn>
               </div>
-              <DriveFolderFiles projectNumber={number} drive={r.drive} folder={r.folder} previews={!!previews} projectId={project && project.id} />
+              <DriveFolderFiles projectNumber={number} drive={r.drive} folder={r.folder} previews={!!previews} projectId={project && project.id} project={previews ? project : null} />
               </div>
             );
           })}
