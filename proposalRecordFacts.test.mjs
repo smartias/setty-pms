@@ -46,3 +46,30 @@ test("facts for fields still on the new-project default start ticked", () => {
   assert.ok(page.includes("const untouched = blank(current) || (dflt !== undefined && current === dflt);"), "pre-tick rule changed");
   assert.ok(page.includes("if (blank(proposed) || proposed === current) return;"), "a fact that already matches the record should not be listed");
 });
+
+test("both prompts ask for the people and dates, with the same rule", () => {
+  // The rule is one sentence in two files; compare it with the page's string escapes removed.
+  const pageRule = page.match(/"- People and dates for the project record \(([^\n]*?)\): I review these too, so report ([^\n]*)",\r?\n/);
+  const edgeRule = edge.match(/- People and dates for the project record \(([^\n]*?)\): the PM reviews these too, so report ([^\n]*)\n/);
+  assert.ok(pageRule && edgeRule, "rule not found in both prompts");
+  assert.equal(pageRule[1], edgeRule[1]);
+  assert.equal(pageRule[2].replace(/\\"/g, '"'), edgeRule[2]);
+  for (const key of ["prime", "proposalDueDate", "anticipatedStartDate", "scheduleDates"]) {
+    assert.ok(page.includes('\\"' + key + '\\": '), "app schema lacks " + key);
+    assert.ok(edge.includes('"' + key + '": '), "edge schema lacks " + key);
+  }
+});
+
+test("the import offers owner, prime, due date and start date, and only full dates", () => {
+  assert.ok(page.includes('firm("owner", "Owner / agency", dp.owner);'));
+  assert.ok(page.includes('firm("prime", "Prime", dp.prime);'));
+  assert.ok(page.includes('add("proposalDueDate", "Proposal due", due, project.proposalDueDate);'));
+  assert.ok(page.includes('if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);'), "a new start date must rebuild the schedule, not be written as a bare field");
+  const src = page.match(/function rfpDate\(v\) \{[\s\S]*?\n  \}/);
+  assert.ok(src, "rfpDate not found");
+  const rfpDate = new Function(src[0].replace(/\r/g, "") + "; return rfpDate;")();
+  assert.equal(rfpDate("2027-03-15"), "2027-03-15");
+  for (const bad of ["", null, "March 2027", "2027-03", "2027-02-30", "2027-13-01", "1999-01-01", "03/15/2027", "TBD"]) {
+    assert.equal(rfpDate(bad), "", String(bad));
+  }
+});

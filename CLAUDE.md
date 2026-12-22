@@ -126,7 +126,7 @@ browser (PMS pages) or from the connector (app permissions).
 - Project tabs: `TAB_GROUPS` is the awarded layout. A pipeline project gets
   `tabGroupsFor(project)`, which moves Scope and Fee Calculator into one
   "Proposal" section whose sub-tab row is the step strip (`ProposalSteps`:
-  Scope, Fee, Finalize, Send). The strip stores nothing: `proposalProgress`
+  Read the RFP, Scope, Fee, Finalize, Send). The strip stores nothing: `proposalProgress`
   reads `scopeContent`, `proposalFeeData`, `proposalFinalized` and the status.
   Tab names are keys (deep links, `tab === "..."`): regroup, never rename.
 - The Overview tab is grouped under `OverviewSection` headings (Project,
@@ -456,6 +456,14 @@ browser (PMS pages) or from the connector (app permissions).
 - The drafting rules live in TWO places that must stay in sync:
   `buildClaudeDraftPrompt` (SettyPMS.html) and
   `supabase/functions/proposal-draft/index.ts`.
+- Facts the draft reads from the RFP for the project record (`draft.project`:
+  address, area, category, type, construction cost, and since 2026-12-22
+  owner, prime, client, `proposalDueDate`, `anticipatedStartDate`,
+  `scheduleDates`) are offered as tick boxes in the import preview
+  (`buildRecordFields`); nothing is written unticked. A start date goes through
+  `projectWithRebuiltSchedule`, never as a bare field. A firm not in the
+  company directory starts unticked. `scheduleDates` only land in the Internal
+  Notes box. `proposalRecordFacts.test.mjs` fails if the two prompts differ.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are

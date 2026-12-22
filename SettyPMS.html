@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v307-proposal-section-steps";
+    window.__appVersion = "2026-12-22-pms-v307-proposal-steps-rfp-facts";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -25341,14 +25341,17 @@ function proposalProgress(project) {
   return { words, fee, approvedAt: fin ? (fin.at || "") : "", approved: !!fin, sent: project.status === "Proposal Submitted" };
 }
 
-// The Proposal section's own sub-tab row: the two pages as steps 1 and 2 with
-// what is in them, then the two things that happen on the Scope page (approve,
-// send) as steps 3 and 4. Steps 3 and 4 are not pages; clicking one opens
-// Scope, where those buttons are.
-function ProposalSteps({ project, tab, tabs, onGo }) {
+// The Proposal section's own sub-tab row. Scope and Fee are the two pages;
+// the dashed steps are not pages: "Read the RFP" opens the Scope page's
+// Generate Draft panel, Finalize and Send open Scope, where those buttons are.
+function ProposalSteps({ project, tab, tabs, onGo, onStartFromRfp }) {
   const pr = proposalProgress(project);
   const showFee = tabs.includes("Fee Calculator");
+  const drafted = (project.scopeAuditLog || []).filter(e => e && (e.action === "ai-import" || e.action === "ai-generate")).slice(-1)[0];
   const steps = [
+    { key: "rfp", label: "Read the RFP", go: "Scope", rfp: true, done: !!drafted,
+      sub: drafted ? "draft imported" + (drafted.date ? " " + new Date(drafted.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "") : "optional: Claude drafts it",
+      title: "Claude reads the RFP, drafts the scope and fills in the address, owner, prime, due date, start date, area and construction cost for you to check. Opens the Generate Draft panel on the Scope page." },
     { key: "scope", label: "Scope", go: "Scope", page: true, done: pr.words > 0,
       sub: pr.words > 0 ? pr.words.toLocaleString() + " words" : "not started",
       title: "Write the scope, deliverables, cover letter, terms and rates" },
@@ -25370,7 +25373,7 @@ function ProposalSteps({ project, tab, tabs, onGo }) {
         return (
           <React.Fragment key={st.key}>
             {i > 0 && <span aria-hidden="true" style={{ alignSelf: "center", color: P.textDim, fontSize: 13, padding: "0 2px" }}>›</span>}
-            <button onClick={() => onGo(st.go)} title={st.title}
+            <button onClick={() => (st.rfp && onStartFromRfp ? onStartFromRfp() : onGo(st.go))} title={st.title}
               aria-current={isActive ? "page" : undefined}
               style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px 6px 8px", background: isActive ? P.accent : "transparent", border: st.page ? "1px solid transparent" : `1px dashed ${pAlpha(P.textMuted, 40)}`, borderRadius: 6, color: isActive ? "#fff" : P.text, cursor: "pointer", textAlign: "left" }}>
               <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 11, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700,
@@ -25671,6 +25674,9 @@ function showProjectUpdateBanner(version, updatedBy) {
 }
 
 function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, clients, staff, onAddClient, onUpdateClient, onAddStaff, projects, onNavigateToProject }) {
+  // Bumped by the Proposal strip's "Read the RFP" step; ScopeView opens its
+  // Generate Draft panel and sets it back to 0.
+  const [rfpDraftSignal, setRfpDraftSignal] = useState(0);
   const [tab, setTab] = useState(() => {
     // An item deep link (#project:<id>:rfi:<number>) lands on the right tab;
     // the RFIs/Submittals view then opens the item's modal and clears the stash.
@@ -26478,7 +26484,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	              )}
 	            </div>
 	            {/* Sub-tab row — only when the active section has more than one tab */}
-	            {isProposalGroup && <ProposalSteps project={project} tab={tab} tabs={currentGroup.visibleTabs} onGo={setTab} />}
+	            {isProposalGroup && <ProposalSteps project={project} tab={tab} tabs={currentGroup.visibleTabs} onGo={setTab}
+	              onStartFromRfp={() => { setTab("Scope"); setRfpDraftSignal(n => n + 1); }} />}
 	            {hasSubTabs && !isProposalGroup && (
 	              <div role="navigation" aria-label={currentGroup.name + " pages"}
 	                style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 20, padding: "8px 10px", background: pAlpha(P.accentLight, 9), borderRadius: "0 0 8px 8px" }}>
@@ -26691,7 +26698,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Team" && <TeamView project={project} onChange={onUpdate} staff={staff} onAddStaff={onAddStaff} />}
         {tab === "Directory" && <ProjectDirectoryView project={project} onChange={onUpdate} clients={clients} />}
         {tab === "QA Reviews" && <ProjectQAReviewsView project={project} onChange={onUpdate} />}
-        {tab === "Scope" && <ScopeView project={project} onChange={onUpdate} clients={clients} staff={staff} />}
+        {tab === "Scope" && <ScopeView project={project} onChange={onUpdate} clients={clients} staff={staff} openDraftSignal={rfpDraftSignal} onDraftSignalHandled={() => setRfpDraftSignal(0)} />}
         {tab === "Gantt" && <GanttView project={project} />}
         {tab === "Timeline" && <TimelineView project={project} />}
         {tab === "Notes" && <NotesView project={project} onChange={onUpdate} />}
@@ -32729,7 +32736,7 @@ function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClos
   );
 }
 
-function ScopeView({ project, onChange, clients = [], staff = [] }) {
+function ScopeView({ project, onChange, clients = [], staff = [], openDraftSignal = 0, onDraftSignalHandled }) {
   // One ref per box. `editorRef` is kept as a name for the dozens of toolbar
   // helpers below: it resolves to whichever box was focused last, so bold,
   // lists, indent and paste all act on the box you are actually in.
@@ -33055,7 +33062,48 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
     add("projectType", "Project type", ptype || "", project.projectType, "Drives the fee curve and discipline percentages.", "Type II New Construction");
     const cost = parseNum(dp.constructionBudget);
     if (cost && cost >= 10000) add("manualConstructionCost", "Construction cost", Math.round(cost), project.manualConstructionCost, "Overrides SF × Cost/SF in the fee calculator.");
+    // Firms. A name the company directory already has is written the
+    // directory's way; one it does not have is offered as the RFP wrote it and
+    // says so and starts unticked, because a second spelling of one firm splits
+    // its projects.
+    const firm = (key, label, raw) => {
+      const name = String(raw || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!name || /^setty\b/i.test(name)) return;
+      const hit = (clients || []).find(c => String((c && c.name) || "").trim().toLowerCase() === name.toLowerCase());
+      add(key, label, hit ? hit.name : name, project[key], hit ? "" : "Not in the company directory: tick it only if the spelling is right.");
+      const last = out[out.length - 1];
+      if (!hit && last && last.key === key) last.apply = false;
+    };
+    firm("owner", "Owner / agency", dp.owner);
+    firm("prime", "Prime", dp.prime);
+    if (isPipeline(project)) firm("clientName", "Client (hires Setty)", dp.client);
+    const due = rfpDate(dp.proposalDueDate);
+    if (due) add("proposalDueDate", "Proposal due", due, project.proposalDueDate);
+    // A pipeline project's start date is an estimate (award resets it), so the
+    // RFP's date starts ticked there; on any other project it starts unticked.
+    const start = rfpDate(dp.anticipatedStartDate);
+    if (start && start !== project.startDate) {
+      out.push({ key: "startDate", label: "Start date", proposed: start, current: project.startDate || "",
+        note: "Rebuilds the phase and milestone dates from this day.", apply: isPipeline(project) && !project.feeScheduleFinalized });
+    }
     return out;
+  }
+  // A full calendar date from a draft, or "". Anything else (a month, "TBD",
+  // a year outside 2015-2045) is dropped, never guessed at.
+  function rfpDate(v) {
+    const t = String(v == null ? "" : v).trim();
+    const m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return "";
+    const d = new Date(t + "T00:00:00");
+    if (isNaN(d.getTime()) || d.getMonth() + 1 !== Number(m[2]) || d.getDate() !== Number(m[3])) return "";
+    return Number(m[1]) >= 2015 && Number(m[1]) <= 2045 ? t : "";
+  }
+  // Other dated items the RFP gives. They are shown in the import preview and
+  // kept in the Internal Notes box; nothing reschedules phases from them.
+  function rfpScheduleDates(dp) {
+    return (Array.isArray((dp || {}).scheduleDates) ? dp.scheduleDates : [])
+      .map(x => ({ label: String((x && x.label) || "").replace(/\s+/g, " ").trim().slice(0, 120), date: rfpDate(x && x.date) }))
+      .filter(x => x.label && x.date).slice(0, 30);
   }
   function buildDraftImport(text, lib) {
     let d;
@@ -33211,8 +33259,12 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
       const s = String(n || "").trim();
       return /^\s*</.test(s) ? clean(s) : (s ? "<p>" + s.replace(/</g, "&lt;") + "</p>" : "");
     }).filter(Boolean).join("");
-    if (internalNotes) {
-      sections.internal = "<p><strong>AI draft notes, " + new Date().toISOString().slice(0, 10) + "</strong></p>" + internalNotes;
+    const scheduleDates = rfpScheduleDates(d.project);
+    const datesHtml = scheduleDates.length
+      ? "<p><strong>Schedule dates in the RFP</strong></p><ul>" + scheduleDates.map(x => "<li>" + x.label.replace(/&/g, "&amp;").replace(/</g, "&lt;") + ": " + x.date + "</li>").join("") + "</ul>"
+      : "";
+    if (internalNotes || datesHtml) {
+      sections.internal = "<p><strong>AI draft notes, " + new Date().toISOString().slice(0, 10) + "</strong></p>" + internalNotes + datesHtml;
     }
     const html = composeScopeHtml(sections);
     if (!html) throw new Error("The draft produced no content. Check that it has understanding, approach, or clauses.");
@@ -33233,6 +33285,7 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
       openItemCount: openItems.length,
       alternateCount: alternates.length,
       hasInternalNotes: !!internalNotes,
+      scheduleDates,
       unknownKeys,
       disciplineDropped,
       primeDropped,
@@ -33343,6 +33396,7 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
       "- Project record facts (project.address, city, state, squareFootage, buildingCategory, projectType, constructionBudget): I review these and apply them to the project record, so report only what the RFP or teaming email states. Use null (or \"\" for text) for anything not stated; never estimate, never infer a square footage from a budget or the reverse. address is the street address only, city is the city, state is the two-letter code. squareFootage is a number: the gross area of the work in this proposal's scope (if the RFP gives several buildings or areas, use the one Setty's scope covers, or null and say why in flaggedForReview). constructionBudget is a number in dollars (construction cost only, not total project cost or A/E fee), or null; if the RFP gives a range, use null and note the range in understanding. buildingCategory is the kind of building and sets the cost per square foot; it must be exactly one of: " + Object.keys(RS_MEANS_COST_PER_SF).map(t => '"' + t + '"').join(", ") + ", or null (a college or university building is \"University\"; if none fits or the RFP covers several kinds, use null and say so in internalNotes). projectType must be exactly one of: " + PROJECT_TYPES.map(t => '"' + t + '"').join(", ") + ", or null. If the RFP does not make the type clear, use null and say so in internalNotes.",
       "- Do not set {{DISCIPLINE_LIST}}, {{DISCIPLINE_ABBR}} or {{DISCIPLINE_MEP}}: the PMS fills them from the project.",
       "- HTML fields allow only p, h3, ul, ol, li, strong, em, u, br.",
+      "- People and dates for the project record (project.owner, prime, client, proposalDueDate, anticipatedStartDate, scheduleDates): I review these too, so report only what the RFP or teaming email states, \"\" when it is not stated, never a guess. owner is the building owner or agency. prime is the firm Setty would work under when Setty is a subconsultant (\"\" when Setty is the prime). client is the firm that would hire Setty. Give each firm's name as the document writes it, with no contact person. proposalDueDate is the date the proposal or fee is due and anticipatedStartDate is the stated design start or notice-to-proceed date: both are \"YYYY-MM-DD\", and \"\" unless the document gives a full calendar date (a month with no day, a duration, or \"two weeks after award\" is not a date: put it in openItems or understanding). Every other dated schedule item the document gives (design submissions, bid date, construction start and completion) goes in scheduleDates as { \"label\": \"\", \"date\": \"YYYY-MM-DD\" }, in the document's order; [] when it gives none.",
       "- Uncertainty is data: anything you could not map, verify or understand goes in flaggedForReview with a one-line reason.",
       "- internalNotes is for our team only and is never sent to the client: record the thinking behind the scope. What you assumed and why, which clauses you picked or skipped and the reason, what I adjusted during our back-and-forth (before and after), and anything a colleague picking this up later should know. Keep it a compact bulleted list.",
       "",
@@ -33350,7 +33404,7 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
       "{",
       "  \"schemaVersion\": 1,",
       "  \"kind\": \"proposal-draft\",",
-      "  \"project\": { \"name\": \"\", \"client\": \"\", \"owner\": \"\", \"location\": \"\", \"rfpReference\": \"\", \"constructionBudget\": null, \"address\": \"\", \"city\": \"\", \"state\": \"\", \"squareFootage\": null, \"buildingCategory\": null, \"projectType\": null },",
+      "  \"project\": { \"name\": \"\", \"client\": \"\", \"owner\": \"\", \"prime\": \"\", \"location\": \"\", \"rfpReference\": \"\", \"proposalDueDate\": \"\", \"anticipatedStartDate\": \"\", \"scheduleDates\": [], \"constructionBudget\": null, \"address\": \"\", \"city\": \"\", \"state\": \"\", \"squareFootage\": null, \"buildingCategory\": null, \"projectType\": null },",
       "  \"understanding\": \"<p>HTML</p>\",",
       "  \"approach\": \"<p>HTML</p>\",",
       "  \"clauses\": [ { \"key\": \"inc-predesign-visit\", \"params\": { \"VISIT_COUNT\": \"Two (2)\" } } ],",
@@ -33400,6 +33454,12 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
       })
       .catch(() => setGenNote("The prompt is too long for a link and the clipboard was blocked: use 📋 Copy prompt, then paste it into claude.ai/new."));
   }
+  // The "Read the RFP" step of the Proposal strip asks for the panel to be open.
+  React.useEffect(() => {
+    if (!openDraftSignal) return;
+    if (!showGenerate && !scopeLocked) toggleGeneratePanel();
+    if (onDraftSignalHandled) onDraftSignalHandled();
+  }, [openDraftSignal]);
   async function toggleGeneratePanel() {
     const opening = !showGenerate;
     setShowGenerate(opening);
@@ -33492,13 +33552,17 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
     // Record facts the PM ticked in the preview. Untouched fields keep their value.
     const recPatch = {};
     const recApplied = [];
+    let newStart = "";
     (importParsed.recordFields || []).forEach(f => {
       if (!f.apply) return;
-      recPatch[f.key] = f.proposed;
+      // The start date is not a plain field: phases and milestones hang off it.
+      if (f.key === "startDate") newStart = f.proposed; else recPatch[f.key] = f.proposed;
       recApplied.push(f.label);
     });
     if (recApplied.length) entry.note += " · record updated: " + recApplied.join(", ");
-    onChange({ ...project, ...snapshotSections(), ...recPatch, proposalAlternates: nextAlts, scopeAuditLog: [...auditLog, entry] });
+    let nextProject = { ...project, ...snapshotSections(), ...recPatch, proposalAlternates: nextAlts, scopeAuditLog: [...auditLog, entry] };
+    if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);
+    onChange(nextProject);
     setWc(countScopeWords());
     setShowImport(false); setImportParsed(null);
     genFromAIRef.current = false;
@@ -34480,6 +34544,9 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
                     <li>Suggested fee phase split ({r.phasePctTotal}%{r.phasePctTotal !== 100 ? ", does not sum to 100" : ""}): {r.suggestedPhases.map(p => p.name + " " + p.pct + "%").join(", ")} <span style={{ color: P.textDim }}>(apply manually in the Fee Calculator)</span></li>
                   )}
                   {r.basisOfFeeNote && <li>Basis-of-fee note: <em>{r.basisOfFeeNote}</em> <span style={{ color: P.textDim }}>(for the fee page, not inserted into the scope)</span></li>}
+                  {(r.scheduleDates || []).length > 0 && (
+                    <li>Schedule dates in the RFP: {r.scheduleDates.map(x => x.label + " " + fmtDate(x.date)).join("; ")} <span style={{ color: P.textDim }}>(kept in the Internal Notes box; set phase dates yourself on the Schedule tab)</span></li>
+                  )}
                 </ul>
                 {(importParsed.recordFields || []).length > 0 && (
                   <div style={{ border: "1px solid " + P.border, borderRadius: 6, padding: "8px 12px", marginBottom: 8 }}>
@@ -34490,8 +34557,8 @@ function ScopeView({ project, onChange, clients = [], staff = [] }) {
                         <input type="checkbox" checked={!!f.apply} disabled={scopeLocked}
                           onChange={e => { const on = e.target.checked; setImportParsed(prev => prev && ({ ...prev, recordFields: prev.recordFields.map(x => x.key === f.key ? { ...x, apply: on } : x) })); }} />
                         <span style={{ minWidth: 120, fontWeight: 600 }}>{f.label}</span>
-                        <span>{typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : f.proposed}</span>
-                        {f.current ? <span style={{ color: P.yellow }}>(replaces {typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current) : typeof f.current === "number" ? f.current.toLocaleString() : f.current})</span> : null}
+                        <span>{typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate") ? fmtDate(f.proposed) : f.proposed}</span>
+                        {f.current ? <span style={{ color: P.yellow }}>(replaces {typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current) : typeof f.current === "number" ? f.current.toLocaleString() : (f.key === "startDate" || f.key === "proposalDueDate") ? fmtDate(f.current) : f.current})</span> : null}
                         {f.note ? <span style={{ color: P.textDim }}>{f.note}</span> : null}
                       </label>
                     ))}
