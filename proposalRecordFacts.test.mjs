@@ -46,3 +46,59 @@ test("facts for fields still on the new-project default start ticked", () => {
   assert.ok(page.includes("const untouched = blank(current) || (dflt !== undefined && current === dflt);"), "pre-tick rule changed");
   assert.ok(page.includes("if (blank(proposed) || proposed === current) return;"), "a fact that already matches the record should not be listed");
 });
+
+test("both prompts ask for the people and dates, with the same rule", () => {
+  // The rule is one sentence in two files; compare it with the page's string escapes removed.
+  const pageRule = page.match(/"- People and dates for the project record \(([^\n]*?)\): I review these too, so report ([^\n]*)",\r?\n/);
+  const edgeRule = edge.match(/- People and dates for the project record \(([^\n]*?)\): the PM reviews these too, so report ([^\n]*)\n/);
+  assert.ok(pageRule && edgeRule, "rule not found in both prompts");
+  assert.equal(pageRule[1], edgeRule[1]);
+  assert.equal(pageRule[2].replace(/\\"/g, '"'), edgeRule[2]);
+  for (const key of ["prime", "rfpReference", "rfpDate", "proposalDueDate", "anticipatedStartDate", "scheduleDates"]) {
+    assert.ok(page.includes('\\"' + key + '\\": '), "app schema lacks " + key);
+    assert.ok(edge.includes('"' + key + '": '), "edge schema lacks " + key);
+  }
+});
+
+test("the import offers owner, prime, due date and start date, and only full dates", () => {
+  assert.ok(page.includes('firm("owner", "Owner / agency", dp.owner);'));
+  assert.ok(page.includes('firm("prime", "Prime", dp.prime);'));
+  assert.ok(page.includes('add("rfpReference", "RFP / RFQ",'), "the RFP's name is not offered");
+  assert.ok(page.includes('updateField("rfpReference", e.target.value)') && page.includes('updateField("rfpDate", e.target.value)'), "Overview lacks the RFP fields");
+  assert.ok(page.includes('add("proposalDueDate", "Proposal due", due, project.proposalDueDate);'));
+  assert.ok(page.includes('if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);'), "a new start date must rebuild the schedule, not be written as a bare field");
+  const src = page.match(/function rfpDate\(v\) \{[\s\S]*?\n  \}/);
+  assert.ok(src, "rfpDate not found");
+  const rfpDate = new Function(src[0].replace(/\r/g, "") + "; return rfpDate;")();
+  assert.equal(rfpDate("2027-03-15"), "2027-03-15");
+  for (const bad of ["", null, "March 2027", "2027-03", "2027-02-30", "2027-13-01", "1999-01-01", "03/15/2027", "TBD"]) {
+    assert.equal(rfpDate(bad), "", String(bad));
+  }
+});
+
+test("an RFP date that ends a phase pins it, and a rebuild keeps the pin", () => {
+  assert.ok(page.includes('nextProject = projectWithSyncedPhaseEnd(nextProject, pe.id, pe.date);'), "phase ends must go through projectWithSyncedPhaseEnd");
+  assert.ok(page.includes('if (!project.feeScheduleFinalized) {'), "phase ends are offered only before the fee schedule is locked");
+  assert.ok(page.includes('endDate: ph.endDateManual && ph.endDate ? ph.endDate : edStr'), "buildSchedule must keep a pinned phase end");
+});
+
+test("buildSchedule: a pinned phase end survives, the other phases are unchanged", () => {
+  const src = page.replace(/\r/g, "");
+  const grab = (re) => { const m = src.match(re); assert.ok(m, "not found: " + re); return m[0]; };
+  const code = [
+    grab(/const PHASE_DURATIONS_WD = \{[^}]*\};/),
+    grab(/function addWorkDays\([\s\S]*?\n\}/),
+    grab(/function buildSchedule\([\s\S]*?\n\}/),
+  ].join("\n");
+  const buildSchedule = new Function(code + "; return buildSchedule;")();
+  const phases = [
+    { code: "SD", billable: true, fee: 10 },
+    { code: "DD", billable: true, fee: 10 },
+  ];
+  const plain = buildSchedule("2027-03-01", phases);
+  const pinned = buildSchedule("2027-03-01", [{ ...phases[0], endDate: "2027-05-14", endDateManual: true }, phases[1]]);
+  assert.equal(pinned[0].endDate, "2027-05-14");
+  assert.equal(pinned[0].startDate, plain[0].startDate);
+  assert.deepEqual(pinned[1], plain[1]);
+  assert.notEqual(plain[0].endDate, "2027-05-14");
+});
