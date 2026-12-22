@@ -1758,6 +1758,47 @@ One call labels one picture; the page loops.
 - The connector does not fetch the picture itself, so it cannot prove the image
   matches the key. Tags are a finding aid, not a record.
 
+### Tagging from a Claude chat (no API key)
+
+The button's route needs the `ANTHROPIC_API_KEY` secret. Without it the route
+answers 503 `notConfigured` before any work and the page stops the run. The
+other way in needs no key: the Claude a person is talking to does the looking.
+
+- `photo_tagging_plan { projectNumber }` lists the project's photo folders
+  (SharePoint `Photos/*`, the drive's photo sessions) with the `folderUrl` /
+  `folderId` for `view_photos`, the fixed tag list and the steps.
+- `view_photos { ..., untaggedOnly: true }` leaves out tagged photos and gives
+  each shown photo's `itemId`.
+- `save_photo_tags { projectNumber, photos: [{ itemId, description, tags,
+  discipline, nameplate }] }` stores up to 24 per call with `model:
+  "claude-chat"`. The caller must be signed in with `projects.edit`; each
+  photo must sit in that project's SharePoint or drive folder; tags are checked
+  by the same `parsePhotoTagReply`; the key is the button's key
+  (`photoTagKeyOf`). Saving again replaces a photo's tags.
+- The PMS dialog's "Tag through Claude chat" step only builds the request text
+  for the person to paste; it sends nothing.
+
+### Where the tags are read
+
+- `search_field_photos` with a `query` also returns `taggedPhotos`: single
+  photos whose tags, description, nameplate text, file or folder name hold
+  every word of the query, best 40. With `project` it searches that record
+  and the siblings listed with it; without, every project the caller may see.
+- `get_ca_review_packet` adds `fieldPhotos`: up to 8 tagged photos of the
+  item's project that carry a tag its text names (from the fixed list) or show
+  an equipment mark in it (`AHU-1`, `RTU-2`), each with why it matched.
+- `get_qa_review_packet` adds `fieldPhotos`: how many photos are tagged, by
+  discipline and by most common tag. A QA review has no single question, so it
+  gets the coverage and searches for itself.
+- A hit carries `itemId` for `view_photos` when it can be worked out: the
+  project's SharePoint library plus the item id, or the drive whose label
+  reproduces the folder hash in the key (`driveLabelForTag`). It always
+  carries the folder and file name.
+- All three read through `visiblePhotoTagRows`, which drops rows of projects
+  the caller may not see before anything is matched. Rules in
+  `photoTagSearch.ts` (`photoTagSearch.test.mjs`). Nothing here calls Claude
+  or writes.
+
 ## Raw file access (`download_document` / `upload_document`, 1.19.0)
 
 Every tool result is text on the way into the model, so `read_document` on an

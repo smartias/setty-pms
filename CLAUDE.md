@@ -195,13 +195,23 @@ browser (PMS pages) or from the connector (app permissions).
   migration 20261222140100): the permission tables are keyed by number, and a
   record id handed to `pms_has_cap` silently ignores per-project rules. Each call is paid,
   so never loop it without a person choosing the folders first. The PMS Photos tab's "🏷 Tag photos" button (`TagPhotosDialog` in
-  `SettyPMS.html`, `photoTagsButton.test.mjs`) is the only caller: the person
+  `SettyPMS.html`, `photoTagsButton.test.mjs`) is the only caller of that route: the person
   picks folders (none ticked to start), sees the count and a warning, ticks
   "I understand", and only then are photos sent, two at a time, at most
   `PHOTO_TAG_RUN_MAX` (300) per press; already-tagged photos are skipped. The
   browser makes the small JPEG (so a HEIC can be tagged). The tab's search box
-  and the lightbox read `pms_photo_tags` directly. The connector's photo
-  search does not use the tags yet.
+  and the lightbox read `pms_photo_tags` directly. The connector reads the tags in
+  three places, all through `visiblePhotoTagRows` (`photoTagSearch.ts`):
+  `search_field_photos` (`taggedPhotos`), `get_ca_review_packet` and
+  `get_qa_review_packet` (`fieldPhotos`). The route needs the
+  `ANTHROPIC_API_KEY` function secret, which production does not have (the
+  user chose on 2026-12-02 and again on 2026-12-22 that the connector holds no
+  key): the route answers 503 `notConfigured` and the page stops. The way that
+  works with no key is a Claude chat: `photo_tagging_plan`, `view_photos`
+  with `untaggedOnly`, then `save_photo_tags` (signed-in caller with
+  `projects.edit`; stores what the chat's Claude saw, calls no model). The
+  dialog's "Tag through Claude chat" step builds the request to paste. Both
+  ways write the same keys (`photoTagKeyOf` = the page's `drivePhotoTagKey`).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
