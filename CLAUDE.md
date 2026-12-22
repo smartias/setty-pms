@@ -200,8 +200,13 @@ browser (PMS pages) or from the connector (app permissions).
   "I understand", and only then are photos sent, two at a time, at most
   `PHOTO_TAG_RUN_MAX` (300) per press; already-tagged photos are skipped. The
   browser makes the small JPEG (so a HEIC can be tagged). The tab's search box
-  and the lightbox read `pms_photo_tags` directly. The connector's photo
-  search does not use the tags yet.
+  and the lightbox read `pms_photo_tags` directly. The connector reads the tags in
+  three places, all through `visiblePhotoTagRows` (`photoTagSearch.ts`):
+  `search_field_photos` (`taggedPhotos`), `get_ca_review_packet` and
+  `get_qa_review_packet` (`fieldPhotos`). The route needs the
+  `ANTHROPIC_API_KEY` function secret, which production did not have on
+  2026-12-22: without it every photo answers "not configured" and nothing is
+  charged.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

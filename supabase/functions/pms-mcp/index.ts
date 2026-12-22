@@ -38,8 +38,9 @@ import { runIntakePass, intakeSince, acceptQueued, dismissQueued } from "./caInt
 // "Tag photos" on the PMS Photos tab (POST /pms-mcp/photo-tags). Pure.
 import {
   parsePhotoTagBody, parsePhotoTagReply, photoTagSystemPrompt, photoTagUserText,
-  PHOTO_TAG_DAILY_CAP, PHOTO_TAG_MODEL,
+  PHOTO_TAG_DAILY_CAP, PHOTO_TAG_MODEL, PHOTO_TAGS,
 } from "./photoTags.ts";
+import { matchPhotoTags, driveLabelForTag, spItemIdForTag, photosBearingOn, summarizePhotoTags, PHOTO_TAG_HITS_MAX, type PhotoTagRow } from "./photoTagSearch.ts";
 import { DRIVE_PHOTO_THUMBS_BUCKET, drivePhotoThumbPath, PREVIEW_PAGE_MAX, PREVIEW_PAGE_FULL_FALLBACKS } from "./drivePhotoThumbKey.ts";
 import { runPortalIntakePass, type PortalFile, type PortalFolderRef } from "./portalIntakeRun.ts";
 import { runPortalLogsPass } from "./portalLogsRun.ts";
@@ -5044,7 +5045,10 @@ mcp.tool("get_ca_review_packet", {
     "rounds, same spec section, same sheet). It also marks the item as under review in the PMS, so there is no " +
     "need to call mark_ca_review_started, read_rfi_submittal, list_project_documents, read_document, " +
     "get_current_set, trace_references or read_email first. `coverage.gaps` lists what could NOT be gathered " +
-    "(no folder, image-only attachment, spec not on the register): carry those into the review. It does not " +
+    "(no folder, image-only attachment, spec not on the register): carry those into the review. When the project " +
+    "has tagged field photos, `fieldPhotos` lists the ones that fit the item (equipment it names, or an equipment " +
+    "mark in it), each with an `itemId` for view_photos: look at them before answering a question about what is " +
+    "installed or existing. It does not " +
     "render drawings or OCR scans: look at sheets and image-only pages with view_drawing. Finish with save_ca_review.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name."),
@@ -5241,6 +5245,8 @@ mcp.tool("get_ca_review_packet", {
       },
     }, { project: p, projectNumber: project, type, item, itemView, itemTexts, markStarted: markStarted !== false });
     if (packet.qaLedger) (packet.qaLedger as any).note = QA_LEDGER_CA_NOTE;
+    const fieldPhotos = await taggedPhotosForItem(String(pid), [item.title, question, item.specSection, item.notes].filter(Boolean).join("\n"));
+    if (fieldPhotos) (packet as any).fieldPhotos = fieldPhotos;
     return asText(packet);
   },
 });
@@ -10266,6 +10272,108 @@ async function driveFieldPhotoRows(projectQuery: string): Promise<any[]> {
   return rows;
 }
 
+// Tagged photos (pms_photo_tags) that match a query: what Claude wrote about
+// single pictures when someone pressed "Tag photos" on a project's Photos tab.
+// Read-only. `projectIds` narrows it to those records; without it every
+// project the caller may see is searched. Each hit carries the id view_photos
+// takes when it can be worked out (`itemId`), and always the folder and file
+// name so the picture can be found by hand.
+async function visiblePhotoTagRows(projectIds: string[] | null): Promise<{ rows: PhotoTagRow[]; byId: Map<string, any> }> {
+  const byId = new Map<string, any>();
+  if (projectIds && !projectIds.length) return { rows: [], byId };
+  const cols = "project_id,photo_key,source,folder,name,description,tags,discipline,nameplate";
+  const only = projectIds
+    ? `&project_id=in.(${projectIds.map((id) => encodeURIComponent(`"${String(id).replace(/"/g, "")}"`)).join(",")})` : "";
+  const rows = await sbGetAll(`pms_photo_tags?select=${cols}${only}&order=project_id.asc,photo_key.asc`) as PhotoTagRow[];
+  if (!rows.length) return { rows: [], byId };
+  for (const p of await getProjectsUnfiltered()) byId.set(String(p?.id || ""), p);
+  // Whose tags the caller may read: settled per project, before any matching.
+  const visible = new Map<string, boolean>();
+  for (const id of new Set(rows.map((r) => String(r.project_id)))) {
+    const p = byId.get(id);
+    visible.set(id, !!p && !!String(p.projectNumber || "").trim() && await projectRefVisible(String(p.projectNumber)));
+  }
+  return { rows: rows.filter((r) => visible.get(String(r.project_id))), byId };
+}
+// One hit as a tool shows it: where the picture is, what Claude wrote, and the
+// id view_photos takes when it can be worked out. `cache` is shared across a
+// call's hits so a project's drive is looked up once.
+type PhotoHitCache = { spDrive: Map<string, string | null>; labels: Map<string, { team: string; labels: string[] }> };
+async function photoTagHitView(r: PhotoTagRow, byId: Map<string, any>, cache: PhotoHitCache): Promise<any> {
+  const p = byId.get(String(r.project_id));
+  const num = String(p.projectNumber).trim();
+  let itemId: string | undefined;
+  try {
+    if (r.source === "drive") {
+      if (!cache.labels.has(num)) {
+        const team = String(p.team || (await teamForProject(num)) || "").toUpperCase().trim();
+        cache.labels.set(num, { team, labels: team ? (await siteForTeam(team)).shares.map((s: any) => String(s.label || "")) : [] });
+      }
+      const l = cache.labels.get(num)!;
+      const label = driveLabelForTag(r, l.labels);
+      if (label != null && l.team) itemId = encodeAzId(l.team, joinRel(String(r.folder).replace(/^\/+|\/+$/g, ""), r.name), label);
+    } else {
+      const sp = spItemIdForTag(r);
+      if (sp) {
+        if (!cache.spDrive.has(num)) cache.spDrive.set(num, await docDriveId(await teamForProject(num), num).catch(() => null));
+        const drive = cache.spDrive.get(num);
+        if (drive) itemId = `${drive}|${sp}`;
+      }
+    }
+  } catch { /* the hit is still listed, by folder and file name */ }
+  return {
+    project: `${num} — ${p.name || ""}`, source: r.source === "drive" ? "drive" : "sharepoint",
+    folder: r.folder, file: r.name, description: r.description,
+    tags: [r.discipline, ...(r.tags || [])].filter(Boolean),
+    ...(r.nameplate ? { nameplate: r.nameplate } : {}),
+    ...(itemId ? { itemId } : {}),
+  };
+}
+async function taggedPhotoHits(query: string, projectIds: string[] | null, cap = PHOTO_TAG_HITS_MAX): Promise<{ count: number; photos: any[] }> {
+  const q = String(query || "").trim();
+  if (!q) return { count: 0, photos: [] };
+  const { rows, byId } = await visiblePhotoTagRows(projectIds);   // projectRefVisible( inside
+  const hits = matchPhotoTags(rows, q);
+  const cache: PhotoHitCache = { spDrive: new Map(), labels: new Map() };
+  const photos: any[] = [];
+  for (const r of hits.slice(0, cap)) photos.push(await photoTagHitView(r, byId, cache));
+  return { count: hits.length, photos };
+}
+// For the review packets. One RFI or submittal: the tagged photos of ITS
+// project that carry a tag its text names or show an equipment mark in it.
+// null when the project has no tagged photos (nothing to say); never throws.
+const PACKET_PHOTOS_MAX = 8;
+async function taggedPhotosForItem(projectId: string, text: string): Promise<any | null> {
+  try {
+    const { rows, byId } = await visiblePhotoTagRows([projectId]);
+    if (!rows.length) return null;
+    const { matchedOn, hits } = photosBearingOn(rows, text, PHOTO_TAGS);
+    const cache: PhotoHitCache = { spDrive: new Map(), labels: new Map() };
+    const photos: any[] = [];
+    for (const h of hits.slice(0, PACKET_PHOTOS_MAX)) photos.push({ ...(await photoTagHitView(h.row, byId, cache)), matchedOn: h.why });
+    return {
+      taggedOnProject: rows.length, matching: hits.length, lookedFor: matchedOn, photos,
+      note: hits.length
+        ? "Field photos of this project whose tags fit this item (equipment it names, or an equipment mark in it). Tags were written by Claude and can be wrong: pass `itemId` to view_photos and look before citing one. search_field_photos {project, query} searches the tags with your own words."
+        : "This project has tagged field photos, but none carries a tag or equipment mark this item names. search_field_photos {project, query} searches the tags with your own words.",
+    };
+  } catch (e) {
+    console.warn("[photo-tags] packet lookup failed:", String((e as any)?.message ?? e).slice(0, 200));
+    return null;
+  }
+}
+async function taggedPhotosSummary(projectId: string): Promise<any | null> {
+  try {
+    const { rows } = await visiblePhotoTagRows([projectId]);
+    if (!rows.length) return null;
+    return { ...summarizePhotoTags(rows),
+      note: "Field photos of this project that have been tagged (what each shows, by Claude). Before raising an existing-conditions or coordination point, check whether a photo shows it: search_field_photos {project, query: \"rooftop unit\"} lists matches, and view_photos shows them. Tags can be wrong; photos nobody tagged are not counted." };
+  } catch (e) {
+    console.warn("[photo-tags] packet summary failed:", String((e as any)?.message ?? e).slice(0, 200));
+    return null;
+  }
+}
+
 mcp.tool("search_field_photos", {
   description:
     "Search field-photo upload sessions from the Field Photos mobile app (and Site Report photo " +
@@ -10282,6 +10390,11 @@ mcp.tool("search_field_photos", {
     "declared azure_files), passing `project` ALSO walks that project's drive Photos folder directly and " +
     "returns a row per dated subfolder with photos in it (`source: \"drive\"`, no phase/system/tags — " +
     "that metadata is never on the drive); those carry `folderId` for view_photos instead of `folderUrl`." +
+    " TAGGED PHOTOS: with `query`, the result also lists single photos whose TAGS match (`taggedPhotos`): " +
+    "what Claude wrote about a picture when someone ran 'Tag photos' on that project's Photos tab " +
+    "(a description, tags such as 'electrical panel' or 'rooftop unit', a discipline, nameplate text). " +
+    "Every word of the query must match. Pass a hit's `itemId` to view_photos to look at it. Only photos " +
+    "someone chose to tag are covered, and a tag can be wrong: look at the photo before relying on it." +
     RELATED_DESC + "when `project` names one record, its siblings' sessions are listed too; each session says its project.",
   inputSchema: z.object({
     project: z.string().optional().describe("Project number, id, or part of the project name. Required to see a drive region's photos (there is no bare-browse index for those)."),
@@ -10304,10 +10417,14 @@ mcp.tool("search_field_photos", {
     // their own project numbers.
     const siblingNumbers: string[] = [];
     let relatedNote: string | null = null;
+    // The records whose tagged photos are searched: the named project and the
+    // siblings listed with it. null = no project named (every visible project).
+    let tagProjectIds: string[] | null = project ? [] : null;
     if (project) {
       try {
         const pid = await resolveProjectId(project);
         const proj = pid ? await getProjectById(pid) : null;
+        if (pid) tagProjectIds!.push(String(pid));
         if (proj) {
           const siblings = (await siblingProjectsOf(proj)).filter((sb: any) => String(sb.projectNumber || "").trim());
           const withSiblings = includeRelated !== false && siblings.length > 0;
@@ -10315,6 +10432,7 @@ mcp.tool("search_field_photos", {
           if (withSiblings) for (const sb of siblings) {
             const num = String(sb.projectNumber).toLowerCase().trim();
             siblingNumbers.push(num);
+            if (sb.id) tagProjectIds!.push(String(sb.id));
             try { driveRows.push(...(await driveFieldPhotoRows(num))); } catch { /* the rest still stand */ }
           }
         }
@@ -10345,11 +10463,26 @@ mcp.tool("search_field_photos", {
         [r.phase, r.system, r.location, r.address, r.notes, r.photographer, (r.tags || []).join(" ")]
           .some((f: unknown) => has(f, q)));
     }
+    // A loose `project` word that names no single record searches no tags:
+    // which project's photos to show would be a guess.
+    let tagged: { count: number; photos: any[] } = { count: 0, photos: [] };
+    let taggedError: string | null = null;
+    if (query?.trim()) {
+      try { tagged = await taggedPhotoHits(query, tagProjectIds); }
+      catch (e) { taggedError = String((e as any)?.message ?? e).slice(0, 200); }
+    }
     const CAP = 200;
     return asText({
       count: out.length,
       truncated: out.length > CAP,
       ...(relatedNote ? { relatedProjects: relatedNote } : {}),
+      ...(tagged.count ? {
+        taggedPhotoCount: tagged.count,
+        taggedPhotos: tagged.photos,
+        taggedPhotosNote: "Single photos whose tags match the query" + (tagged.count > tagged.photos.length ? ` (best ${tagged.photos.length} of ${tagged.count})` : "") +
+          ". Tags were written by Claude and can be wrong: pass `itemId` to view_photos and look before relying on one. Photos nobody has tagged are not searched.",
+      } : {}),
+      ...(taggedError ? { taggedPhotosError: `Tagged photos could not be searched: ${taggedError}` } : {}),
       sessions: out.slice(0, CAP).map((r: any) => ({
         project: r.project_number ? `${r.project_number} — ${r.project_name}` : r.project_name,
         date: r.photo_date, phase: r.phase, system: r.system, location: r.location,
@@ -12097,7 +12230,9 @@ mcp.tool("get_qa_review_packet", {
     "are missing; the open QA findings and reviewer comments to back-check, with the earlier reviews; which " +
     "schedules are already cached; what the firm's RFI log says to look for on a job like this; and how much " +
     "knowledge is on file for the project and its owner; and what the same owner's reviewers raised on the firm's other " +
-    "projects for them (ownerComments), as checks to run before they raise it again. Then run the review: get_qa_checklist for the items, " +
+    "projects for them (ownerComments), as checks to run before they raise it again; and, when the project's field " +
+    "photos have been tagged, what they cover (fieldPhotos: counts by discipline and tag), so an existing-conditions " +
+    "or coordination check can be made against a photo with search_field_photos and view_photos. Then run the review: get_qa_checklist for the items, " +
     "search_drawings, view_drawing and read_drawing_schedule for the checks. The packet FINDS things, it does " +
     "not read the drawings: a hand-off note it lists is a place to look, not a finding. When the set is a " +
     "pre-issue QA copy or any set other than the current issued one, pass its folder as `set`. Read-only.",
@@ -12175,6 +12310,8 @@ mcp.tool("get_qa_review_packet", {
         return { projects: [...byNumber.entries()].map(([n, x]) => ({ projectNumber: n, name: x?.name ?? null })), rows: rows || [] };
       },
     }, { projectNumber: project, projectName: p.name, owner: p.owner, prime: p.prime, status: p.status, set: folder });
+    const fieldPhotos = await taggedPhotosSummary(String(pid));
+    if (fieldPhotos) (packet as any).fieldPhotos = fieldPhotos;
     return asText(packet);
   },
 });
