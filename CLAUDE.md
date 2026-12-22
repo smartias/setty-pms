@@ -191,8 +191,14 @@ browser (PMS pages) or from the connector (app permissions).
   labels ONE picture per call from a small JPEG the page sends (`photoTags.ts`,
   `photoTags.test.mjs`; README "Photo tags"): the caller needs `projects.edit`,
   600 photos per project per day, model `claude-haiku-5-5`. Each call is paid,
-  so never loop it without a person choosing the folders first. The PMS
-  Photos tab's button and the connector's photo search do not use it yet.
+  so never loop it without a person choosing the folders first. The PMS Photos tab's "🏷 Tag photos" button (`TagPhotosDialog` in
+  `SettyPMS.html`, `photoTagsButton.test.mjs`) is the only caller: the person
+  picks folders (none ticked to start), sees the count and a warning, ticks
+  "I understand", and only then are photos sent, two at a time, at most
+  `PHOTO_TAG_RUN_MAX` (300) per press; already-tagged photos are skipped. The
+  browser makes the small JPEG (so a HEIC can be tagged). The tab's search box
+  and the lightbox read `pms_photo_tags` directly. The connector's photo
+  search does not use the tags yet.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
