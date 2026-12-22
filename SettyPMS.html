@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v296-tag-photos";
+    window.__appVersion = "2026-12-22-pms-v297-tag-photos-chat";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -24254,7 +24254,8 @@ async function photoTagItems(project, entry, stop) {
 function TagPhotosDialog({ project, groups, onClose }) {
   const [folders, setFolders] = useState(null);
   const [picked, setPicked] = useState({});
-  const [step, setStep] = useState("pick");   // pick | counting | confirm | running | done
+  const [step, setStep] = useState("pick");   // pick | chat | counting | confirm | running | done
+  const [copied, setCopied] = useState(false);
   const [plan, setPlan] = useState(null);     // { total, already, todo: [...] }
   const [agreed, setAgreed] = useState(false);
   const [prog, setProg] = useState({ done: 0, failed: 0, of: 0, fails: [] });
@@ -24305,7 +24306,7 @@ function TagPhotosDialog({ project, groups, onClose }) {
           state.done++;
         } catch (e) {
           const msg = String((e && e.message) || e);
-          if (e && (e.status === 401 || e.status === 403 || e.status === 429)) { halted = msg; stopRef.current = true; }
+          if (e && (e.status === 401 || e.status === 403 || e.status === 429 || e.status === 503)) { halted = msg; stopRef.current = true; }
           else { state.failed++; if (state.fails.length < 5) state.fails.push(it.name + ": " + msg); }
         }
         setProg({ ...state, fails: state.fails.slice() });
@@ -24316,6 +24317,17 @@ function TagPhotosDialog({ project, groups, onClose }) {
     window.dispatchEvent(new Event("pms-photo-tags-changed"));
     setNote(halted || (state.done + state.failed < list.length ? "Stopped. The photos already tagged keep their tags." : ""));
     setStep("done");
+  };
+  // The other way to tag, with no API key: the person asks the Claude they
+  // already use, which looks at the photos through the PMS connector
+  // (photo_tagging_plan, view_photos, save_photo_tags). Nothing is sent from here.
+  const chatAsk = "Tag the field photos for project " + String(project.projectNumber || "").trim() + (project.name ? " (" + project.name + ")" : "") + " using the PMS connector.\n" +
+    "Only these folders:\n" + chosen.map(f => "- " + f.label + " (" + f.where + ")").join("\n") + "\n" +
+    "Start with photo_tagging_plan. For each folder, call view_photos with untaggedOnly: true, look at each photo, and save what it shows with save_photo_tags. " +
+    "Keep going until each folder is done, then tell me how many photos you tagged and any you could not open.";
+  const copyAsk = async () => {
+    try { await navigator.clipboard.writeText(chatAsk); setCopied(true); }
+    catch (_) { setCopied(false); setNote("Could not copy automatically. Select the text in the box and copy it."); }
   };
   const sendNow = plan ? Math.min(plan.todo.length, PHOTO_TAG_RUN_MAX) : 0;
   const est = n => { const d = n * PHOTO_TAG_EST_USD; return d < 0.01 ? "under 1 cent" : "roughly $" + d.toFixed(2); };
@@ -24351,7 +24363,29 @@ function TagPhotosDialog({ project, groups, onClose }) {
           {note && <div style={{ color: P.red, fontSize: 12, marginTop: 10 }}>{note}</div>}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
             <Btn variant="ghost" onClick={close}>Cancel</Btn>
+            <Btn variant="ghost" onClick={() => { setNote(""); setCopied(false); setStep("chat"); }} disabled={!chosen.length}>Tag through Claude chat</Btn>
             <Btn onClick={count} disabled={!chosen.length}>Next: count the photos</Btn>
+          </div>
+          <div style={{ fontSize: 11, color: P.textDim, marginTop: 8, textAlign: "right", lineHeight: 1.5 }}>
+            "Tag through Claude chat" uses the Claude you already have and needs no set-up. "Next" tags from this page, which works only once the firm adds an Anthropic API key.
+          </div>
+        </div>
+      )}
+      {step === "chat" && (
+        <div>
+          <p style={{ fontSize: 13, color: P.textMuted, marginBottom: 10, lineHeight: 1.5 }}>
+            Copy this request and paste it into Claude (with the PMS connector switched on). Claude looks at the photos a few at a time and saves what it sees.
+            It runs on your Claude plan, so a few hundred photos take a while and use some of your usage. Nothing is sent from this page.
+          </p>
+          <textarea readOnly value={chatAsk} onFocus={e => e.target.select()} rows={Math.min(14, 6 + chosen.length)}
+            style={{ width: "100%", boxSizing: "border-box", fontSize: 12, fontFamily: "inherit", lineHeight: 1.5, padding: 10, borderRadius: 6, border: "1px solid " + P.border, background: P.bg, color: P.text, resize: "vertical" }} />
+          <div style={{ fontSize: 12, color: P.textDim, marginTop: 8, lineHeight: 1.5 }}>
+            When Claude says it has finished, reload this tab to see the tags. Tags can be wrong: use them to find a photo, then check the photo itself.
+          </div>
+          {note && <div style={{ color: P.red, fontSize: 12, marginTop: 8 }}>{note}</div>}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+            <Btn variant="ghost" onClick={() => { setNote(""); setStep("pick"); }}>Back</Btn>
+            <Btn onClick={copyAsk}>{copied ? "Copied ✓" : "Copy the request"}</Btn>
           </div>
         </div>
       )}
@@ -24410,6 +24444,7 @@ function TagPhotosDialog({ project, groups, onClose }) {
           {note && <div style={{ color: P.yellow, fontSize: 12, marginBottom: 8 }}>{note}</div>}
           {step === "done" && <div style={{ fontSize: 12, color: P.textDim }}>Search the tags from the box on the Photos tab, or open a photo to see what Claude wrote.</div>}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+            {step === "done" && note && <Btn variant="ghost" onClick={() => { setNote(""); setCopied(false); setStep("chat"); }}>Tag through Claude chat</Btn>}
             {step === "running" ? <Btn variant="danger" onClick={() => { stopRef.current = true; }}>Stop</Btn> : <Btn onClick={close}>Close</Btn>}
           </div>
         </div>

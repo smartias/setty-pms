@@ -1758,6 +1758,26 @@ One call labels one picture; the page loops.
 - The connector does not fetch the picture itself, so it cannot prove the image
   matches the key. Tags are a finding aid, not a record.
 
+### Tagging from a Claude chat (no API key)
+
+The button's route needs the `ANTHROPIC_API_KEY` secret. Without it the route
+answers 503 `notConfigured` before any work and the page stops the run. The
+other way in needs no key: the Claude a person is talking to does the looking.
+
+- `photo_tagging_plan { projectNumber }` lists the project's photo folders
+  (SharePoint `Photos/*`, the drive's photo sessions) with the `folderUrl` /
+  `folderId` for `view_photos`, the fixed tag list and the steps.
+- `view_photos { ..., untaggedOnly: true }` leaves out tagged photos and gives
+  each shown photo's `itemId`.
+- `save_photo_tags { projectNumber, photos: [{ itemId, description, tags,
+  discipline, nameplate }] }` stores up to 24 per call with `model:
+  "claude-chat"`. The caller must be signed in with `projects.edit`; each
+  photo must sit in that project's SharePoint or drive folder; tags are checked
+  by the same `parsePhotoTagReply`; the key is the button's key
+  (`photoTagKeyOf`). Saving again replaces a photo's tags.
+- The PMS dialog's "Tag through Claude chat" step only builds the request text
+  for the person to paste; it sends nothing.
+
 ### Where the tags are read
 
 - `search_field_photos` with a `query` also returns `taggedPhotos`: single

@@ -111,3 +111,25 @@ test("a project's tags are summarized by discipline and most common tag", () => 
   assert.deepEqual(s.topTags.slice(0, 2), [{ tag: "roof", photos: 2 }, { tag: "nameplate", photos: 1 }]);
   assert.deepEqual(summarizePhotoTags(null), { tagged: 0, byDiscipline: {}, topTags: [] });
 });
+
+test("tagging from a chat: the connector stores what the caller saw, for a project they may edit, and calls no model", () => {
+  const src = readFileSync(join(here, "index.ts"), "utf8");
+  const block = src.slice(src.indexOf("const PHOTO_TAG_CHAT_MODEL"), src.indexOf('mcp.tool("view_photos"'));
+  assert.ok(block.includes('mcp.tool("photo_tagging_plan"') && block.includes('mcp.tool("save_photo_tags"'));
+  assert.ok(!/Anthropic\(|ANTHROPIC_API_KEY"\)|callPhotoTagger\(/.test(block), "no model call and no key read");
+  const writer = block.slice(block.indexOf("async function photoTagWriter("), block.indexOf('mcp.tool("photo_tagging_plan"'));
+  assert.match(writer, /c\.kind === "service" \|\| !c\.email/);
+  assert.match(writer, /capFor\(await resolveCaps\(\), "projects\.edit", num\)/);
+  const save = block.slice(block.indexOf('mcp.tool("save_photo_tags"'));
+  assert.ok(save.indexOf("photoTagWriter(") < save.indexOf("sbUpsert("), "edit access is settled before anything is written");
+  assert.match(save, /sameProjectNumber\(gate\.projectNumber, w\.num\)/, "a drive photo must be in that project's folder");
+  assert.match(save, /drive !== spBase\.drive/, "a SharePoint photo must be in that project's folder");
+  assert.match(save, /parsePhotoTagReply\(/, "tags are checked against the fixed list");
+  assert.match(save, /\.max\(SAVE_PHOTO_TAGS_MAX\)/);
+  // the same key rule as the PMS button, so a photo is never tagged twice under two keys
+  assert.match(block, /"drive:" \+ path\.split\("\/"\)\.slice\(1\)\.join\("\/"\)\.replace/);
+  assert.match(block, /return "sp:" \+ f\.id;/);
+  // the button's route says so plainly when it has no key, before any call
+  const route = src.slice(src.indexOf('app.post("/pms-mcp/photo-tags"'));
+  assert.ok(route.indexOf("notConfigured: true") > 0 && route.indexOf("notConfigured: true") < route.indexOf("callPhotoTagger(folder"));
+});

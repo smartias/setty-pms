@@ -47,3 +47,15 @@ test("drive keys match the connector's rule", () => {
   assert.match(k, /drivePhotoThumbPath/);
   assert.match(k, /"drive:" \+ path\.split\("\/"\)\.slice\(1\)/);
 });
+
+test("the chat route sends nothing from the page, and a missing API key stops the run", () => {
+  const d = body("TagPhotosDialog");
+  const chat = d.slice(d.indexOf('{step === "chat" && ('), d.indexOf('{step === "counting" && ('));
+  assert.ok(chat.length > 300, "the chat step exists");
+  assert.ok(!chat.includes("tagOnePhoto(") && !chat.includes("run}") && !chat.includes("fetch("));
+  assert.match(d, /photo_tagging_plan/);
+  assert.match(d, /save_photo_tags/);
+  assert.match(d, /chosen\.map\(f => "- " \+ f\.label/, "only the ticked folders are named");
+  assert.match(d, /disabled=\{!chosen\.length\}>Tag through Claude chat<\/Btn>/);
+  assert.match(d, /e\.status === 429 \|\| e\.status === 503/);
+});
