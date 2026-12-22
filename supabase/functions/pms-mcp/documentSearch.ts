@@ -130,3 +130,27 @@ export function rowToFile(row: any): TableFile {
     ext: String(row.ext || "").toLowerCase(),
   };
 }
+
+// A project can keep its files under ANOTHER number on the network drive
+// (project.driveNumber, e.g. a package filed in the .00 project's folder).
+// The number to look under as well, lower case, or null when the project
+// names none or names its own.
+export function otherDriveNumber(p: { projectNumber?: string | null; driveNumber?: string | null } | null | undefined): string | null {
+  const own = String(p?.projectNumber || "").toLowerCase().trim();
+  const dn = String(p?.driveNumber || "").toLowerCase().trim();
+  return dn && dn !== own ? dn : null;
+}
+
+// The files that other number adds to a search: DRIVE files only (az: ids).
+// Its SharePoint files belong to that project alone, and a file already in the
+// list is not repeated.
+export function driveFilesToAdd<T extends { itemId: string }>(have: T[], extra: T[]): T[] {
+  const seen = new Set((have || []).map((f) => String(f.itemId)));
+  const out: T[] = [];
+  for (const f of extra || []) {
+    const id = String(f?.itemId || "");
+    if (!id.startsWith("az:") || seen.has(id)) continue;
+    seen.add(id); out.push(f);
+  }
+  return out;
+}

@@ -6,7 +6,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   safeTokens, buildDocumentsQuery, tableIsFresh, rowToFile, fullFolderPath, unlabelledFor,
-  DOCS_TABLE_MAX_AGE_MS, DOCS_TABLE_MAX_ROWS,
+  DOCS_TABLE_MAX_AGE_MS, DOCS_TABLE_MAX_ROWS, otherDriveNumber, driveFilesToAdd,
 } from "./documentSearch.ts";
 import { norm, normaliseDocType, normaliseDiscipline, DOC_TYPES } from "./documentMeta.ts";
 
@@ -142,4 +142,30 @@ test("find_document keeps unlabelled files, ranks them after labelled ones and s
   assert.ok(shipped.includes("(a.missing.length ? 1 : 0) - (b.missing.length ? 1 : 0) ||"), "labelled first");
   assert.ok(shipped.includes("labelMissing: r.missing"));
   assert.ok(shipped.includes("labelledMatches: phaseFiltered.length - unl, unlabelledMatches: unl,"));
+});
+
+test("a project's drive folder number is another number, or nothing", () => {
+  assert.equal(otherDriveNumber({ projectNumber: "SAPX256010.01", driveNumber: " SAPX256010.00 " }), "sapx256010.00");
+  assert.equal(otherDriveNumber({ projectNumber: "SAPX256010.01", driveNumber: "sapx256010.01" }), null);
+  assert.equal(otherDriveNumber({ projectNumber: "SAPX256010.01", driveNumber: "" }), null);
+  assert.equal(otherDriveNumber({ projectNumber: "SAPX256010.01" }), null);
+  assert.equal(otherDriveNumber(null), null);
+});
+
+test("the drive folder number adds drive files only, each once", () => {
+  const have = [{ itemId: "sp1" }, { itemId: "az:a" }];
+  const extra = [{ itemId: "az:a" }, { itemId: "az:b" }, { itemId: "sp2" }, { itemId: "az:b" }, { itemId: "" }];
+  assert.deepEqual(driveFilesToAdd(have, extra), [{ itemId: "az:b" }]);
+  assert.deepEqual(driveFilesToAdd([], null), []);
+});
+
+test("find_document and the drive pointer look under the drive folder number only for a project the caller can see", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const helper = src.slice(src.indexOf("async function visibleDriveNumber"), src.indexOf("async function azureAnnexFor"));
+  assert.match(helper, /otherDriveNumber\(/);
+  assert.match(helper, /projectRefVisible\(dn\)/, "a hidden project's file names are not shown");
+  const fd = src.slice(src.indexOf('mcp.tool("find_document"'));
+  assert.match(fd.slice(0, fd.indexOf("const now = Date.now();")), /visibleDriveNumber\(String\(project\)\)[\s\S]*driveFilesToAdd\(/);
+  const annex = src.slice(src.indexOf("async function azureAnnexFor"), src.indexOf("// Visibility for share paths"));
+  assert.match(annex, /visibleDriveNumber\(num\)/);
 });

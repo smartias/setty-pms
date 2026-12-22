@@ -171,6 +171,7 @@ import { type SetCandidate, pickLatestSets, newestDatedFolders, SET_DISCIPLINES 
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
 import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
+  otherDriveNumber, driveFilesToAdd,
 } from "./documentSearch.ts";
 import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
 import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
@@ -1305,12 +1306,37 @@ async function azureListing(ctx: AzureCtx, folderRel: string): Promise<Record<st
     note: AZURE_ITEM_NOTE,
   };
 }
+// project.driveNumber: the other number a project's files sit under on the
+// drive, with that number's team (its share may be another region's). Null
+// unless that number is a registered project the CALLER can see: its files
+// are opened through azurePathProject, which gates on that project, so a
+// caller who cannot see it is not shown its file names either.
+async function visibleDriveNumber(num: string): Promise<{ number: string; team: string } | null> {
+  const all = await getProjectsUnfiltered();
+  const dn = otherDriveNumber(all.find((x: any) => sameProjectNumber(x?.projectNumber, num)));
+  if (!dn) return null;
+  const host = all.find((x: any) => sameProjectNumber(x?.projectNumber, dn));
+  if (!host || !(await projectRefVisible(dn))) return null;
+  return { number: dn, team: String(host.team || "").toUpperCase().trim() };
+}
 // For a SharePoint region with a drive annex: does this project also have a
 // legacy folder on the drive? A pointer, not a listing — the caller opens it.
 async function azureAnnexFor(team: string | null, num: string): Promise<Record<string, unknown>> {
   const t = String(team || "").toUpperCase().trim();
   const { hits, problems, labels } = await azureProjectHits(t, num);
   if (!hits.length) {
+    // Nothing under the project's own number: look under its drive folder number.
+    const other = await visibleDriveNumber(num).catch(() => null);
+    if (other) {
+      const alt = await azureProjectHits(other.team || t, other.number).catch(() => null);
+      if (alt?.hits.length) {
+        return {
+          available: true, folders: alt.hits.map(azureFolderPointer), filedUnder: other.number.toUpperCase(),
+          note: `This project's files on the office network drive sit in project ${other.number.toUpperCase()}'s folder (its "Network drive folder number"), which other projects may share. ` +
+            "Call list_project_documents with a folderId from `folders` to browse it; read_document opens any file by its id.",
+        };
+      }
+    }
     return { available: false, sharesSearched: labels,
       reason: problems.length && problems.length === labels.length ? problems.join(" | ") : `No folder starting with "${num}" at the root of region ${t}'s drive share${labels.length === 1 ? "" : "s"} (${labels.join(", ")}).`,
       ...(problems.length && problems.length !== labels.length ? { problems } : {}) };
@@ -7896,6 +7922,29 @@ mcp.tool("find_document", {
         nextStep: "This is a lookup failure, not an empty project. Retry, or browse with list_project_documents.",
       });
     }
+    // project.driveNumber: the drive files filed under that other number are
+    // searched too. Its own rows (labels, phase) are kept beside the project's.
+    let driveNumberUsed: { number: string; added: number } | null = null;
+    let extraRows: Map<string, any> | null = null;
+    try {
+      const other = await visibleDriveNumber(String(project));
+      if (other) {
+        let extra: Awaited<ReturnType<typeof documentsFromTable>> = null;
+        if (FIND_DOCUMENT_USE_TABLE) {
+          try { extra = await documentsFromTable(other.number, q.tokens, wantDocType, wantDisc); } catch { extra = null; }
+        }
+        const src = extra ? { files: extra.files as any[], truncated: extra.truncated } : await projectTree(other.number);
+        const add = driveFilesToAdd(tree.files as any[], src.files as any[]);
+        if (add.length) {
+          tree = { ...tree, files: (tree.files as any[]).concat(add), truncated: tree.truncated || src.truncated };
+          if (extra) extraRows = extra.rows;
+        }
+        driveNumberUsed = { number: other.number.toUpperCase(), added: add.length };
+      }
+    } catch (e) {
+      console.warn("[find_document] drive folder number not searched:", String((e as any)?.message ?? e));
+    }
+    const indexRow = (id: string) => table?.rows.get(id) ?? extraRows?.get(id) ?? null;
     if (!tree.files.length) {
       if (table) {
         return asText({
@@ -7921,7 +7970,7 @@ mcp.tool("find_document", {
     const scored = tree.files
       .map((f: any) => ({ f, s: scoreDocument(f, q, now) }))
       .filter((r) => r.s > 0)
-      .map((r) => ({ ...r, missing: unlabelledFor(table?.rows.get(r.f.itemId), { docType: wantDocType, discipline: wantDisc }) }))
+      .map((r) => ({ ...r, missing: unlabelledFor(indexRow(r.f.itemId), { docType: wantDocType, discipline: wantDisc }) }))
       // Files carrying the label asked for come first; a file the index could
       // not label is a maybe, however well its name scores.
       .sort((a, b) => (a.missing.length ? 1 : 0) - (b.missing.length ? 1 : 0) ||
@@ -7960,7 +8009,7 @@ mcp.tool("find_document", {
     }
     // On the table path the phase was derived once at sync time and stored; on the
     // live path it is read off the folder name per call, as before.
-    const rowOf = (f: any) => table?.rows.get(f.itemId) ?? null;
+    const rowOf = (f: any) => indexRow(f.itemId);
     const phaseOf = (f: any): { phase: string; basis: string } | null => {
       const row = rowOf(f);
       if (row) return row.design_phase ? { phase: row.design_phase, basis: "derived when the file was indexed (set folder name)" } : null;
@@ -8054,7 +8103,12 @@ mcp.tool("find_document", {
         docType: q.wantType, discipline: q.wantDisc,
         recencyPreferred: q.wantsCurrent,
       },
-      searched: { files: table ? table.fileCount : tree.files.length, libraries: tree.libraries },
+      searched: { files: table ? table.fileCount + (driveNumberUsed?.added ?? 0) : tree.files.length, libraries: tree.libraries },
+      ...(driveNumberUsed ? { driveFolderNumber: {
+        number: driveNumberUsed.number, filesAdded: driveNumberUsed.added,
+        note: `This project's network drive files sit in project ${driveNumberUsed.number}'s folder, so that folder's drive files were searched too. ` +
+          "Other projects may share it: a result whose folderPath names that number is not necessarily this project's.",
+      } } : {}),
       source: table
         ? { kind: "pms_documents", indexedAt: table.indexedAt, note: "Answered from the derived file index (refreshed about daily). A file added since indexedAt will not appear; list_project_documents reads live." }
         : { kind: "live-walk", note: "Read from the live folder walk. discipline and docType were used as ranking hints here, not hard filters." },

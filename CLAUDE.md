@@ -232,8 +232,12 @@ browser (PMS pages) or from the connector (app permissions).
   keep passing the project's own number. The "office drive" pictures on Field
   Photos and Site Report ask `pms_project_drive_number` first
   (`photoFolders` in `drivePhotoThumbs.js`), because they find the project's
-  folder by the number in its path. Not covered yet: the connector's document
-  search.
+  folder by the number in its path. The connector's `find_document` searches
+  that number's DRIVE files as well, and `list_project_documents` points at
+  its folder (`visibleDriveNumber` in `index.ts`: only when that number is a
+  project the caller can see, because its files open through that project's
+  gate). Not covered: the connector's drawing index and photo tools, which
+  still go by the project's own number.
   A submittal's drive folder matches its log entry whatever the zero padding of
   the LAST part of the number (`caDriveKey`: `-001` = `-1`).
 - Encode Graph paths per segment with `encodeSpPath`, not one
