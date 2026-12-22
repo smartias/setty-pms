@@ -147,12 +147,26 @@ browser (PMS pages) or from the connector (app permissions).
   files by FILE NAME (`pms_project_drive_search`, migration 20261222110000;
   folder names are not searched because only `name` has a trigram index) and
   opens a hit through the same drive-browse route.
-  The Field Photos page's "Bring pictures from the office drive"
+  The Field Photos page's "Pictures on the office drive"
   (`openDrivePhotos`, rules in `drivePhotoImport.js`, `?v=` bumped with
   `DRIVE_PHOTO_IMPORT_VERSION`) finds the project's folder on the drive from
   any indexed row, lists its PHOTOS folder live, downloads one folder's
   pictures through drive-browse and hands them to `handleFiles()`; the normal
   form and Upload button file them. Pictures only, 100 per batch.
+  Since 2026-12-22 the same panel (and the Gallery tab's "Office drive"
+  button, look only) shows the folder as thumbnails WITHOUT copying: the drive
+  makes none, so the first browser to show a picture makes a 320 px JPEG and
+  keeps it in the private `drive-photo-thumbs` bucket at
+  `<project id>/<hash>/<hash>.jpg` (`drivePhotoThumbPath`; read and insert need
+  `projects.view` on that project id, no update or delete). Do not make the
+  bucket public or change the path's first segment: the rule reads it. HEIC
+  shows "No preview" outside Safari.
+  The listing and preview code is `drivePhotoThumbs.js`
+  (`createDrivePhotoThumbs`, `drivePhotoThumbs.test.mjs`, `?v=` bumped with
+  `DRIVE_PHOTO_THUMBS_VERSION`), shared with `SiteReport.html`: its photo
+  picker has an "Office drive" view, and a picture picked there goes into the
+  report without being uploaded to SharePoint (`pickedPhotoSource = "drive"`).
+  Neither page keeps its own copy of that code (the test fails one that does).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

@@ -22,7 +22,7 @@
   // Visible version stamp — shown in the page footer + queryable from console
   // as window.__appVersion. Update this string on every deploy. Lets users
   // self-diagnose "am I on the new code?" without F12 console gymnastics.
-  window.__appVersion = "2026-12-21-fieldphotos-v12-pictures-from-drive";
+  window.__appVersion = "2026-12-22-fieldphotos-v14-drive-shared";
 
   // ── Auto-update check ──────────────────────────────────────────────────
   // Critical for iOS "Add to Home Screen" web clips, which cache the HTML
@@ -94,7 +94,10 @@
 <script src="spRegionDrive.js"></script>
 <!-- Rules for "Bring pictures from the office drive" (drivePhotoImport.test.mjs).
      Bump ?v= with DRIVE_PHOTO_IMPORT_VERSION when the file changes. -->
-<script src="drivePhotoImport.js?v=1"></script>
+<script src="drivePhotoImport.js?v=2"></script>
+<!-- Drive pictures as thumbnails, shared with SiteReport.html
+     (drivePhotoThumbs.test.mjs). Bump ?v= with DRIVE_PHOTO_THUMBS_VERSION. -->
+<script src="drivePhotoThumbs.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js" integrity="sha384-OTofQ0MEeiSgh62havBcemCIK0gqj809wX6UA0uPISNMRnR6NZyCdGzX3SbLrgwL" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js" integrity="sha384-KrOocIA+lZcNUz2MDavnT/FuX+CbTREJihUi0bp8QUSwhE2AkGTNpv2b7yMbBkx5" crossorigin="anonymous"></script>
@@ -269,6 +272,10 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
 .photo-card .card-open { display: block; width: 100%; padding: 0; background: transparent; border: none; border-radius: 0; color: inherit; text-align: left; font-size: inherit; cursor: pointer; }
 .photo-card .tooltip { display: none; position: absolute; bottom: 36px; left: 50%; transform: translateX(-50%); background: rgba(10,12,24,.95); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; white-space: nowrap; z-index: 50; pointer-events: none; min-width: 200px; }
 .photo-card:hover .tooltip { display: block; }
+/* Pictures shown straight from the office drive (not copied to SharePoint). */
+.drive-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; max-height: 440px; overflow-y: auto; margin-top: 8px; padding: 2px; }
+.drive-grid .thumb { display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--dim); text-align: center; }
+.drive-grid .thumb span { padding: 6px; }
 .tooltip-row { display: flex; gap: 6px; margin-bottom: 3px; }
 .tooltip-row .tlabel { color: var(--dim); min-width: 72px; }
 .gallery-empty { text-align: center; padding: 60px 20px; color: var(--dim); }
@@ -405,7 +412,7 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
         <input type="file" id="fileInput" multiple accept="image/*,video/*,.heic,.heif,.mp4,.mov,.avi,.m4v" aria-label="Select photos or videos to upload" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;" onchange="handleFiles(this.files)" />
       </div>
       <div style="margin-top:8px;">
-        <button type="button" class="btn-ghost" id="driveImportBtn" onclick="openDrivePhotos()">&#128193; Bring pictures from the office drive</button>
+        <button type="button" class="btn-ghost" id="driveImportBtn" onclick="openDrivePhotos()">&#128193; Pictures on the office drive</button>
       </div>
       <!-- Filled by openDrivePhotos(): the project's PHOTOS folder on its
            region's network drive, listed live through the connector. -->
@@ -519,8 +526,12 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
       </select>
       <input type="text" id="galSearch" aria-label="Search photos" placeholder="Search photos..." oninput="filterGallery()" style="max-width:180px;" />
       <div class="spacer"></div>
+      <button class="btn-ghost" id="driveGalleryBtn" onclick="openDrivePhotos(true)" style="white-space:nowrap;">&#128193; Office drive</button>
       <button class="btn-ghost" onclick="refreshGallery()" style="white-space:nowrap;">&#8635; Refresh</button>
     </div>
+    <!-- Filled by openDrivePhotos(true): the chosen project's PHOTOS folder on
+         the office drive, shown as thumbnails. The pictures stay on the drive. -->
+    <div id="driveGalleryPanel" class="hidden" style="flex-shrink:0;max-height:62vh;overflow-y:auto;border-bottom:1px solid var(--border);padding:10px 20px;font-size:13px;"></div>
     <div class="gallery-body" id="galleryBody">
       <div class="gallery-empty">
         <div class="empty-icon">&#128248;</div>
@@ -1065,6 +1076,9 @@ document.addEventListener('click', e => {
 });
 
 function selectProject(p) {
+  // The drive panel lists the previous project's pictures: adding from it now
+  // would put them in this project's upload.
+  if (selectedProject !== p) drivePhotoProjectChanged("driveImportPanel");
   selectedProject = p;
   qdbSaveFormDebounced();   // keep the persisted snapshot's project current
   hideDropdown();
@@ -1098,6 +1112,7 @@ function selectProject(p) {
 }
 
 function clearProject() {
+  drivePhotoProjectChanged("driveImportPanel");
   selectedProject = null;
   qdbSaveFormDebounced();   // keep the persisted snapshot's project current
   document.getElementById('projSearch').value = '';
@@ -1121,27 +1136,29 @@ dropzone.addEventListener('drop', e => {
 // and hands them to handleFiles() exactly as if they had been picked from
 // this device. The normal form and Upload button do the rest. Read-only on
 // the drive. Rules: drivePhotoImport.js.
-const DRIVE_BROWSE_URL = SUPABASE_URL + "/functions/v1/pms-mcp/drive-browse";
-const DRIVE_LINK_FRESH_MS = 12 * 60 * 1000;   // links last 15 minutes
+//
+// The same panel shows the folder's pictures as thumbnails WITHOUT copying
+// them: a folder of 400 phone pictures is 1.5 GB, and most are only ever
+// looked at. The drive makes no thumbnails, so the first person to see a
+// picture makes a small one in the browser and it is kept in the private
+// Storage bucket `drive-photo-thumbs` for everyone after (drivePhotoThumbs.js,
+// shared with the Site Report page's photo picker).
+// The panel opens in two places: the Upload tab (tick pictures to copy into
+// SharePoint) and the Gallery tab (look only: the upload form may be set to
+// another project).
 let drivePhotoSeq = 0;      // a newer click wins over a slower earlier one
 let drivePhotoBusy = false; // one download run at a time
-
-async function drivePhotoPost(url, body) {
-  await settyAuthReady;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "apikey": SUPABASE_KEY, "Authorization": "Bearer " + settyAuth.token(), "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const j = await res.json().catch(() => null);
-  if (!res.ok || !j || j.error) throw new Error((j && (j.error || j.message)) || ("the request answered " + res.status));
-  return j;
-}
-async function drivePhotoBrowse(projectNumber, drive, folder) {
-  const j = await drivePhotoPost(DRIVE_BROWSE_URL, { projectNumber, drive, folder });
-  j.at = Date.now();
-  return j;
-}
+let drivePhotoHostId = "driveImportPanel"; // or "driveGalleryPanel"
+let drivePhotoProject = null;              // the project the open panel is for
+const DRIVE_THUMB_WORKERS = 3;             // full pictures downloaded at once
+const driveThumbQueue = [];
+let driveThumbActive = 0;
+const driveThumbs = createDrivePhotoThumbs({
+  supabaseUrl: SUPABASE_URL, apiKey: SUPABASE_KEY,
+  token: () => settyAuth.token(),
+  get ready() { return settyAuthReady; },
+  report: (e, what) => window.settyReportError?.(e, what),
+});
 function drivePhotoEl(tag, text, style) {
   const el = document.createElement(tag);
   if (text != null) el.textContent = text;
@@ -1155,12 +1172,22 @@ function drivePhotoPathText(drive, folder) {
 function closeDrivePhotos() {
   if (drivePhotoBusy) return;
   drivePhotoSeq++;
-  const panel = document.getElementById("driveImportPanel");
-  panel.textContent = "";
-  panel.classList.add("hidden");
+  driveThumbQueue.length = 0;
+  ["driveImportPanel", "driveGalleryPanel"].forEach(id => {
+    const panel = document.getElementById(id);
+    panel.textContent = "";
+    panel.classList.add("hidden");
+  });
+}
+// The project behind the panel in `hostId` changed: the panel shows another
+// project's pictures, so it closes (unless a download run is in progress).
+function drivePhotoProjectChanged(hostId) {
+  if (drivePhotoHostId !== hostId) return;
+  if (document.getElementById(hostId).classList.contains("hidden")) return;
+  closeDrivePhotos();
 }
 function drivePhotoFrame(title) {
-  const panel = document.getElementById("driveImportPanel");
+  const panel = document.getElementById(drivePhotoHostId);
   panel.textContent = "";
   panel.classList.remove("hidden");
   const head = drivePhotoEl("div", null, "display:flex;align-items:center;gap:8px;margin-bottom:6px;");
@@ -1177,33 +1204,30 @@ function drivePhotoMessage(title, text, isError) {
   return panel;
 }
 
-async function openDrivePhotos() {
+// fromGallery: opened from the Gallery tab for the project chosen in its
+// filter. Otherwise the Upload tab's project.
+async function openDrivePhotos(fromGallery) {
   if (drivePhotoBusy) return;
-  const number = String((selectedProject && selectedProject.projectNumber) || "").trim();
-  if (!number) { toast("Pick the project first: its number is how the folder on the drive is found.", "error"); return; }
+  let project = selectedProject;
+  if (fromGallery) {
+    const val = document.getElementById("galProject").value;
+    project = val ? allProjects.find(p => (p.projectNumber || p.name) === val) : null;
+    if (!project) { toast("Choose one project in the list on the left first, then press Office drive.", "error"); return; }
+  }
+  const number = String((project && project.projectNumber) || "").trim();
+  if (!number) { toast(fromGallery ? "This project has no project number, which is how its folder on the drive is found." : "Pick the project first: its number is how the folder on the drive is found.", "error"); return; }
+  closeDrivePhotos();
+  drivePhotoHostId = fromGallery ? "driveGalleryPanel" : "driveImportPanel";
+  drivePhotoProject = project;
   const seq = ++drivePhotoSeq;
   const title = "Office drive pictures: " + number;
   drivePhotoMessage(title, "Looking for the project's folder on the drive...");
   try {
-    // The file index holds no pictures, so the PHOTOS folder itself may not
-    // be in it. Any indexed folder of the project gives the project's folder,
-    // and that one is listed live.
-    let rows = await drivePhotoPost(SUPABASE_URL + "/rest/v1/rpc/pms_project_drive_folders", { p_project_number: number });
-    let roots = driveProjectRoots(rows, number);
-    if (!roots.length) {
-      rows = await drivePhotoPost(SUPABASE_URL + "/rest/v1/rpc/pms_ca_drive_files", { p_project_number: number });
-      roots = driveProjectRoots(rows, number);
-    }
+    const { roots, found } = await driveThumbs.photoFolders(number, () => seq !== drivePhotoSeq);
     if (seq !== drivePhotoSeq) return;
     if (!roots.length) {
       drivePhotoMessage(title, "No folder is listed for this project on the office drive. The list is refreshed from the drive every hour, so a project folder made today may not be in it yet.");
       return;
-    }
-    const found = [];
-    for (const r of roots) {
-      const listing = await drivePhotoBrowse(number, r.drive, r.folder);
-      if (seq !== drivePhotoSeq) return;
-      drivePhotoFolders(listing.folders).forEach(f => found.push({ drive: r.drive, folder: f.folder, name: f.name }));
     }
     if (found.length === 1) { await showDrivePhotoFolder(number, found[0].drive, found[0].folder, null); return; }
     const panel = drivePhotoFrame(title);
@@ -1232,7 +1256,7 @@ async function showDrivePhotoFolder(number, drive, folder, up) {
   const shown = drivePhotoPathText(drive, folder);
   drivePhotoMessage(shown, "Reading the drive...");
   let listing;
-  try { listing = await drivePhotoBrowse(number, drive, folder); }
+  try { listing = await driveThumbs.browse(number, drive, folder); }
   catch (e) {
     if (seq !== drivePhotoSeq) return;
     drivePhotoMessage(shown, "The drive could not be read: " + e.message, true);
@@ -1255,15 +1279,19 @@ async function showDrivePhotoFolder(number, drive, folder, up) {
   });
   const plan = drivePhotoPlan(listing.files);
   const hasFolders = (listing.folders || []).length > 0;
+  const lookOnly = drivePhotoHostId === "driveGalleryPanel";
   const notes = [];
-  if (plan.videos) notes.push(plan.videos + " video" + (plan.videos === 1 ? "" : "s") + " in this folder will not be brought in (pictures only)");
+  if (plan.videos) notes.push(plan.videos + " video" + (plan.videos === 1 ? "" : "s") + " in this folder " + (lookOnly ? (plan.videos === 1 ? "is" : "are") + " not shown" : "will not be brought in") + " (pictures only)");
   if (plan.other) notes.push(plan.other + " other file" + (plan.other === 1 ? " is" : "s are") + " left out");
   if (listing.truncated) notes.push("this folder is too large to list in full, so only its first part is shown");
-  if (hasFolders && plan.pictures.length) notes.push("pictures inside the subfolders above are not included; open a subfolder to bring its pictures");
+  if (hasFolders && plan.pictures.length) notes.push("pictures inside the subfolders above are not included; open a subfolder to " + (lookOnly ? "see" : "bring") + " its pictures");
   if (!plan.pictures.length) {
     panel.appendChild(drivePhotoEl("div", hasFolders ? "No pictures directly in this folder. Open a subfolder." : "No pictures in this folder.", "color:var(--dim);margin-top:4px;"));
+  } else if (lookOnly) {
+    panel.appendChild(drivePhotoEl("div", plan.pictures.length + " picture" + (plan.pictures.length === 1 ? "" : "s") + " (" + formatSize(plan.bytes) + "). They stay on the drive: only a small preview of each is kept. Click one to see it full size. To copy pictures into SharePoint, use Pictures on the office drive on the Upload tab.", "margin-top:4px;"));
+    renderDriveThumbGrid(panel, { number, drive, folder, listing, seq, projectId: drivePhotoProject && drivePhotoProject.id }, plan.pictures, null);
   } else {
-    panel.appendChild(drivePhotoEl("div", plan.pictures.length + " picture" + (plan.pictures.length === 1 ? "" : "s") + " (" + formatSize(plan.bytes) + "). They are added to the upload list below; set the date and phase, then press Upload.", "margin:6px 0;"));
+    panel.appendChild(drivePhotoEl("div", plan.pictures.length + " picture" + (plan.pictures.length === 1 ? "" : "s") + " (" + formatSize(plan.bytes) + "). Add them all with the buttons here, or tick only the ones you want in the previews below. Added pictures go to the upload list; set the date and phase, then press Upload.", "margin:6px 0;"));
     const status = drivePhotoEl("div", "", "color:var(--dim);margin-top:6px;");
     plan.batches.forEach(batch => {
       const label = plan.batches.length === 1
@@ -1275,9 +1303,149 @@ async function showDrivePhotoFolder(number, drive, folder, up) {
       panel.appendChild(btn);
     });
     if (plan.batches.length > 1) notes.push("pictures are added " + DRIVE_PHOTO_BATCH + " at a time: upload one batch before adding the next");
+    // Or only some of them: tick the previews, then add the ticked ones.
+    const chosen = new Set();
+    const pick = drivePhotoEl("button", "");
+    pick.type = "button"; pick.className = "btn-ghost"; pick.style.cssText = "margin:0 6px 6px 0;";
+    const showPick = () => {
+      pick.textContent = chosen.size ? "Add the " + chosen.size + " ticked picture" + (chosen.size === 1 ? "" : "s") : "Tick pictures below to add only those";
+      pick.dataset.none = chosen.size ? "" : "1";
+    };
+    showPick();
+    pick.onclick = async () => {
+      if (!chosen.size) { toast("Tick the pictures you want first.", "error"); return; }
+      if (chosen.size > DRIVE_PHOTO_BATCH) { toast("Add at most " + DRIVE_PHOTO_BATCH + " pictures at a time, then upload them before adding more.", "error"); return; }
+      const files = plan.pictures.filter(f => chosen.has(f.name));
+      await addDrivePhotos(number, drive, folder, files, listing, pick, status, panel);
+      chosen.clear();
+      panel.querySelectorAll(".drive-grid .cb").forEach(cb => { cb.checked = false; });
+      showPick();
+    };
+    panel.appendChild(pick);
     panel.appendChild(status);
+    panel.appendChild(drivePhotoEl("div", "The pictures stay on the drive unless you add them here: only a small preview of each is kept. Click a preview to see the picture full size.", "font-size:12px;color:var(--dim);margin-top:4px;"));
+    renderDriveThumbGrid(panel, { number, drive, folder, listing, seq, projectId: drivePhotoProject && drivePhotoProject.id }, plan.pictures, (name, on) => {
+      if (on) chosen.add(name); else chosen.delete(name);
+      showPick();
+    });
   }
   if (notes.length) panel.appendChild(drivePhotoEl("div", "Note: " + notes.join("; ") + ".", "font-size:12px;color:var(--dim);margin-top:6px;"));
+}
+
+// ---- Thumbnails of drive pictures ----
+// ctx: { number, drive, folder, listing, seq, projectId }. onTick(name, on),
+// when given, adds a tick box to each preview.
+function renderDriveThumbGrid(panel, ctx, pictures, onTick) {
+  const grid = drivePhotoEl("div");
+  grid.className = "drive-grid";
+  // A preview is fetched (or made) only when its tile scrolls into view, so a
+  // folder of 500 pictures does not download 500 pictures to be opened.
+  const io = ("IntersectionObserver" in window) ? new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      io.unobserve(en.target);
+      if (en.target._load) en.target._load();
+    });
+  }, { root: grid, rootMargin: "200px" }) : null;
+  pictures.forEach((f, i) => {
+    const card = drivePhotoEl("div");
+    card.className = "photo-card";
+    if (onTick) {
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.className = "cb";
+      cb.setAttribute("aria-label", "Add " + f.name + " to the upload list");
+      cb.onchange = () => onTick(f.name, cb.checked);
+      card.appendChild(cb);
+    }
+    const open = drivePhotoEl("button");
+    open.type = "button"; open.className = "card-open";
+    open.setAttribute("aria-label", "View " + f.name);
+    const thumb = drivePhotoEl("div"); thumb.className = "thumb";
+    thumb.appendChild(drivePhotoEl("span", "\u2026"));
+    const name = drivePhotoEl("div", f.name); name.className = "card-name"; name.title = f.name;
+    open.appendChild(thumb); open.appendChild(name);
+    open.onclick = () => openDriveLightbox(ctx, pictures, i);
+    card.appendChild(open);
+    card._load = () => {
+      driveThumbQueue.push({ ctx, file: f, thumb });
+      driveThumbPump();
+    };
+    grid.appendChild(card);
+    if (io) io.observe(card); else card._load();
+  });
+  panel.appendChild(grid);
+}
+
+function driveThumbPump() {
+  while (driveThumbActive < DRIVE_THUMB_WORKERS && driveThumbQueue.length) {
+    const job = driveThumbQueue.shift();
+    if (job.ctx.seq !== drivePhotoSeq) continue; // that folder is no longer shown
+    driveThumbActive++;
+    driveThumbs.thumbFor(job.ctx, job.file)
+      .then(url => { driveThumbShow(job.thumb, url, job.file.name); })
+      .catch(e => { driveThumbShow(job.thumb, "", job.file.name, e && e.message); })
+      .finally(() => { driveThumbActive--; driveThumbPump(); });
+  }
+}
+function driveThumbShow(thumb, url, name, why) {
+  thumb.textContent = "";
+  if (!url) {
+    const s = drivePhotoEl("span", "No preview");
+    s.title = why || "";
+    thumb.appendChild(s);
+    return;
+  }
+  const img = document.createElement("img");
+  img.alt = name; img.src = url;
+  thumb.appendChild(img);
+}
+// The photo viewer, showing drive pictures. lbDrive is null while the viewer
+// shows SharePoint photos (galleryData).
+let lbDrive = null; // { ctx, pictures, i }
+function openDriveLightbox(ctx, pictures, i) {
+  lbDrive = { ctx, pictures, i };
+  lbReturnFocusEl = document.activeElement;
+  document.getElementById("lightbox").classList.add("open");
+  document.querySelector("#lightbox .lb-close").focus();
+  void renderDriveLightbox();
+}
+async function renderDriveLightbox() {
+  const view = lbDrive;
+  if (!view) return;
+  const f = view.pictures[view.i];
+  const same = () => lbDrive === view && view.pictures[view.i] === f;
+  const img = document.getElementById("lbImg");
+  document.getElementById("lightbox").setAttribute("aria-label", f.name);
+  img.src = driveThumbs.urls.get(driveThumbs.keyFor(view.ctx, f)) || "";
+  const meta = document.getElementById("lbMeta");
+  meta.textContent = "";
+  meta.appendChild(drivePhotoEl("h3", f.name));
+  const field = (label, value) => {
+    const row = drivePhotoEl("div"); row.className = "lb-field";
+    const l = drivePhotoEl("div", label); l.className = "lbl";
+    const v = drivePhotoEl("div", value); v.className = "val";
+    row.appendChild(l); row.appendChild(v); meta.appendChild(row);
+    return v;
+  };
+  field("Project", (drivePhotoProject && ((drivePhotoProject.projectNumber ? drivePhotoProject.projectNumber + " \u2014 " : "") + drivePhotoProject.name)) || view.ctx.number);
+  field("Where", "Office drive (not copied to SharePoint)");
+  field("Folder", drivePhotoPathText(view.ctx.drive, view.ctx.folder)).style.cssText = "font-size:11px;color:var(--dim);overflow-wrap:anywhere;";
+  const when = Date.parse(f.modified || "");
+  field("File date", when ? localDateStr(new Date(when)) : "\u2014");
+  field("Size", formatSize(Number(f.size) || 0));
+  field("Picture", (view.i + 1) + " of " + view.pictures.length);
+  let url;
+  try { url = await driveThumbs.freshUrl(view.ctx, f.name); }
+  catch (e) {
+    if (same()) field("Problem", "The full picture could not be opened: " + e.message).style.color = "var(--red)";
+    return;
+  }
+  if (!same()) return;
+  img.src = url;
+  const a = drivePhotoEl("a", "\u2B07 Download", "display:block;text-align:center;padding:10px;border-radius:8px;text-decoration:none;margin-top:20px;");
+  a.className = "btn-primary"; a.href = url; a.target = "_blank"; a.rel = "noopener"; a.download = f.name;
+  meta.appendChild(a);
+  if (/\.hei[cf]$/i.test(f.name)) meta.appendChild(drivePhotoEl("div", "HEIC pictures show only in Safari. In another browser, download it.", "font-size:12px;color:var(--dim);margin-top:8px;"));
 }
 
 async function addDrivePhotos(number, drive, folder, files, listing, btn, status, panel) {
@@ -1285,22 +1453,15 @@ async function addDrivePhotos(number, drive, folder, files, listing, btn, status
   drivePhotoBusy = true;
   const buttons = Array.from(panel.querySelectorAll("button"));
   buttons.forEach(b => { b.disabled = true; });
-  let current = listing, added = 0;
+  const ctx = { number, drive, folder, listing }; // listing is renewed as its links age
+  let added = 0;
   const failed = [];
   try {
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       status.textContent = "Downloading " + (i + 1) + " of " + files.length + ": " + f.name;
       try {
-        if (Date.now() - current.at > DRIVE_LINK_FRESH_MS) current = await drivePhotoBrowse(number, drive, folder);
-        const hit = (current.files || []).find(x => x.name === f.name);
-        if (!hit) throw new Error("no longer in the drive folder");
-        const res = await fetch(hit.url);
-        if (!res.ok) {
-          const j = await res.json().catch(() => null);
-          throw new Error((j && j.error) || ("the drive answered " + res.status));
-        }
-        const blob = await res.blob();
+        const blob = await driveThumbs.fullBlob(ctx, f);
         const modified = Date.parse(f.modified || "") || Date.now();
         // One at a time into the form, so a failure late in a batch keeps the
         // pictures already downloaded.
@@ -1947,6 +2108,8 @@ let galleryLoaded = false;
 let galleryIndexById = {}; // photo item.id → index in galleryData (dedupe across re-renders)
 
 async function loadGallery() {
+  // A different project in the filter closes the drive panel; Refresh keeps it.
+  if (!drivePhotoProject || (drivePhotoProject.projectNumber || drivePhotoProject.name) !== document.getElementById('galProject').value) drivePhotoProjectChanged("driveGalleryPanel");
   const body = document.getElementById('galleryBody');
   body.innerHTML = '<div class="load-spinner">&#8987; Loading photos...</div>';
   galleryGroups = [];
@@ -2215,6 +2378,7 @@ async function toggleFolder(headerEl, folderId) {
 let lbReturnFocusEl = null;   // element to restore focus to when the lightbox closes
 
 function openLightbox(idx) {
+  lbDrive = null;
   lbIndex = idx;
   lbReturnFocusEl = document.activeElement;
   renderLightbox();
@@ -2223,6 +2387,7 @@ function openLightbox(idx) {
 }
 
 async function renderLightbox() {
+  if (lbDrive) return renderDriveLightbox();
   const item = galleryData[lbIndex];
   if (!item) return;
 
@@ -2256,6 +2421,7 @@ async function renderLightbox() {
 }
 
 function closeLightbox() {
+  lbDrive = null;
   document.getElementById('lightbox').classList.remove('open');
   document.getElementById('lbImg').src = '';
   // Hand focus back to the gallery card that opened the viewer.
@@ -2268,6 +2434,11 @@ function closeLightboxOnBg(e) {
 }
 
 function navLightbox(dir) {
+  if (lbDrive) {
+    lbDrive.i = (lbDrive.i + dir + lbDrive.pictures.length) % lbDrive.pictures.length;
+    void renderDriveLightbox();
+    return;
+  }
   lbIndex = (lbIndex + dir + galleryData.length) % galleryData.length;
   renderLightbox();
 }

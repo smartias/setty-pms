@@ -2,11 +2,12 @@
 // on the Field Photos page (SettyFieldPhotos.html). The page lists a project's
 // PHOTOS folder on its region's network drive through the connector's
 // drive-browse route, downloads the pictures of one folder and hands them to
-// the normal upload form. Nothing here touches the network.
+// the normal upload form. It also shows them as thumbnails without copying
+// them (bottom of this file). Nothing here touches the network.
 // Tests: drivePhotoImport.test.mjs. Plain script (not a module): the page
 // loads it with <script src> and bumps ?v= when this file changes.
 (function (root) {
-  var DRIVE_PHOTO_IMPORT_VERSION = "1";
+  var DRIVE_PHOTO_IMPORT_VERSION = "2";
   // Pictures are held in the browser until they are uploaded, so they come in
   // batches: a folder of 400 phone pictures is 1.5 GB.
   var DRIVE_PHOTO_BATCH = 100;
@@ -92,7 +93,61 @@
     return { pictures: pictures, videos: videos, other: list.length - pictures.length - videos, bytes: sum(pictures), batches: batches };
   }
 
+  // ---- Thumbnails of pictures that stay on the drive ----
+  // The drive makes no thumbnails (SharePoint does), so the page makes one the
+  // first time a picture is shown and keeps it in the private Storage bucket
+  // `drive-photo-thumbs`. Longest side, in pixels:
+  var DRIVE_PHOTO_THUMB_PX = 320;
+
+  // A short, stable name for a string (cyrb53 twice, 28 hex characters). Not
+  // a security feature: it only turns a drive path into a safe Storage key.
+  function drivePhotoHash(str) {
+    var one = function (seed) {
+      var h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+      for (var i = 0; i < str.length; i++) {
+        var ch = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+      }
+      h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+      h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+      var n = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+      return ("00000000000000" + n.toString(16)).slice(-14);
+    };
+    str = String(str == null ? "" : str);
+    return one(0) + one(0x9e3779b1);
+  }
+
+  // Where one drive picture's thumbnail is kept:
+  //   <projectId>/<hash of drive and folder>/<hash of name, size, date>.jpg
+  // The project id comes first because the bucket's rule reads it: a person
+  // sees a thumbnail only if they may see that project. A picture replaced on
+  // the drive (new size or date) gets a new thumbnail. "" = do not keep one
+  // (no usable project id or file name).
+  function drivePhotoThumbPath(projectId, drive, folder, file) {
+    var pid = String(projectId == null ? "" : projectId).trim();
+    var name = String((file && file.name) || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(pid) || !name) return "";
+    var where = String(drive || "").trim().toLowerCase() + "|" + String(folder || "").replace(/^\/+|\/+$/g, "").toLowerCase();
+    var what = name.toLowerCase() + "|" + (Number(file.size) || 0) + "|" + String(file.modified || "");
+    return pid + "/" + drivePhotoHash(where) + "/" + drivePhotoHash(what) + ".jpg";
+  }
+
+  // The thumbnail's size for a picture of w x h: the longest side becomes
+  // `max`, the shape is kept, and a small picture is never enlarged.
+  function drivePhotoThumbSize(w, h, max) {
+    w = Number(w) || 0; h = Number(h) || 0;
+    var m = Math.max(1, Number(max) || DRIVE_PHOTO_THUMB_PX);
+    if (w <= 0 || h <= 0) return { w: 0, h: 0 };
+    var k = Math.min(1, m / Math.max(w, h));
+    return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
+  }
+
   root.DRIVE_PHOTO_IMPORT_VERSION = DRIVE_PHOTO_IMPORT_VERSION;
+  root.DRIVE_PHOTO_THUMB_PX = DRIVE_PHOTO_THUMB_PX;
+  root.drivePhotoHash = drivePhotoHash;
+  root.drivePhotoThumbPath = drivePhotoThumbPath;
+  root.drivePhotoThumbSize = drivePhotoThumbSize;
   root.DRIVE_PHOTO_BATCH = DRIVE_PHOTO_BATCH;
   root.isDrivePicture = isDrivePicture;
   root.drivePictureMime = drivePictureMime;
