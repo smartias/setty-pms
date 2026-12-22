@@ -60,6 +60,33 @@ test("pictures come in batches; videos and other files are counted, not copied",
   assert.equal(g.isDrivePicture("x.pdf"), false);
 });
 
+test("a thumbnail's Storage path starts with the project and changes with the picture", () => {
+  const f = { name: "IMG_0001.JPG", size: 4000000, modified: "2024-03-15T14:00:00Z" };
+  const p = g.drivePhotoThumbPath("ab12cd34", "N", "SAP/2019/X/05-X_PHOTOS/2024-03-15", f);
+  assert.match(p, /^ab12cd34\/[0-9a-f]{28}\/[0-9a-f]{28}\.jpg$/);
+  // Same picture, however the drive or folder is spelled.
+  assert.equal(g.drivePhotoThumbPath("ab12cd34", "n", "/sap/2019/x/05-x_photos/2024-03-15/", { ...f, name: "img_0001.jpg" }), p);
+  // Replaced on the drive, another folder or another project: another thumbnail.
+  assert.notEqual(g.drivePhotoThumbPath("ab12cd34", "N", "SAP/2019/X/05-X_PHOTOS/2024-03-15", { ...f, size: 4000001 }), p);
+  assert.notEqual(g.drivePhotoThumbPath("ab12cd34", "N", "SAP/2019/X/05-X_PHOTOS/2024-03-16", f), p);
+  assert.notEqual(g.drivePhotoThumbPath("zz99zz99", "N", "SAP/2019/X/05-X_PHOTOS/2024-03-15", f).split("/")[0], "ab12cd34");
+  // Nothing is kept without a project id that is safe as a folder name.
+  assert.equal(g.drivePhotoThumbPath("", "N", "a/b", f), "");
+  assert.equal(g.drivePhotoThumbPath("../other", "N", "a/b", f), "");
+  assert.equal(g.drivePhotoThumbPath("a/b", "N", "a/b", f), "");
+  assert.equal(g.drivePhotoThumbPath("ab12cd34", "N", "a/b", { name: "" }), "");
+  assert.notEqual(g.drivePhotoHash("a"), g.drivePhotoHash("b"));
+  assert.equal(g.drivePhotoHash("a"), g.drivePhotoHash("a"));
+});
+
+test("a thumbnail keeps the picture's shape and never enlarges it", () => {
+  assert.deepEqual(plain(g.drivePhotoThumbSize(4000, 3000, 320)), { w: 320, h: 240 });
+  assert.deepEqual(plain(g.drivePhotoThumbSize(3000, 4000, 320)), { w: 240, h: 320 });
+  assert.deepEqual(plain(g.drivePhotoThumbSize(200, 100, 320)), { w: 200, h: 100 });
+  assert.deepEqual(plain(g.drivePhotoThumbSize(0, 100, 320)), { w: 0, h: 0 });
+  assert.deepEqual(plain(g.drivePhotoThumbSize(10000, 10)), { w: g.DRIVE_PHOTO_THUMB_PX, h: 1 });
+});
+
 test("the page loads the helper with the version the helper carries", () => {
   const html = fs.readFileSync(new URL("./SettyFieldPhotos.html", import.meta.url), "utf8");
   const m = /<script src="drivePhotoImport\.js\?v=([^"]+)"><\/script>/.exec(html);
