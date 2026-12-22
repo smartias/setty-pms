@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v306-project-header-tabs";
+    window.__appVersion = "2026-12-22-pms-v307-proposal-section-steps";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -25297,6 +25297,7 @@ const TAB_GROUP_ICONS = {
   "Subconsultants":              ["M6 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z", "M18 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z", "M12 15.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z", "M6 8.5v1.5a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V8.5", "M12 13v2.5"],
   "Financials":                  ["M2 20h20", "M5 20V11", "M11 20V4", "M17 20v-7"],
   "Photos":                      ["M4 8h3l2-3h6l2 3h3v11H4z", "M12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7z"],
+  "Proposal":                    ["M6 3h8l4 4v14H6z", "M14 3v4h4", "M9 12h6", "M9 16h6"],
 };
 function TabGroupIcon({ name }) {
   const paths = TAB_GROUP_ICONS[name];
@@ -25307,6 +25308,87 @@ function TabGroupIcon({ name }) {
     </svg>
   );
 }
+// A pipeline project has one job: get the proposal out. Its scope is written
+// on the Scope tab and priced on the Fee Calculator, which used to sit in two
+// different sections; here they sit together as "Proposal", right after
+// Overview, and the Fee section (only the calculator, in the pipeline) goes.
+// Awarded projects keep TAB_GROUPS as it is. Tab NAMES do not change, so
+// #project:<id>:tab:<name> links and the `tab === "..."` rendering still work.
+function tabGroupsFor(project) {
+  if (!isPipeline(project)) return TAB_GROUPS;
+  const out = [];
+  TAB_GROUPS.forEach(g => {
+    if (g.name === "Fee") return;
+    if (g.name !== "Overview") { out.push(g); return; }
+    out.push({ name: g.name, tabs: g.tabs.filter(t => t !== "Scope") });
+    out.push({ name: "Proposal", tabs: ["Scope", "Fee Calculator"] });
+  });
+  return out;
+}
+
+// Where a proposal stands, for the step strip under the Proposal section.
+// Nothing here is stored: each answer is read off what the pages already save.
+//   scope    words in project.scopeContent
+//   fee      the same total the Word proposal prints (proposalFeeData)
+//   approved project.proposalFinalized (the Finalize button on Scope)
+//   sent     the project's status is "Proposal Submitted"
+function proposalProgress(project) {
+  const text = String(project.scopeContent || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").trim();
+  const words = text ? text.split(/\s+/).length : 0;
+  let fee = 0;
+  try { fee = Number(proposalFeeData(project).total) || 0; } catch (_) { fee = 0; }
+  const fin = project.proposalFinalized || null;
+  return { words, fee, approvedAt: fin ? (fin.at || "") : "", approved: !!fin, sent: project.status === "Proposal Submitted" };
+}
+
+// The Proposal section's own sub-tab row: the two pages as steps 1 and 2 with
+// what is in them, then the two things that happen on the Scope page (approve,
+// send) as steps 3 and 4. Steps 3 and 4 are not pages; clicking one opens
+// Scope, where those buttons are.
+function ProposalSteps({ project, tab, tabs, onGo }) {
+  const pr = proposalProgress(project);
+  const showFee = tabs.includes("Fee Calculator");
+  const steps = [
+    { key: "scope", label: "Scope", go: "Scope", page: true, done: pr.words > 0,
+      sub: pr.words > 0 ? pr.words.toLocaleString() + " words" : "not started",
+      title: "Write the scope, deliverables, cover letter, terms and rates" },
+  ];
+  if (showFee) steps.push({ key: "fee", label: "Fee", go: "Fee Calculator", page: true, done: pr.fee > 0,
+    sub: pr.fee > 0 ? fmt(pr.fee) + (project.feeScheduleFinalized ? " 🔒" : "") : "not priced",
+    title: "Price the proposal. This total is the fee the Word proposal prints." });
+  steps.push({ key: "approve", label: "Finalize", go: "Scope", done: pr.approved,
+    sub: pr.approved ? "approved" + (pr.approvedAt ? " " + new Date(pr.approvedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "") : "not yet",
+    title: "Send for Review and Finalize (approve and lock) are buttons at the top of the Scope page" });
+  steps.push({ key: "send", label: "Send", go: "Scope", done: pr.sent,
+    sub: pr.sent ? "submitted" : "not sent",
+    title: "Send Proposal is a button at the top of the Scope page. This step is ticked once the project's status is Proposal Submitted." });
+  return (
+    <div role="navigation" aria-label="Proposal steps"
+      style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "stretch", marginBottom: 20, padding: "8px 10px", background: pAlpha(P.accentLight, 9), borderRadius: "0 0 8px 8px" }}>
+      {steps.map((st, i) => {
+        const isActive = st.page && tab === st.go;
+        return (
+          <React.Fragment key={st.key}>
+            {i > 0 && <span aria-hidden="true" style={{ alignSelf: "center", color: P.textDim, fontSize: 13, padding: "0 2px" }}>›</span>}
+            <button onClick={() => onGo(st.go)} title={st.title}
+              aria-current={isActive ? "page" : undefined}
+              style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px 6px 8px", background: isActive ? P.accent : "transparent", border: st.page ? "1px solid transparent" : `1px dashed ${pAlpha(P.textMuted, 40)}`, borderRadius: 6, color: isActive ? "#fff" : P.text, cursor: "pointer", textAlign: "left" }}>
+              <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 11, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700,
+                background: st.done ? P.green : (isActive ? "rgba(255,255,255,.25)" : pAlpha(P.textMuted, 18)), color: st.done ? "#fff" : (isActive ? "#fff" : P.textMuted) }}>
+                {st.done ? "✓" : i + 1}
+              </span>
+              <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.25 }}>
+                <span style={{ fontSize: 13, fontWeight: isActive ? 600 : 500 }}>{st.label}<span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>{st.done ? " (done)" : " (not done)"}</span></span>
+                <span style={{ fontSize: 11, color: isActive ? "rgba(255,255,255,.85)" : P.textDim }}>{st.sub}</span>
+              </span>
+            </button>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
 const PIPELINE_HIDDEN_TABS = ["Change Orders", "RFIs", "Submittals", "Construction Changes", "Closeout", "Gantt"];
 
 // ── Project Timeline ─────────────────────────────────────────────────────────
@@ -26344,8 +26426,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	        // Closeout checklist: same rule (prime jobs, or one already started).
 	        const closeoutOn = caSettyIsPrime(project) || ((project.closeout || {}).items || []).length > 0;
 	        const subsOn = (project.subconsultants || []).length > 0 || !!project.subsEnabled;
-	        const visibleGroups = TAB_GROUPS
-	          .map(g => ({ ...g, visibleTabs: g.tabs.filter(t => (!projIsPipeline || !PIPELINE_HIDDEN_TABS.includes(t)) && (t !== "Construction Changes" || changesOn) && (t !== "Closeout" || closeoutOn) && (t !== "Construction Costs" || pmsCan("fees.view"))) }))
+	        const visibleGroups = tabGroupsFor(project)
+	          .map(g => ({ ...g, visibleTabs: g.tabs.filter(t => (!projIsPipeline || !PIPELINE_HIDDEN_TABS.includes(t)) && (t !== "Construction Changes" || changesOn) && (t !== "Closeout" || closeoutOn) && (t !== "Construction Costs" || pmsCan("fees.view")) && (t !== "Fee Calculator" || pmsCan("fees.view"))) }))
 	          .filter(g => g.visibleTabs.length > 0)
 	          .filter(g => {
 	            if (g.name === "Construction Administration") return projInCA;
@@ -26358,7 +26440,10 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	        const currentGroup = visibleGroups.find(g => g.visibleTabs.includes(tab))
 	                          || visibleGroups.find(g => g.tabs.includes(tab))
 	                          || visibleGroups[0];
-	        const hasSubTabs = currentGroup && currentGroup.visibleTabs.length > 1;
+	        // The Proposal section (pipeline projects) shows its pages as a
+	        // step strip, even when the fee page is hidden and one page is left.
+	        const isProposalGroup = currentGroup && currentGroup.name === "Proposal";
+	        const hasSubTabs = currentGroup && (currentGroup.visibleTabs.length > 1 || isProposalGroup);
 	        return (
 	          <>
 	            {/* Section row — top-level groups */}
@@ -26373,7 +26458,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	                  <button key={g.name} onClick={() => setTab(g.visibleTabs[0])}
 	                    aria-current={isActive ? "page" : undefined}
 	                    title={pages > 1 ? g.name + ": " + pages + " pages (" + g.visibleTabs.join(", ") + ")" : undefined}
-	                    style={{ padding: "8px 16px", background: isActive && pages > 1 ? pAlpha(P.accentLight, 9) : "none", border: "none", borderRadius: "6px 6px 0 0", color: isActive ? P.accentLight : P.textMuted, borderBottom: isActive ? `2px solid ${P.accentLight}` : "2px solid transparent", fontWeight: isActive ? 600 : 400, fontSize: 13, cursor: "pointer", marginBottom: -1, whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 6 }}>
+	                    style={{ padding: "8px 16px", background: isActive && (pages > 1 || g.name === "Proposal") ? pAlpha(P.accentLight, 9) : "none", border: "none", borderRadius: "6px 6px 0 0", color: isActive ? P.accentLight : P.textMuted, borderBottom: isActive ? `2px solid ${P.accentLight}` : "2px solid transparent", fontWeight: isActive ? 600 : 400, fontSize: 13, cursor: "pointer", marginBottom: -1, whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 6 }}>
 	                    <TabGroupIcon name={g.name} />
 	                    {g.name}
 	                    {pages > 1 && (
@@ -26393,7 +26478,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	              )}
 	            </div>
 	            {/* Sub-tab row — only when the active section has more than one tab */}
-	            {hasSubTabs && (
+	            {isProposalGroup && <ProposalSteps project={project} tab={tab} tabs={currentGroup.visibleTabs} onGo={setTab} />}
+	            {hasSubTabs && !isProposalGroup && (
 	              <div role="navigation" aria-label={currentGroup.name + " pages"}
 	                style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 20, padding: "8px 10px", background: pAlpha(P.accentLight, 9), borderRadius: "0 0 8px 8px" }}>
 	                {currentGroup.visibleTabs.map(t => {

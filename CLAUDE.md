@@ -123,6 +123,12 @@ browser (PMS pages) or from the connector (app permissions).
   (`projectStorage.ts`), but no page sets it: the Overview tab's selector was
   removed on 2026-12-22 as unused (1 project of 678 had a value). Do not add
   it back without a reason; set a value by SQL if one project needs it.
+- Project tabs: `TAB_GROUPS` is the awarded layout. A pipeline project gets
+  `tabGroupsFor(project)`, which moves Scope and Fee Calculator into one
+  "Proposal" section whose sub-tab row is the step strip (`ProposalSteps`:
+  Scope, Fee, Finalize, Send). The strip stores nothing: `proposalProgress`
+  reads `scopeContent`, `proposalFeeData`, `proposalFinalized` and the status.
+  Tab names are keys (deep links, `tab === "..."`): regroup, never rename.
 - The Overview tab is grouped under `OverviewSection` headings (Project,
   Contracting chain, Contract & fee, Contacts, Files & links; Teams, OneNote &
   templates is an `OverviewFold`, shut by default). Put a
