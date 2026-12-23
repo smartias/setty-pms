@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
-  caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
+  caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
   listPacketFiles, PacketListingDenied, isPacketDocument,
 } from "./caReviewPacket.ts";
 
@@ -165,6 +165,27 @@ test("spec file: the name must start with the section, and a submittal number is
   for (const n of ["220523-001-0 Response 10302026.pdf", "220523 - 002 Valves PD.pdf", "220529 Hangers.pdf", "2205231 x.pdf", "Valves 220523.pdf", ""]) assert.equal(specFileLeads(n, "22 05 23"), false, n);
   assert.equal(specFileLeads("15950 Controls.pdf", "15950"), true);
   assert.equal(specFileLeads("220523 Valves.pdf", "22"), false);
+});
+
+test("spec file: a different sub-section is another section; the section itself beats a newer relative", () => {
+  assert.equal(specFileMatch("23 09 23.13 BACnet.pdf", "23 09 23.23"), null);
+  assert.equal(specFileMatch("230923.23 Controls.pdf", "23 09 23.23"), "exact");
+  assert.equal(specFileMatch("23 09 23 Controls.pdf", "23 09 23.23"), "near");
+  assert.equal(specFileMatch("23 09 23.13 BACnet.pdf", "23 09 23"), "near");
+  assert.equal(specFileMatch("23 09 23 Controls.pdf", "230923"), "exact");
+  const row = (name, date) => ({ item_id: "d|" + name + date, name, ext: "pdf", area: "Outgoing", set_name: date + "_Set", set_date: date, folder_path: "Outgoing/" + date + "_Set/SPECS" });
+  const rows = [row("23 09 23.13 BACnet.pdf", "2026-05-01"), row("23 09 23.23 DDC.pdf", "2024-01-01"), row("23 09 23 Controls.pdf", "2025-01-01")];
+  assert.equal(pickSpecFile(rows, "23 09 23.23").row.name, "23 09 23.23 DDC.pdf");
+  assert.equal(pickSpecFile(rows, "23 09 23.23").olderSets, 0);
+  assert.equal(pickSpecFile(rows, "23 09 23").row.name, "23 09 23 Controls.pdf");
+  assert.equal(pickSpecFile(rows.slice(0, 1), "23 09 23.23"), null);
+  assert.equal(pickSpecFile(rows.slice(0, 1), "23 09 23").row.name, "23 09 23.13 BACnet.pdf");
+});
+
+test("the index query leaves out files since deleted or moved", () => {
+  const src = readFileSync(new URL("index.ts", here), "utf8");
+  const q = src.slice(src.indexOf("specFileRows: async"), src.indexOf("specFileText: async"));
+  assert.match(q, /area=eq\.Outgoing&deleted_at=is\.null/);
 });
 
 test("spec file: the newest Outgoing set that has it, PDF first, SharePoint before the drive copy", () => {

@@ -164,16 +164,22 @@ export function matchSpecs(wanted: string[], specifications: any[]): Array<{ wan
 // set that has one. It is found by name, so the row says `inferred` and a gap
 // tells the reviewer to check no later addendum revised it. Never a file from
 // a submittal folder ("220523-001-0 Response.pdf" starts with the same digits).
-export function specFileLeads(name: string, wanted: string): boolean {
+// "exact": the same section, sub-section included. "near": the section without
+// a sub-section where one was asked for, or the reverse (the rule matchSpecs
+// uses for the register). A DIFFERENT sub-section ("23 09 23.13" for a wanted
+// "23 09 23.23") is another section and never matches.
+export function specFileMatch(name: string, wanted: string): "exact" | "near" | null {
   const k = specKeyOf(wanted).replace(/\D/g, "");
-  if (k.length !== 5 && k.length < 6) return false;
+  if (k.length !== 5 && k.length < 6) return null;
   const n = String(name || "").replace(/^\s*(?:spec(?:ification)?\s+)?(?:section\s+)?/i, "");
-  const m = k.length === 5
-    ? /^(\d{5})(?!\d)(?!\s*-\s*\d)/.exec(n)
-    : /^(\d{2})[\s._-]?(\d{2})[\s._-]?(\d{2})(?!\d)(?!\s*-\s*\d)/.exec(n);
-  if (!m) return false;
-  return (k.length === 5 ? m[1] : m[1] + m[2] + m[3]) === k.slice(0, 6);
+  if (k.length === 5) return /^(\d{5})(?!\d)(?!\s*-\s*\d)/.exec(n)?.[1] === k ? "exact" : null;
+  const m = /^(\d{2})[\s._-]?(\d{2})[\s._-]?(\d{2})(?:\.(\d{2}))?(?!\d)(?!\s*-\s*\d)/.exec(n);
+  if (!m || m[1] + m[2] + m[3] !== k.slice(0, 6)) return null;
+  const wantSub = k.slice(6, 8), fileSub = m[4] || "";
+  if (wantSub === fileSub) return "exact";
+  return wantSub && fileSub ? null : "near";
 }
+export function specFileLeads(name: string, wanted: string): boolean { return specFileMatch(name, wanted) !== null; }
 const SPEC_FILE_EXT_RANK: Record<string, number> = { pdf: 0, docx: 1, doc: 2 };
 export function pickSpecFile(rows: any[], wanted: string): { row: any; setName: string | null; setDate: string | null; olderSets: number } | null {
   const setDateOf = (r: any) => String(r?.set_date || "").slice(0, 10) || (/(\d{4}-\d{2}-\d{2})/.exec(String(r?.folder_path || ""))?.[1] ?? "");
@@ -181,11 +187,13 @@ export function pickSpecFile(rows: any[], wanted: string): { row: any; setName: 
     r && String(r.area || "") === "Outgoing" && String(r.ext || "").toLowerCase() in SPEC_FILE_EXT_RANK && specFileLeads(r.name, wanted) && setDateOf(r));
   if (!ok.length) return null;
   const isDrive = (r: any) => /^az:/i.test(String(r.item_id || "")) ? 1 : 0;
-  ok.sort((a, b) => setDateOf(b).localeCompare(setDateOf(a)) ||
+  // The section itself before its parent or a sub-section of it, whatever the dates.
+  const near = (r: any) => specFileMatch(r.name, wanted) === "exact" ? 0 : 1;
+  ok.sort((a, b) => near(a) - near(b) || setDateOf(b).localeCompare(setDateOf(a)) ||
     SPEC_FILE_EXT_RANK[String(a.ext).toLowerCase()] - SPEC_FILE_EXT_RANK[String(b.ext).toLowerCase()] ||
     isDrive(a) - isDrive(b) || String(a.name).length - String(b.name).length);
   const best = ok[0];
-  const olderSets = new Set(ok.map(setDateOf)).size - 1;
+  const olderSets = new Set(ok.filter((r) => near(r) === near(best)).map(setDateOf)).size - 1;
   return { row: best, setName: best.set_name ? String(best.set_name) : null, setDate: setDateOf(best), olderSets };
 }
 

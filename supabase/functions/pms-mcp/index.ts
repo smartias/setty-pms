@@ -5383,7 +5383,8 @@ mcp.tool("get_ca_review_packet", {
         return { ...hit, itemId, ...(hit.text ? { note: `Spec book of ${hit.totalPages} pages: these are the pages whose text names the section. read_document {itemId, pages:"X-Y"} reads around them.` } : {}) };
       },
       // A section the register does not list: candidates from the file index
-      // (this project's Outgoing sets only), then the chosen file's text. The
+      // (this project's Outgoing sets only; a row for a file since deleted or
+      // moved stays in the table with deleted_at set), then the chosen file's text. The
       // file is opened through the normal gate (gated: false = check it).
       specFileRows: async (wanted) => {
         const d = String(wanted || "").replace(/\D/g, "");
@@ -5391,7 +5392,7 @@ mcp.tool("get_ca_review_packet", {
         const pat = d.length === 5 ? d : `${d.slice(0, 2)}*${d.slice(2, 4)}*${d.slice(4, 6)}`;
         const enc = encodeURIComponent;
         return (await sbGet("pms_documents?select=item_id,name,folder_path,ext,area,set_name,set_date,web_url,size_bytes&project_prefix=eq." + enc(numPrefix) +
-          "&area=eq.Outgoing&ext=in.(pdf,doc,docx)&or=(name.ilike." + enc(pat + "*") + ",name.ilike." + enc("*section*" + pat + "*") + ")&order=set_date.desc.nullslast&limit=200")) ?? [];
+          "&area=eq.Outgoing&deleted_at=is.null&ext=in.(pdf,doc,docx)&or=(name.ilike." + enc(pat + "*") + ",name.ilike." + enc("*section*" + pat + "*") + ")&order=set_date.desc.nullslast&limit=200")) ?? [];
       },
       specFileText: async (row) => {
         const got = await packetFileBytes(String(row.item_id), { maxBytes: PACKET_SPEC_MAX_BYTES, gated: false, name: String(row.name || ""), size: row.size_bytes ?? null });
