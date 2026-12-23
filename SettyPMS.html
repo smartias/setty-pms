@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v313-generate-response-pdf";
+    window.__appVersion = "2026-12-23-pms-v314-rfi-response-office-format";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -6602,7 +6602,7 @@ async function uploadPortalReturnDoc(project, item, type, bytes) {
   const itemPath = await ensureSpSubfolder(driveId, typePath, itemName);
   let saved = null, fileName = "";
   for (let rev = 1; rev <= 9 && !saved; rev++) {
-    fileName = D.returnFileName(item, type, rev);
+    fileName = D.returnFileName(item, type, rev, new Date().toISOString().slice(0, 10));
     try {
       const r = await graphFetch("PUT",
         "/drives/" + driveId + "/root:/" + encodeSpPath(itemPath) + "/" + encodeURIComponent(fileName) + ":/content?@microsoft.graph.conflictBehavior=fail", bytes);
@@ -12324,27 +12324,47 @@ function AnswerReadyBadge({ item, isRFI }) {
 }
 // ── ISSUE THE RESPONSE: pure helpers (sliced out and tested by caGenerateResponse.test.mjs) ──
 // How a response leaves the building depends on the job's CA platform.
+// An RFI goes out as Setty's response document. A submittal goes back as the
+// contractor's OWN PDF with the Setty review box on its first page (the
+// office's practice, e.g. SAPX196006.00): no separate return document.
 function caIssueGuide(platform, isRFI) {
   const p = String(platform || "").replace(/\?$/, "");
-  const doc = isRFI ? "Response" : "Return";
+  const sub = where => "A submittal is returned on the contractor's own PDF: add the Setty review box to its first page (Copy review stamp gives the text), save it as \"<number> <title> Setty Reviewed <date>.pdf\" with the item's files, and upload it in " + where + ". Then set the status here to Returned (or Resubmittal Required). An email alone does not close " + where + ".";
   if (p === "Procore") return isRFI
     ? { where: "Procore", how: "Reply in Procore: a reply to the Procore notification email, carrying the response, is logged by Procore as the RFI response. Generate Response makes the same answer as a PDF, if you need one to attach or file." }
-    : { where: "Procore", how: "Procore submittals are returned in Procore. Generate Return makes the return (stamp and review comments) as a PDF: upload it in Procore with the marked-up submittal. An email alone does not close Procore." };
+    : { where: "Procore", how: sub("Procore") };
   if (p === "Client Portal") return { where: "the client portal", how: "Return via Portal writes the " + (isRFI ? "response" : "stamped return") + " into the portal's Deliverables folder and records it." };
-  if (p) return { where: p, how: "Generate " + doc + " makes the " + (isRFI ? "response" : "return (stamp and review comments)") + " as a PDF: post it in " + p + " so the contractor's log closes there. An email alone does not close " + p + "." };
-  return { where: "email", how: "Email the formal " + (isRFI ? "response" : "return") + " to the contractor with Draft " + doc + "." };
+  if (p) return { where: p, how: isRFI
+    ? "Generate Response makes the response as a PDF: post it in " + p + " so the contractor's log closes there. An email alone does not close " + p + "."
+    : sub(p) };
+  return { where: "email", how: "Email the formal " + (isRFI ? "response" : "return") + " to the contractor with Draft " + (isRFI ? "Response" : "Return") + "." };
 }
 // Which issue buttons the item window shows. On a job that runs on someone
 // else's platform (Procore, Newforma, ...) the answer has to be posted THERE,
-// so the main button makes the document to post, and the email draft moves
-// into the Email menu. generate: "primary" | "secondary" | ""; email:
-// "primary" | "menu". procoreRfi = isProcoreRfi(project, item): Reply in
-// Procore is then the main button and the document is the extra.
+// so the email draft moves into the Email menu. An RFI gets the response PDF
+// (generate: "primary" | "secondary" | ""); a submittal gets the review-box
+// text to put on the contractor's PDF (copyStamp). email: "primary" | "menu".
+// procoreRfi = isProcoreRfi(project, item): Reply in Procore is then the main
+// button and the document is the extra.
 function caIssueButtons(platform, isRFI, procoreRfi) {
   const p = String(platform || "").replace(/\?$/, "");
-  if (isRFI && procoreRfi) return { generate: "secondary", email: "menu" };
-  if (p && p !== "Client Portal") return { generate: "primary", email: "menu" };
-  return { generate: "", email: "primary" };
+  if (isRFI && procoreRfi) return { generate: "secondary", copyStamp: false, email: "menu" };
+  if (p && p !== "Client Portal") return isRFI
+    ? { generate: "primary", copyStamp: false, email: "menu" }
+    : { generate: "", copyStamp: true, email: "menu" };
+  return { generate: "", copyStamp: false, email: "primary" };
+}
+// The review box a reviewer puts on the first page of the contractor's
+// submittal PDF, as on the returns filed on the office drive. date YYYY-MM-DD.
+function caReviewStampText(item, reviewer, date) {
+  const m = String(date || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const day = m ? (+m[2]) + "-" + (+m[3]) + "-" + m[1].slice(2) : "";
+  const stamp = item && item.stamp && item.stamp !== "\u2014" ? String(item.stamp).toUpperCase() : "";
+  const notes = String((item && item.comments) || "")
+    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])\s*>/gi, "\n").replace(/<li[^>]*>/gi, "- ").replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return ["Review Date: " + day, "Setty Review: " + stamp + ".", notes ? "Notes: " + notes : "", "Reviewed by: " + String(reviewer || "").trim() + "."].filter(Boolean).join("\n\n");
 }
 // What the person reads after Generate Response. The PDF goes to the item's
 // SharePoint folder when it has one; otherwise it is downloaded and the person
@@ -12359,7 +12379,7 @@ function caGenerateDoneMessage(r) {
     if (r.spError) m += " It was NOT saved to SharePoint (" + r.spError + "): save it in the item's SharePoint folder by hand.";
     else m += " This item has no SharePoint folder, so save it on the office drive: " + (paths.length ? paths[0] : "in the project's " + (r.isRFI ? "RFI" : "Submittal") + " folder, in a folder for this item") + ".";
   }
-  if (r.where && r.where !== "email") m += " Then upload it in " + r.where + ".";
+  if (r.where && r.where !== "email") m += " Then upload it in " + r.where + ". The original RFI and any sketches are not attached: combine them into this PDF first if the response needs them.";
   if (r.status) m += " Marked " + r.status + " and saved.";
   return m;
 }
@@ -14302,7 +14322,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       catch (e) { window.settyReportError?.(e, "removing the temporary response document from OneDrive"); }
     }
   }
-  async function saveResponsePdfToSp(bytes, folderUrl) {
+  async function saveResponsePdfToSp(bytes, folderUrl, date) {
     const D = window.PortalReturnDoc;
     const b64 = btoa(unescape(encodeURIComponent(folderUrl))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
     // graphFetch returns null on 404: a link SharePoint cannot resolve.
@@ -14310,7 +14330,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     if (!it || !it.id || !it.folder || !(it.parentReference && it.parentReference.driveId)) throw new Error("the item's SharePoint folder link did not open; press Re-link next to it and try again");
     const base = "/drives/" + it.parentReference.driveId + "/items/" + it.id + ":/";
     for (let rev = 1; rev <= 9; rev++) {
-      const fileName = D.returnFileName(formRef.current, type, rev).replace(/\.docx$/, ".pdf");
+      const fileName = D.returnFileName(formRef.current, type, rev, date).replace(/\.docx$/, ".pdf");
       try {
         const r = await graphFetch("PUT", base + encodeURIComponent(fileName) + ":/content?@microsoft.graph.conflictBehavior=fail", bytes);
         if (r && r.id) return { fileName, fileUrl: r.webUrl || "" };
@@ -14321,6 +14341,15 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       }
     }
     throw new Error("nine earlier copies already exist in that folder");
+  }
+  // Submittals on an outside platform: the review-box text for the contractor's PDF.
+  async function copyReviewStamp() {
+    if (!form.stamp || form.stamp === "\u2014") { setGenStatus("error"); setGenMsg("\u2717 Pick a review stamp first."); return; }
+    const text = caReviewStampText(form, getCurrentUser(), new Date().toISOString().slice(0, 10));
+    try {
+      await navigator.clipboard.writeText(text);
+      setGenStatus("done"); setGenMsg("\u2713 Review stamp text copied. Paste it into a text box on the first page of the contractor's PDF, save the file with the item's files and upload it in " + issueGuide.where + ". Then set the status here.");
+    } catch (e) { setGenStatus("error"); setGenMsg("\u2717 Could not copy. The text is: " + text.replace(/\n+/g, " | ")); }
   }
   async function generateResponseDoc() {
     const typed = String((isRFI ? form.response : form.comments) || "").replace(/<[^>]+>|&nbsp;/g, "").trim();
@@ -14333,14 +14362,14 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const today = new Date().toISOString().slice(0, 10);
       const reviewer = getCurrentUser();
       const docx = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer });
-      const docxName = D.returnFileName(formRef.current, type, 1);
+      const docxName = D.returnFileName(formRef.current, type, 1, today);
       const pdf = await responseDocPdf(docx, docxName);
       const pdfName = docxName.replace(/\.docx$/, ".pdf");
       const folderUrl = formRef.current.spFolderUrl || "";
       let sp = null, spError = "", drivePaths = [];
       if (folderUrl) {
         setGenMsg("\u23f3 Saving it in the SharePoint folder\u2026");
-        try { sp = await saveResponsePdfToSp(pdf, folderUrl); }
+        try { sp = await saveResponsePdfToSp(pdf, folderUrl, today); }
         catch (e) { spError = String((e && e.message) || e); window.settyReportError?.(e, "saving the generated response PDF to SharePoint"); }
       } else {
         try {
@@ -14966,6 +14995,12 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               <Btn small variant={issueButtons.generate === "primary" ? "primary" : "ghost"} onClick={generateResponseDoc} disabled={genStatus === "working"}
                 title={"Makes a PDF with the " + (isRFI ? "question and the response" : "stamp and review comments") + " for you to upload in " + issueGuide.where + ". It is saved in the item's SharePoint folder; an item with no SharePoint folder gets a download to save on the office drive. Nothing is sent. The item is marked " + (isRFI ? "Responded" : "Returned") + "."}>
                 {genStatus === "working" ? "\u23f3 Generating\u2026" : "\ud83d\udcc4 " + (isRFI ? "Generate Response" : "Generate Return")}
+              </Btn>
+            )}
+            {issueButtons.copyStamp && (
+              <Btn small variant="primary" onClick={copyReviewStamp}
+                title={"Copies the Setty review box (review date, stamp, notes, reviewed by) so you can paste it onto the first page of the contractor's PDF, the way returned submittals are filed. Nothing is sent and the status is not changed."}>
+                {"\ud83d\udccb Copy review stamp"}
               </Btn>
             )}
             {issueButtons.email === "primary" && (

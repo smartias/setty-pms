@@ -74,6 +74,11 @@ const fmtDay = (iso) => {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 };
 
+// The standing paragraph on every RFI response Setty issues, word for word as
+// on the responses filed on the office drive (SAPX196006.00, December 2026).
+// Contract protection: do not reword it without the firm's say-so.
+export const RFI_GENERAL_NOTATIONS = "This RFI, RFI response, and related correspondence, written, verbal, or other; is not an authorization to proceed with work which requires additional costs. If any RFI reply requires a change to the contract documents, the contractor shall issue for review, a Proposed Change Order (PCO). Additional costs are authorized only after a PCO has been reviewed, and formally issued as an Accepted Change Order (ACO). If the contractor believes an RFI response has materially changed the contract documents, or would subsequently create conflicts in work, or conflicts in coordination with their own or an associated trade; the contractor must state such concerns formally and promptly, prior to acting upon the RFI response. Prior to submission, the contractor shall verify that each RFI is grounded in an identifiable condition within the contract documents. RFIs citing codes, standards, or technical references that do not exist, are inapplicable to this project, or are materially inaccurate may receive no response, and no obligation to respond shall arise. If the contractor utilizes artificial intelligence tools in the formulation of any RFI, the contractor shall independently verify and validate the accuracy and integrity of all content, citations, and references prior to submission. The contractor bears full responsibility for the accuracy of all information and references included in any RFI submission, regardless of the method by which the RFI was prepared. Time expended by SETTY & Associates in reviewing, evaluating, or responding to RFIs for information that is available through careful review of the contract documents, or that is otherwise without a grounded basis in the contract documents, constitutes additional services compensable at SETTY's standard hourly rates.";
+
 /**
  * The document body. `entity` is one of the PMS proposal entities
  * ({ legalNameCaps, addressLines, phone }); `item` is the RFI or submittal
@@ -105,6 +110,9 @@ export function documentXml({ entity, project, item, type, date, reviewer }) {
   }
   rows.push([isRFI ? "Response date" : "Return date", fmtDay(date)]);
 
+  const notations = isRFI
+    ? para("General Notations:", { bold: true, size: 17, spacingAfter: 40 }) + para(RFI_GENERAL_NOTATIONS, { size: 17, spacingAfter: 200 })
+    : "";
   const question = isRFI && item.description
     ? para("CONTRACTOR'S QUESTION", { bold: true, size: 18, color: "92600A", spacingAfter: 60 }) + textParas(htmlToText(item.description))
     : "";
@@ -113,15 +121,15 @@ export function documentXml({ entity, project, item, type, date, reviewer }) {
     (responseText ? textParas(responseText) : para("(no response text entered)", { color: "888888" }));
   const closing = [
     para("", { spacingAfter: 200 }),
-    para("Please contact us if you have any questions regarding the above.", { size: 20 }),
+    para("Please call " + (e.legalName || "Setty & Associates, Ltd. PC") + (e.phone ? " at " + e.phone : "") + " if you have any questions.", { size: 20 }),
     para("", { spacingAfter: 200 }),
-    para(reviewer || "", { bold: true, spacingAfter: 0 }),
-    para(e.legalName || "Setty & Associates, Ltd. PC", { spacingAfter: 0 }),
-    para(fmtDay(date), { color: "44546A" }),
+    para("COPIES TO: File", { spacingAfter: 0 }),
+    para("By: " + (reviewer || ""), { bold: true, spacingAfter: 0 }),
+    para(e.legalName || "Setty & Associates, Ltd. PC", { color: "44546A" }),
   ].join("");
   const sect = `<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1200" w:right="1440" w:bottom="1200" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${head}${title}${detailsTable(rows)}${para("", { spacingAfter: 160 })}${question}${response}${closing}${sect}</w:body></w:document>`;
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${head}${title}${detailsTable(rows)}${para("", { spacingAfter: 160 })}${notations}${question}${response}${closing}${sect}</w:body></w:document>`;
 }
 
 const CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -163,9 +171,16 @@ export async function buildReturnDocx(input) {
   return zip(buildReturnDocxParts(input));
 }
 
-/** File name for the document inside the item's folder. */
-export function returnFileName(item, type, revision) {
-  const base = (item.number || "item") + " - " + (type === "rfi" ? "RFI Response" : "Submittal Return");
+/**
+ * File name for the document inside the item's folder. An RFI response with
+ * its date (YYYY-MM-DD) is named the way the office files them:
+ * "RFI-330 Response 12172026.docx".
+ */
+export function returnFileName(item, type, revision, date) {
+  const m = type === "rfi" ? String(date || "").match(/^(\d{4})-(\d{2})-(\d{2})/) : null;
+  const base = m
+    ? (item.number || "RFI") + " Response " + m[2] + m[3] + m[1]
+    : (item.number || "item") + " - " + (type === "rfi" ? "RFI Response" : "Submittal Return");
   return base.replace(/[\\/:*?"<>|#%]/g, "-") + (revision > 1 ? " -r" + revision : "") + ".docx";
 }
 

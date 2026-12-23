@@ -61,8 +61,30 @@ test("html → text and text → paragraphs", () => {
 
 test("file and folder names are safe and revisions are suffixed", () => {
   assert.equal(returnFileName(RFI, "rfi", 1), "RFI-005 - RFI Response.docx");
+  // With its date, an RFI response is named the way the office files them.
+  assert.equal(returnFileName(RFI, "rfi", 1, "2026-12-17"), "RFI-005 Response 12172026.docx");
+  assert.equal(returnFileName(RFI, "rfi", 2, "2026-12-17"), "RFI-005 Response 12172026 -r2.docx");
+  assert.equal(returnFileName(SUB, "submittal", 1, "2026-12-17"), "SUB-008 - Submittal Return.docx");
   assert.equal(returnFileName(SUB, "submittal", 2), "SUB-008 - Submittal Return -r2.docx");
   assert.equal(returnItemFolderName({ number: "RFI-005", title: "A/B: c?" }, "rfi"), "RFI-005 - A-B- c-");
   assert.equal(RETURN_FOLDER.rfi, "RFI Responses");
   assert.equal(buildReturnDocxParts({ entity: ENTITY, project: PROJECT, item: RFI, type: "rfi", date: "2026-11-10", reviewer: "R" }).length, 5);
+});
+
+test("an RFI response carries the General Notations and the office's closing; a submittal return has no notations", async () => {
+  const M = await import("./portalReturnDoc.js");
+  const rfi = M.documentXml({ entity: ENTITY, project: { name: "P", projectNumber: "N" }, item: RFI, type: "rfi", date: "2026-12-17", reviewer: "Pat Reviewer" });
+  assert.ok(rfi.includes("General Notations:"));
+  assert.ok(rfi.includes(M.xmlEsc(M.RFI_GENERAL_NOTATIONS)));
+  assert.match(M.RFI_GENERAL_NOTATIONS, /^This RFI, RFI response, and related correspondence/);
+  assert.match(M.RFI_GENERAL_NOTATIONS, /Accepted Change Order \(ACO\)/);
+  assert.match(M.RFI_GENERAL_NOTATIONS, /artificial intelligence tools/);
+  assert.match(M.RFI_GENERAL_NOTATIONS, /SETTY's standard hourly rates\.$/);
+  assert.ok(rfi.indexOf("General Notations:") < rfi.indexOf("SETTY RESPONSE"), "notations come before the response");
+  assert.ok(rfi.includes("COPIES TO: File"));
+  assert.ok(rfi.includes("By: Pat Reviewer"));
+  assert.match(rfi, /Please call Setty &amp; Associates, Ltd\. PC at [^<]+ if you have any questions\./);
+  const sub = M.documentXml({ entity: ENTITY, project: { name: "P" }, item: SUB, type: "submittal", date: "2026-12-17", reviewer: "Pat Reviewer" });
+  assert.ok(!sub.includes("General Notations"));
+  assert.ok(sub.includes("COPIES TO: File"));
 });

@@ -315,7 +315,16 @@ browser (PMS pages) or from the connector (app permissions).
   (`PMS Temp`) and removed (`responseDocPdf`, same Graph conversion as the
   proposal). The email draft is then in the Email menu. A Procore RFI keeps
   "Reply in Procore" as the main button. No transmittal is made (the user's
-  choice, 2026-12-23).
+  choice, 2026-12-23). The RFI document follows the responses filed on the
+  office drive (compared with SAPX196006.00 that day): the "General
+  Notations" paragraph (`RFI_GENERAL_NOTATIONS` in `portalReturnDoc.js`, word
+  for word: do not reword it), "COPIES TO: File / By:", and the file name
+  `RFI-330 Response MMDDYYYY`. Return via Portal uses the same document. The
+  original RFI and sketches are NOT attached: the person combines them by
+  hand. A SUBMITTAL on an outside platform gets no document: the office
+  returns the contractor's own PDF with a review box on page 1, so the button
+  there is "Copy review stamp" (`caReviewStampText`), and the page does not
+  stamp a PDF.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
