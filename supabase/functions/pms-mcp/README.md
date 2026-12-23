@@ -893,7 +893,7 @@ What it returns, for `{projectNumber, type, number}`:
 | `sourceEmail` | The email the record was logged from (`sourceEmailId` / `sourceEmail.recordId`), body included. |
 | `sheets` | Sheets a person confirmed on the item, plus the ones its text, email and attachments name, kept only when the current set or the drawing index knows them. Each row carries the current revision and a ready `view` argument for `view_drawing`. |
 | `reviewedAgainstSet` | One line naming the newest issued set, for `save_ca_review`. |
-| `specs` | The record's spec section (and any the text names) matched to the register's specifications, with the section's text. A spec book over 40 pages is searched for the pages that name the section. |
+| `specs` | The record's spec section (and any the text names) matched to the register's specifications, with the section's text. A spec book over 40 pages is searched for the pages that name the section. A section the register does not list is read from its own file in the newest Outgoing set that has one (`pickSpecFile`: the file name starts with the section number), marked `inferred: true`, and `coverage.gaps` tells the reviewer to confirm no later addendum revised it. |
 | `defaultResponse` | Submittals only (1.29.0): the firm's standing review notes for the spec section, from the templates project's "Electrical Submittal Standards" folder. See below. |
 | `qaLedger`, `related` | Ledger rows on those sheets; earlier rounds of the same item, same spec section, same sheet. |
 | `coverage` | `included` and, above all, `gaps`: what could not be gathered and why. |
