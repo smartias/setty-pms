@@ -50,22 +50,24 @@ test("the guide names the button the job actually shows", () => {
   assert.equal(H.caIssueGuide("Client Portal", false).where, "the client portal");
 });
 
-test("the message says where the file is and what is left to do", () => {
-  const base = { fileName: "RFI-012 - RFI Response.docx", where: "Newforma", status: "Responded" };
+test("the message says where the PDF is and what is left to do", () => {
+  const base = { fileName: "RFI-012 - RFI Response.pdf", where: "Newforma", status: "Responded", isRFI: true };
   const saved = H.caGenerateDoneMessage({ ...base, spSaved: true });
-  assert.match(saved, /Downloads folder and a copy is in the item's SharePoint folder\./);
-  assert.match(saved, /Upload it in Newforma\./);
+  assert.match(saved, /RFI Response\.pdf is saved in the item's SharePoint folder/);
+  assert.doesNotMatch(saved, /Downloads|office drive/);
+  assert.match(saved, /Then upload it in Newforma\./);
   assert.match(saved, /Marked Responded and saved\.$/);
 
-  const drive = H.caGenerateDoneMessage({ ...base, spSkipped: "drive", drivePaths: ["N:\\SAP\\2024\\X\\RFI\\RFI-012"] });
-  assert.doesNotMatch(drive, /SharePoint folder/);
-  assert.match(drive, /cannot write to: save a copy in N:\\SAP\\2024\\X\\RFI\\RFI-012\./);
+  const drive = H.caGenerateDoneMessage({ ...base, drivePaths: ["N:\\SAP\\2024\\X\\RFI\\RFI-012"] });
+  assert.match(drive, /is in your Downloads folder\./);
+  assert.match(drive, /no SharePoint folder, so save it on the office drive: N:\\SAP\\2024\\X\\RFI\\RFI-012\./);
+
+  const unknown = H.caGenerateDoneMessage({ ...base, isRFI: false, drivePaths: [] });
+  assert.match(unknown, /save it on the office drive: in the project's Submittal folder/);
 
   const failed = H.caGenerateDoneMessage({ ...base, spError: "no access" });
-  assert.match(failed, /NOT saved to SharePoint \(no access\)/);
-
-  const none = H.caGenerateDoneMessage({ ...base, spSkipped: "nofolder" });
-  assert.match(none, /no SharePoint folder, so keep a copy/);
+  assert.match(failed, /Downloads folder\. It was NOT saved to SharePoint \(no access\)/);
+  assert.doesNotMatch(failed, /office drive/);
 });
 
 test("the page wires the button to the rule and never drafts an email from it", () => {
@@ -75,7 +77,11 @@ test("the page wires the button to the rule and never drafts an email from it", 
   assert.ok(g.length > 500);
   assert.doesNotMatch(g, /createOutlookDraft|draftResponseEmail/);
   // The SharePoint copy never replaces a file and never creates a folder with "replace".
-  const s = html.slice(html.indexOf("async function saveResponseDocToSp("), html.indexOf("async function generateResponseDoc()"));
+  // It makes a PDF, and creates no SharePoint folder of its own.
+  assert.match(g, /application\/pdf/);
+  assert.doesNotMatch(g, /ensureItemSpFolder|ensureSpSubfolder/);
+  // The SharePoint copy never replaces a file.
+  const s = html.slice(html.indexOf("async function saveResponsePdfToSp("), html.indexOf("async function generateResponseDoc()"));
   assert.match(s, /conflictBehavior=fail/);
-  assert.doesNotMatch(s, /conflictBehavior=replace|"replace"/);
+  assert.doesNotMatch(s, /conflictBehavior=replace|ensureSpSubfolder/);
 });

@@ -305,14 +305,17 @@ browser (PMS pages) or from the connector (app permissions).
 - How an RFI response or submittal return leaves depends on the job's platform
   (`caIssueGuide`, `caIssueButtons`; `caGenerateResponse.test.mjs`). On a job
   that runs on someone else's platform (Procore, Newforma, ...) the main button
-  is "Generate Response / Return" (`generateResponseDoc`): it builds the Word
-  document from `portalReturnDoc.js`, downloads it for the person to upload
-  there, and keeps a copy in the item's SharePoint folder (never replacing a
-  file: `-r2`, `-r3`). The email draft is then in the Email menu. A Procore RFI
-  keeps "Reply in Procore" as the main button. An item whose files are only on
-  the network drive gets NO new SharePoint folder: the page cannot write to a
-  drive, so the message names the drive folder to save the file in. No
-  transmittal is made (the user's choice, 2026-12-23).
+  is "Generate Response / Return" (`generateResponseDoc`): it makes a PDF for
+  the person to upload there. The item has a SharePoint folder
+  (`spFolderUrl`): the PDF is saved in it (never replacing a file: `-r2`,
+  `-r3`). It has none: the PDF is downloaded and the message says where on the
+  office drive to save it; the page cannot write to a drive and creates no
+  SharePoint folder for this. The PDF is Word's rendition of the
+  `portalReturnDoc.js` .docx, staged for a moment in the person's OneDrive
+  (`PMS Temp`) and removed (`responseDocPdf`, same Graph conversion as the
+  proposal). The email draft is then in the Email menu. A Procore RFI keeps
+  "Reply in Procore" as the main button. No transmittal is made (the user's
+  choice, 2026-12-23).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
