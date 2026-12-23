@@ -589,6 +589,10 @@ test("packet: the project thread carries emails, similar items and other-discipl
   const down = await buildCaReviewPacket({ ...d, thread: async () => { throw new Error("search down"); } }, ARGS);
   assert.ok(down.coverage.gaps.some((g) => /same subject could not be searched: search down/.test(g)));
   assert.deepEqual(Object.keys(down.projectThread), ["otherDisciplineSheets", "note"]);
+  // One search failed, the other answered: its rows are kept and the failure is a gap.
+  const half = await buildCaReviewPacket({ ...d, thread: async () => ({ emails: [], items: [{ type: "rfi", number: "RFI-031" }], errors: ["this project's filed emails: statement timeout"] }) }, ARGS);
+  assert.deepEqual(half.projectThread.items.map((i) => i.number), ["RFI-031"]);
+  assert.ok(half.coverage.gaps.some((g) => /Not searched for the same subject.*filed emails: statement timeout/.test(g)));
   const none = await buildCaReviewPacket(deps().d, ARGS);
   assert.equal(none.projectThread, undefined, "nothing found: no empty section");
 });
@@ -599,4 +603,6 @@ test("the thread search stays on this one project and embeds the text once", () 
   assert.equal((q.match(/embedText\(/g) || []).length, 1);
   assert.match(q, /proj: pid/);
   assert.match(q, /rowIds: \[String\(pid\)\]/);
+  assert.equal((q.match(/\.catch\(failed\(/g) || []).length, 2, "a failed search is reported, never returned as an empty list");
+  assert.doesNotMatch(q, /return \[\]; \}\),/);
 });

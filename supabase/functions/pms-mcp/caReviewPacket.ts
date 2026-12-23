@@ -631,7 +631,8 @@ export interface PacketDeps {
   // This project's filed emails and log items that match the text by meaning
   // (one embedding, two searches). Rows as search_project_emails and
   // caRowToItem give them.
-  thread?: (query: string) => Promise<{ emails: any[]; items: any[] }>;
+  // `errors` names a search that failed (the other one's rows still count).
+  thread?: (query: string) => Promise<{ emails: any[]; items: any[]; errors?: string[] }>;
   issuedReturnRows?: (section: string) => Promise<any[]>;
   issuedReturnText?: (row: any) => Promise<FileText>;
 }
@@ -882,6 +883,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     if (deps.thread && tq) {
       try {
         const t = await deps.thread(tq);
+        for (const err of (t.errors || [])) gaps.push("Not searched for the same subject, so earlier correspondence may be missing: " + err);
         emails = pickThreadEmails(t.emails, { sourceRecordId: sourceEmail?.recordId, limit: L.threadEmails });
         items = pickThreadItems(t.items, { type: a.type, number: String(a.item?.number || ""), related, limit: L.threadItems });
       } catch (e) { gaps.push("This project's emails and other log items on the same subject could not be searched: " + msg(e)); }
