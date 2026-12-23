@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
-  caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, defaultFileSections, defaultFileWords, isSubmittalStandardsFolder,
+  caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
   listPacketFiles, PacketListingDenied, isPacketDocument,
 } from "./caReviewPacket.ts";
 
@@ -206,6 +206,29 @@ test("default response: with no file for the section, the equipment name decides
   assert.deepEqual(pick({ specSection: "26 24 13", description: "Switchboards - shop drawings" }), ["Switchboard.docx"]);
   assert.deepEqual(pick({ specSection: "26 43 13", description: "Surge protection devices" }), ["Surge Protection Device.docx"]);
   assert.deepEqual(pick({ description: "Electrical contractor qualifications" }), ["Qualifications.docx"]);
+});
+
+test("default response: a discipline's general notes answer for its division when nothing more specific exists", () => {
+  assert.equal(defaultFileDivision("Division 22 Plumbing General Notes.docx"), "22");
+  assert.equal(defaultFileDivision("Div. 21 Fire Protection General Notes.docx"), "21");
+  assert.equal(defaultFileDivision("262416 Panelboards.docx"), "");
+  assert.equal(defaultFileDivision("Division 221316 Piping.docx"), "", "a section number is not a division");
+  assert.deepEqual(defaultFileSections("Division 22 Plumbing General Notes.docx"), []);
+  const G = ["Division 21 Fire Protection General Notes.docx", "Division 22 Plumbing General Notes.docx", "Division 23 Mechanical General Notes.docx"]
+    .map((name) => ({ name, itemId: "d|" + name, path: "Plumbing Submittal Standards" }));
+  const all = [...DEFAULTS, ...G];
+  const names = (item) => matchDefaultResponses(all, item).map((m) => m.file.name);
+  assert.deepEqual(names({ specSection: "22 13 16", description: "Sanitary waste and vent piping" }), ["Division 22 Plumbing General Notes.docx"]);
+  assert.deepEqual(names({ specSection: "210529", description: "Hangers and supports" }), ["Division 21 Fire Protection General Notes.docx"]);
+  assert.deepEqual(names({ specSection: "23 09 23", description: "VAV boxes and controls" }), ["Division 23 Mechanical General Notes.docx"]);
+  assert.match(matchDefaultResponses(all, { specSection: "23 09 23" })[0].matchedOn, /^spec division 23/);
+  // A section file or an equipment file still wins.
+  assert.deepEqual(names({ specSection: "26 24 16", description: "Panelboards" }), ["262416 Panelboards.docx"]);
+  assert.deepEqual(names({ specSection: "21 31 13", description: "Fire pump" }), ["213113 Fire Pump and Jockey Pump.docx"]);
+  assert.deepEqual(names({ specSection: "26 24 13", description: "Switchboards - shop drawings" }), ["Switchboard.docx"]);
+  // No division file for it, or no section number: nothing.
+  assert.deepEqual(names({ specSection: "27 05 28", description: "Pathways" }), []);
+  assert.deepEqual(names({ description: "Plumbing general notes division" }), []);
 });
 
 test("default response: nothing is guessed for a section the folder does not cover", () => {

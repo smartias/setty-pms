@@ -941,6 +941,10 @@ next review, no redeploy. `matchDefaultResponses` picks the file(s):
   plus the general file;
 - only when no file carries the section number, by equipment name
   ("Switchboard.docx" for a 26 24 13 submittal that says switchboards).
+- last, by division: a file named `Division NN <name>.docx`
+  (`defaultFileDivision`; plumbing, fire protection and mechanical keep one
+  list per discipline) answers for any section of that division that has no
+  section file and no equipment-name match.
 
 Nothing is guessed for a section the folder does not cover: the packet says so
 in `coverage.gaps`. The returned `note` tells the reviewer that parenthesised
