@@ -171,7 +171,7 @@ import { type SetCandidate, pickLatestSets, newestDatedFolders, SET_DISCIPLINES 
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
 import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
-  otherDriveNumber, unownedDriveNumber, driveFilesToAdd,
+  otherDriveNumber, unownedDriveNumber, driveFilesToAdd, liveRecordForNumber, linkedFolderIsFree,
 } from "./documentSearch.ts";
 import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
 import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
@@ -1270,14 +1270,18 @@ async function azureProjectFolder(ctx: AzureCtx, num: string): Promise<string | 
 // is checked to still list before it is trusted.
 async function azureLinkedFolder(ctx: AzureCtx, num: string): Promise<string | null> {
   try {
-    const recs = await sbGet("pms_projects?select=id&project->>projectNumber=eq." + encodeURIComponent(num) + "&limit=1");
-    const pid = Array.isArray(recs) && recs[0]?.id;
+    // By number WITHOUT case: num arrives lower-cased from the file index and
+    // most tools, and an exact-text match on the stored number found nothing.
+    const every = await getProjectsUnfiltered();
+    const pid = liveRecordForNumber(num, every)?.id;
     if (!pid) return null;
     const links = await sbGet("pms_project_candidates?select=drive_path&status=eq.created&created_project_id=eq." + encodeURIComponent(pid) +
       "&team=eq." + encodeURIComponent(ctx.team) + "&share_label=eq." + encodeURIComponent(ctx.label) + "&order=last_seen.desc&limit=3");
     for (const l of Array.isArray(links) ? links : []) {
       const rel = relFromSharePath(ctx.share, l?.drive_path);
       if (!rel) continue;
+      // Another live record's own folder is left to that record.
+      if (!linkedFolderIsFree(rel.split("/").pop() || "", num, every)) continue;
       try { await azureDirEntries(ctx, rel); return rel; } catch { /* moved or renamed since the scan */ }
     }
   } catch { /* the by-number search already answered; this is a bonus */ }
