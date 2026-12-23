@@ -1,0 +1,81 @@
+// "Generate Response / Return" in the RFI / submittal window of SettyPMS.html:
+// which issue buttons a job shows, the guide text above them, and what the
+// person reads afterwards. Sliced out of SettyPMS.html and evaluated, so the
+// test cannot drift from the shipped code (same approach as procoreReply.test.mjs).
+//
+//   node --test caGenerateResponse.test.mjs
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+
+const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+const a = html.indexOf("// ── ISSUE THE RESPONSE: pure helpers");
+const b = html.indexOf("// ── end ISSUE THE RESPONSE helpers ──");
+assert.ok(a > 0 && b > a, "helper block markers not found in SettyPMS.html");
+const src = html.slice(a, b) + "\nexport { caIssueGuide, caIssueButtons, caGenerateDoneMessage };";
+const H = await import("data:text/javascript;base64," + Buffer.from(src, "utf8").toString("base64"));
+
+test("a job on someone else's platform gets the document as the main button, the email in the menu", () => {
+  for (const p of ["Newforma", "Autodesk Build", "PMWeb", "Kahua", "Newforma?"]) {
+    assert.deepEqual(H.caIssueButtons(p, true, false), { generate: "primary", email: "menu" }, p + " RFI");
+    assert.deepEqual(H.caIssueButtons(p, false, false), { generate: "primary", email: "menu" }, p + " submittal");
+  }
+  assert.deepEqual(H.caIssueButtons("Procore", false, false), { generate: "primary", email: "menu" }, "Procore submittal");
+});
+
+test("a Procore RFI keeps Reply in Procore as the main button", () => {
+  assert.deepEqual(H.caIssueButtons("Procore", true, true), { generate: "secondary", email: "menu" });
+  // An item imported from Procore on a project with no confirmed platform.
+  assert.deepEqual(H.caIssueButtons("", true, true), { generate: "secondary", email: "menu" });
+  // procoreRfi never applies to a submittal.
+  assert.deepEqual(H.caIssueButtons("", false, true), { generate: "", email: "primary" });
+});
+
+test("no platform, or Setty's own client portal: the email stays the main button", () => {
+  assert.deepEqual(H.caIssueButtons("", true, false), { generate: "", email: "primary" });
+  assert.deepEqual(H.caIssueButtons(undefined, false, false), { generate: "", email: "primary" });
+  assert.deepEqual(H.caIssueButtons("Client Portal", true, false), { generate: "", email: "primary" });
+});
+
+test("the guide names the button the job actually shows", () => {
+  assert.match(H.caIssueGuide("Newforma", true).how, /Generate Response/);
+  assert.match(H.caIssueGuide("Newforma", false).how, /Generate Return/);
+  assert.match(H.caIssueGuide("Newforma", true).how, /An email alone does not close Newforma/);
+  assert.match(H.caIssueGuide("Procore", false).how, /Generate Return/);
+  assert.match(H.caIssueGuide("Procore", true).how, /Reply in Procore/);
+  assert.equal(H.caIssueGuide("Newforma?", true).where, "Newforma");
+  assert.equal(H.caIssueGuide("", true).where, "email");
+  assert.match(H.caIssueGuide("", true).how, /Draft Response/);
+  assert.doesNotMatch(H.caIssueGuide("", true).how, /Generate/);
+  assert.equal(H.caIssueGuide("Client Portal", false).where, "the client portal");
+});
+
+test("the message says where the file is and what is left to do", () => {
+  const base = { fileName: "RFI-012 - RFI Response.docx", where: "Newforma", status: "Responded" };
+  const saved = H.caGenerateDoneMessage({ ...base, spSaved: true });
+  assert.match(saved, /Downloads folder and a copy is in the item's SharePoint folder\./);
+  assert.match(saved, /Upload it in Newforma\./);
+  assert.match(saved, /Marked Responded and saved\.$/);
+
+  const drive = H.caGenerateDoneMessage({ ...base, spSkipped: "drive", drivePaths: ["N:\\SAP\\2024\\X\\RFI\\RFI-012"] });
+  assert.doesNotMatch(drive, /SharePoint folder/);
+  assert.match(drive, /cannot write to: save a copy in N:\\SAP\\2024\\X\\RFI\\RFI-012\./);
+
+  const failed = H.caGenerateDoneMessage({ ...base, spError: "no access" });
+  assert.match(failed, /NOT saved to SharePoint \(no access\)/);
+
+  const none = H.caGenerateDoneMessage({ ...base, spSkipped: "nofolder" });
+  assert.match(none, /no SharePoint folder, so keep a copy/);
+});
+
+test("the page wires the button to the rule and never drafts an email from it", () => {
+  assert.match(html, /issueButtons\.generate && \(/);
+  assert.match(html, /issueButtons\.email === "primary" && \(/);
+  const g = html.slice(html.indexOf("async function generateResponseDoc()"), html.indexOf("async function ensureItemSpFolder()"));
+  assert.ok(g.length > 500);
+  assert.doesNotMatch(g, /createOutlookDraft|draftResponseEmail/);
+  // The SharePoint copy never replaces a file and never creates a folder with "replace".
+  const s = html.slice(html.indexOf("async function saveResponseDocToSp("), html.indexOf("async function generateResponseDoc()"));
+  assert.match(s, /conflictBehavior=fail/);
+  assert.doesNotMatch(s, /conflictBehavior=replace|"replace"/);
+});

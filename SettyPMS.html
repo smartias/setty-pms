@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v311-log-drive-items-in-bulk";
+    window.__appVersion = "2026-12-23-pms-v312-generate-response-document";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12322,16 +12322,45 @@ function AnswerReadyBadge({ item, isRFI }) {
     </span>
   );
 }
+// ── ISSUE THE RESPONSE: pure helpers (sliced out and tested by caGenerateResponse.test.mjs) ──
 // How a response leaves the building depends on the job's CA platform.
 function caIssueGuide(platform, isRFI) {
   const p = String(platform || "").replace(/\?$/, "");
+  const doc = isRFI ? "Response" : "Return";
   if (p === "Procore") return isRFI
-    ? { where: "Procore", how: "Reply in Procore: a reply to the Procore notification email, carrying the response, is logged by Procore as the RFI response." }
-    : { where: "Procore", how: "Procore submittals are returned in Procore: upload the stamped document and record the response there, then set the status here to Returned (or Resubmittal Required)." };
+    ? { where: "Procore", how: "Reply in Procore: a reply to the Procore notification email, carrying the response, is logged by Procore as the RFI response. Generate Response makes the same answer as a Word document, if you need one to attach or file." }
+    : { where: "Procore", how: "Procore submittals are returned in Procore. Generate Return makes the Word return (stamp and review comments), files it and downloads it: upload it in Procore with the marked-up submittal. An email alone does not close Procore." };
   if (p === "Client Portal") return { where: "the client portal", how: "Return via Portal writes the " + (isRFI ? "response" : "stamped return") + " into the portal's Deliverables folder and records it." };
-  if (p) return { where: p, how: "Post the " + (isRFI ? "response" : "review and stamp") + " in " + p + " so the contractor's log closes there, then set the status here. An email alone does not close " + p + "." };
-  return { where: "email", how: "Email the formal " + (isRFI ? "response" : "return") + " to the contractor with Draft " + (isRFI ? "Response" : "Return") + "." };
+  if (p) return { where: p, how: "Generate " + doc + " makes the Word " + (isRFI ? "response" : "return (stamp and review comments)") + ", files it and downloads it: post it in " + p + " so the contractor's log closes there. An email alone does not close " + p + "." };
+  return { where: "email", how: "Email the formal " + (isRFI ? "response" : "return") + " to the contractor with Draft " + doc + "." };
 }
+// Which issue buttons the item window shows. On a job that runs on someone
+// else's platform (Procore, Newforma, ...) the answer has to be posted THERE,
+// so the main button makes the document to post, and the email draft moves
+// into the Email menu. generate: "primary" | "secondary" | ""; email:
+// "primary" | "menu". procoreRfi = isProcoreRfi(project, item): Reply in
+// Procore is then the main button and the document is the extra.
+function caIssueButtons(platform, isRFI, procoreRfi) {
+  const p = String(platform || "").replace(/\?$/, "");
+  if (isRFI && procoreRfi) return { generate: "secondary", email: "menu" };
+  if (p && p !== "Client Portal") return { generate: "primary", email: "menu" };
+  return { generate: "", email: "primary" };
+}
+// What the person reads after Generate Response. r: { fileName, where,
+// spSaved, spError, spSkipped ("drive" | "nofolder" | ""), drivePaths, status }.
+function caGenerateDoneMessage(r) {
+  const paths = (r.drivePaths || []).filter(Boolean);
+  let m = "\u2713 " + r.fileName + " is in your Downloads folder";
+  if (r.spSaved) m += " and a copy is in the item's SharePoint folder";
+  else if (r.spError) m += ". It was NOT saved to SharePoint (" + r.spError + ")";
+  m += ".";
+  if (r.where && r.where !== "email") m += " Upload it in " + r.where + ".";
+  if (paths.length) m += " This item's files are on the network drive, which this page cannot write to: save a copy in " + paths[0] + ".";
+  else if (!r.spSaved && !r.spError && r.spSkipped === "nofolder") m += " This project has no SharePoint folder, so keep a copy with the project's files.";
+  if (r.status) m += " Marked " + r.status + " and saved.";
+  return m;
+}
+// ── end ISSUE THE RESPONSE helpers ──
 function caWhoName() {
   try {
     if (!window.settyAuth || !settyAuth.isSignedIn()) return "";
@@ -13578,6 +13607,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   // Return via portal (step 4): the response document posted to Deliverables.
   const [portalReturnStatus, setPortalReturnStatus] = React.useState("idle"); // idle | working | done | error
   const [portalReturnMsg, setPortalReturnMsg]       = React.useState("");
+  // Generate Response / Return: the Word document for a job that runs on Procore, Newforma, ...
+  const [genStatus, setGenStatus] = React.useState("idle"); // idle | working | done | error
+  const [genMsg, setGenMsg]       = React.useState("");
 
   // Every field edit passes through the shared status rules (caStatus.js): a
   // status set by hand to Responded / Closed / Returned / Resubmittal Required
@@ -13964,6 +13996,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     setForm(next); persist(next);
   }
   const issueGuide = caIssueGuide(project.caPortal && project.caPortal.platform, isRFI);
+  const issueButtons = caIssueButtons(project.caPortal && project.caPortal.platform, isRFI, isRFI && isProcoreRfi(project, form));
   const platformLink = ((project.externalLinks || []).find(l => l && l.caPortal && /^https:/i.test(l.url || "")) || {}).url || "";
   function jumpToFreshReview() {
     // Unsaved edits die with the reload — never silently (Codex P1).
@@ -14246,37 +14279,125 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     }
   }
 
+  // Generate Response / Return: for a job that runs on someone else's platform.
+  // Builds the same Word document Return via Portal makes, downloads it (the
+  // person uploads it to Procore / Newforma), and keeps a copy in the item's
+  // SharePoint folder. Nothing is written to a network drive: this page can
+  // only read one, so the message names the drive folder to save it in.
+  // The copy never replaces a file: a second one is "-r2", "-r3", ...
+  async function saveResponseDocToSp(bytes) {
+    const D = window.PortalReturnDoc;
+    let base = "", folderUrl = formRef.current.spFolderUrl || "";
+    if (folderUrl) {
+      const b64 = btoa(unescape(encodeURIComponent(folderUrl))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+      // graphFetch returns null on 404: a link SharePoint cannot resolve.
+      const it = await graphFetch("GET", "/shares/u!" + b64 + "/driveItem?$select=id,webUrl,folder,parentReference");
+      if (!it || !it.id || !it.folder || !(it.parentReference && it.parentReference.driveId)) throw new Error("the item's SharePoint folder link did not open; press Re-link next to it and try again");
+      base = "/drives/" + it.parentReference.driveId + "/items/" + it.id + ":/";
+    } else {
+      const made = await ensureItemSpFolder();
+      folderUrl = made.fullUrl;
+      base = "/drives/" + made.driveId + "/root:/" + encodeSpPath(made.itemFolder) + "/";
+      const withFolder = { ...formRef.current, spFolderUrl: folderUrl };
+      setForm(withFolder); persist(withFolder);
+    }
+    for (let rev = 1; rev <= 9; rev++) {
+      const fileName = D.returnFileName(formRef.current, type, rev);
+      try {
+        const r = await graphFetch("PUT", base + encodeURIComponent(fileName) + ":/content?@microsoft.graph.conflictBehavior=fail", bytes);
+        if (r && r.id) return { fileName, fileUrl: r.webUrl || "", folderUrl };
+        throw new Error("SharePoint did not confirm the file");
+      } catch (e) {
+        // A name clash means an earlier copy exists: keep it and take the next suffix.
+        if (!/409|conflict|nameAlreadyExists/i.test(String((e && e.message) || ""))) throw e;
+      }
+    }
+    throw new Error("nine earlier copies already exist in that folder");
+  }
+  async function generateResponseDoc() {
+    const typed = String((isRFI ? form.response : form.comments) || "").replace(/<[^>]+>|&nbsp;/g, "").trim();
+    if (!isRFI && (!form.stamp || form.stamp === "\u2014")) { setGenStatus("error"); setGenMsg("\u2717 Pick a review stamp first."); return; }
+    if (!typed && (isRFI || form.stamp !== "Approved")) { setGenStatus("error"); setGenMsg(isRFI ? "\u2717 Enter the response first." : "\u2717 Enter the review comments first."); return; }
+    setGenStatus("working"); setGenMsg("\u23f3 Building the document\u2026");
+    try {
+      const D = window.PortalReturnDoc;
+      if (!D) throw new Error("portalReturnDoc.js did not load. Reload the page and try again.");
+      const today = new Date().toISOString().slice(0, 10);
+      const reviewer = getCurrentUser();
+      const bytes = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer });
+      // Download first: whatever happens to the SharePoint copy, the person has the file.
+      const dlName = D.returnFileName(formRef.current, type, 1);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = dlName; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      // Where the item's files live decides the copy: its SharePoint folder if
+      // it has one; a drive-only item gets no new SharePoint folder (that
+      // would split its files across two places); else a new item folder.
+      let driveRows = [];
+      try {
+        driveRows = typeof window.caDriveFor === "function"
+          ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), isRFI ? "rfi" : "submittal", formRef.current.number) : [];
+      } catch (e) { driveRows = []; }
+      const drivePaths = driveRows.map(r => window.caDrivePath(r)).filter(Boolean);
+      let sp = null, spError = "", spSkipped = "";
+      if (!formRef.current.spFolderUrl && drivePaths.length) spSkipped = "drive";
+      else if (!formRef.current.spFolderUrl && !project.projectFolderUrl) spSkipped = "nofolder";
+      else {
+        setGenMsg("\u23f3 Saving a copy in SharePoint\u2026");
+        try { sp = await saveResponseDocToSp(bytes); }
+        catch (e) { spError = String((e && e.message) || e); window.settyReportError?.(e, "saving the generated response document to SharePoint"); }
+      }
+      // Same as Draft Response: the answer now exists as a document, so the
+      // item is Responded / Returned, dated and saved at once.
+      const cur = formRef.current;
+      const issued = window.CaStatus ? window.CaStatus.issuedStatus(type, cur.stamp) : (isRFI ? "Responded" : "Returned");
+      const next = { ...cur, spFolderUrl: cur.spFolderUrl || (sp && sp.folderUrl) || "", status: issued, ...(isRFI ? { dateResponded: cur.dateResponded || today } : { dateReturned: cur.dateReturned || today }),
+        responseDoc: { at: new Date().toISOString(), by: reviewer, fileName: (sp && sp.fileName) || dlName, fileUrl: (sp && sp.fileUrl) || "", folderUrl: (sp && sp.folderUrl) || "" } };
+      setForm(next); persist(next);
+      setGenStatus(spError ? "error" : "done");
+      setGenMsg(caGenerateDoneMessage({ fileName: dlName, where: issueGuide.where, spSaved: !!sp, spError, spSkipped, drivePaths, status: next.status }));
+    } catch (e) { setGenStatus("error"); setGenMsg("\u2717 " + ((e && e.message) || e)); }
+  }
+
+  // The item's own SharePoint folder (<project folder>/RFIs/<number title>),
+  // created when missing. Returns where it is and its link from Graph.
+  async function ensureItemSpFolder() {
+    if (!project.projectFolderUrl) throw new Error("No project folder — create on Overview tab first.");
+    const { driveId } = await resolveSpIdsFor(project);
+    const projectFolderUrl = String(project.projectFolderUrl).trim().replace(/\/+$/, "");
+    const urlParts = projectFolderUrl.split("/");
+    const projFolderName = safeDecodeFolderUrl(urlParts[urlParts.length - 1]).trim();
+    if (!projFolderName) throw new Error("Could not parse project folder name from URL: " + projectFolderUrl);
+    const typLabel = isRFI ? "RFIs" : "Submittals";
+    const itemName = form.number + (isRFI ? " " + form.title : " " + form.description);
+    const safeName = itemName.replace(/[\\/:*?"<>|]/g, "-").trim().slice(0, 80);
+    if (!safeName) throw new Error("Folder name is empty after sanitization.");
+    // Shared create-or-get helper: never conflictBehavior:"replace" (can wipe
+    // an existing folder's contents) and never a swallowed error (used to
+    // report "✓ Created" when nothing was created).
+    const typeFolder = await ensureSpSubfolder(driveId, projFolderName, typLabel);
+    const itemFolder = await ensureSpSubfolder(driveId, typeFolder, safeName);
+    await writeSharePointMetadataSidecar(driveId, itemFolder, buildPmsMetadata(project, isRFI ? PMS_DOC_TYPES.RFI : PMS_DOC_TYPES.SUBMITTAL));
+    // Take the link from Graph rather than assembling it by hand. The old
+    // code chopped the project folder off projectFolderUrl and appended
+    // "/RFIs/<name>", which pointed one level too high and opened SharePoint's
+    // "404 NOT FOUND" page. Fall back to a correctly built URL only if Graph
+    // withholds webUrl.
+    let item = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(itemFolder));
+    if (!item?.webUrl) {
+      await new Promise(r => setTimeout(r, 800));
+      item = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(itemFolder));
+    }
+    const fullUrl = item?.webUrl
+      || (projectFolderUrl + "/" + encodeURIComponent(typLabel) + "/" + encodeURIComponent(safeName));
+    return { driveId, itemFolder, fullUrl };
+  }
   async function createSpFolder() {
     if (!project.projectFolderUrl) { setSpStatus("No project folder — create on Overview tab first."); return; }
     setSpStatus("creating");
     try {
-      const { driveId } = await resolveSpIdsFor(project);
-      const projectFolderUrl = String(project.projectFolderUrl).trim().replace(/\/+$/, "");
-      const urlParts = projectFolderUrl.split("/");
-      const projFolderName = safeDecodeFolderUrl(urlParts[urlParts.length - 1]).trim();
-      if (!projFolderName) throw new Error("Could not parse project folder name from URL: " + projectFolderUrl);
-      const typLabel = isRFI ? "RFIs" : "Submittals";
-      const itemName = form.number + (isRFI ? " " + form.title : " " + form.description);
-      const safeName = itemName.replace(/[\\/:*?"<>|]/g, "-").trim().slice(0, 80);
-      if (!safeName) throw new Error("Folder name is empty after sanitization.");
-      // Shared create-or-get helper: never conflictBehavior:"replace" (can wipe
-      // an existing folder's contents) and never a swallowed error (used to
-      // report "✓ Created" when nothing was created).
-      const typeFolder = await ensureSpSubfolder(driveId, projFolderName, typLabel);
-      const itemFolder = await ensureSpSubfolder(driveId, typeFolder, safeName);
-      await writeSharePointMetadataSidecar(driveId, itemFolder, buildPmsMetadata(project, isRFI ? PMS_DOC_TYPES.RFI : PMS_DOC_TYPES.SUBMITTAL));
-      // Take the link from Graph rather than assembling it by hand. The old
-      // code chopped the project folder off projectFolderUrl and appended
-      // "/RFIs/<name>", which pointed one level too high and opened SharePoint's
-      // "404 NOT FOUND" page. Fall back to a correctly built URL only if Graph
-      // withholds webUrl.
-      let item = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(itemFolder));
-      if (!item?.webUrl) {
-        await new Promise(r => setTimeout(r, 800));
-        item = await graphFetch("GET", "/drives/" + driveId + "/root:/" + encodeSpPath(itemFolder));
-      }
-      const fullUrl = item?.webUrl
-        || (projectFolderUrl + "/" + encodeURIComponent(typLabel) + "/" + encodeURIComponent(safeName));
+      const { fullUrl } = await ensureItemSpFolder();
       // Persist NOW. The folder exists in SharePoint from this point, so the
       // link must not depend on the user pressing Save afterwards: closing
       // with ✕ or Cancel used to drop it and the record reopened without a
@@ -14345,6 +14466,15 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
             🌐 {isRFI ? "Response" : "Return"} posted to the client portal {String(form.portalReturn.at || "").slice(0, 10)}{form.portalReturn.by ? " by " + form.portalReturn.by : ""}.
             {" "}<a href={form.portalReturn.fileUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{form.portalReturn.fileName || "Open document"}</a>
+          </div>
+        )}
+        {form.responseDoc && form.responseDoc.at && (
+          <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
+            📄 {isRFI ? "Response" : "Return"} document generated {String(form.responseDoc.at).slice(0, 10)}{form.responseDoc.by ? " by " + form.responseDoc.by : ""}
+            {form.responseDoc.fileUrl
+              ? <>{": "}<a href={form.responseDoc.fileUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{form.responseDoc.fileName || "Open document"}</a></>
+              : " (downloaded; no copy in SharePoint)"}
+            {issueGuide.where !== "email" ? ". Posting it in " + issueGuide.where + " is done by hand." : "."}
           </div>
         )}
         {/* Waiting-for-Claude bar: the request was recorded and nothing has landed yet */}
@@ -14798,7 +14928,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
         <div style={{ marginTop: 12, borderTop: `1px solid ${P.border}`, paddingTop: 16, display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             {/* Related actions grouped behind two menus (the Tracker's pattern), so the
-                issue actions — Reply in Procore, Return via Portal, Draft Response — stand out. */}
+                issue actions — Reply in Procore, Return via Portal, Generate Response, Draft Response — stand out. */}
             <DropMenu label="🤖 Claude" title="Review help from your Claude seat" items={[
               { href: reviewSeatUrl, onClick: markReviewRequested,
                 label: aiSt.state === "ready" ? "Re-review with Claude" : aiSt.state === "none" ? "Send to Claude for review" : "Re-send to Claude",
@@ -14811,6 +14941,10 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               (subList.length > 0 || form.subAssigned)
                 ? { onClick: draftSubEmail, label: "Forward to sub",
                     hint: isPrimeJob ? "A draft to the sub picked above; records the date sent, and their deadline defaults to 2 working days before the contractor's." : "A draft to the subconsultant picked above. Internal notes and the Claude review are never included." }
+                : null,
+              issueButtons.email === "menu"
+                ? { onClick: () => draftResponseEmail(), label: isRFI ? "Email the response" : "Email the return",
+                    hint: "A draft to the contractor with the " + (isRFI ? "response" : "stamp and review comments") + ". On this job an email alone does not close the item in " + issueGuide.where + "." }
                 : null,
             ]} />
             {isRFI && isProcoreRfi(project, form) && (
@@ -14825,9 +14959,17 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                 {portalReturnStatus === "working" ? "\u23f3 Returning\u2026" : "\ud83c\udf10 Return via Portal"}
               </Btn>
             )}
-            <Btn small variant="primary" onClick={() => draftResponseEmail()}>
-              ✉ {isRFI ? "Draft Response" : "Draft Return"}
-            </Btn>
+            {issueButtons.generate && (
+              <Btn small variant={issueButtons.generate === "primary" ? "primary" : "ghost"} onClick={generateResponseDoc} disabled={genStatus === "working"}
+                title={"Makes a Word document with the " + (isRFI ? "question and the response" : "stamp and review comments") + ", downloads it so you can upload it in " + issueGuide.where + ", and keeps a copy in the item's SharePoint folder. Nothing is sent. The item is marked " + (isRFI ? "Responded" : "Returned") + "."}>
+                {genStatus === "working" ? "\u23f3 Generating\u2026" : "\ud83d\udcc4 " + (isRFI ? "Generate Response" : "Generate Return")}
+              </Btn>
+            )}
+            {issueButtons.email === "primary" && (
+              <Btn small variant="primary" onClick={() => draftResponseEmail()}>
+                ✉ {isRFI ? "Draft Response" : "Draft Return"}
+              </Btn>
+            )}
           </div>
           {assignWarn && (
             <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: "1 1 100%", fontSize: 11.5, padding: "6px 10px", borderRadius: 6, border: "1px solid " + P.yellow, background: P.yellowDim, color: P.text }}>
@@ -14842,6 +14984,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           )}
           {portalReturnMsg && (
             <span role="status" style={{ fontSize: 11, color: portalReturnStatus === "done" ? P.green : portalReturnStatus === "error" ? P.red : P.textDim, fontWeight: 500 }}>{portalReturnMsg}</span>
+          )}
+          {genMsg && (
+            <span role="status" style={{ flex: "1 1 100%", fontSize: 11.5, color: genStatus === "done" ? P.green : genStatus === "error" ? P.red : P.textDim, fontWeight: 500 }}>{genMsg}</span>
           )}
           <div style={{ display: "flex", gap: 8 }}>
             <Btn variant="ghost" onClick={requestClose}>Cancel</Btn>

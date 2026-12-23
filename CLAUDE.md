@@ -302,6 +302,17 @@ browser (PMS pages) or from the connector (app permissions).
   20261222160100) hides "On the network drive, not in this log" on the
   project's RFI and Submittals tabs (`DriveUnloggedPanel hidden`): one line
   still says how many, and logged items keep their drive badges.
+- How an RFI response or submittal return leaves depends on the job's platform
+  (`caIssueGuide`, `caIssueButtons`; `caGenerateResponse.test.mjs`). On a job
+  that runs on someone else's platform (Procore, Newforma, ...) the main button
+  is "Generate Response / Return" (`generateResponseDoc`): it builds the Word
+  document from `portalReturnDoc.js`, downloads it for the person to upload
+  there, and keeps a copy in the item's SharePoint folder (never replacing a
+  file: `-r2`, `-r3`). The email draft is then in the Email menu. A Procore RFI
+  keeps "Reply in Procore" as the main button. An item whose files are only on
+  the network drive gets NO new SharePoint folder: the page cannot write to a
+  drive, so the message names the drive folder to save the file in. No
+  transmittal is made (the user's choice, 2026-12-23).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
