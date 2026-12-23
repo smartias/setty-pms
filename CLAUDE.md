@@ -348,7 +348,7 @@ browser (PMS pages) or from the connector (app permissions).
   sheet by Setty. / Reviewer: <name> <date>", read off a return filed on the
   drive. The person picks the page behind the cover and the corner in the
   Generate Return panel (remembered per project in the browser, key
-  `pmsReviewStamp:<project id>`); it is on by default, never on an RFI, and
+  `pmsReviewStamp:<project id>`); it is on by default (page 2, lower right: `STAMP_DEFAULT`), never on an RFI, and
   a page past the end is refused. The comments stay on the cover form: do not
   put them in the box. It is drawn into the merged copy only; the contractor's
   own file is never changed. (An earlier stand-alone "Stamp submittal PDF"
