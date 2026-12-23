@@ -8,7 +8,7 @@ import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
   caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
   listPacketFiles, PacketListingDenied, isPacketDocument, issuedReturnName, pickIssuedReturns,
-  threadQuery, pickThreadEmails, pickThreadItems, sheetLevelKey, sheetAreaKey, crossDisciplineSheets,
+  threadQuery, pickThreadEmails, pickThreadItems, sheetLevelKey, sheetAreaKey, sheetAreaKeys, crossDisciplineSheets,
 } from "./caReviewPacket.ts";
 
 const here = new URL("./", import.meta.url);
@@ -618,4 +618,16 @@ test("a wing named in the title keeps another wing's plan out", () => {
   assert.deepEqual(got.map((r) => r.sheet), ["A101", "E211", "P111"], "the whole-floor plan and the east wing, not west or commons");
   // No wing on the item's own sheet: every wing of that level is offered.
   assert.equal(crossDisciplineSheets([{ sheet: "M100", title: "Ground Floor Plan - HVAC" }], current, "Mechanical", "SAPX1").length, 5);
+});
+
+test("a plan that covers several wings is kept when one of them is the item's", () => {
+  assert.deepEqual(sheetAreaKeys("GROUND FLOOR PLAN - EAST WING & WEST WING - ELECTRICAL POWER"), ["EAST", "WEST"]);
+  assert.deepEqual(sheetAreaKeys("Ground Floor Plan - East and West Wings"), ["EAST", "WEST"]);
+  assert.deepEqual(sheetAreaKeys("First Floor Plan - Buildings A & B"), ["A", "B"]);
+  assert.deepEqual(sheetAreaKeys("GROUND FLOOR & ROOF PLAN - COMMONS - PLUMBING"), ["COMMONS"]);
+  assert.deepEqual(sheetAreaKeys("West Elevation and East Stair Plan"), [], "a direction that is not a wing");
+  const S = (sheetNo, title) => [sheetNo, { sheetNo, title, revision: "1" }];
+  const current = new Map([S("E211", "GROUND FLOOR PLAN - EAST WING & WEST WING - ELECTRICAL POWER"), S("P116", "GROUND FLOOR PLAN - EAST WING - PLUMBING")]);
+  const got = crossDisciplineSheets([{ sheet: "M216", title: "GROUND FLOOR PLAN - WEST WING - HVAC" }], current, "Mechanical", "SAPX1");
+  assert.deepEqual(got.map((r) => r.sheet), ["E211"]);
 });

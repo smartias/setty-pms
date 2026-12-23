@@ -339,15 +339,18 @@ export function sheetLevelKey(title: unknown): string | null {
 // FLOOR PLAN - EAST WING" -> "EAST". A project split into wings draws each
 // level once per wing, and the west wing's plan says nothing about an item on
 // the east wing (SAPX196006.00 RFI-135, the first live packet, 2026-12-23).
-export function sheetAreaKey(title: unknown): string | null {
+// Every area the title names: "EAST WING & WEST WING" is both, and a plan
+// that covers the item's wing among others is still the item's plan.
+export function sheetAreaKeys(title: unknown): string[] {
   const t = String(title || "").toLowerCase();
-  let m = /\b(north|south|east|west|central|center)\s+(?:wing|tower|building|side)\b/.exec(t);
-  if (m) return (m[1] === "center" ? "central" : m[1]).toUpperCase();
-  m = /\b(?:wing|tower|building|bldg\.?|area|zone|part)\s+([a-z]|\d{1,2})\b/.exec(t);
-  if (m) return m[1].toUpperCase();
-  if (/\bcommons\b/.test(t)) return "COMMONS";
-  return null;
+  const out = new Set<string>();
+  // "east wing", and "east & west wings" / "east and west wing"
+  for (const m of t.matchAll(/\b(north|south|east|west|central|center)\b(?=(?:\s*(?:&|and|,|\/)\s*(?:north|south|east|west|central|center)\b)*\s+(?:wings?|towers?|buildings?|sides?)\b)/g)) out.add((m[1] === "center" ? "central" : m[1]).toUpperCase());
+  for (const m of t.matchAll(/\b(?:wing|tower|building|bldg\.?|area|zone|part)s?\s+([a-z]|\d{1,2})\b(?:\s*(?:&|and|,|\/)\s*([a-z]|\d{1,2})\b)?/g)) { out.add(m[1].toUpperCase()); if (m[2]) out.add(m[2].toUpperCase()); }
+  if (/\bcommons\b/.test(t)) out.add("COMMONS");
+  return [...out];
 }
+export function sheetAreaKey(title: unknown): string | null { return sheetAreaKeys(title)[0] ?? null; }
 // Which other disciplines' plans a reviewer of this discipline should have
 // open. Architectural first for every trade: walls, ceilings and ratings.
 const COMPANION_PREFIXES: Record<string, string[]> = {
@@ -364,8 +367,7 @@ export function crossDisciplineSheets(matched: any[], current: Map<string, any>,
     const k = sheetLevelKey(s?.title);
     if (!k) continue;
     if (!levels.has(k)) levels.set(k, String(s.sheet));
-    const area = sheetAreaKey(s?.title);
-    if (area) areasAt.set(k, (areasAt.get(k) || new Set()).add(area));
+    for (const area of sheetAreaKeys(s?.title)) areasAt.set(k, (areasAt.get(k) || new Set()).add(area));
   }
   if (!levels.size || !current?.size) return [];
   const ownPrefixes = new Set((matched || []).map((s) => sheetPrefix(s?.sheet)).filter(Boolean));
@@ -381,8 +383,8 @@ export function crossDisciplineSheets(matched: any[], current: Map<string, any>,
     if (at < 0 || ownPrefixes.has(prefix) || !level || !levels.has(level) || have.has(String(key))) continue;
     const title = String(s.title || "");
     // Another wing's plan of the same level is not this item's.
-    const area = sheetAreaKey(title), mine = areasAt.get(level);
-    if (area && mine && !mine.has(area)) continue;
+    const areas = sheetAreaKeys(title), mine = areasAt.get(level);
+    if (areas.length && mine && !areas.some((x) => mine.has(x))) continue;
     if (/\b(detail|schedule|riser|diagram|legend|notes?|section|elevation|demolition|removal)s?\b/i.test(title)) continue;
     // A ceiling plan matters most to what hangs from it.
     const ceiling = /ceiling|rcp/i.test(title) ? 0 : 1;
