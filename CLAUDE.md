@@ -305,34 +305,45 @@ browser (PMS pages) or from the connector (app permissions).
 - How an RFI response or submittal return leaves depends on the job's platform
   (`caIssueGuide`, `caIssueButtons`; `caGenerateResponse.test.mjs`). On a job
   that runs on someone else's platform (Procore, Newforma, ...) the main button
-  is "Generate Response / Return" (`generateResponseDoc`): it makes a PDF for
-  the person to upload there. The item has a SharePoint folder
-  (`spFolderUrl`): the PDF is saved in it (never replacing a file: `-r2`,
-  `-r3`). It has none: the PDF is downloaded and the message says where on the
-  office drive to save it; the page cannot write to a drive and creates no
-  SharePoint folder for this. The PDF is Word's rendition of the
-  `portalReturnDoc.js` .docx, staged for a moment in the person's OneDrive
-  (`PMS Temp`) and removed (`responseDocPdf`, same Graph conversion as the
-  proposal). The email draft is then in the Email menu. A Procore RFI keeps
-  "Reply in Procore" as the main button. No transmittal is made (the user's
-  choice, 2026-12-23). The RFI document follows the responses filed on the
-  office drive (compared with SAPX196006.00 that day): the "General
-  Notations" paragraph (`RFI_GENERAL_NOTATIONS` in `portalReturnDoc.js`, word
-  for word: do not reword it), "COPIES TO: File / By:", and the file name
-  `RFI-330 Response MMDDYYYY`. Return via Portal uses the same document. The
-  original RFI and sketches are NOT attached: the person combines them by
-  hand. A SUBMITTAL on an outside platform gets no document: the office
-  returns the contractor's own PDF with a review box on page 1. "Stamp
-  submittal PDF" (`stampSubmittalPdf`; rules in `submittalStamp.js`,
-  `submittalStamp.test.mjs`) draws that box on a COPY and files it like the
-  RFI PDF (item's SharePoint folder, else a download), named `<original name>
-  Setty Reviewed M-D-YY.pdf`; the contractor's file is never written. It uses
-  pdf-lib, loaded on demand from jsdelivr with the address and hash in
-  `submittalStamp.js` (change both together); CI has no pdf-lib, so the test
-  covers the layout rules and a change to `stampPdf` itself needs a run
-  against real PDFs, rotated pages included. "Copy review stamp"
-  (`caReviewStampText`) is the fallback for a PDF that cannot be stamped
-  (password-protected, over 150 MB).
+  is "Generate Response / Return" (`openGeneratePanel`, `generateResponseDoc`):
+  ONE PDF the way the office files a return, Setty's form as the cover page
+  and the contractor's PDF behind it. A Procore RFI keeps "Reply in Procore"
+  as the main button; the email draft is in the Email menu. No transmittal is
+  made (the user's choice, 2026-12-23).
+  The cover is `portalReturnDoc.js` (`portalReturnDoc.test.mjs`), laid out
+  after the forms filed on the office drive (SAPX196006.00, December 2026):
+  the RFI response form, or the SUBMITTAL PROCESSING FORM, on the letterhead
+  (services line, `setty-logo.png`, footer with the office of the project's
+  OWN entity, `proposalEntity`; the user said on 2026-12-23 that the DC and
+  Baltimore pair on those forms is not for every project). The two standing
+  paragraphs (`RFI_GENERAL_NOTATIONS`, `SUBMITTAL_REVIEW_COMMENTS`) are word
+  for word: do not reword them. REVIEWER is the people assigned to the item,
+  "By:" whoever presses the button. A layout change needs a look at the
+  rendered page (LibreOffice: `soffice --headless --convert-to pdf`), not only
+  the tests. The PDF is Word's rendition of that .docx, staged for a moment in
+  the person's OneDrive (`PMS Temp`) and removed (`responseDocPdf`, same Graph
+  conversion as the proposal).
+  Behind the cover go the PDFs the person ticks in the panel (none ticked to
+  start): the item's SharePoint folder, its folders on the office drive
+  (through drive-browse), or files from the computer. `responsePdf.js`
+  (`mergePdfs`, `responsePdf.test.mjs`) copies their pages, reviewer markups
+  included, with pdf-lib, loaded on demand from jsdelivr with the address and
+  hash in that file (change both together). CI has no pdf-lib, so a change to
+  `mergePdfs` needs a run against real PDFs. A file that cannot be read
+  (password-protected) stops the merge and is named; nothing is ever drawn on
+  a contractor's page (a review-box stamp was built and removed the same day).
+  The result is saved in the item's SharePoint folder (`spFolderUrl`), never
+  replacing a file (`-r2`, `-r3`), named `<number> Response MMDDYYYY.pdf`. An
+  item with no SharePoint folder gets a download and the message says where on
+  the office drive to save it; the page cannot write to a drive and creates no
+  SharePoint folder for this. Return via Portal uses the same form, with the
+  contractor's question printed (`includeQuestion`) because nothing goes
+  behind it.
+  The standing notes a reviewer starts a submittal from are not in the page:
+  they are the Word files in the templates project's "<Discipline> Submittal
+  Standards" folders, which the connector hands to the Claude review as
+  `defaultResponse` (`isSubmittalStandardsFolder`, `caReviewPacket.ts`). They
+  reach the form through the Review Comments box.
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

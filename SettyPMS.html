@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v315-stamp-submittal-pdf";
+    window.__appVersion = "2026-12-23-pms-v316-response-on-office-forms";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -166,12 +166,12 @@
   import * as PortalReturnDoc from "./portalReturnDoc.js";
   window.PortalReturnDoc = PortalReturnDoc;
 </script>
-<!-- The Setty review box drawn on a contractor's submittal PDF ("Stamp
-     submittal PDF" in the RFI / submittal window). Own block, same reason.
-     It loads pdf-lib from jsdelivr only when a PDF is stamped. -->
+<!-- The contractor's PDF behind Setty's cover page ("Generate Response /
+     Return" in the RFI / submittal window). Own block, same reason. It loads
+     pdf-lib from jsdelivr only when a PDF is combined. -->
 <script type="module">
-  import * as SubmittalStamp from "./submittalStamp.js";
-  window.SubmittalStamp = SubmittalStamp;
+  import * as ResponsePdf from "./responsePdf.js";
+  window.ResponsePdf = ResponsePdf;
 </script>
   <script>
     // Theme preference: "system" (default, follows the OS), "light" or "dark".
@@ -12331,54 +12331,41 @@ function AnswerReadyBadge({ item, isRFI }) {
 }
 // ── ISSUE THE RESPONSE: pure helpers (sliced out and tested by caGenerateResponse.test.mjs) ──
 // How a response leaves the building depends on the job's CA platform.
-// An RFI goes out as Setty's response document. A submittal goes back as the
-// contractor's OWN PDF with the Setty review box on its first page (the
-// office's practice, e.g. SAPX196006.00): no separate return document.
+// Both kinds go out the way the office files them: Setty's form as the cover
+// page (the RFI response form, or the Submittal Processing Form) with the
+// contractor's own PDF behind it, as one PDF.
 function caIssueGuide(platform, isRFI) {
   const p = String(platform || "").replace(/\?$/, "");
-  const sub = where => "A submittal is returned on the contractor's own PDF: Stamp submittal PDF draws the Setty review box on its first page and files the stamped copy as \"<name> Setty Reviewed <date>.pdf\"; upload that in " + where + ". Copy review stamp gives the box text for a PDF that cannot be stamped here. An email alone does not close " + where + ".";
+  const sub = where => "Generate Return makes the Submittal Processing Form (stamp, review comments) as the cover page and puts the contractor's submittal PDF behind it, as one PDF: upload that in " + where + ". Mark up the submittal's inner pages first if the review needs it, and tick the marked-up file. An email alone does not close " + where + ".";
   if (p === "Procore") return isRFI
-    ? { where: "Procore", how: "Reply in Procore: a reply to the Procore notification email, carrying the response, is logged by Procore as the RFI response. Generate Response makes the same answer as a PDF, if you need one to attach or file." }
+    ? { where: "Procore", how: "Reply in Procore: a reply to the Procore notification email, carrying the response, is logged by Procore as the RFI response. Generate Response makes the same answer as a PDF on Setty's RFI form, if you need one to attach or file." }
     : { where: "Procore", how: sub("Procore") };
   if (p === "Client Portal") return { where: "the client portal", how: "Return via Portal writes the " + (isRFI ? "response" : "stamped return") + " into the portal's Deliverables folder and records it." };
   if (p) return { where: p, how: isRFI
-    ? "Generate Response makes the response as a PDF: post it in " + p + " so the contractor's log closes there. An email alone does not close " + p + "."
+    ? "Generate Response makes the response on Setty's RFI form and puts the original RFI behind it, as one PDF: post it in " + p + " so the contractor's log closes there. An email alone does not close " + p + "."
     : sub(p) };
   return { where: "email", how: "Email the formal " + (isRFI ? "response" : "return") + " to the contractor with Draft " + (isRFI ? "Response" : "Return") + "." };
 }
 // Which issue buttons the item window shows. On a job that runs on someone
 // else's platform (Procore, Newforma, ...) the answer has to be posted THERE,
-// so the email draft moves into the Email menu. An RFI gets the response PDF
-// (generate: "primary" | "secondary" | ""); a submittal gets the review-box
-// text to put on the contractor's PDF (copyStamp). email: "primary" | "menu".
-// procoreRfi = isProcoreRfi(project, item): Reply in Procore is then the main
-// button and the document is the extra.
+// so the main button makes the PDF to upload (generate: "primary" |
+// "secondary" | "") and the email draft moves into the Email menu (email:
+// "primary" | "menu"). procoreRfi = isProcoreRfi(project, item): Reply in
+// Procore is then the main button and the document is the extra.
 function caIssueButtons(platform, isRFI, procoreRfi) {
   const p = String(platform || "").replace(/\?$/, "");
-  if (isRFI && procoreRfi) return { generate: "secondary", copyStamp: false, email: "menu" };
-  if (p && p !== "Client Portal") return isRFI
-    ? { generate: "primary", copyStamp: false, email: "menu" }
-    : { generate: "", copyStamp: true, email: "menu" };
-  return { generate: "", copyStamp: false, email: "primary" };
+  if (isRFI && procoreRfi) return { generate: "secondary", email: "menu" };
+  if (p && p !== "Client Portal") return { generate: "primary", email: "menu" };
+  return { generate: "", email: "primary" };
 }
-// The review box a reviewer puts on the first page of the contractor's
-// submittal PDF, as on the returns filed on the office drive. date YYYY-MM-DD.
-function caReviewStampText(item, reviewer, date) {
-  const m = String(date || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const day = m ? (+m[2]) + "-" + (+m[3]) + "-" + m[1].slice(2) : "";
-  const stamp = item && item.stamp && item.stamp !== "\u2014" ? String(item.stamp).toUpperCase() : "";
-  const notes = String((item && item.comments) || "")
-    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6])\s*>/gi, "\n").replace(/<li[^>]*>/gi, "- ").replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")
-    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  return ["Review Date: " + day, "Setty Review: " + stamp + ".", notes ? "Notes: " + notes : "", "Reviewed by: " + String(reviewer || "").trim() + "."].filter(Boolean).join("\n\n");
-}
-// What the person reads after Generate Response. The PDF goes to the item's
-// SharePoint folder when it has one; otherwise it is downloaded and the person
-// saves it on the office drive (this page cannot write to a drive).
-// r: { fileName, where, spSaved, spError, drivePaths, status }.
+// What the person reads after Generate Response / Return. The PDF goes to the
+// item's SharePoint folder when it has one; otherwise it is downloaded and the
+// person saves it on the office drive (this page cannot write to a drive).
+// r: { fileName, where, isRFI, spSaved, spError, drivePaths, status,
+//      attached (file names put behind the cover) }.
 function caGenerateDoneMessage(r) {
   const paths = (r.drivePaths || []).filter(Boolean);
+  const attached = (r.attached || []).filter(Boolean);
   let m = "\u2713 " + r.fileName;
   if (r.spSaved) m += " is saved in the item's SharePoint folder (link at the top of this window).";
   else {
@@ -12386,7 +12373,10 @@ function caGenerateDoneMessage(r) {
     if (r.spError) m += " It was NOT saved to SharePoint (" + r.spError + "): save it in the item's SharePoint folder by hand.";
     else m += " This item has no SharePoint folder, so save it on the office drive: " + (paths.length ? paths[0] : "in the project's " + (r.isRFI ? "RFI" : "Submittal") + " folder, in a folder for this item") + ".";
   }
-  if (r.where && r.where !== "email") m += " Then upload it in " + r.where + "." + (r.isRFI ? " The original RFI and any sketches are not attached: combine them into this PDF first if the response needs them." : "");
+  m += attached.length
+    ? " Behind the cover page: " + attached.join(", ") + "."
+    : " It is the cover page only: " + (r.isRFI ? "the original RFI and any sketches are" : "the contractor's submittal is") + " not behind it, so combine them by hand if the return needs them.";
+  if (r.where && r.where !== "email") m += " Open it, check it, then upload it in " + r.where + ".";
   if (r.status) m += " Marked " + r.status + " and saved.";
   return m;
 }
@@ -13605,13 +13595,13 @@ function isProcoreRfi(project, item) {
 }
 // ── end REPLY IN PROCORE helpers ──
 
-// pdf-lib, fetched the first time a submittal PDF is stamped (address and
-// integrity hash live in submittalStamp.js, next to the code that uses it).
+// pdf-lib, fetched the first time a PDF is combined (address and integrity
+// hash live in responsePdf.js, next to the code that uses it).
 let _pdfLibPromise = null;
 function loadPdfLib() {
   if (window.PDFLib && window.PDFLib.PDFDocument) return Promise.resolve(window.PDFLib);
-  const S = window.SubmittalStamp;
-  if (!S) return Promise.reject(new Error("submittalStamp.js did not load. Reload the page and try again."));
+  const S = window.ResponsePdf;
+  if (!S) return Promise.reject(new Error("responsePdf.js did not load. Reload the page and try again."));
   if (!_pdfLibPromise) {
     _pdfLibPromise = new Promise((resolve, reject) => {
       const el = document.createElement("script");
@@ -13659,13 +13649,13 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   // Generate Response / Return: the Word document for a job that runs on Procore, Newforma, ...
   const [genStatus, setGenStatus] = React.useState("idle"); // idle | working | done | error
   const [genMsg, setGenMsg]       = React.useState("");
-  // Stamp submittal PDF: the panel, the PDFs found for this item, and the result.
-  const [stampOpen, setStampOpen]     = React.useState(false);
-  const [stampFiles, setStampFiles]   = React.useState(null); // null = looking; [] = none found
-  const [stampNote, setStampNote]     = React.useState("");
-  const [stampCorner, setStampCorner] = React.useState("bottom-left");
-  const [stampBusy, setStampBusy]     = React.useState("");
-  const [stampResult, setStampResult] = React.useState(null); // { url, name }
+  // Generate Response / Return: the panel, the PDFs found for this item, the
+  // ones ticked to go behind the cover page, and a link to the result.
+  const [genOpen, setGenOpen]     = React.useState(false);
+  const [genFiles, setGenFiles]   = React.useState(null); // null = looking; [] = none found
+  const [genPicked, setGenPicked] = React.useState([]);   // keys, in the order ticked
+  const [genNote, setGenNote]     = React.useState("");
+  const [genResult, setGenResult] = React.useState(null); // { url, name }
 
   // Every field edit passes through the shared status rules (caStatus.js): a
   // status set by hand to Responded / Closed / Returned / Resubmittal Required
@@ -14318,7 +14308,8 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       if (!D) throw new Error("portalReturnDoc.js did not load. Reload the page and try again.");
       const date = new Date().toISOString().slice(0, 10);
       const reviewer = getCurrentUser();
-      const bytes = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date, reviewer });
+      // Nothing goes behind this document, so it prints the contractor's question itself.
+      const bytes = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date, reviewer: responseReviewer(formRef.current), by: reviewer, includeQuestion: true, logo: await fetchSettyLogoBytes() });
       setPortalReturnMsg("\u23f3 Saving it to the portal Deliverables folder\u2026");
       const up = await uploadPortalReturnDoc(project, formRef.current, type, bytes);
       const portalReturn = { at: new Date().toISOString(), by: reviewer, folderUrl: up.folderUrl, fileUrl: up.fileUrl, fileName: up.fileName, deliveryMode: "portal" };
@@ -14382,120 +14373,87 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     return it;
   }
 
-  // ── Stamp submittal PDF ──
-  // Draws the Setty review box (submittalStamp.js) on page 1 of the
-  // contractor's PDF and files the stamped COPY: in the item's SharePoint
-  // folder when it has one, else as a download to save on the office drive.
-  // The contractor's file is never changed. The PDFs offered are the ones in
-  // the item's SharePoint folder (and one level of subfolders) and in its
-  // folders on the office drive; any other PDF can be chosen from the computer.
-  async function findStampFiles() {
+  // ── Generate Response / Return ──
+  // One PDF the way the office files a return: Setty's form as the cover page
+  // (portalReturnDoc.js, rendered by Word) and behind it the PDFs the person
+  // ticks: the original RFI and its sketches, or the contractor's submittal
+  // with the reviewer's marks. The PDFs offered are the ones in the item's
+  // SharePoint folder (and one level of subfolders) and in its folders on the
+  // office drive; any other PDF can be added from the computer. Nothing is
+  // ticked to start, and no source file is changed.
+  function responseReviewer(item) {
+    // The REVIEWER cell: the people assigned to the item, else whoever issues it.
+    const names = (staffList || []).filter(s => (item.assignedTo || []).includes(s.id)).map(s => s.name).filter(Boolean);
+    return names.length ? names.join(" / ") : getCurrentUser();
+  }
+  async function findItemPdfs() {
     const found = [], notes = [];
-    const isPdf = n => /\.pdf$/i.test(n || "") && !/Setty Revi\w*d/i.test(n || "");
     if (formRef.current.spFolderUrl) {
       try {
         const it = await itemSpFolder(formRef.current.spFolderUrl);
         const d = it.parentReference.driveId;
         const kids = async id => ((await graphFetch("GET", "/drives/" + d + "/items/" + id + "/children?$select=id,name,size,file,folder&$top=200")) || {}).value || [];
         const top = await kids(it.id);
-        top.filter(k => k.file && isPdf(k.name)).forEach(k => found.push({ key: "sp:" + k.id, name: k.name, size: k.size, where: "SharePoint", src: "sp", driveId: d, itemId: k.id }));
+        top.filter(k => k.file).forEach(k => found.push({ key: "sp:" + k.id, name: k.name, size: k.size, where: "SharePoint", src: "sp", driveId: d, itemId: k.id }));
         for (const sub of top.filter(k => k.folder).slice(0, 8)) {
-          (await kids(sub.id)).filter(k => k.file && isPdf(k.name)).forEach(k => found.push({ key: "sp:" + k.id, name: k.name, size: k.size, where: "SharePoint / " + sub.name, src: "sp", driveId: d, itemId: k.id }));
+          (await kids(sub.id)).filter(k => k.file).forEach(k => found.push({ key: "sp:" + k.id, name: k.name, size: k.size, where: "SharePoint / " + sub.name, src: "sp", driveId: d, itemId: k.id }));
         }
       } catch (e) { notes.push("SharePoint folder: " + String((e && e.message) || e)); }
     }
     try {
       const rows = typeof window.caDriveFor === "function"
-        ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), "submittal", formRef.current.number) : [];
+        ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), isRFI ? "rfi" : "submittal", formRef.current.number) : [];
       for (const r of rows.slice(0, 4)) {
         const j = await driveBrowse(project.projectNumber, r.drive, r.folder);
-        (j.files || []).filter(f => isPdf(f.name) && f.url).forEach(f => found.push({ key: "drive:" + r.folder + "/" + f.name, name: f.name, size: f.size, where: window.caDriveName(r), src: "drive", url: f.url }));
+        (j.files || []).filter(f => f.url).forEach(f => found.push({ key: "drive:" + r.folder + "/" + f.name, name: f.name, size: f.size, where: window.caDriveName(r), src: "drive", url: f.url }));
       }
     } catch (e) { notes.push("Office drive: " + String((e && e.message) || e)); }
-    return { found, notes };
+    return { found: window.ResponsePdf.attachmentChoices(found), notes };
   }
-  function openStampPanel() {
-    if (!form.stamp || form.stamp === "\u2014") { setGenStatus("error"); setGenMsg("\u2717 Pick a review stamp first."); return; }
-    if (!window.SubmittalStamp) { setGenStatus("error"); setGenMsg("\u2717 submittalStamp.js did not load. Reload the page and try again."); return; }
-    setGenMsg(""); setStampOpen(true); setStampFiles(null); setStampNote(""); setStampResult(null);
-    findStampFiles().then(r => { setStampFiles(r.found); setStampNote(r.notes.join(" ")); })
-      .catch(e => { setStampFiles([]); setStampNote(String((e && e.message) || e)); });
-  }
-  // source: one of stampFiles, or { src: "local", file } from the file chooser.
-  async function stampSubmittalPdf(source) {
-    const S = window.SubmittalStamp;
-    const name = source.src === "local" ? source.file.name : source.name;
-    setStampBusy(name); setStampResult(null); setGenStatus("working"); setGenMsg("\u23f3 Reading " + name + "\u2026");
-    try {
-      let bytes;
-      if (source.src === "local") bytes = new Uint8Array(await source.file.arrayBuffer());
-      else {
-        const res = source.src === "sp"
-          ? await fetch("https://graph.microsoft.com/v1.0/drives/" + source.driveId + "/items/" + source.itemId + "/content", { headers: { Authorization: "Bearer " + await getToken() } })
-          : await fetch(source.url);
-        if (!res.ok) throw new Error("the file could not be opened (" + res.status + ")");
-        bytes = new Uint8Array(await res.arrayBuffer());
-      }
-      setGenMsg("\u23f3 Stamping\u2026");
-      const PDFLib = await loadPdfLib();
-      const today = new Date().toISOString().slice(0, 10);
-      const reviewer = getCurrentUser();
-      const cur0 = formRef.current;
-      const notes = window.PortalReturnDoc ? window.PortalReturnDoc.htmlToText(cur0.comments) : String(cur0.comments || "").replace(/<[^>]+>/g, " ");
-      const out = await S.stampPdf(PDFLib, bytes, { date: today, stamp: cur0.stamp, notes, reviewer, corner: stampCorner });
-      const folderUrl = cur0.spFolderUrl || "";
-      let sp = null, spError = "", drivePaths = [];
-      if (folderUrl) {
-        setGenMsg("\u23f3 Saving the stamped copy in the SharePoint folder\u2026");
-        try { sp = await savePdfToItemSpFolder(out.bytes, folderUrl, rev => S.stampedFileName(name, today, rev)); }
-        catch (e) { spError = String((e && e.message) || e); window.settyReportError?.(e, "saving the stamped submittal PDF to SharePoint"); }
-      } else {
-        try {
-          const rows = typeof window.caDriveFor === "function" ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), "submittal", cur0.number) : [];
-          drivePaths = rows.map(r => window.caDrivePath(r)).filter(Boolean);
-        } catch (e) { drivePaths = []; }
-      }
-      const outName = (sp && sp.fileName) || S.stampedFileName(name, today, 1);
-      if (!sp) downloadBytes(out.bytes, outName, "application/pdf");
-      // A link to look at the result before it is uploaded anywhere.
-      setStampResult({ url: URL.createObjectURL(new Blob([out.bytes], { type: "application/pdf" })), name: outName });
-      // Same as the other issue buttons: the return now exists, so the item
-      // is Returned (or Resubmittal Required), dated and saved at once.
-      const cur = formRef.current;
-      const issued = window.CaStatus ? window.CaStatus.issuedStatus(type, cur.stamp) : "Returned";
-      const next = { ...cur, status: issued, dateReturned: cur.dateReturned || today,
-        stampedPdf: { at: new Date().toISOString(), by: reviewer, fileName: outName, fileUrl: (sp && sp.fileUrl) || "", from: name } };
-      setForm(next); persist(next);
-      setGenStatus(spError ? "error" : "done");
-      setGenMsg(caGenerateDoneMessage({ fileName: outName, where: issueGuide.where, isRFI: false, spSaved: !!sp, spError, drivePaths, status: next.status })
-        + (out.notesMoved ? " The notes were too long for the box: they are on a page added at the end." : "")
-        + " Open it and check the box does not cover anything; if it does, pick another corner and stamp again.");
-    } catch (e) { setGenStatus("error"); setGenMsg("\u2717 " + ((e && e.message) || e)); }
-    finally { setStampBusy(""); }
-  }
-
-  // Submittals on an outside platform: the review-box text for the contractor's PDF.
-  async function copyReviewStamp() {
-    if (!form.stamp || form.stamp === "\u2014") { setGenStatus("error"); setGenMsg("\u2717 Pick a review stamp first."); return; }
-    const text = caReviewStampText(form, getCurrentUser(), new Date().toISOString().slice(0, 10));
-    try {
-      await navigator.clipboard.writeText(text);
-      setGenStatus("done"); setGenMsg("\u2713 Review stamp text copied. Paste it into a text box on the first page of the contractor's PDF, save the file with the item's files and upload it in " + issueGuide.where + ". Then set the status here.");
-    } catch (e) { setGenStatus("error"); setGenMsg("\u2717 Could not copy. The text is: " + text.replace(/\n+/g, " | ")); }
-  }
-  async function generateResponseDoc() {
+  function openGeneratePanel() {
     const typed = String((isRFI ? form.response : form.comments) || "").replace(/<[^>]+>|&nbsp;/g, "").trim();
     if (!isRFI && (!form.stamp || form.stamp === "\u2014")) { setGenStatus("error"); setGenMsg("\u2717 Pick a review stamp first."); return; }
     if (!typed && (isRFI || form.stamp !== "Approved")) { setGenStatus("error"); setGenMsg(isRFI ? "\u2717 Enter the response first." : "\u2717 Enter the review comments first."); return; }
-    setGenStatus("working"); setGenMsg("\u23f3 Building the PDF\u2026");
+    if (!window.ResponsePdf || !window.PortalReturnDoc) { setGenStatus("error"); setGenMsg("\u2717 Part of the page did not load. Reload the page and try again."); return; }
+    setGenStatus(""); setGenMsg(""); setGenOpen(true); setGenFiles(null); setGenPicked([]); setGenNote(""); setGenResult(null);
+    findItemPdfs().then(r => { setGenFiles(r.found); setGenNote(r.notes.join(" ")); })
+      .catch(e => { setGenFiles([]); setGenNote(String((e && e.message) || e)); });
+  }
+  function addLocalPdfs(fileList) {
+    const add = Array.from(fileList || []).filter(f => /\.pdf$/i.test(f.name)).map(f => ({ key: "local:" + f.name + ":" + f.size, name: f.name, size: f.size, where: "Your computer", src: "local", file: f }));
+    if (!add.length) return;
+    setGenFiles(cur => [...(cur || []).filter(c => !add.some(a => a.key === c.key)), ...add]);
+    setGenPicked(cur => [...cur.filter(k => !add.some(a => a.key === k)), ...add.map(a => a.key)]);
+  }
+  async function generateResponseDoc() {
+    const R = window.ResponsePdf, D = window.PortalReturnDoc;
+    // Behind the cover in the order ticked.
+    const picks = genPicked.map(k => (genFiles || []).find(f => f.key === k)).filter(Boolean);
+    setGenStatus("working"); setGenResult(null); setGenMsg("\u23f3 Building the cover page\u2026");
     try {
-      const D = window.PortalReturnDoc;
-      if (!D) throw new Error("portalReturnDoc.js did not load. Reload the page and try again.");
       const today = new Date().toISOString().slice(0, 10);
-      const reviewer = getCurrentUser();
-      const docx = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer });
+      const by = getCurrentUser();
+      const docx = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer: responseReviewer(formRef.current), by, logo: await fetchSettyLogoBytes() });
       const docxName = D.returnFileName(formRef.current, type, 1, today);
-      const pdf = await responseDocPdf(docx, docxName);
+      let pdf = await responseDocPdf(docx, docxName);
+      if (picks.length) {
+        const files = [];
+        for (const p of picks) {
+          setGenMsg("\u23f3 Reading " + p.name + "\u2026");
+          let bytes;
+          if (p.src === "local") bytes = new Uint8Array(await p.file.arrayBuffer());
+          else {
+            const res = p.src === "sp"
+              ? await fetch("https://graph.microsoft.com/v1.0/drives/" + p.driveId + "/items/" + p.itemId + "/content", { headers: { Authorization: "Bearer " + await getToken() } })
+              : await fetch(p.url);
+            if (!res.ok) throw new Error(p.name + " could not be opened (" + res.status + "). Close this panel, press the button again and retry.");
+            bytes = new Uint8Array(await res.arrayBuffer());
+          }
+          files.push({ name: p.name, bytes });
+        }
+        setGenMsg("\u23f3 Putting " + (files.length === 1 ? "it" : "them") + " behind the cover page\u2026");
+        pdf = (await R.mergePdfs(await loadPdfLib(), pdf, files)).bytes;
+      }
       const pdfName = docxName.replace(/\.docx$/, ".pdf");
       const folderUrl = formRef.current.spFolderUrl || "";
       let sp = null, spError = "", drivePaths = [];
@@ -14510,17 +14468,21 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           drivePaths = rows.map(r => window.caDrivePath(r)).filter(Boolean);
         } catch (e) { drivePaths = []; }
       }
+      const outName = (sp && sp.fileName) || pdfName;
       // Not in SharePoint (no folder, or the save failed): the person gets the file.
-      if (!sp) downloadBytes(pdf, pdfName, "application/pdf");
+      if (!sp) downloadBytes(pdf, outName, "application/pdf");
+      // A link to look at the result before it is uploaded anywhere.
+      setGenResult({ url: URL.createObjectURL(new Blob([pdf], { type: "application/pdf" })), name: outName });
       // Same as Draft Response: the answer now exists as a document, so the
       // item is Responded / Returned, dated and saved at once.
       const cur = formRef.current;
       const issued = window.CaStatus ? window.CaStatus.issuedStatus(type, cur.stamp) : (isRFI ? "Responded" : "Returned");
+      const attached = picks.map(p => p.name);
       const next = { ...cur, status: issued, ...(isRFI ? { dateResponded: cur.dateResponded || today } : { dateReturned: cur.dateReturned || today }),
-        responseDoc: { at: new Date().toISOString(), by: reviewer, fileName: (sp && sp.fileName) || pdfName, fileUrl: (sp && sp.fileUrl) || "" } };
+        responseDoc: { at: new Date().toISOString(), by, fileName: outName, fileUrl: (sp && sp.fileUrl) || "", attached } };
       setForm(next); persist(next);
       setGenStatus(spError ? "error" : "done");
-      setGenMsg(caGenerateDoneMessage({ fileName: (sp && sp.fileName) || pdfName, where: issueGuide.where, isRFI, spSaved: !!sp, spError, drivePaths, status: next.status }));
+      setGenMsg(caGenerateDoneMessage({ fileName: outName, where: issueGuide.where, isRFI, spSaved: !!sp, spError, drivePaths, status: next.status, attached }));
     } catch (e) { setGenStatus("error"); setGenMsg("\u2717 " + ((e && e.message) || e)); }
   }
 
@@ -14639,15 +14601,6 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               ? <>{": "}<a href={form.responseDoc.fileUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{form.responseDoc.fileName || "Open document"}</a></>
               : " (downloaded as " + (form.responseDoc.fileName || "a PDF") + "; not in SharePoint)"}
             {issueGuide.where !== "email" ? ". Posting it in " + issueGuide.where + " is done by hand." : "."}
-          </div>
-        )}
-        {form.stampedPdf && form.stampedPdf.at && (
-          <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
-            🖋 Stamped copy made {String(form.stampedPdf.at).slice(0, 10)}{form.stampedPdf.by ? " by " + form.stampedPdf.by : ""}
-            {form.stampedPdf.fileUrl
-              ? <>{": "}<a href={form.stampedPdf.fileUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{form.stampedPdf.fileName || "Open PDF"}</a></>
-              : " (downloaded as " + (form.stampedPdf.fileName || "a PDF") + "; not in SharePoint)"}
-            {issueGuide.where !== "email" ? ". Uploading it in " + issueGuide.where + " is done by hand." : "."}
           </div>
         )}
         {/* Waiting-for-Claude bar: the request was recorded and nothing has landed yet */}
@@ -15133,21 +15086,9 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               </Btn>
             )}
             {issueButtons.generate && (
-              <Btn small variant={issueButtons.generate === "primary" ? "primary" : "ghost"} onClick={generateResponseDoc} disabled={genStatus === "working"}
-                title={"Makes a PDF with the " + (isRFI ? "question and the response" : "stamp and review comments") + " for you to upload in " + issueGuide.where + ". It is saved in the item's SharePoint folder; an item with no SharePoint folder gets a download to save on the office drive. Nothing is sent. The item is marked " + (isRFI ? "Responded" : "Returned") + "."}>
+              <Btn small variant={issueButtons.generate === "primary" ? "primary" : "ghost"} onClick={openGeneratePanel} disabled={genStatus === "working"}
+                title={"Makes one PDF to upload in " + issueGuide.where + ": Setty's " + (isRFI ? "RFI response form" : "Submittal Processing Form, with the stamp and review comments,") + " as the cover page, and behind it the files you tick (" + (isRFI ? "the original RFI and its sketches" : "the contractor's submittal") + "). It is saved in the item's SharePoint folder; an item with no SharePoint folder gets a download to save on the office drive. Nothing is sent. The item is marked " + (isRFI ? "Responded" : "Returned") + "."}>
                 {genStatus === "working" ? "\u23f3 Generating\u2026" : "\ud83d\udcc4 " + (isRFI ? "Generate Response" : "Generate Return")}
-              </Btn>
-            )}
-            {issueButtons.copyStamp && (
-              <Btn small variant="primary" onClick={openStampPanel} disabled={!!stampBusy}
-                title={"Draws the Setty review box (review date, stamp, notes, reviewed by) on the first page of the contractor's PDF and files the stamped copy. The contractor's file is not changed. Nothing is sent. The item is marked Returned."}>
-                {"\ud83d\udd8b Stamp submittal PDF"}
-              </Btn>
-            )}
-            {issueButtons.copyStamp && (
-              <Btn small variant="ghost" onClick={copyReviewStamp}
-                title={"Copies the Setty review box (review date, stamp, notes, reviewed by) so you can paste it onto the first page of the contractor's PDF, the way returned submittals are filed. Nothing is sent and the status is not changed."}>
-                {"\ud83d\udccb Copy review stamp"}
               </Btn>
             )}
             {issueButtons.email === "primary" && (
@@ -15170,45 +15111,46 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           {portalReturnMsg && (
             <span role="status" style={{ fontSize: 11, color: portalReturnStatus === "done" ? P.green : portalReturnStatus === "error" ? P.red : P.textDim, fontWeight: 500 }}>{portalReturnMsg}</span>
           )}
-          {stampOpen && (
+          {genOpen && (
             <div style={{ flex: "1 1 100%", border: "1px solid " + P.border, borderRadius: 8, padding: "10px 12px", background: P.bg, fontSize: 12.5 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
-                <b>Stamp which PDF?</b>
-                <label style={{ fontSize: 11.5, color: P.textMuted }}>Box position{" "}
-                  <select value={stampCorner} onChange={e => setStampCorner(e.target.value)} disabled={!!stampBusy} style={{ fontSize: 11.5 }}>
-                    <option value="bottom-left">Bottom left</option>
-                    <option value="bottom-right">Bottom right</option>
-                    <option value="top-left">Top left</option>
-                    <option value="top-right">Top right</option>
-                  </select>
-                </label>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+                <b>{isRFI ? "Generate Response" : "Generate Return"}: what goes behind the cover page?</b>
                 <span style={{ flex: 1 }} />
-                <Btn small variant="ghost" onClick={() => setStampOpen(false)} disabled={!!stampBusy}>Close</Btn>
+                <Btn small variant="ghost" onClick={() => setGenOpen(false)} disabled={genStatus === "working"}>Close</Btn>
               </div>
               <div style={{ color: P.textMuted, fontSize: 11.5, marginBottom: 8 }}>
-                The box says "Setty Review: {String(form.stamp || "").toUpperCase()}." with today's date, the review comments as its notes and your name. It goes on page 1 of a copy; the contractor's file is not changed.
+                The cover page is Setty's {isRFI ? "RFI response form with the response above" : "Submittal Processing Form with the stamp (" + (form.stamp || "") + ") and the review comments above"}.
+                Tick {isRFI ? "the original RFI and any sketches" : "the contractor's submittal (the marked-up copy, if you marked it up)"}: they follow the cover page in the order you tick them. The files themselves are not changed.
               </div>
-              {stampFiles === null && <div style={{ color: P.textDim }}>{"\u23f3 Looking for this submittal's PDFs\u2026"}</div>}
-              {stampFiles && stampFiles.length === 0 && <div style={{ color: P.textDim }}>No PDF found in this item's SharePoint folder or its folder on the office drive. Choose the file from your computer.</div>}
-              {stampFiles && stampFiles.map(f => (
-                <div key={f.key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0" }}>
-                  <Btn small onClick={() => stampSubmittalPdf(f)} disabled={!!stampBusy}>{stampBusy === f.name ? "\u23f3" : "Stamp"}</Btn>
-                  <span style={{ wordBreak: "break-all" }}>{f.name}</span>
-                  <span style={{ color: P.textDim, fontSize: 11, whiteSpace: "nowrap" }}>{f.where}{f.size ? " \u00b7 " + (f.size / 1048576).toFixed(1) + " MB" : ""}</span>
-                </div>
-              ))}
-              {stampNote && <div style={{ color: P.textDim, fontSize: 11, marginTop: 4 }}>Could not list everything. {stampNote}</div>}
+              {genFiles === null && <div style={{ color: P.textDim }}>{"\u23f3 Looking for this item's PDFs\u2026"}</div>}
+              {genFiles && genFiles.length === 0 && <div style={{ color: P.textDim }}>No PDF found in this item's SharePoint folder or its folder on the office drive. Add the file from your computer, or generate the cover page alone.</div>}
+              {genFiles && genFiles.map(f => {
+                const at = genPicked.indexOf(f.key);
+                return (
+                  <label key={f.key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0", cursor: "pointer" }}>
+                    <input type="checkbox" checked={at >= 0} disabled={genStatus === "working"}
+                      onChange={() => setGenPicked(cur => cur.includes(f.key) ? cur.filter(k => k !== f.key) : [...cur, f.key])} />
+                    <span style={{ width: 14, color: P.accentLight, fontWeight: 700, fontSize: 11 }}>{at >= 0 ? at + 1 : ""}</span>
+                    <span style={{ wordBreak: "break-all" }}>{f.name}</span>
+                    <span style={{ color: P.textDim, fontSize: 11, whiteSpace: "nowrap" }}>{f.where}{f.size ? " \u00b7 " + window.ResponsePdf.sizeLabel(f.size) : ""}</span>
+                  </label>
+                );
+              })}
+              {genNote && <div style={{ color: P.textDim, fontSize: 11, marginTop: 4 }}>Could not list everything. {genNote}</div>}
               <div style={{ marginTop: 8 }}>
-                <label style={{ fontSize: 11.5, color: P.textMuted }}>Or a PDF from your computer or the office drive:{" "}
-                  <input type="file" accept="application/pdf,.pdf" disabled={!!stampBusy}
-                    onChange={e => { const file = e.target.files && e.target.files[0]; e.target.value = ""; if (file) stampSubmittalPdf({ src: "local", file }); }} />
+                <label style={{ fontSize: 11.5, color: P.textMuted }}>Add a PDF from your computer or the office drive:{" "}
+                  <input type="file" accept="application/pdf,.pdf" multiple disabled={genStatus === "working"}
+                    onChange={e => { const list = Array.from(e.target.files || []); e.target.value = ""; addLocalPdfs(list); }} />
                 </label>
               </div>
-              {stampResult && (
-                <div style={{ marginTop: 8 }}>
-                  <a href={stampResult.url} target="_blank" rel="noreferrer" style={{ color: P.accentLight, fontWeight: 600 }}>Open the stamped PDF to check it ↗</a>
-                </div>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
+                <Btn small onClick={generateResponseDoc} disabled={genStatus === "working" || genFiles === null}>
+                  {genStatus === "working" ? "\u23f3 Generating\u2026" : genPicked.length ? "Generate with " + genPicked.length + " file" + (genPicked.length === 1 ? "" : "s") + " behind it" : "Generate the cover page only"}
+                </Btn>
+                {genResult && (
+                  <a href={genResult.url} target="_blank" rel="noreferrer" style={{ color: P.accentLight, fontWeight: 600 }}>Open {genResult.name} to check it ↗</a>
+                )}
+              </div>
             </div>
           )}
           {genMsg && (
