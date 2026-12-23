@@ -87,7 +87,7 @@ test("the page wires the button to the rule and never drafts an email from it", 
   // It makes a PDF, creates no SharePoint folder of its own, and writes to
   // SharePoint only through the never-replace save.
   assert.match(g, /application\/pdf/);
-  assert.match(g, /mergePdfs\(await loadPdfLib\(\), pdf, files\)/);
+  assert.match(g, /mergePdfs\(await loadPdfLib\(\), pdf, files, wantStamp/);
   assert.doesNotMatch(g, /ensureItemSpFolder|ensureSpSubfolder|conflictBehavior/);
   assert.doesNotMatch(g, /graphFetch\("(PUT|PATCH|DELETE|POST)"/);
   // The SharePoint copy never replaces a file.

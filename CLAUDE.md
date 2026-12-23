@@ -341,8 +341,19 @@ browser (PMS pages) or from the connector (app permissions).
   included, with pdf-lib, loaded on demand from jsdelivr with the address and
   hash in that file (change both together). CI has no pdf-lib, so a change to
   `mergePdfs` needs a run against real PDFs. A file that cannot be read
-  (password-protected) stops the merge and is named; nothing is ever drawn on
-  a contractor's page (a review-box stamp was built and removed the same day).
+  (password-protected) stops the merge and is named.
+  A submittal's copy can carry Setty's review stamp (`drawReviewStamp` in
+  `responsePdf.js`, since 2026-12-23): the box the office used to add by hand,
+  green border and purple text, "<ACTION> / Refer to the attached comment
+  sheet by Setty. / Reviewer: <name> <date>", read off a return filed on the
+  drive. The person picks the page behind the cover and the corner in the
+  Generate Return panel (remembered per project in the browser, key
+  `pmsReviewStamp:<project id>`); it is on by default, never on an RFI, and
+  a page past the end is refused. The comments stay on the cover form: do not
+  put them in the box. It is drawn into the merged copy only; the contractor's
+  own file is never changed. (An earlier stand-alone "Stamp submittal PDF"
+  with the notes in the box was built and removed the same day; do not bring
+  `submittalStamp.js` back.)
   The result is saved in the item's SharePoint folder (`spFolderUrl`), never
   replacing a file (`-r2`, `-r3`), named `<number> Response MMDDYYYY.pdf`. An
   item with no SharePoint folder gets a download and the message says where on

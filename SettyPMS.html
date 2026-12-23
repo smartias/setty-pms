@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v319-drive-search-folder-names";
+    window.__appVersion = "2026-12-23-pms-v320-submittal-review-stamp";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -13656,6 +13656,15 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   const [genFiles, setGenFiles]   = React.useState(null); // null = looking; [] = none found
   const [genPicked, setGenPicked] = React.useState([]);   // keys, in the order ticked
   const [genNote, setGenNote]     = React.useState("");
+  // The review stamp on a submittal's page (responsePdf.js drawReviewStamp).
+  // The page and the corner are remembered per project in this browser: a
+  // contractor's cover sheet has the same layout on every submittal of a job.
+  const genStampKey = "pmsReviewStamp:" + (project.id || "");
+  const [genStamp, setGenStampState] = React.useState(() => {
+    try { const v = JSON.parse(localStorage.getItem(genStampKey) || "null"); if (v && typeof v === "object") return { on: v.on !== false, page: Math.max(1, Math.floor(Number(v.page) || 1)), place: String(v.place || "lower-right") }; } catch (_) { /* start from the default */ }
+    return { on: true, page: 1, place: "lower-right" };
+  });
+  const setGenStamp = patch => setGenStampState(cur => { const next = { ...cur, ...patch }; try { localStorage.setItem(genStampKey, JSON.stringify(next)); } catch (_) { /* not remembered */ } return next; });
   const [genResult, setGenResult] = React.useState(null); // { url, name }
 
   // Every field edit passes through the shared status rules (caStatus.js): a
@@ -14446,6 +14455,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const docx = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer: responseReviewer(formRef.current), by, byTitle: issuerTitle(), logo: await fetchSettyLogoBytes() });
       const docxName = D.returnFileName(formRef.current, type, 1, today);
       let pdf = await responseDocPdf(docx, docxName);
+      let stampedOn = 0;
       if (picks.length) {
         const files = [];
         for (const p of picks) {
@@ -14462,7 +14472,14 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           files.push({ name: p.name, bytes });
         }
         setGenMsg("\u23f3 Putting " + (files.length === 1 ? "it" : "them") + " behind the cover page\u2026");
-        pdf = (await R.mergePdfs(await loadPdfLib(), pdf, files)).bytes;
+        // Submittals: Setty's review stamp on the contractor's page, the way
+        // the office adds it by hand. The comments stay on the cover form.
+        const wantStamp = !isRFI && genStamp.on;
+        if (wantStamp && !(R.RESPONSE_PDF_VERSION >= 2)) throw new Error("This tab has an older copy of part of the page, so the stamp cannot be drawn. Reload the page and try again.");
+        const merged = await R.mergePdfs(await loadPdfLib(), pdf, files, wantStamp
+          ? { stamp: { fields: { stamp: formRef.current.stamp, reviewer: responseReviewer(formRef.current), date: today }, page: genStamp.page, place: genStamp.place } } : undefined);
+        pdf = merged.bytes;
+        stampedOn = merged.stamped ? genStamp.page : 0;
       }
       const pdfName = docxName.replace(/\.docx$/, ".pdf");
       const folderUrl = formRef.current.spFolderUrl || "";
@@ -14489,10 +14506,11 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const issued = window.CaStatus ? window.CaStatus.issuedStatus(type, cur.stamp) : (isRFI ? "Responded" : "Returned");
       const attached = picks.map(p => p.name);
       const next = { ...cur, status: issued, ...(isRFI ? { dateResponded: cur.dateResponded || today } : { dateReturned: cur.dateReturned || today }),
-        responseDoc: { at: new Date().toISOString(), by, fileName: outName, fileUrl: (sp && sp.fileUrl) || "", attached } };
+        responseDoc: { at: new Date().toISOString(), by, fileName: outName, fileUrl: (sp && sp.fileUrl) || "", attached, ...(stampedOn ? { stampPage: stampedOn } : {}) } };
       setForm(next); persist(next);
       setGenStatus(spError ? "error" : "done");
-      setGenMsg(caGenerateDoneMessage({ fileName: outName, where: issueGuide.where, isRFI, spSaved: !!sp, spError, drivePaths, status: next.status, attached }));
+      setGenMsg(caGenerateDoneMessage({ fileName: outName, where: issueGuide.where, isRFI, spSaved: !!sp, spError, drivePaths, status: next.status, attached })
+        + (stampedOn ? " The review stamp is on page " + stampedOn + " behind the cover: open the file and check it covers nothing." : (!isRFI && attached.length ? " No review stamp was added." : "")));
     } catch (e) { setGenStatus("error"); setGenMsg("\u2717 " + ((e && e.message) || e)); }
   }
 
@@ -15153,6 +15171,30 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                     onChange={e => { const list = Array.from(e.target.files || []); e.target.value = ""; addLocalPdfs(list); }} />
                 </label>
               </div>
+              {!isRFI && genPicked.length > 0 && (
+                <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                    <input type="checkbox" checked={genStamp.on} disabled={genStatus === "working"} onChange={e => setGenStamp({ on: e.target.checked })} />
+                    <b>Add the Setty review stamp</b>
+                  </label>
+                  {genStamp.on && (
+                    <>
+                      <label>on page{" "}
+                        <input type="number" min="1" step="1" value={genStamp.page} disabled={genStatus === "working"} aria-label="Page of the submittal to stamp"
+                          onChange={e => setGenStamp({ page: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} style={{ width: 56, fontSize: 12 }} />
+                        {" "}behind the cover,</label>
+                      <select value={genStamp.place} disabled={genStatus === "working"} aria-label="Where on the page" onChange={e => setGenStamp({ place: e.target.value })} style={{ fontSize: 12 }}>
+                        {window.ResponsePdf.STAMP_PLACES.map(k => <option key={k} value={k}>{window.ResponsePdf.STAMP_PLACE_LABELS[k]}</option>)}
+                      </select>
+                    </>
+                  )}
+                  {genStamp.on && (
+                    <div style={{ flex: "1 1 100%", color: P.textMuted, fontSize: 11.5 }}>
+                      A green box with "{String(form.stamp || "").toUpperCase()}", "Refer to the attached comment sheet by Setty." and the reviewer and date, drawn on the copy (the contractor's file is not changed). It covers what is under it, so open the result and check; change the page or corner and generate again if it is in the way. The choice is remembered for this project.
+                    </div>
+                  )}
+                </div>
+              )}
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
                 <Btn small onClick={generateResponseDoc} disabled={genStatus === "working" || genFiles === null}>
                   {genStatus === "working" ? "\u23f3 Generating\u2026" : genPicked.length ? "Generate with " + genPicked.length + " file" + (genPicked.length === 1 ? "" : "s") + " behind it" : "Generate the cover page only"}
