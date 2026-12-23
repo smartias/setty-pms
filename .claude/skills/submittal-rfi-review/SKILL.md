@@ -475,6 +475,16 @@ polish**).
   options, and where on the cut sheet it was marked — so the engineer confirms
   the selection you read before they trust the rest. An unconfirmed selection
   renders as a warning, not an approval.
+  - **Write the `note` for the engineer who has to act on it**, in this
+    order: (1) what is wrong, naming the product and the page ("Manual pull
+    station, p.26: the marked model is X; the BOM and spec 28 46 21.11 call
+    for Y"); (2) what to open or what to ask the contractor for; (3) what you
+    did NOT check, as a count or a list ("14 of the 15 BOM lines were not
+    matched to a mark"). Two or three short sentences.
+  - **Keep how you looked out of the `note`.** "Rendered as images", "found by
+    color detection", "mapped to page text" and lists of the pages you viewed
+    belong in `coverage`. The note shows under "needs your eyes": every
+    sentence there should be something the engineer has to look at or decide.
 
 - **Always pass `docLinks`** — the clickable references the modal and the
   assignment emails render: one `{label, url, kind}` per document the review
