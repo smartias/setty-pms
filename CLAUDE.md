@@ -381,6 +381,15 @@ browser (PMS pages) or from the connector (app permissions).
   to other folders (a submittal's files start with the same digits). The
   lasting fix for one project is the transmittal page's "Log a past
   transmittal".
+- The RFI / submittal review packet carries `projectThread`
+  (`caReviewPacket.ts`: `threadQuery`, `pickThreadEmails`, `pickThreadItems`,
+  `crossDisciplineSheets`): this project's filed emails and other log items
+  matched by meaning to the item, and the other trades' plan sheets for the
+  same level (`sheetLevelKey` reads the level from the sheet title;
+  `COMPANION_PREFIXES` says which trades). One embedding and two searches on
+  the ONE project per packet: do not widen it firm-wide or add a search per
+  sheet (the 2026-12-23 overload). It is internal context: the note says never
+  to quote an email to the contractor.
 - The submittal review packet also carries `issuedPrecedent`: returns Setty
   issued on OTHER projects for the same spec section, found on the office
   drive by file name (`issuedReturnName`, `pickIssuedReturns` in

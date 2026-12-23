@@ -5414,6 +5414,21 @@ mcp.tool("get_ca_review_packet", {
         return packetBytesToText(got.name, got.key, got.bytes, { maxPages: 10 });
       },
       defaultResponses: () => submittalDefaultResponses(),
+      // The project thread: one embedding of the item's subject and question,
+      // then this project's filed emails and its log, both ranked by meaning
+      // with the words as a tie-in. A failed embedding falls back to words.
+      thread: async (query) => {
+        let embedding: number[] | null = null;
+        try { embedding = await embedText(query); } catch (e) { console.warn("[ca-packet] thread embedding failed, words only:", String((e as any)?.message ?? e)); }
+        const emailArgs: Record<string, unknown> = { q: query, proj: pid, lim: 12 };
+        if (embedding) { emailArgs.p_embedding = vectorLiteral(embedding); emailArgs.p_min_similarity = EMAIL_MIN_SIMILARITY; }
+        const { args, mode } = buildCaSearchArgs({ query, rowIds: [String(pid)], type: null, limit: 14, embedding });
+        const [emails, items] = await Promise.all([
+          sbRpc("search_project_emails", emailArgs).catch((e: unknown) => { console.warn("[ca-packet] thread emails:", String((e as any)?.message ?? e)); return []; }),
+          sbRpc("search_ca_items", args).catch((e: unknown) => { console.warn("[ca-packet] thread items:", String((e as any)?.message ?? e)); return []; }),
+        ]);
+        return { emails: Array.isArray(emails) ? emails : [], items: (Array.isArray(items) ? items : []).map((r: any) => caRowToItem(r, mode !== "list")) };
+      },
       // Issued returns for this spec section anywhere on the office drive
       // (name search on the trigram index, about 350 ms), kept to projects with
       // a live record this caller may see: the file opens through that

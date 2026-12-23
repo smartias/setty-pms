@@ -72,7 +72,9 @@ test("tags are shown only for projects the caller may see, and nothing here writ
 
 test("the RFI/submittal packet and the QA packet carry field photos, and a failure there never breaks a packet", () => {
   const src = readFileSync(join(here, "index.ts"), "utf8");
-  const ca = src.slice(src.indexOf('mcp.tool("get_ca_review_packet"'), src.indexOf('mcp.tool("get_ca_review_packet"') + 20000);
+  // To the next tool, not a fixed length: the packet's wiring grows.
+  const caAt = src.indexOf('mcp.tool("get_ca_review_packet"');
+  const ca = src.slice(caAt, src.indexOf("mcp.tool(", caAt + 10));
   assert.match(ca, /taggedPhotosForItem\(String\(pid\), \[item\.title, question/);
   const qa = src.slice(src.indexOf('mcp.tool("get_qa_review_packet"'), src.indexOf('mcp.tool("find_latest_drawing_sets"'));
   assert.match(qa, /taggedPhotosSummary\(String\(pid\)\)/);
