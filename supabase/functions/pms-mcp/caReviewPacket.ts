@@ -413,7 +413,8 @@ export function isOpenItemsLogName(name: unknown): boolean {
 export function openItemsLogStamp(name: unknown): { issue: number; date: string; rev: number } {
   const n = String(name || "");
   const issue = +((/issue[\s_-]*(\d{1,3})/i.exec(n) || [])[1] || 0);
-  const rev = +((/\brev(?:ision)?[\s._-]*(\d{1,3})/i.exec(n) || /(?:\d)rev[\s._-]*(\d{1,3})/i.exec(n) || [])[1] || 0);
+  // "Rev3", "_Rev2", "15Rev3", "REv2", "Revision 4": anything but a letter may come before it ("_" is a word character, so \b would miss "_Rev2").
+  const rev = +((/(?:^|[^a-z])rev(?:ision)?[\s._-]*(\d{1,3})/i.exec(n) || [])[1] || 0);
   let date = "";
   let m = /(20\d{2})[-_.](\d{2})[-_.](\d{2})/.exec(n);
   if (m) date = `${m[1]}-${m[2]}-${m[3]}`;

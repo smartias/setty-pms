@@ -646,6 +646,14 @@ test("an open items log is a workbook named like one", () => {
   assert.deepEqual(openItemsLogStamp("X Open Items Log 2026-12-10REv2.xlsx"), { issue: 0, date: "2026-12-10", rev: 2 });
   assert.deepEqual(openItemsLogStamp("260415_BWI 134 Open Items Log.xlsx"), { issue: 0, date: "2026-04-15", rev: 0 });
   assert.deepEqual(openItemsLogStamp("Open Items Log.xlsx"), { issue: 0, date: "", rev: 0 });
+  assert.deepEqual(openItemsLogStamp("OpenItems_Log_2026-12-15_Rev2.xlsx"), { issue: 0, date: "2026-12-15", rev: 2 });
+  assert.equal(openItemsLogStamp("Open Items Log Revision 4.xlsx").rev, 4);
+  assert.equal(openItemsLogStamp("Prev1 Open Items Log.xlsx").rev, 0, "a word that ends in rev is not a revision");
+  // Same date, the newer revision wins even when the older file was touched later.
+  assert.equal(pickOpenItemsLog([
+    { item_id: "a", name: "OpenItems_Log_2026-12-15_Rev1.xlsx", folder_path: "PM", modified_at: "2026-12-20T00:00:00Z" },
+    { item_id: "b", name: "OpenItems_Log_2026-12-15_Rev2.xlsx", folder_path: "PM", modified_at: "2026-12-16T00:00:00Z" },
+  ]).log.itemId, "b");
 });
 
 test("the latest open items log: issue, then date, then revision, the project's own copy before an emailed one", () => {
