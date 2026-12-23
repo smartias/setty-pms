@@ -5423,11 +5423,15 @@ mcp.tool("get_ca_review_packet", {
         const emailArgs: Record<string, unknown> = { q: query, proj: pid, lim: 12 };
         if (embedding) { emailArgs.p_embedding = vectorLiteral(embedding); emailArgs.p_min_similarity = EMAIL_MIN_SIMILARITY; }
         const { args, mode } = buildCaSearchArgs({ query, rowIds: [String(pid)], type: null, limit: 14, embedding });
+        // One search failing must not cost the other, and must not read as
+        // "nothing found": each failure is named for coverage.gaps.
+        const errors: string[] = [];
+        const failed = (what: string) => (e: unknown) => { const m = String((e as any)?.message ?? e); console.warn("[ca-packet] thread " + what + ":", m); errors.push(what + ": " + m); return []; };
         const [emails, items] = await Promise.all([
-          sbRpc("search_project_emails", emailArgs).catch((e: unknown) => { console.warn("[ca-packet] thread emails:", String((e as any)?.message ?? e)); return []; }),
-          sbRpc("search_ca_items", args).catch((e: unknown) => { console.warn("[ca-packet] thread items:", String((e as any)?.message ?? e)); return []; }),
+          sbRpc("search_project_emails", emailArgs).catch(failed("this project's filed emails")),
+          sbRpc("search_ca_items", args).catch(failed("this project's other log items")),
         ]);
-        return { emails: Array.isArray(emails) ? emails : [], items: (Array.isArray(items) ? items : []).map((r: any) => caRowToItem(r, mode !== "list")) };
+        return { emails: Array.isArray(emails) ? emails : [], items: (Array.isArray(items) ? items : []).map((r: any) => caRowToItem(r, mode !== "list")), ...(errors.length ? { errors } : {}) };
       },
       // Issued returns for this spec section anywhere on the office drive
       // (name search on the trigram index, about 350 ms), kept to projects with

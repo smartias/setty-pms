@@ -335,6 +335,19 @@ export function sheetLevelKey(title: unknown): string | null {
   if (/\broof\b/.test(t)) return "ROOF";
   return null;
 }
+// The part of the building a plan covers, when its title names one: "GROUND
+// FLOOR PLAN - EAST WING" -> "EAST". A project split into wings draws each
+// level once per wing, and the west wing's plan says nothing about an item on
+// the east wing (SAPX196006.00 RFI-135, the first live packet, 2026-12-23).
+export function sheetAreaKey(title: unknown): string | null {
+  const t = String(title || "").toLowerCase();
+  let m = /\b(north|south|east|west|central|center)\s+(?:wing|tower|building|side)\b/.exec(t);
+  if (m) return (m[1] === "center" ? "central" : m[1]).toUpperCase();
+  m = /\b(?:wing|tower|building|bldg\.?|area|zone|part)\s+([a-z]|\d{1,2})\b/.exec(t);
+  if (m) return m[1].toUpperCase();
+  if (/\bcommons\b/.test(t)) return "COMMONS";
+  return null;
+}
 // Which other disciplines' plans a reviewer of this discipline should have
 // open. Architectural first for every trade: walls, ceilings and ratings.
 const COMPANION_PREFIXES: Record<string, string[]> = {
@@ -344,8 +357,16 @@ const COMPANION_PREFIXES: Record<string, string[]> = {
 const sheetPrefix = (sheetNo: unknown) => (/^[A-Z]{1,3}/.exec(String(sheetNo || "").toUpperCase().replace(/[^A-Z0-9]/g, "")) || [""])[0];
 const DISCIPLINE_OF_PREFIX: Record<string, string> = { FP: "fire protection", F: "fire protection", SP: "fire protection", FA: "fire alarm", P: "plumbing", M: "mechanical", H: "mechanical", E: "electrical" };
 export function crossDisciplineSheets(matched: any[], current: Map<string, any>, discipline: unknown, project: string, limit = PACKET_LIMITS.threadSheets): any[] {
-  const levels = new Map<string, string>();   // level key -> the matched sheet that names it
-  for (const s of (matched || [])) { const k = sheetLevelKey(s?.title); if (k && !levels.has(k)) levels.set(k, String(s.sheet)); }
+  // level (and wing, when the title names one) -> the matched sheet that names it
+  const levels = new Map<string, string>();
+  const areasAt = new Map<string, Set<string>>();   // level -> the wings the item's sheets cover there
+  for (const s of (matched || [])) {
+    const k = sheetLevelKey(s?.title);
+    if (!k) continue;
+    if (!levels.has(k)) levels.set(k, String(s.sheet));
+    const area = sheetAreaKey(s?.title);
+    if (area) areasAt.set(k, (areasAt.get(k) || new Set()).add(area));
+  }
   if (!levels.size || !current?.size) return [];
   const ownPrefixes = new Set((matched || []).map((s) => sheetPrefix(s?.sheet)).filter(Boolean));
   const named = String(discipline || "").trim().toLowerCase();
@@ -359,6 +380,9 @@ export function crossDisciplineSheets(matched: any[], current: Map<string, any>,
     const level = sheetLevelKey(s?.title);
     if (at < 0 || ownPrefixes.has(prefix) || !level || !levels.has(level) || have.has(String(key))) continue;
     const title = String(s.title || "");
+    // Another wing's plan of the same level is not this item's.
+    const area = sheetAreaKey(title), mine = areasAt.get(level);
+    if (area && mine && !mine.has(area)) continue;
     if (/\b(detail|schedule|riser|diagram|legend|notes?|section|elevation|demolition|removal)s?\b/i.test(title)) continue;
     // A ceiling plan matters most to what hangs from it.
     const ceiling = /ceiling|rcp/i.test(title) ? 0 : 1;
@@ -631,7 +655,8 @@ export interface PacketDeps {
   // This project's filed emails and log items that match the text by meaning
   // (one embedding, two searches). Rows as search_project_emails and
   // caRowToItem give them.
-  thread?: (query: string) => Promise<{ emails: any[]; items: any[] }>;
+  // `errors` names a search that failed (the other one's rows still count).
+  thread?: (query: string) => Promise<{ emails: any[]; items: any[]; errors?: string[] }>;
   issuedReturnRows?: (section: string) => Promise<any[]>;
   issuedReturnText?: (row: any) => Promise<FileText>;
 }
@@ -882,6 +907,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     if (deps.thread && tq) {
       try {
         const t = await deps.thread(tq);
+        for (const err of (t.errors || [])) gaps.push("Not searched for the same subject, so earlier correspondence may be missing: " + err);
         emails = pickThreadEmails(t.emails, { sourceRecordId: sourceEmail?.recordId, limit: L.threadEmails });
         items = pickThreadItems(t.items, { type: a.type, number: String(a.item?.number || ""), related, limit: L.threadItems });
       } catch (e) { gaps.push("This project's emails and other log items on the same subject could not be searched: " + msg(e)); }

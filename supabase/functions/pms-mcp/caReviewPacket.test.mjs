@@ -8,7 +8,7 @@ import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
   caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
   listPacketFiles, PacketListingDenied, isPacketDocument, issuedReturnName, pickIssuedReturns,
-  threadQuery, pickThreadEmails, pickThreadItems, sheetLevelKey, crossDisciplineSheets,
+  threadQuery, pickThreadEmails, pickThreadItems, sheetLevelKey, sheetAreaKey, crossDisciplineSheets,
 } from "./caReviewPacket.ts";
 
 const here = new URL("./", import.meta.url);
@@ -589,6 +589,10 @@ test("packet: the project thread carries emails, similar items and other-discipl
   const down = await buildCaReviewPacket({ ...d, thread: async () => { throw new Error("search down"); } }, ARGS);
   assert.ok(down.coverage.gaps.some((g) => /same subject could not be searched: search down/.test(g)));
   assert.deepEqual(Object.keys(down.projectThread), ["otherDisciplineSheets", "note"]);
+  // One search failed, the other answered: its rows are kept and the failure is a gap.
+  const half = await buildCaReviewPacket({ ...d, thread: async () => ({ emails: [], items: [{ type: "rfi", number: "RFI-031" }], errors: ["this project's filed emails: statement timeout"] }) }, ARGS);
+  assert.deepEqual(half.projectThread.items.map((i) => i.number), ["RFI-031"]);
+  assert.ok(half.coverage.gaps.some((g) => /Not searched for the same subject.*filed emails: statement timeout/.test(g)));
   const none = await buildCaReviewPacket(deps().d, ARGS);
   assert.equal(none.projectThread, undefined, "nothing found: no empty section");
 });
@@ -599,4 +603,19 @@ test("the thread search stays on this one project and embeds the text once", () 
   assert.equal((q.match(/embedText\(/g) || []).length, 1);
   assert.match(q, /proj: pid/);
   assert.match(q, /rowIds: \[String\(pid\)\]/);
+  assert.equal((q.match(/\.catch\(failed\(/g) || []).length, 2, "a failed search is reported, never returned as an empty list");
+  assert.doesNotMatch(q, /return \[\]; \}\),/);
+});
+
+test("a wing named in the title keeps another wing's plan out", () => {
+  for (const [title, want] of [["GROUND FLOOR PLAN - EAST WING - MECHANICAL PIPING", "EAST"], ["ROOF PLAN - WEST WING - PLUMBING", "WEST"], ["First Floor Plan - Building B", "B"], ["Level 2 Area 3 Power", "3"],
+    ["GROUND FLOOR & ROOF PLAN - COMMONS - PLUMBING", "COMMONS"], ["Second Floor Plan", null], ["", null]])
+    assert.equal(sheetAreaKey(title), want, title);
+  const S = (sheetNo, title) => [sheetNo, { sheetNo, title, revision: "1" }];
+  const current = new Map([S("M211", "GROUND FLOOR PLAN - EAST WING - MECHANICAL PIPING"), S("P111", "GROUND FLOOR PLAN - EAST WING - PLUMBING"), S("P116", "GROUND FLOOR PLAN - WEST WING - PLUMBING"),
+    S("P121", "GROUND FLOOR PLAN - COMMONS - PLUMBING"), S("A101", "GROUND FLOOR PLAN"), S("E211", "GROUND FLOOR PLAN EAST WING ELECTRICAL POWER")]);
+  const got = crossDisciplineSheets([{ sheet: "M211", title: "GROUND FLOOR PLAN - EAST WING - MECHANICAL PIPING" }], current, "Mechanical", "SAPX1");
+  assert.deepEqual(got.map((r) => r.sheet), ["A101", "E211", "P111"], "the whole-floor plan and the east wing, not west or commons");
+  // No wing on the item's own sheet: every wing of that level is offered.
+  assert.equal(crossDisciplineSheets([{ sheet: "M100", title: "Ground Floor Plan - HVAC" }], current, "Mechanical", "SAPX1").length, 5);
 });
