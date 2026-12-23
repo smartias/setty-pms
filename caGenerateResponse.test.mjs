@@ -111,6 +111,7 @@ test("both callers hand the form the logo, the reviewer and who issues it", () =
   for (const c of calls) {
     assert.match(c, /reviewer: responseReviewer\(formRef\.current\)/);
     assert.match(c, /logo: await fetchSettyLogoBytes\(\)/);
+    assert.match(c, /byTitle: issuerTitle\(\)/);
     assert.match(c, /entity: proposalEntity\(project\)/);
   }
   // Return via Portal carries nothing behind it, so it prints the question.

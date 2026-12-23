@@ -18,7 +18,7 @@ const SUB = { number: "SUB-008", description: "Exhaust fans EF-1 to EF-4 — Gre
 const LOGO = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
 
 test("RFI response is a complete package on the office's RFI form", async () => {
-  const bytes = await buildReturnDocx({ entity: ENTITY, project: PROJECT, item: RFI, type: "rfi", date: "2026-11-10", reviewer: "Paul D", by: "Sara Arias, P.E.", logo: LOGO });
+  const bytes = await buildReturnDocx({ entity: ENTITY, project: PROJECT, item: RFI, type: "rfi", date: "2026-11-10", reviewer: "Paul D", by: "Sara Arias, P.E.", byTitle: "CA Coordinator", logo: LOGO });
   const parts = await unzip(bytes.buffer);
   for (const p of ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "word/header1.xml", "word/footer1.xml", "word/_rels/header1.xml.rels", "word/media/logo.png"]) assert.ok(parts.has(p), p);
   assert.deepEqual([...parts.get("word/media/logo.png")], [...LOGO]);
@@ -47,7 +47,7 @@ test("a return with nothing behind it prints the contractor's question", () => {
 
 test("a submittal goes out on the Submittal Processing Form", () => {
   const item = { ...SUB, specSection: "23 34 00", extNumber: "233400-001-1" };
-  const doc = documentXml({ entity: ENTITY, project: PROJECT, item, type: "submittal", date: "2026-11-10", reviewer: "Benjamin Ferland", by: "CA Person" });
+  const doc = documentXml({ entity: ENTITY, project: PROJECT, item, type: "submittal", date: "2026-11-10", reviewer: "Benjamin Ferland", by: "CA Person", byTitle: "Project Engineer" });
   assert.ok(doc.includes(">SUBMITTAL PROCESSING FORM<"));
   assert.ok(doc.includes(">SUBMITTAL REVIEW COMMENTS:<"));
   for (const t of SUBMITTAL_REVIEW_COMMENTS) assert.ok(doc.includes(xmlEsc(t)), t.slice(0, 40));
@@ -58,7 +58,7 @@ test("a submittal goes out on the Submittal Processing Form", () => {
   assert.ok(/<w:b\/><\/w:rPr><w:t xml:space="preserve">ACTION: <\/w:t>/.test(doc) && doc.includes(">Approved as Noted<"));
   assert.ok(doc.includes(">DATE: <") && doc.includes(">11/10/2026<"));
   assert.ok(doc.includes(">NOTES:<") && doc.includes("Provide vibration isolators."));
-  assert.ok(doc.includes(">By:    CA Person, CA Coordinator<"));
+  assert.ok(doc.includes(">By:    CA Person, Project Engineer<"));
   assert.ok(!doc.includes("General Notations") && !doc.includes(">Response:<"));
   // No stamp picked: the cell is empty, never a dash.
   assert.ok(!documentXml({ entity: ENTITY, project: PROJECT, item: { ...SUB, stamp: "—" }, type: "submittal", date: "2026-11-10" }).includes(">—<"));
@@ -86,7 +86,7 @@ test("the closing names the entity and its phone", () => {
   const doc = documentXml({ entity: ENTITY, project: PROJECT, item: RFI, type: "rfi", date: "2026-11-10", reviewer: "R" });
   assert.ok(doc.includes(">Please call <") && doc.includes(">Setty &amp; Associates, Ltd. PC at 646-253-9000<") && doc.includes("> if you have any questions.<"));
   assert.ok(doc.includes(">COPIES TO:        File<"));
-  assert.ok(doc.includes(">By:    R, CA Coordinator<"), "By falls back to the reviewer");
+  assert.ok(doc.includes(">By:    R<"), "By falls back to the reviewer; no title on record, the name alone");
   assert.ok(documentXml({ entity: ENTITY, project: PROJECT, item: RFI, type: "rfi", date: "2026-11-10" }).includes(">By:    <"), "no name: no title on its own");
 });
 

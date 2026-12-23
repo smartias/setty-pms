@@ -157,11 +157,11 @@ export function footerXml({ entity }) {
  * ({ legalName, addressLines, phone, fax }); `item` is the RFI or submittal
  * record; `type` is "rfi" | "submittal"; `date` YYYY-MM-DD; `reviewer` the
  * engineer named in the REVIEWER cell; `by` the person issuing it (defaults to
- * the reviewer). `includeQuestion` prints the contractor's question above the
+ * the reviewer) and `byTitle` their job title. `includeQuestion` prints the contractor's question above the
  * response: for a return that does not carry the original RFI behind it.
  * Returns the XML of word/document.xml.
  */
-export function documentXml({ entity, project, item, type, date, reviewer, by, includeQuestion }) {
+export function documentXml({ entity, project, item, type, date, reviewer, by, byTitle, includeQuestion }) {
   const isRFI = type === "rfi";
   const e = entity || {};
   const p = project || {};
@@ -195,9 +195,12 @@ export function documentXml({ entity, project, item, type, date, reviewer, by, i
     ], BOX_BORDERS);
   }
   const call = para({ runs: run("Please call ", { size: 18 }) + run(firm + (e.phone ? " at " + e.phone : ""), { size: 18, bold: true }) + run(" if you have any questions.", { size: 18 }) }, { spacingAfter: 200 });
-  // The office signs these as its CA Coordinator, as on the filed forms.
+  // "By: name, title", as on the filed forms ("..., CA Coordinator"). The
+  // title is the issuing person's own, from the staff directory; none on
+  // record prints the name alone.
   const signer = String(by || reviewer || "").trim();
-  const issuedBy = signer ? signer + ", CA Coordinator" : "";
+  const title = String(byTitle || "").trim();
+  const issuedBy = signer && title ? signer + ", " + title : signer;
   const thick = edge("top", { sz: 18 }) + edge("bottom", { sz: 18 }) + edge("left", { val: "nil", sz: 0 }) + edge("right", { val: "nil", sz: 0 }) + edge("insideH", { val: "nil", sz: 0 }) + edge("insideV", { sz: 6 });
   const copies = table([PAGE_W / 2, PAGE_W / 2], [row([
     { w: PAGE_W / 2, xml: para("COPIES TO:        File", { size: 20, spacingAfter: 0 }) },

@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v317-response-by-ca-coordinator";
+    window.__appVersion = "2026-12-23-pms-v318-response-by-staff-title";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -14309,7 +14309,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const date = new Date().toISOString().slice(0, 10);
       const reviewer = getCurrentUser();
       // Nothing goes behind this document, so it prints the contractor's question itself.
-      const bytes = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date, reviewer: responseReviewer(formRef.current), by: reviewer, includeQuestion: true, logo: await fetchSettyLogoBytes() });
+      const bytes = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date, reviewer: responseReviewer(formRef.current), by: reviewer, byTitle: issuerTitle(), includeQuestion: true, logo: await fetchSettyLogoBytes() });
       setPortalReturnMsg("\u23f3 Saving it to the portal Deliverables folder\u2026");
       const up = await uploadPortalReturnDoc(project, formRef.current, type, bytes);
       const portalReturn = { at: new Date().toISOString(), by: reviewer, folderUrl: up.folderUrl, fileUrl: up.fileUrl, fileName: up.fileName, deliveryMode: "portal" };
@@ -14386,6 +14386,15 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     const names = (staffList || []).filter(s => (item.assignedTo || []).includes(s.id)).map(s => s.name).filter(Boolean);
     return names.length ? names.join(" / ") : getCurrentUser();
   }
+  // The job title printed after "By:": the signed-in person's own, from the
+  // staff directory (matched by email, then by name). None on record: "".
+  function issuerTitle() {
+    const me = getCurrentUserIdentity();
+    const list = Array.isArray(staff) ? staff : [];
+    const hit = (me.email && list.find(s => String((s && s.email) || "").trim().toLowerCase() === me.email))
+      || (me.name && list.find(s => String((s && s.name) || "").trim().toLowerCase() === me.name));
+    return String((hit && hit.title) || "").trim();
+  }
   async function findItemPdfs() {
     const found = [], notes = [];
     if (formRef.current.spFolderUrl) {
@@ -14433,7 +14442,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     try {
       const today = new Date().toISOString().slice(0, 10);
       const by = getCurrentUser();
-      const docx = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer: responseReviewer(formRef.current), by, logo: await fetchSettyLogoBytes() });
+      const docx = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer: responseReviewer(formRef.current), by, byTitle: issuerTitle(), logo: await fetchSettyLogoBytes() });
       const docxName = D.returnFileName(formRef.current, type, 1, today);
       let pdf = await responseDocPdf(docx, docxName);
       if (picks.length) {
