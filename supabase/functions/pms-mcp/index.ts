@@ -14664,7 +14664,7 @@ mcp.tool("save_ca_review", {
       options: z.array(z.string()).optional().describe("Marked accessories/options, e.g. ['hot-water reheat coil','24V actuator']."),
       markType: z.string().optional().describe("How the selection was marked: highlight / circle / check / arrow / underline / handwritten."),
       location: z.string().optional().describe("Where on the document, e.g. 'p.3 capacity table, row VAV-2'."),
-      note: z.string().optional().describe("Ambiguity or read limits: nothing marked, multiple marks, illegible scan — say which, so the reviewer knows what to eyeball."),
+      note: z.string().optional().describe("Shown to the engineer under 'needs your eyes'. Say, in this order: what is wrong (nothing marked, several marked, marked model conflicts with the BOM or spec, illegible scan), naming the product and page; what to open or ask the contractor for; what was NOT checked. Two or three short sentences. Do not describe how the marks were found (renders, color detection, pages viewed): that goes in `coverage`."),
     }).optional().describe("Submittals: what the contractor actually MARKED on the cut sheet, read via view_drawing renders or the pdf-highlighted-selections skill. This is the heart of the submittal review — the metadata says what was submitted, the marking says which of many options."),
     redFlags: z.array(z.object({
       title: z.string().describe("One-sentence flag, values/sheets included."),
