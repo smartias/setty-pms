@@ -45,6 +45,12 @@ export const PACKET_LIMITS = {
   specChars: 12000,
   sheets: 12,
   related: 8,
+  issuedReturns: 6,       // other projects' issued returns for the same spec section
+  issuedReturnsRead: 3,   // of those, how many cover forms are read into the packet
+  issuedReturnChars: 2500,
+  threadEmails: 5,         // filed emails on this project that match the item by meaning
+  threadItems: 5,          // other log items on this project that match by meaning
+  threadSheets: 6,         // other disciplines' sheets for the same level
   ledgerRows: 10,
 };
 
@@ -196,6 +202,181 @@ export function pickSpecFile(rows: any[], wanted: string): { row: any; setName: 
   const olderSets = new Set(ok.filter((r) => near(r) === near(best)).map(setDateOf)).size - 1;
   return { row: best, setName: best.set_name ? String(best.set_name) : null, setDate: setDateOf(best), olderSets };
 }
+
+// ── Issued returns on the office drive, as precedent ─────────────────────────
+// The office files every submittal return as "<number> Response MMDDYYYY.pdf"
+// in the item's folder under CA (portalReturnDoc.js makes the same name), and
+// the number starts with the spec section: "232116-003-0 Response
+// 12172026.pdf". On 2026-12-23 the file index held about 55,000 such PDFs,
+// most on projects with no log in the PMS at all. For a submittal under
+// review, the returns other projects issued for the SAME section are the
+// nearest thing to "how did we answer this before": page 1 is Setty's form
+// with the action and the review comments.
+// Found by file name only. It says what was issued on another job with
+// another spec and another contractor: a lead to read, never text to copy.
+export interface IssuedReturnName { section: string; number: string; issued: string | null }
+export function issuedReturnName(name: string): IssuedReturnName | null {
+  const m = /^\W*((\d{2})[\s.]?(\d{2})[\s.]?(\d{2})(?:\.(\d{2}))?|\d{5})((?:\s*-\s*[A-Za-z0-9]{1,4}){1,3})\b[^\/]*?\bResponse\b[\s_-]*(\d{8}|\d{6})?/i.exec(String(name || ""));
+  if (!m || !/\.pdf$/i.test(String(name))) return null;
+  const section = m[2] ? m[2] + m[3] + m[4] + (m[5] || "") : m[1];
+  const d = m[7] || "";
+  let issued: string | null = null;
+  if (d.length === 8 || d.length === 6) {
+    const mm = +d.slice(0, 2), dd = +d.slice(2, 4), yy = d.length === 8 ? +d.slice(4) : 2000 + +d.slice(4);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && yy >= 2000 && yy <= 2100) issued = `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+  }
+  return { section, number: (section + m[6]).replace(/\s+/g, ""), issued };
+}
+// rows: file-index rows {item_id, name, folder_path, project_number, modified_at, size_bytes}
+// the caller may see. Same section (sub-section included when the submittal
+// names one), another project, one row per submittal (its newest return), at
+// most two per project, newest first.
+export function pickIssuedReturns(rows: any[], o: { section: string; ownProject: string; limit?: number }): any[] {
+  const want = specKeyOf(o.section).replace(/\D/g, "");
+  if (want.length !== 5 && want.length < 6) return [];
+  const own = String(o.ownProject || "").trim().toLowerCase();
+  const best = new Map<string, any>();
+  for (const r of (Array.isArray(rows) ? rows : [])) {
+    const n = issuedReturnName(r?.name);
+    const project = String(r?.project_number || "").trim();
+    if (!n || !project || project.toLowerCase() === own) continue;
+    if (want.length === 5 ? n.section !== want : (n.section.slice(0, 6) !== want.slice(0, 6) || (want.length > 6 && n.section.length > 6 && n.section !== want))) continue;
+    const when = n.issued || String(r.modified_at || "").slice(0, 10) || "";
+    const key = project.toLowerCase() + "|" + n.number.replace(/-\d+$/, "");
+    const row = { project, number: n.number, issued: when || null, filename: String(r.name), folder: String(r.folder_path || "") || null, itemId: String(r.item_id), size: r.size_bytes ?? null };
+    const have = best.get(key);
+    if (!have || String(row.issued || "") > String(have.issued || "")) best.set(key, row);
+  }
+  const perProject = new Map<string, number>();
+  const out: any[] = [];
+  for (const row of [...best.values()].sort((a, b) => String(b.issued || "").localeCompare(String(a.issued || "")) || a.filename.localeCompare(b.filename))) {
+    const k = row.project.toLowerCase(), c = perProject.get(k) || 0;
+    if (c >= 2) continue;
+    perProject.set(k, c + 1);
+    out.push(row);
+    if (out.length >= (o.limit ?? PACKET_LIMITS.issuedReturns)) break;
+  }
+  return out;
+}
+export const ISSUED_PRECEDENT_NOTE =
+  "Returns Setty issued on OTHER projects for the same spec section, found by file name on the office drive. " +
+  "Another job, another spec and another contractor: use them to see what the office usually checks and how it words a comment, " +
+  "never as the answer for this submittal, and never quote one to the contractor. read_document {itemId} opens a whole file.";
+
+// ── The project thread ───────────────────────────────────────────────────────
+// What the project already knows about this subject, beyond the item's own
+// folder: filed emails and other log items that are about the same thing
+// (matched by meaning, so a different word for the same part still finds it),
+// and the other disciplines' sheets for the same level. A person reviewing a
+// sprinkler submittal rarely opens the reflected ceiling plan; the packet puts
+// it in front of the review (the user's observation, 2026-12-23).
+export function threadQuery(item: any, type: CaKind, itemTexts: Array<[string, string]>): string {
+  const subject = String(item?.title || (type === "submittal" ? item?.description : "") || "").replace(/\s+/g, " ").trim();
+  const body = itemTexts.filter(([f]) => f === "question" || f === "description").map(([, t]) => String(t || "")).join(" ")
+    // the routing text the search index also leaves out (20261223150000)
+    .replace(/NOTE:\s*Received \d+ files? from Procore[\s\S]{0,200}?not shown in Newforma\./gi, " ")
+    .replace(/(Team,\s*)?(Please review by\s+[0-9/.-]+\.?\s*)?Please Note:[\s\S]*$/i, " ")
+    .replace(/\s+/g, " ").trim();
+  const q = [subject, body && body !== subject ? body.slice(0, 400) : ""].filter(Boolean).join(". ");
+  return q.length >= 8 ? q : "";
+}
+// rows: search_project_emails rows (one per exchange, best first).
+export function pickThreadEmails(rows: any[], o: { sourceRecordId?: string | null; limit?: number }): any[] {
+  const skip = String(o.sourceRecordId || "").trim();
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (const r of (Array.isArray(rows) ? rows : [])) {
+    const id = String(r?.best_record_id || r?.record_id || "").trim();
+    if (!id || seen.has(id) || (skip && (id === skip || String(r.record_id || "") === skip))) continue;
+    seen.add(id);
+    out.push({
+      recordId: id, subject: r.subject || null, from: [r.from_name, r.from_address].filter(Boolean).join(" ") || null,
+      date: r.email_date ? String(r.email_date).slice(0, 10) : null, direction: r.direction || null,
+      ...(Number(r.thread_count) > 1 ? { messagesInExchange: Number(r.thread_count) } : {}),
+      snippet: String(r.snippet || r.preview || "").replace(/\s+/g, " ").trim().slice(0, 300),
+      ...(typeof r.similarity === "number" ? { similarity: Math.round(r.similarity * 1000) / 1000 } : {}),
+      ...(r.keyword_hit === false ? { keywordHit: false } : {}),
+    });
+    if (out.length >= (o.limit ?? PACKET_LIMITS.threadEmails)) break;
+  }
+  return out;
+}
+// items: caRowToItem rows for this project. Drops the item itself and what
+// `related` already lists.
+export function pickThreadItems(items: any[], o: { type: CaKind; number: string; related?: any[]; limit?: number }): any[] {
+  const norm = (t: unknown, n: unknown) => String(t || "") + "|" + String(n || "").trim().toUpperCase();
+  const skip = new Set<string>([norm(o.type, o.number), ...(o.related || []).map((r) => norm(r?.type, r?.number))]);
+  const out: any[] = [];
+  for (const r of (Array.isArray(items) ? items : [])) {
+    const k = norm(r?.type, r?.number);
+    if (!r?.number || skip.has(k)) continue;
+    skip.add(k);
+    const { rank: _rank, project: _project, ...row } = r;
+    out.push(row);
+    if (out.length >= (o.limit ?? PACKET_LIMITS.threadItems)) break;
+  }
+  return out;
+}
+// The level a plan sheet covers, from its title: "Second Floor Plan" -> "2",
+// "LEVEL 02 - HVAC" -> "2", "Roof Plan" -> "ROOF". Null for a title that names
+// none (details, schedules, risers) or names a range.
+const LEVEL_WORDS: Record<string, string> = { ground: "1", first: "1", second: "2", third: "3", fourth: "4", fifth: "5", sixth: "6", seventh: "7", eighth: "8", ninth: "9", tenth: "10" };
+export function sheetLevelKey(title: unknown): string | null {
+  const t = String(title || "").toLowerCase();
+  if (!t || /\b(thru|through|typical)\b|\d\s*(?:-|to|&|and)\s*\d/.test(t)) return null;
+  if (/\bsub[\s-]?cellar\b/.test(t)) return "SUBCELLAR";
+  if (/\b(cellar|basement)\b/.test(t)) return "CELLAR";
+  if (/\bpenthouse\b/.test(t)) return "PENTHOUSE";
+  if (/\bmezzanine\b/.test(t)) return "MEZZANINE";
+  let m = /\b(ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:floor|level)\b/.exec(t);
+  if (m) return LEVEL_WORDS[m[1]];
+  m = /\b(\d{1,2})(?:st|nd|rd|th)\s+(?:floor|level)\b/.exec(t) || /\b(?:floor|level)\s+0?(\d{1,2})\b/.exec(t);
+  if (m) return String(+m[1]);
+  if (/\broof\b/.test(t)) return "ROOF";
+  return null;
+}
+// Which other disciplines' plans a reviewer of this discipline should have
+// open. Architectural first for every trade: walls, ceilings and ratings.
+const COMPANION_PREFIXES: Record<string, string[]> = {
+  "fire protection": ["A", "M", "E", "P"], "fire alarm": ["A", "E", "M"],
+  plumbing: ["A", "S", "M", "FP"], mechanical: ["A", "S", "E", "P"], electrical: ["A", "M", "P"],
+};
+const sheetPrefix = (sheetNo: unknown) => (/^[A-Z]{1,3}/.exec(String(sheetNo || "").toUpperCase().replace(/[^A-Z0-9]/g, "")) || [""])[0];
+const DISCIPLINE_OF_PREFIX: Record<string, string> = { FP: "fire protection", F: "fire protection", SP: "fire protection", FA: "fire alarm", P: "plumbing", M: "mechanical", H: "mechanical", E: "electrical" };
+export function crossDisciplineSheets(matched: any[], current: Map<string, any>, discipline: unknown, project: string, limit = PACKET_LIMITS.threadSheets): any[] {
+  const levels = new Map<string, string>();   // level key -> the matched sheet that names it
+  for (const s of (matched || [])) { const k = sheetLevelKey(s?.title); if (k && !levels.has(k)) levels.set(k, String(s.sheet)); }
+  if (!levels.size || !current?.size) return [];
+  const ownPrefixes = new Set((matched || []).map((s) => sheetPrefix(s?.sheet)).filter(Boolean));
+  const named = String(discipline || "").trim().toLowerCase();
+  const disc = COMPANION_PREFIXES[named] ? named : (DISCIPLINE_OF_PREFIX[[...ownPrefixes][0] || ""] || "");
+  const want = COMPANION_PREFIXES[disc] || ["A"];
+  const have = new Set((matched || []).map((s) => String(s?.sheet || "").toUpperCase().replace(/[^A-Z0-9]/g, "")));
+  const rows: Array<{ row: any; score: number }> = [];
+  for (const [key, s] of current) {
+    const prefix = sheetPrefix(s?.sheetNo || key);
+    const at = want.indexOf(prefix);
+    const level = sheetLevelKey(s?.title);
+    if (at < 0 || ownPrefixes.has(prefix) || !level || !levels.has(level) || have.has(String(key))) continue;
+    const title = String(s.title || "");
+    if (/\b(detail|schedule|riser|diagram|legend|notes?|section|elevation|demolition|removal)s?\b/i.test(title)) continue;
+    // A ceiling plan matters most to what hangs from it.
+    const ceiling = /ceiling|rcp/i.test(title) ? 0 : 1;
+    rows.push({
+      score: at * 10 + ceiling,
+      row: { sheet: s.sheetNo || key, title, currentRevision: s.revision ?? null, why: `same level as ${levels.get(level)}`, view: { projectNumber: project, sheet: s.sheetNo || key } },
+    });
+  }
+  return rows.sort((a, b) => a.score - b.score || String(a.row.sheet).localeCompare(String(b.row.sheet))).slice(0, limit).map((x) => x.row);
+}
+export const PROJECT_THREAD_NOTE =
+  "What this project already holds on the subject. Emails and items are matched by MEANING, so read one before relying on it " +
+  "(read_email {recordId}, read_rfi_submittal); a row with keywordHit:false shares none of the item's words. " +
+  "An email may record a decision, an owner preference or a promise Setty made: the answer must not contradict it, and where it " +
+  "does, say so in the internal notes. otherDisciplineSheets are the same level on the other trades' drawings: look at them " +
+  "(view_drawing) for the RIPPLE EFFECTS of this item, i.e. what else changes if it is accepted as submitted or answered as drafted: " +
+  "a clash, a rated wall or ceiling it runs into, a power or control connection, a support or an access clearance. " +
+  "Name each one checked in the internal notes, and each one that could not be checked. Internal: never quote an email to the contractor.";
 
 // ── Firm default responses ───────────────────────────────────────────────────
 // The submittal-standards folders in the templates project ("Electrical
@@ -444,6 +625,15 @@ export interface PacketDeps {
   // Files in the firm's submittal-standards folder(s) (submittals only).
   // `found` false when no such folder is in the templates project.
   defaultResponses?: () => Promise<{ found: boolean; folderUrl?: string | null; files: PacketFile[] }>;
+  // File-index rows, on projects this caller may see, that could be issued
+  // returns for this spec section (pickIssuedReturns chooses), and the text of
+  // one's first pages. Submittals only.
+  // This project's filed emails and log items that match the text by meaning
+  // (one embedding, two searches). Rows as search_project_emails and
+  // caRowToItem give them.
+  thread?: (query: string) => Promise<{ emails: any[]; items: any[] }>;
+  issuedReturnRows?: (section: string) => Promise<any[]>;
+  issuedReturnText?: (row: any) => Promise<FileText>;
 }
 
 export interface PacketArgs {
@@ -647,6 +837,30 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     } catch (e) { gaps.push("The firm default responses could not be read: " + msg(e)); }
   }
 
+  // ── What the office issued for this section on other projects ──
+  let issuedPrecedent: any = null;
+  const precedentSection = !isRFI ? String(a.item?.specSection || "").trim() : "";
+  if (precedentSection && deps.issuedReturnRows) {
+    try {
+      const picked = pickIssuedReturns(await deps.issuedReturnRows(precedentSection), { section: precedentSection, ownProject: a.projectNumber, limit: L.issuedReturns });
+      let read = 0;
+      for (const row of picked) {
+        if (!deps.issuedReturnText || read >= L.issuedReturnsRead) continue;
+        read++;
+        try {
+          const t = await deps.issuedReturnText(row);
+          if (t.error) row.textError = t.error;
+          else if (t.text) { const clip = clipToBudget(t.text, L.issuedReturnChars, L.issuedReturnChars); row.text = clip.text; if (t.totalPages != null) row.totalPages = t.totalPages; }
+          else row.textError = "no text on its first pages (a scan): view_drawing {itemId, page: 1} shows the form";
+        } catch (e) { row.textError = msg(e); }
+      }
+      if (picked.length) {
+        issuedPrecedent = { section: precedentSection, rows: picked.map(({ size: _s, ...r }) => r), note: ISSUED_PRECEDENT_NOTE };
+        included.push(`${picked.length} return(s) issued for this section on other projects`);
+      }
+    } catch (e) { gaps.push("Returns issued on other projects could not be looked up: " + msg(e)); }
+  }
+
   // ── QA ledger on the sheets, and related items ──
   let qaLedger: any = null;
   const ledgerSheets = resolved.sheets.map((s) => String(s.sheet));
@@ -658,6 +872,29 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
   }
   const related = relatedItems(a.project, a.item, a.type, resolved.sheets.map((s) => keyOf(String(s.sheet))), L);
   if (related.length) included.push(`${related.length} related item(s)`);
+
+  // ── The project thread ──
+  let projectThread: any = null;
+  {
+    const otherSheets = crossDisciplineSheets(resolved.sheets, current, a.item?.discipline, a.projectNumber, L.threadSheets);
+    let emails: any[] = [], items: any[] = [];
+    const tq = threadQuery(a.item, a.type, a.itemTexts);
+    if (deps.thread && tq) {
+      try {
+        const t = await deps.thread(tq);
+        emails = pickThreadEmails(t.emails, { sourceRecordId: sourceEmail?.recordId, limit: L.threadEmails });
+        items = pickThreadItems(t.items, { type: a.type, number: String(a.item?.number || ""), related, limit: L.threadItems });
+      } catch (e) { gaps.push("This project's emails and other log items on the same subject could not be searched: " + msg(e)); }
+    }
+    if (emails.length || items.length || otherSheets.length) {
+      projectThread = {
+        ...(emails.length ? { emails } : {}), ...(items.length ? { items } : {}),
+        ...(otherSheets.length ? { otherDisciplineSheets: otherSheets } : {}),
+        note: PROJECT_THREAD_NOTE,
+      };
+      included.push("project thread (" + [emails.length && `${emails.length} email(s)`, items.length && `${items.length} similar item(s)`, otherSheets.length && `${otherSheets.length} other-discipline sheet(s)`].filter(Boolean).join(", ") + ")");
+    }
+  }
 
   if (started && (started as any).error) gaps.push("The item was NOT marked as under review: " + (started as any).error);
 
@@ -675,11 +912,14 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     ...(defaultResponse ? { defaultResponse } : {}),
     ...(qaLedger ? { qaLedger } : {}),
     ...(related.length ? { related } : {}),
+    ...(projectThread ? { projectThread } : {}),
+    ...(issuedPrecedent ? { issuedPrecedent } : {}),
     coverage: { included, gaps },
     nextSteps: [
       "Look at the sheets with view_drawing (each sheet row carries ready `view` arguments) and at image-only attachment pages with view_drawing {itemId, page}. Nothing here replaces looking at the drawing.",
       isRFI ? "Check related items first: a follow-up or neighbouring RFI may already have settled the question."
             : "Reconcile the submitted model, size and options against the schedule (read_drawing_schedule) and the spec text above." + (defaultResponse ? " Start the suggested response from defaultResponse, keeping only the lines that apply." : ""),
+      ...(projectThread ? ["Read projectThread before writing: open any email or item that looks like it settled this, and look at the other disciplines' sheets it lists."] : []),
       "Carry every line of coverage.gaps into the review's coverage note, then finish with save_ca_review (reviewedAgainstSet above).",
     ],
   };

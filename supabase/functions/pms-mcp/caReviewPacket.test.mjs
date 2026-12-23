@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
   caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
-  listPacketFiles, PacketListingDenied, isPacketDocument,
+  listPacketFiles, PacketListingDenied, isPacketDocument, issuedReturnName, pickIssuedReturns,
+  threadQuery, pickThreadEmails, pickThreadItems, sheetLevelKey, crossDisciplineSheets,
 } from "./caReviewPacket.ts";
 
 const here = new URL("./", import.meta.url);
@@ -448,3 +449,154 @@ test("the tool is registered, counted as one record, documented and led by the s
     assert.ok(out.coverage.gaps.some((g) => /from the office drive instead/.test(g)));
   });
 }
+
+// ── Issued returns on the office drive, as precedent ──
+const IR = (project_number, name, extra = {}) => ({ item_id: "az:NY.N:" + project_number + "/" + name, name, folder_path: "70-" + project_number + "_CA/7. Submittals", project_number, modified_at: "2025-01-01T00:00:00Z", size_bytes: 5000, ...extra });
+
+test("an issued return is known by its name: section, number and date", () => {
+  assert.deepEqual(issuedReturnName("232116-003-0 Response 12172026.pdf"), { section: "232116", number: "232116-003-0", issued: "2026-12-17" });
+  assert.deepEqual(issuedReturnName("23 21 16-003-0 Response 121726.pdf"), { section: "232116", number: "232116-003-0", issued: "2026-12-17" });
+  assert.deepEqual(issuedReturnName("15501-002-1 Response 06162026.pdf"), { section: "15501", number: "15501-002-1", issued: "2026-06-16" });
+  assert.equal(issuedReturnName("284621.11-002-0 Response 12262024.pdf").section, "28462111");
+  assert.equal(issuedReturnName("016400-001-0 R1 Response 01152025.pdf").number, "016400-001-0");
+  assert.equal(issuedReturnName("232116-003-0 Response.pdf").issued, null);
+  assert.equal(issuedReturnName("232116-003-0 Response 13452026.pdf").issued, null, "not a date");
+  for (const no of ["RFI-330 Response 12172026.pdf", "232116 HYDRONIC PIPING.pdf", "232116-003-0 Submittal.pdf", "232116-003-0 Response 12172026.docx", "", null])
+    assert.equal(issuedReturnName(no), null, String(no));
+});
+
+test("precedent: same section, other projects, newest return of each submittal, two per project", () => {
+  const rows = [
+    IR("SAPX1", "232116-001-0 Response 01012026.pdf"),                 // this project: never
+    IR("SAPX2", "232116-001-0 Response 03012025.pdf"),
+    IR("SAPX2", "232116-001-1 Response 05012025.pdf"),                 // a later round of the same submittal
+    IR("SAPX2", "232116-004-0 Response 04012025.pdf"),
+    IR("SAPX2", "232116-009-0 Response 02012025.pdf"),                 // third for SAPX2: left out
+    IR("SAPX3", "232113-001-0 Response 06012026.pdf"),                 // another section
+    IR("SAPX3", "232116-002-0 Response.pdf", { modified_at: "2024-07-09T10:00:00Z" }),
+    IR("", "232116-002-0 Response 06012026.pdf"),                      // no live record: never
+    IR("SAPX4", "232116 Hydronic Piping.pdf"),                         // a spec file, not a return
+  ];
+  const got = pickIssuedReturns(rows, { section: "23 21 16", ownProject: "sapx1" });
+  assert.deepEqual(got.map((r) => r.project + " " + r.number + " " + r.issued), ["SAPX2 232116-001-1 2025-05-01", "SAPX2 232116-004-0 2025-04-01", "SAPX3 232116-002-0 2024-07-09"]);
+  assert.equal(got[0].itemId, "az:NY.N:SAPX2/232116-001-1 Response 05012025.pdf");
+  assert.deepEqual(pickIssuedReturns(rows, { section: "", ownProject: "x" }), []);
+  assert.deepEqual(pickIssuedReturns(null, { section: "232116", ownProject: "x" }), []);
+  assert.equal(pickIssuedReturns(Array.from({ length: 30 }, (_, i) => IR("P" + i, "232116-001-0 Response 0101202" + (i % 5) + ".pdf")), { section: "232116", ownProject: "x" }).length, PACKET_LIMITS.issuedReturns);
+  // A sub-section asked for: the same one or the plain section, never a different one.
+  const sub = [IR("A", "230923.13-001-0 Response 01012025.pdf"), IR("B", "230923.23-001-0 Response 01012025.pdf"), IR("C", "230923-001-0 Response 01012025.pdf")];
+  assert.deepEqual(pickIssuedReturns(sub, { section: "23 09 23.13", ownProject: "x" }).map((r) => r.project).sort(), ["A", "C"]);
+});
+
+test("packet: a submittal carries other projects' returns for its section, an RFI does not", async () => {
+  const asked = [], read = [];
+  const extra = {
+    issuedReturnRows: async (s) => { asked.push(s); return [IR("SAPX2", "220523-001-0 Response 03012025.pdf"), IR("SAPX3", "220523-002-0 Response 04012025.pdf"), IR("SAPX4", "220523-003-0 Response 05012025.pdf"), IR("SAPX5", "220523-004-0 Response 06012025.pdf"), IR("SAPX1", "220523-001-2 Response 01012026.pdf")]; },
+    issuedReturnText: async (row) => { read.push(row.number); if (row.project === "SAPX4") return { text: "" }; return { totalPages: 9, text: "SUBMITTAL PROCESSING FORM ACTION: Approved as Noted. " + "x".repeat(5000) }; },
+  };
+  const d = { ...deps({ sourceEmail: async () => null }).d, ...extra };
+  const p = await buildCaReviewPacket(d, { ...ARGS, type: "submittal", item: { id: "s", number: "220523-001-2", specSection: "22 05 23" }, itemTexts: [["description", "valves"]] });
+  assert.deepEqual(asked, ["22 05 23"]);
+  assert.deepEqual(p.issuedPrecedent.rows.map((r) => r.project), ["SAPX5", "SAPX4", "SAPX3", "SAPX2"]);
+  assert.equal(read.length, PACKET_LIMITS.issuedReturnsRead);
+  assert.ok(p.issuedPrecedent.rows[0].text.length < PACKET_LIMITS.issuedReturnChars + 200, "clipped: " + p.issuedPrecedent.rows[0].text.length);
+  assert.match(p.issuedPrecedent.rows[1].textError, /scan/);
+  assert.equal(p.issuedPrecedent.rows[3].text, undefined, "only the first few are read");
+  assert.equal("size" in p.issuedPrecedent.rows[0], false);
+  assert.match(p.issuedPrecedent.note, /never as the answer/);
+  assert.ok(p.coverage.included.some((x) => /issued for this section on other projects/.test(x)));
+  const rfi = await buildCaReviewPacket(d, ARGS);
+  assert.equal(rfi.issuedPrecedent, undefined);
+  const failing = await buildCaReviewPacket({ ...d, issuedReturnRows: async () => { throw new Error("index down"); } }, { ...ARGS, type: "submittal", item: { id: "s", number: "220523-001-2", specSection: "220523" }, itemTexts: [] });
+  assert.ok(failing.coverage.gaps.some((g) => /other projects could not be looked up: index down/.test(g)));
+});
+
+test("the drive lookup keeps to projects with a live record the caller may see", () => {
+  const src = readFileSync(new URL("index.ts", here), "utf8");
+  const q = src.slice(src.indexOf("issuedReturnRows: async"), src.indexOf("issuedReturnText: async"));
+  assert.match(q, /projectVisible\(caps, r\.project_number\)/);
+  assert.match(q, /deleted_at=is\.null/);
+  assert.match(q, /limit=300/);
+  assert.match(src.slice(src.indexOf("issuedReturnText: async"), src.indexOf("issuedReturnText: async") + 400), /gated: false/, "the file is opened through the project gate");
+});
+
+// ── The project thread ──
+test("thread query: the subject and the question, without the routing text", () => {
+  const q = threadQuery({ title: "Sprinkler main at beam" }, "rfi", [["subject", "Sprinkler main at beam"], ["question", "NOTE: Received 2 files from Procore which are not shown in Newforma. The 4 inch main hits the beam at grid C-4. Team, Please review by 12/30/2026. Please Note: Provide your response directly to this email."]]);
+  assert.equal(q, "Sprinkler main at beam. The 4 inch main hits the beam at grid C-4.");
+  assert.equal(threadQuery({ description: "Air Separators AS & ASL IOM" }, "submittal", []), "Air Separators AS & ASL IOM");
+  assert.equal(threadQuery({ title: "RFI" }, "rfi", []), "", "too short to search on");
+});
+
+test("thread emails: one row per exchange, never the email the item was logged from", () => {
+  const rows = [
+    { record_id: "a", best_record_id: "a2", subject: "RE: main at C-4", from_name: "Pat", from_address: "pat@gc.example", email_date: "2026-11-02T10:00:00Z", direction: "incoming", thread_count: 3, snippet: " moved  the main\n down ", similarity: 0.8712, keyword_hit: false },
+    { record_id: "src", subject: "RFI 12" }, { record_id: "a", best_record_id: "a2", subject: "dup" }, { record_id: "b", subject: "Owner walk", preview: "the owner wants" },
+  ];
+  const got = pickThreadEmails(rows, { sourceRecordId: "src" });
+  assert.deepEqual(got.map((r) => r.recordId), ["a2", "b"]);
+  assert.deepEqual(got[0], { recordId: "a2", subject: "RE: main at C-4", from: "Pat pat@gc.example", date: "2026-11-02", direction: "incoming", messagesInExchange: 3, snippet: "moved the main down", similarity: 0.871, keywordHit: false });
+  assert.equal(got[1].snippet, "the owner wants");
+  assert.equal(pickThreadEmails(Array.from({ length: 20 }, (_, i) => ({ record_id: "r" + i })), {}).length, PACKET_LIMITS.threadEmails);
+  assert.deepEqual(pickThreadEmails(null, {}), []);
+});
+
+test("thread items: not the item itself, not what `related` already lists", () => {
+  const items = [{ project: "SAPX1", type: "rfi", number: "RFI-012", subject: "self", rank: 1 }, { type: "rfi", number: "rfi-009", subject: "in related" },
+    { project: "SAPX1", type: "submittal", number: "211313-001-0", subject: "Sprinkler heads", rank: 0.4, snippet: "x" }, { type: "rfi", number: "RFI-040", subject: "Main reroute" }, { type: "rfi", number: "RFI-040", subject: "dup" }];
+  const got = pickThreadItems(items, { type: "rfi", number: "RFI-012", related: [{ type: "rfi", number: "RFI-009" }] });
+  assert.deepEqual(got, [{ type: "submittal", number: "211313-001-0", subject: "Sprinkler heads", snippet: "x" }, { type: "rfi", number: "RFI-040", subject: "Main reroute" }]);
+});
+
+test("a plan sheet's level is read from its title", () => {
+  for (const [title, want] of [["SECOND FLOOR PLAN - FIRE PROTECTION", "2"], ["Level 02 HVAC Plan", "2"], ["2nd Floor Reflected Ceiling Plan", "2"], ["FLOOR 12 POWER PLAN", "12"],
+    ["Ground Floor Plan", "1"], ["CELLAR PLAN", "CELLAR"], ["Sub-Cellar Plumbing Plan", "SUBCELLAR"], ["ROOF PLAN", "ROOF"], ["Penthouse Mechanical Plan", "PENTHOUSE"],
+    ["Details", null], ["Floors 2 thru 5 plan", null], ["LEVELS 2-4 TYPICAL", null], ["", null]])
+    assert.equal(sheetLevelKey(title), want, title);
+});
+
+test("other disciplines' sheets: same level, the trades this one runs into, ceiling plan first", () => {
+  const S = (sheetNo, title) => [sheetNo.replace(/[^A-Z0-9]/g, ""), { sheetNo, title, revision: "1" }];
+  const current = new Map([S("FP-102", "Second Floor Plan - Fire Protection"), S("A-102", "Second Floor Plan"), S("A-202", "Second Floor Reflected Ceiling Plan"), S("A-101", "First Floor Plan"),
+    S("A-502", "Second Floor Details"), S("M-102", "Second Floor HVAC Plan"), S("E-102", "Second Floor Power Plan"), S("S-102", "Second Floor Framing Plan"), S("FP-101", "First Floor Plan"), S("AD-102", "Second Floor Demolition Plan")]);
+  const matched = [{ sheet: "FP-102", title: "Second Floor Plan - Fire Protection" }];
+  const got = crossDisciplineSheets(matched, current, "Fire Protection", "SAPX1");
+  assert.deepEqual(got.map((r) => r.sheet), ["A-202", "A-102", "M-102", "E-102"]);
+  assert.deepEqual(got[0], { sheet: "A-202", title: "Second Floor Reflected Ceiling Plan", currentRevision: "1", why: "same level as FP-102", view: { projectNumber: "SAPX1", sheet: "A-202" } });
+  // No discipline on the item: it is read off the sheet's prefix.
+  assert.deepEqual(crossDisciplineSheets(matched, current, "", "SAPX1").map((r) => r.sheet), ["A-202", "A-102", "M-102", "E-102"]);
+  // A sheet with no level (a detail, a schedule) names no companions.
+  assert.deepEqual(crossDisciplineSheets([{ sheet: "FP-501", title: "Details" }], current, "Fire Protection", "SAPX1"), []);
+  assert.deepEqual(crossDisciplineSheets(matched, new Map(), "Fire Protection", "SAPX1"), []);
+  assert.equal(crossDisciplineSheets(matched, current, "Fire Protection", "SAPX1", 2).length, 2);
+});
+
+test("packet: the project thread carries emails, similar items and other-discipline sheets, and survives a failed search", async () => {
+  const asked = [];
+  const current = new Map([["M101", { sheetNo: "M-101", title: "First Floor HVAC Plan", revision: "1" }], ["A101", { sheetNo: "A-101", title: "First Floor Plan", revision: "2" }], ["E101", { sheetNo: "E-101", title: "First Floor Power Plan", revision: "1" }]]);
+  const d = { ...deps({
+    currentSet: async () => ({ sheets: current, specifications: [], label: "IFC", sheetCount: 3 }),
+    thread: async (q) => { asked.push(q); return { emails: [{ record_id: "e1", subject: "RFI 12 duct at beam" }, { record_id: "e9", subject: "Owner: keep 9 ft ceilings", snippet: "ceiling height" }], items: [{ type: "rfi", number: "RFI-012" }, { type: "rfi", number: "RFI-031", subject: "Beam penetration" }] }; },
+  }).d };
+  const p = await buildCaReviewPacket(d, ARGS);
+  assert.deepEqual(asked, ["Duct at beam. Duct hits beam, how to route?"]);
+  assert.deepEqual(p.projectThread.emails.map((e) => e.recordId), ["e9"], "the source email is already in the packet");
+  assert.deepEqual(p.projectThread.items.map((i) => i.number), ["RFI-031"]);
+  assert.deepEqual(p.projectThread.otherDisciplineSheets.map((s) => s.sheet), ["A-101", "E-101"]);
+  assert.match(p.projectThread.note, /RIPPLE EFFECTS/);
+  assert.ok(p.coverage.included.some((x) => /^project thread \(1 email\(s\), 1 similar item\(s\), 2 other-discipline sheet\(s\)\)$/.test(x)));
+  assert.ok(p.nextSteps.some((x) => /Read projectThread/.test(x)));
+  const down = await buildCaReviewPacket({ ...d, thread: async () => { throw new Error("search down"); } }, ARGS);
+  assert.ok(down.coverage.gaps.some((g) => /same subject could not be searched: search down/.test(g)));
+  assert.deepEqual(Object.keys(down.projectThread), ["otherDisciplineSheets", "note"]);
+  const none = await buildCaReviewPacket(deps().d, ARGS);
+  assert.equal(none.projectThread, undefined, "nothing found: no empty section");
+});
+
+test("the thread search stays on this one project and embeds the text once", () => {
+  const src = readFileSync(new URL("index.ts", here), "utf8");
+  const q = src.slice(src.indexOf("thread: async (query)"), src.indexOf("issuedReturnRows: async"));
+  assert.equal((q.match(/embedText\(/g) || []).length, 1);
+  assert.match(q, /proj: pid/);
+  assert.match(q, /rowIds: \[String\(pid\)\]/);
+});

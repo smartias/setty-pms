@@ -5414,6 +5414,42 @@ mcp.tool("get_ca_review_packet", {
         return packetBytesToText(got.name, got.key, got.bytes, { maxPages: 10 });
       },
       defaultResponses: () => submittalDefaultResponses(),
+      // The project thread: one embedding of the item's subject and question,
+      // then this project's filed emails and its log, both ranked by meaning
+      // with the words as a tie-in. A failed embedding falls back to words.
+      thread: async (query) => {
+        let embedding: number[] | null = null;
+        try { embedding = await embedText(query); } catch (e) { console.warn("[ca-packet] thread embedding failed, words only:", String((e as any)?.message ?? e)); }
+        const emailArgs: Record<string, unknown> = { q: query, proj: pid, lim: 12 };
+        if (embedding) { emailArgs.p_embedding = vectorLiteral(embedding); emailArgs.p_min_similarity = EMAIL_MIN_SIMILARITY; }
+        const { args, mode } = buildCaSearchArgs({ query, rowIds: [String(pid)], type: null, limit: 14, embedding });
+        const [emails, items] = await Promise.all([
+          sbRpc("search_project_emails", emailArgs).catch((e: unknown) => { console.warn("[ca-packet] thread emails:", String((e as any)?.message ?? e)); return []; }),
+          sbRpc("search_ca_items", args).catch((e: unknown) => { console.warn("[ca-packet] thread items:", String((e as any)?.message ?? e)); return []; }),
+        ]);
+        return { emails: Array.isArray(emails) ? emails : [], items: (Array.isArray(items) ? items : []).map((r: any) => caRowToItem(r, mode !== "list")) };
+      },
+      // Issued returns for this spec section anywhere on the office drive
+      // (name search on the trigram index, about 350 ms), kept to projects with
+      // a live record this caller may see: the file opens through that
+      // project's gate. pickIssuedReturns drops this project's own.
+      issuedReturnRows: async (section) => {
+        const d = String(section || "").replace(/\D/g, "");
+        if (d.length !== 5 && d.length < 6) return [];
+        const pat = d.length === 5 ? d : `${d.slice(0, 2)}*${d.slice(2, 4)}*${d.slice(4, 6)}`;
+        const enc = encodeURIComponent;
+        const rows = (await sbGet("pms_documents?select=item_id,name,folder_path,project_prefix,modified_at,size_bytes&deleted_at=is.null&ext=eq.pdf" +
+          "&name=ilike." + enc(pat + "*response*") + "&item_id=like." + enc("az:*") + "&order=modified_at.desc.nullslast&limit=300")) ?? [];
+        const caps = await resolveCaps();
+        const byPrefix = new Map<string, string>();
+        for (const r of await loadProjectRefs(PROJECT_REFS_TTL_MS)) { const pn = String(r?.pn || "").trim(); if (pn) byPrefix.set(pn.toLowerCase(), pn); }
+        return rows.map((r: any) => ({ ...r, project_number: byPrefix.get(String(r.project_prefix || "").toLowerCase()) || "" }))
+          .filter((r: any) => r.project_number && projectVisible(caps, r.project_number));
+      },
+      issuedReturnText: async (row) => {
+        const got = await packetFileBytes(String(row.itemId), { maxBytes: PACKET_SPEC_MAX_BYTES, gated: false, name: String(row.filename || ""), size: row.size ?? null });
+        return packetBytesToText(got.name, got.key, got.bytes, { maxPages: 2 });
+      },
       ledger: async (sheets) => {
         const rows = await qaLedgerFor(project, { sheets }, { relevantOnly: true });
         return rows.map((r: any) => ({
