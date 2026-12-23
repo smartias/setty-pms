@@ -1488,7 +1488,7 @@ async function markAnswerReady(kind, id, on){
     if(inEditor) EDIT.base=form; // those edits are saved now
     if(rec){ Object.assign(rec, edits); if(on) rec.answerReady=stamp; else delete rec.answerReady; }
     const panel=document.getElementById("issuePanel"); if(panel&&rec) panel.outerHTML=issuePanelHtml(kind, rec);
-    renderProject(); toast(on?"Marked ready to issue ✓ — the CA coordinator sees it in the Ready to issue filter":"Cleared", true);
+    renderProject(); toast(on?"Marked ready to issue ✓ — the CA group gets an email, and it shows in the Ready to issue filter":"Cleared", true);
   }catch(err){ toastErr(err); }
 }
 /* The Send / Re-send link opens the Claude tab itself (href, target=_blank);

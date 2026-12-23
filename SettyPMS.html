@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v311-log-drive-items-in-bulk";
+    window.__appVersion = "2026-12-23-pms-v312-answer-ready-emails-ca";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -14776,7 +14776,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
         {!item?.__isNew && (
           <div style={{ marginTop: 20, border: `1px solid ${P.border}`, borderRadius: 8, padding: "10px 12px", fontSize: 12.5, background: P.bg }}>
             <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: P.textDim, marginBottom: 6 }}>Issue it — this job runs on {issueGuide.where}</div>
-            <div style={{ color: P.text }}>{issueGuide.how} Issue it yourself with the buttons below, or mark the answer ready and the CA coordinator will.</div>
+            <div style={{ color: P.text }}>{issueGuide.how} Issue it yourself with the buttons below, or mark the answer ready and CA will (the CA group gets an email).</div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
               {isAnswerReady(form, isRFI)
                 ? <React.Fragment>
@@ -14784,7 +14784,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                     <span style={{ color: P.textMuted, fontSize: 11.5 }}>answered by {form.answerReady.by || ""}</span>
                     <Btn small variant="ghost" onClick={() => markAnswerReady(false)}>Clear</Btn>
                   </React.Fragment>
-                : <Btn small onClick={() => markAnswerReady(true)} title="Mark the answer final so the CA coordinator issues it. Your edits in this form are saved with it.">✓ Answer ready — hand to CA</Btn>}
+                : <Btn small onClick={() => markAnswerReady(true)} title="Mark the answer final so CA issues it. Your edits in this form are saved with it, and the CA group (settyca@setty.com) gets an email.">✓ Answer ready — hand to CA</Btn>}
               {platformLink && !/^(Procore)$/.test(issueGuide.where) && issueGuide.where !== "email" && issueGuide.where !== "the client portal" && (
                 <a href={platformLink} target="_blank" rel="noreferrer" style={{ fontSize: 11.5, fontWeight: 600, color: P.accent, textDecoration: "none" }}>Open {issueGuide.where} ↗</a>
               )}
