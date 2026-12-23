@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
-  caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
+  caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
   listPacketFiles, PacketListingDenied, isPacketDocument,
 } from "./caReviewPacket.ts";
 
@@ -149,6 +149,89 @@ test("packet: says so when nothing is filed, when the spec is missing, and when 
   assert.match(gaps, /no SharePoint folder/); assert.match(gaps, /Spec section 23 09 23 is not on the issued register/);
   assert.match(gaps, /No issued set is on the transmittal register/); assert.match(gaps, /No sheet number was found on the item/);
   assert.deepEqual(p.specs, [{ section: "23 09 23", found: false }]);
+});
+
+const SPEC_ROWS = [
+  { item_id: "az:NY.N:a/2024-10-24/220523.pdf", name: "220523 FL - GENERAL-DUTY VALVES FOR PLUMBING PIPING.pdf", ext: "pdf", area: "Outgoing", set_name: "2024-10-24_Revised 100% CD Submission", set_date: "2024-10-24", folder_path: "99-X_OUTGOING/2024-10-24_Revised 100% CD Submission/SPECS/PDF" },
+  { item_id: "d|sp2024", name: "220523 FL - GENERAL-DUTY VALVES FOR PLUMBING PIPING.pdf", ext: "pdf", area: "Outgoing", set_name: "2024-10-24_Revised 100% CD Submission", set_date: "2024-10-24", folder_path: "Outgoing/2024-10-24_Revised 100% CD Submission/SPECS/PDF", web_url: "https://sp/220523.pdf" },
+  { item_id: "d|doc2024", name: "220523 FL - GENERAL-DUTY VALVES FOR PLUMBING PIPING.DOC", ext: "doc", area: "Outgoing", set_name: "2024-10-24_Revised 100% CD Submission", set_date: "2024-10-24", folder_path: "Outgoing/2024-10-24_Revised 100% CD Submission/SPECS/Word" },
+  { item_id: "d|sp2019", name: "220523 FL - GENERAL-DUTY VALVES FOR PLUMBING PIPING.pdf", ext: "pdf", area: "Outgoing", set_name: "2019-10-31_CD Submission", set_date: "2019-10-31", folder_path: "Outgoing/2019-10-31_CD Submission/SPECIFICATIONS/PDF" },
+  { item_id: "az:sub", name: "220523-001-0 Response 10302026.pdf", ext: "pdf", area: "Submittals", set_name: null, set_date: null, folder_path: "70-X_CA/9. Submittals/P/220523-001-0 Plumbing Valve-PD" },
+  { item_id: "d|other", name: "220529 FL - HANGERS.pdf", ext: "pdf", area: "Outgoing", set_name: "2024-10-24_Revised 100% CD Submission", set_date: "2024-10-24", folder_path: "Outgoing/2024-10-24_Revised 100% CD Submission/SPECS/PDF" },
+];
+
+test("spec file: the name must start with the section, and a submittal number is not a spec", () => {
+  for (const n of ["220523 FL - VALVES.pdf", "22 05 23 Valves.pdf", "22.05.23 Valves.pdf", "Section 220523 - Valves.pdf", "22_05_23.pdf"]) assert.equal(specFileLeads(n, "22 05 23"), true, n);
+  for (const n of ["220523-001-0 Response 10302026.pdf", "220523 - 002 Valves PD.pdf", "220529 Hangers.pdf", "2205231 x.pdf", "Valves 220523.pdf", ""]) assert.equal(specFileLeads(n, "22 05 23"), false, n);
+  assert.equal(specFileLeads("15950 Controls.pdf", "15950"), true);
+  assert.equal(specFileLeads("220523 Valves.pdf", "22"), false);
+});
+
+test("spec file: a different sub-section is another section; the section itself beats a newer relative", () => {
+  assert.equal(specFileMatch("23 09 23.13 BACnet.pdf", "23 09 23.23"), null);
+  assert.equal(specFileMatch("230923.23 Controls.pdf", "23 09 23.23"), "exact");
+  assert.equal(specFileMatch("23 09 23 Controls.pdf", "23 09 23.23"), "near");
+  assert.equal(specFileMatch("23 09 23.13 BACnet.pdf", "23 09 23"), "near");
+  assert.equal(specFileMatch("23 09 23 Controls.pdf", "230923"), "exact");
+  const row = (name, date) => ({ item_id: "d|" + name + date, name, ext: "pdf", area: "Outgoing", set_name: date + "_Set", set_date: date, folder_path: "Outgoing/" + date + "_Set/SPECS" });
+  const rows = [row("23 09 23.13 BACnet.pdf", "2026-05-01"), row("23 09 23.23 DDC.pdf", "2024-01-01"), row("23 09 23 Controls.pdf", "2025-01-01")];
+  assert.equal(pickSpecFile(rows, "23 09 23.23").row.name, "23 09 23.23 DDC.pdf");
+  assert.equal(pickSpecFile(rows, "23 09 23.23").olderSets, 0);
+  assert.equal(pickSpecFile(rows, "23 09 23").row.name, "23 09 23 Controls.pdf");
+  assert.equal(pickSpecFile(rows.slice(0, 1), "23 09 23.23"), null);
+  assert.equal(pickSpecFile(rows.slice(0, 1), "23 09 23").row.name, "23 09 23.13 BACnet.pdf");
+});
+
+test("the index query leaves out files since deleted or moved", () => {
+  const src = readFileSync(new URL("index.ts", here), "utf8");
+  const q = src.slice(src.indexOf("specFileRows: async"), src.indexOf("specFileText: async"));
+  assert.match(q, /area=eq\.Outgoing&deleted_at=is\.null/);
+});
+
+test("spec file: the newest Outgoing set that has it, PDF first, SharePoint before the drive copy", () => {
+  const pick = pickSpecFile(SPEC_ROWS, "220523");
+  assert.equal(pick.row.item_id, "d|sp2024");
+  assert.equal(pick.setDate, "2024-10-24"); assert.equal(pick.setName, "2024-10-24_Revised 100% CD Submission");
+  assert.equal(pick.olderSets, 1);
+  assert.equal(pickSpecFile(SPEC_ROWS.filter((r) => r.ext !== "pdf"), "22 05 23").row.item_id, "d|doc2024", "a Word file when no PDF was issued");
+  assert.equal(pickSpecFile(SPEC_ROWS, "23 09 23"), null);
+  assert.equal(pickSpecFile(SPEC_ROWS.filter((r) => r.area !== "Outgoing"), "220523"), null, "never from a submittal folder");
+  assert.equal(pickSpecFile([{ ...SPEC_ROWS[1], set_date: null, set_name: null, folder_path: "Outgoing/Specs" }], "220523"), null, "a file in no dated set is not offered");
+  assert.equal(pickSpecFile(null, "220523"), null);
+});
+
+test("packet: a section the register does not list is read from its file in Outgoing, and says so", async () => {
+  const asked = [];
+  const d = { ...deps({ sourceEmail: async () => null }).d,
+    currentSet: async () => ({ sheets: new Map(), specifications: [], label: "IFC, 2026-08-24", sheetCount: 10 }),
+    specText: async () => { throw new Error("the register has no entry: specText must not be called"); },
+    specFileRows: async (w) => { asked.push(w); return SPEC_ROWS; },
+    specFileText: async (row) => ({ totalPages: 6, pagesRead: "1-6", text: "SECTION 220523 PART 2 PRODUCTS ball valves, " + row.item_id }) };
+  const p = await buildCaReviewPacket(d, { ...ARGS, type: "submittal", item: { id: "s", number: "220523-001-2", specSection: "220523" }, itemTexts: [["description", "WATTS valves"]] });
+  assert.deepEqual(asked, ["220523"]);
+  const s = p.specs[0];
+  assert.equal(s.found, true); assert.equal(s.inferred, true); assert.equal(s.itemId, "d|sp2024"); assert.equal(s.webUrl, "https://sp/220523.pdf");
+  assert.equal(s.issuedIn, "2024-10-24_Revised 100% CD Submission"); assert.match(s.text, /ball valves, d\|sp2024/);
+  assert.match(s.source, /not on the transmittal register/);
+  const gap = p.coverage.gaps.find((g) => /220523/.test(g));
+  assert.match(gap, /not on the issued register/); assert.match(gap, /found by file name/); assert.match(gap, /newest of 2 sets/); assert.match(gap, /addendum or bulletin/);
+  assert.ok(!p.coverage.gaps.some((g) => /against the drawings only/.test(g)));
+  assert.ok(p.coverage.included.includes("governing spec text"));
+});
+
+test("packet: with no file on record for the section, the old gap still stands; a read failure is reported", async () => {
+  const base = { ...deps({ sourceEmail: async () => null }).d, currentSet: async () => ({ sheets: new Map(), specifications: [], label: null, sheetCount: 0 }) };
+  const item = { id: "s", number: "S-1", specSection: "23 09 23" };
+  const none = await buildCaReviewPacket({ ...base, specFileRows: async () => SPEC_ROWS, specFileText: async () => ({ text: "x" }) }, { ...ARGS, type: "submittal", item, itemTexts: [["description", "VAV"]] });
+  assert.deepEqual(none.specs, [{ section: "23 09 23", found: false }]);
+  assert.ok(none.coverage.gaps.some((g) => /against the drawings only/.test(g)));
+  const lookupFails = await buildCaReviewPacket({ ...base, specFileRows: async () => { throw new Error("index down"); }, specFileText: async () => ({ text: "x" }) }, { ...ARGS, type: "submittal", item, itemTexts: [["description", "VAV"]] });
+  assert.deepEqual(lookupFails.specs, [{ section: "23 09 23", found: false }]);
+  const unreadable = await buildCaReviewPacket({ ...base, specFileRows: async () => SPEC_ROWS, specFileText: async () => ({ error: "not visible to this caller" }) },
+    { ...ARGS, type: "submittal", item: { id: "s", number: "S-2", specSection: "22 05 23" }, itemTexts: [["description", "valves"]] });
+  assert.equal(unreadable.specs[0].textError, "not visible to this caller"); assert.equal(unreadable.specs[0].text, undefined);
+  assert.ok(unreadable.coverage.gaps.some((g) => /was found on file but its text was not read here \(not visible to this caller\)/.test(g)));
+  assert.ok(!unreadable.coverage.included.includes("governing spec text"));
 });
 
 test("packet: a submittal with no spec section on the record is flagged", async () => {

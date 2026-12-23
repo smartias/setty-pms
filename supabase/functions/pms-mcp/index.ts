@@ -5172,7 +5172,7 @@ mcp.tool("get_ca_review_packet", {
     "description, response so far, spec section, dates, any Claude suggestion already on it); every file in the " +
     "item's folder with the TEXT of the contractor's attachments already extracted; the email it was logged from; " +
     "the sheets it names, matched to the current issued set with ready view_drawing arguments; the governing spec " +
-    "section's text when the issued register has it; for a submittal, the firm's default review notes for that " +
+    "section's text (from the issued register, or, for a section the register does not list, from that section's file in the newest Outgoing set, marked inferred); for a submittal, the firm's default review notes for that " +
     "spec section (`defaultResponse`); QA-ledger rows on those sheets; and related items (earlier " +
     "rounds, same spec section, same sheet). It also marks the item as under review in the PMS, so there is no " +
     "need to call mark_ca_review_started, read_rfi_submittal, list_project_documents, read_document, " +
@@ -5381,6 +5381,22 @@ mcp.tool("get_ca_review_packet", {
         if (extOf(got.name) !== "pdf" || (whole.totalPages ?? 0) <= 40 || !find) return { ...whole, itemId };
         const hit = await packetPdfText(got.key, got.bytes, { maxPages: 10, find, scanCap: PACKET_SPEC_SCAN_PAGES });
         return { ...hit, itemId, ...(hit.text ? { note: `Spec book of ${hit.totalPages} pages: these are the pages whose text names the section. read_document {itemId, pages:"X-Y"} reads around them.` } : {}) };
+      },
+      // A section the register does not list: candidates from the file index
+      // (this project's Outgoing sets only; a row for a file since deleted or
+      // moved stays in the table with deleted_at set), then the chosen file's text. The
+      // file is opened through the normal gate (gated: false = check it).
+      specFileRows: async (wanted) => {
+        const d = String(wanted || "").replace(/\D/g, "");
+        if (!numPrefix || (d.length !== 5 && d.length < 6)) return [];
+        const pat = d.length === 5 ? d : `${d.slice(0, 2)}*${d.slice(2, 4)}*${d.slice(4, 6)}`;
+        const enc = encodeURIComponent;
+        return (await sbGet("pms_documents?select=item_id,name,folder_path,ext,area,set_name,set_date,web_url,size_bytes&project_prefix=eq." + enc(numPrefix) +
+          "&area=eq.Outgoing&deleted_at=is.null&ext=in.(pdf,doc,docx)&or=(name.ilike." + enc(pat + "*") + ",name.ilike." + enc("*section*" + pat + "*") + ")&order=set_date.desc.nullslast&limit=200")) ?? [];
+      },
+      specFileText: async (row) => {
+        const got = await packetFileBytes(String(row.item_id), { maxBytes: PACKET_SPEC_MAX_BYTES, gated: false, name: String(row.name || ""), size: row.size_bytes ?? null });
+        return packetBytesToText(got.name, got.key, got.bytes, { maxPages: 10 });
       },
       defaultResponses: () => submittalDefaultResponses(),
       ledger: async (sheets) => {

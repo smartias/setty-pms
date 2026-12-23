@@ -154,6 +154,49 @@ export function matchSpecs(wanted: string[], specifications: any[]): Array<{ wan
   });
 }
 
+// ── A spec the register does not list ────────────────────────────────────────
+// Specifications reach the transmittal register only when a set is issued (or
+// logged) through the transmittal tool. Jobs issued before it have their spec
+// sections on file in Outgoing and none on the register, so the review ran
+// "against the drawings only". For a section the register does not list, the
+// packet reads the section's own file from the file index instead: a file in
+// an OUTGOING set whose name starts with the section number, from the newest
+// set that has one. It is found by name, so the row says `inferred` and a gap
+// tells the reviewer to check no later addendum revised it. Never a file from
+// a submittal folder ("220523-001-0 Response.pdf" starts with the same digits).
+// "exact": the same section, sub-section included. "near": the section without
+// a sub-section where one was asked for, or the reverse (the rule matchSpecs
+// uses for the register). A DIFFERENT sub-section ("23 09 23.13" for a wanted
+// "23 09 23.23") is another section and never matches.
+export function specFileMatch(name: string, wanted: string): "exact" | "near" | null {
+  const k = specKeyOf(wanted).replace(/\D/g, "");
+  if (k.length !== 5 && k.length < 6) return null;
+  const n = String(name || "").replace(/^\s*(?:spec(?:ification)?\s+)?(?:section\s+)?/i, "");
+  if (k.length === 5) return /^(\d{5})(?!\d)(?!\s*-\s*\d)/.exec(n)?.[1] === k ? "exact" : null;
+  const m = /^(\d{2})[\s._-]?(\d{2})[\s._-]?(\d{2})(?:\.(\d{2}))?(?!\d)(?!\s*-\s*\d)/.exec(n);
+  if (!m || m[1] + m[2] + m[3] !== k.slice(0, 6)) return null;
+  const wantSub = k.slice(6, 8), fileSub = m[4] || "";
+  if (wantSub === fileSub) return "exact";
+  return wantSub && fileSub ? null : "near";
+}
+export function specFileLeads(name: string, wanted: string): boolean { return specFileMatch(name, wanted) !== null; }
+const SPEC_FILE_EXT_RANK: Record<string, number> = { pdf: 0, docx: 1, doc: 2 };
+export function pickSpecFile(rows: any[], wanted: string): { row: any; setName: string | null; setDate: string | null; olderSets: number } | null {
+  const setDateOf = (r: any) => String(r?.set_date || "").slice(0, 10) || (/(\d{4}-\d{2}-\d{2})/.exec(String(r?.folder_path || ""))?.[1] ?? "");
+  const ok = (Array.isArray(rows) ? rows : []).filter((r) =>
+    r && String(r.area || "") === "Outgoing" && String(r.ext || "").toLowerCase() in SPEC_FILE_EXT_RANK && specFileLeads(r.name, wanted) && setDateOf(r));
+  if (!ok.length) return null;
+  const isDrive = (r: any) => /^az:/i.test(String(r.item_id || "")) ? 1 : 0;
+  // The section itself before its parent or a sub-section of it, whatever the dates.
+  const near = (r: any) => specFileMatch(r.name, wanted) === "exact" ? 0 : 1;
+  ok.sort((a, b) => near(a) - near(b) || setDateOf(b).localeCompare(setDateOf(a)) ||
+    SPEC_FILE_EXT_RANK[String(a.ext).toLowerCase()] - SPEC_FILE_EXT_RANK[String(b.ext).toLowerCase()] ||
+    isDrive(a) - isDrive(b) || String(a.name).length - String(b.name).length);
+  const best = ok[0];
+  const olderSets = new Set(ok.filter((r) => near(r) === near(best)).map(setDateOf)).size - 1;
+  return { row: best, setName: best.set_name ? String(best.set_name) : null, setDate: setDateOf(best), olderSets };
+}
+
 // ── Firm default responses ───────────────────────────────────────────────────
 // The submittal-standards folders in the templates project ("Electrical
 // Submittal Standards" today; see isSubmittalStandardsFolder) hold the
@@ -391,6 +434,11 @@ export interface PacketDeps {
   indexedSheets: (keys: string[]) => Promise<Map<string, any>>;
   // Text of one spec section from the register's file for it.
   specText: (spec: any, wanted: string) => Promise<FileText & { itemId?: string }>;
+  // File-index rows that could be this section's own spec file (pickSpecFile
+  // chooses), and the text of the chosen one. Used only for a section the
+  // register does not list.
+  specFileRows?: (wanted: string) => Promise<any[]>;
+  specFileText?: (row: any) => Promise<FileText>;
   // QA-ledger rows on these sheets.
   ledger: (sheets: string[]) => Promise<any[]>;
   // Files in the firm's submittal-standards folder(s) (submittals only).
@@ -509,7 +557,35 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
   const specRows: any[] = [];
   let specBudget = L.specChars;
   for (const m of matchSpecs(wantedSpecs, specifications).slice(0, 2)) {
-    if (!m.spec) { specRows.push({ section: m.wanted, found: false }); continue; }
+    if (!m.spec) {
+      // Not on the register: the section's own file in the newest Outgoing set.
+      let row: Record<string, unknown> = { section: m.wanted, found: false };
+      if (deps.specFileRows && deps.specFileText) {
+        try {
+          const pick = pickSpecFile(await deps.specFileRows(m.wanted), m.wanted);
+          if (pick) {
+            row = {
+              section: m.wanted, found: true, inferred: true, source: "file index (not on the transmittal register)",
+              filename: pick.row.name, issuedIn: pick.setName, issueDate: pick.setDate, itemId: String(pick.row.item_id),
+              ...(/^https:\/\//i.test(String(pick.row.web_url || "")) ? { webUrl: pick.row.web_url } : {}),
+              ...(pick.olderSets ? { olderSets: pick.olderSets } : {}),
+            };
+            const t = await deps.specFileText(pick.row);
+            if (t.error) row.textError = t.error;
+            else {
+              const clip = clipToBudget(t.text || "", specBudget, specBudget);
+              specBudget -= clip.text.length;
+              if (t.totalPages != null) row.totalPages = t.totalPages;
+              if (t.pagesRead) row.pagesRead = t.pagesRead;
+              if (clip.text) row.text = clip.text;
+              if (clip.truncated || t.truncated) row.truncated = true;
+            }
+          }
+        } catch (e) { if (row.found) row.textError = msg(e); }
+      }
+      specRows.push(row);
+      continue;
+    }
     const row: Record<string, unknown> = {
       section: m.spec.section, found: true, title: m.spec.title ?? null, revision: m.spec.revision ?? null, revisionDate: m.spec.revisionDate ?? null,
       issuedIn: m.spec.issuedIn ?? null, filename: m.spec.filename ?? null, ...(m.spec.webUrl ? { webUrl: m.spec.webUrl } : {}),
@@ -536,7 +612,10 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     if (!isRFI) gaps.push("The submittal has no spec section on the record, so the governing spec was not looked up. Find it (find_document docType Spec, or the cut sheet's cover) and say which section you reviewed against.");
   } else {
     if (missingSpecs.length) gaps.push(`Spec section ${missingSpecs.join(", ")} is not on the issued register${specifications.length ? "" : " (the register lists no specifications for this project)"}. The review is against the drawings only unless you find the spec (find_document docType Spec).`);
-    if (specNoText.length) gaps.push(`Spec section ${specNoText.map((r) => r.section).join(", ")} is on the register but its text was not read here${specNoText[0].textError ? " (" + specNoText[0].textError + ")" : ""}: open it with read_document.`);
+    for (const r of specRows.filter((x) => x.inferred)) {
+      gaps.push(`Spec section ${r.section} is not on the issued register. ${r.text ? "Its text here is" : "The file found for it is"} "${r.filename}" from the Outgoing set ${r.issuedIn || r.issueDate}, found by file name${r.olderSets ? ` (the newest of ${r.olderSets + 1} sets that hold it)` : ""}. Confirm no later addendum or bulletin revised this section before relying on it, and say in the review that the spec was not on the register.`);
+    }
+    if (specNoText.length) gaps.push(`Spec section ${specNoText.map((r) => r.section).join(", ")} ${specNoText.every((r) => r.inferred) ? "was found on file" : "is on the register"} but its text was not read here${specNoText[0].textError ? " (" + specNoText[0].textError + ")" : ""}: open it with read_document.`);
     if (specRows.some((r) => r.text)) included.push("governing spec text");
   }
 

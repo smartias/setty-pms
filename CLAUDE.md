@@ -370,6 +370,17 @@ browser (PMS pages) or from the connector (app permissions).
   named `Division NN ... General Notes.docx` (`defaultFileDivision`), which
   answers for any section of that division with no file of its own. Their
   wording was copied from issued returns on 2026-12-23 (68 forms read).
+- The submittal / RFI review packet reads the governing spec from the
+  transmittal register. A set issued before the transmittal tool has its spec
+  sections on file in Outgoing and none on the register, so for a section the
+  register does not list the packet reads that section's own file from the
+  file index (`pickSpecFile`, `specFileLeads` in `caReviewPacket.ts`): Outgoing
+  only, the name must START with the section number, newest dated set first.
+  The row says `inferred: true` and a gap says so: it is found by name, so a
+  later addendum may have revised it. Do not drop that gap or widen the match
+  to other folders (a submittal's files start with the same digits). The
+  lasting fix for one project is the transmittal page's "Log a past
+  transmittal".
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
