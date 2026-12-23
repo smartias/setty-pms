@@ -10,6 +10,7 @@ import { readFileSync, existsSync } from "node:fs";
 import {
   isOwnReturnName, sizeLabel, attachmentChoices, mergeProblem, mergePdfs,
   PDF_LIB_URL, PDF_LIB_INTEGRITY, MERGE_MAX_BYTES, MERGE_MAX_FILES,
+  RESPONSE_PDF_VERSION, STAMP_PLACES, STAMP_PLACE_LABELS, stampDate, stampLines, winAnsi, wrapLine, layoutStamp, viewMatrix, drawReviewStamp,
 } from "./responsePdf.js";
 
 const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
@@ -84,7 +85,103 @@ test("the library address names an exact version and carries a hash; the page lo
   assert.match(html, /import \* as ResponsePdf from "\.\/responsePdf\.js";/);
 });
 
-test("the stamp box is gone: no page draws on a contractor's PDF", () => {
+// ── The review stamp ─────────────────────────────────────────────────────────
+// The office's own stamp, read off a return filed on the drive (SAPX196006.00,
+// 232113-012-1, 6/5/2026): a green box on the contractor's transmittal page,
+// "ACCEPTED AS NOTED / Refer to the attached comment sheet by Setty. /
+// Reviewer: <name> <date>". drawReviewStamp was run with the real pdf-lib
+// against a real issued return (pages 1 and 2, three places) on 2026-12-23.
+const FIELDS = { stamp: "Approved as Noted", reviewer: "Paul Dumitrescu", date: "2026-12-23" };
+const widthOf = (t, size) => t.length * size * 0.5;
+
+test("the stamp says what the office's stamp says", () => {
+  assert.deepEqual(stampLines(FIELDS), ["APPROVED AS NOTED", "Refer to the attached comment sheet by Setty.", "Reviewer: Paul Dumitrescu 12/23/2026"]);
+  assert.deepEqual(stampLines({ stamp: "Rejected", date: "2026-06-05" }), ["REJECTED", "Refer to the attached comment sheet by Setty.", "Reviewer: 6/5/2026"]);
+  assert.deepEqual(stampLines({ stamp: "\u2014" }), [], "no stamp picked: nothing to draw");
+  assert.deepEqual(stampLines({}), []);
+  assert.equal(stampDate("2026-06-05"), "6/5/2026");
+  assert.equal(stampDate(""), "");
+  assert.equal(winAnsi("Zo\u00eb \u4e2d\tX"), "Zo\u00eb ? X", "only what the built-in font can write");
+});
+
+test("a long line wraps inside the box", () => {
+  assert.deepEqual(wrapLine("aaa bbb ccc", 7 * 5, (t) => t.length * 5), ["aaa bbb", "ccc"]);
+  assert.deepEqual(wrapLine("abcdefghij", 4 * 5, (t) => t.length * 5), ["abcd", "efgh", "ij"]);
+  assert.deepEqual(wrapLine("", 50, (t) => t.length * 5), []);
+});
+
+test("the box stays on the page in every place, 10% in from the top or bottom", () => {
+  const view = { width: 612, height: 792 };
+  for (const place of STAMP_PLACES) {
+    const L = layoutStamp(view, stampLines(FIELDS), widthOf, place);
+    assert.ok(L.x >= 0 && L.x + L.width <= view.width, place + " fits across");
+    assert.ok(L.y >= 0 && L.y + L.height <= view.height, place + " fits up and down");
+    assert.equal(L.rows.length, 3, place);
+    assert.ok(STAMP_PLACE_LABELS[place], place + " has a label");
+  }
+  const lr = layoutStamp(view, stampLines(FIELDS), widthOf, "lower-right");
+  assert.equal(lr.y, 79.2, "clear of a footer");
+  assert.ok(lr.x > view.width / 2);
+  const ul = layoutStamp(view, stampLines(FIELDS), widthOf, "upper-left");
+  assert.ok(ul.x < 60 && Math.abs(ul.y + ul.height - (792 - 79.2)) < 1e-6);
+  assert.deepEqual(layoutStamp(view, stampLines(FIELDS), widthOf, "nowhere"), lr, "an unknown place is the default");
+  // A narrow page: a smaller box and smaller type, still inside.
+  const small = layoutStamp({ width: 300, height: 400 }, stampLines(FIELDS), widthOf, "lower-right");
+  assert.ok(small.width <= 150 && small.size === 8 && small.x >= 0);
+});
+
+test("a rotated page is stamped the way the reader sees it", () => {
+  const box = { x: 0, y: 0, width: 612, height: 792 };
+  const at = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  assert.deepEqual(viewMatrix(box, 0), { width: 612, height: 792, matrix: [1, 0, 0, 1, 0, 0] });
+  const r90 = viewMatrix(box, 90);
+  assert.deepEqual([r90.width, r90.height], [792, 612]);
+  assert.deepEqual(at(r90.matrix, 0, 0), [612, 0], "the reader's bottom-left is the page's bottom-right");
+  assert.deepEqual(at(viewMatrix(box, 180).matrix, 0, 0), [612, 792]);
+  assert.deepEqual(at(viewMatrix(box, 270).matrix, 0, 0), [0, 792]);
+  assert.deepEqual(viewMatrix(box, -90), viewMatrix(box, 270));
+});
+
+// A stand-in that records drawing calls, for drawReviewStamp and the page rule.
+function drawLib(log) {
+  const page = (label) => ({ label, getCropBox: () => ({ x: 0, y: 0, width: 612, height: 792 }), getRotation: () => ({ angle: 0 }),
+    pushOperators() {}, drawRectangle(o) { log.push(["box", label, o.borderColor]); }, drawText(t) { log.push(["text", label, t]); } });
+  const doc = (labels) => ({ list: labels.map(page),
+    getPageCount() { return this.list.length; }, getPageIndices() { return this.list.map((_, i) => i); }, getPages() { return this.list; },
+    async copyPages(src, idx) { return idx.map((i) => src.list[i]); }, addPage(p) { this.list.push(p); },
+    async embedFont() { return { widthOfTextAtSize: widthOf }; }, async save() { return new Uint8Array(this.list.length); } });
+  return { StandardFonts: { Helvetica: "Helvetica" }, rgb: (r, g, b) => "rgb(" + r + "," + g + "," + b + ")",
+    pushGraphicsState: () => "q", popGraphicsState: () => "Q", concatTransformationMatrix: (...m) => m,
+    PDFDocument: { async load(bytes) { return doc(Array.from({ length: bytes.pages }, (_, i) => bytes.tag + (i + 1))); } } };
+}
+
+test("the stamp goes on the page asked for, counted from the first page behind the cover", async () => {
+  const log = [];
+  const files = [{ name: "a.pdf", bytes: pdf("a", 3) }];
+  const r = await mergePdfs(drawLib(log), pdf("c", 2), files, { stamp: { fields: FIELDS, page: 2, place: "lower-right" } });
+  assert.equal(r.stamped, true);
+  assert.deepEqual(log.map((l) => l[1]), ["a2", "a2", "a2", "a2"], "one box and three lines, all on the second page behind the cover");
+  assert.equal(log[0][2], "rgb(0.1,0.8,0.1)", "green border");
+  assert.deepEqual(log.slice(1).map((l) => l[2]), stampLines(FIELDS));
+  // A page that is not there is refused, never moved to another page.
+  await assert.rejects(mergePdfs(drawLib([]), pdf("c", 2), files, { stamp: { fields: FIELDS, page: 4 } }), /page 4, but only 3 pages follow the cover page/);
+  await assert.rejects(mergePdfs(drawLib([]), pdf("c", 2), files, { stamp: { fields: FIELDS, page: 0 } }), /only 3 pages follow/);
+  // No stamp asked for, no stamp picked, or the cover alone: nothing is drawn.
+  const none = [];
+  assert.equal((await mergePdfs(drawLib(none), pdf("c", 2), files)).stamped, false);
+  assert.equal((await mergePdfs(drawLib(none), pdf("c", 2), files, { stamp: { fields: { stamp: "\u2014" }, page: 1 } })).stamped, false);
+  assert.equal((await mergePdfs(drawLib(none), pdf("c", 2), [], { stamp: { fields: FIELDS, page: 1 } })).stamped, false);
+  assert.deepEqual(none, []);
+  assert.equal(await drawReviewStamp(drawLib([]), { getPages: () => [] }, 0, FIELDS, "center"), false);
+});
+
+test("the page offers the stamp on a submittal only, and refuses an older copy of this module", () => {
+  assert.ok(RESPONSE_PDF_VERSION >= 2);
+  assert.match(html, /const wantStamp = !isRFI && genStamp\.on;/);
+  assert.match(html, /wantStamp && !\(R\.RESPONSE_PDF_VERSION >= 2\)/);
+  assert.match(html, /\{!isRFI && genPicked\.length > 0 && \(/);
+  assert.match(html, /Add the Setty review stamp/);
+  // The older stand-alone stamp module stays gone: one place draws the stamp.
   assert.equal(existsSync(new URL("./submittalStamp.js", import.meta.url)), false);
   assert.doesNotMatch(html, /SubmittalStamp|stampSubmittalPdf|caReviewStampText/);
 });

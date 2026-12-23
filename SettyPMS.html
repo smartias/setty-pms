@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v318-response-by-staff-title";
+    window.__appVersion = "2026-12-23-pms-v320-submittal-review-stamp";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12792,11 +12792,12 @@ function DriveFolderFiles({ projectNumber, drive, folder, startOpen, previews, p
     </div>
   );
 }
-// Ghost rows, part 5: search one project's drive files by file name. The
+// Ghost rows, part 5: search one project's drive files by file or folder name. The
 // database function pms_project_drive_search reads the connector's file index
 // (refreshed from the drive a few times a day) and returns the newest 61
 // matches; opening one lists its folder through driveBrowse for a fresh link.
-// File names only: a folder name such as "RFI-327" is not searched.
+// Each word must be in the file name or in a folder name on its path, so
+// "RFI-327" finds the files inside a folder of that name.
 function DriveFileSearch({ projectNumber }) {
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState("");
@@ -12850,15 +12851,15 @@ function DriveFileSearch({ projectNumber }) {
   return (
     <div>
       <form onSubmit={e => { e.preventDefault(); run(); }} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Words in the file name, e.g. seismic joint"
-          aria-label="Search drive file names" style={{ flex: 1, fontSize: 13 }} />
+        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Words in the file or folder name, e.g. seismic joint"
+          aria-label="Search drive file and folder names" style={{ flex: 1, fontSize: 13 }} />
         <Btn small disabled={!words.length || loading} onClick={run}>{loading ? "Searching…" : "Search"}</Btn>
       </form>
       <div style={{ fontSize: 11, color: P.textDim, marginTop: 4 }}>
-        Searches the names of this project's files on the network drive, not folder names and not what is inside a file. Type at least 3 letters of one word. The list is refreshed from the drive a few times a day.
+        Searches the names of this project's files on the network drive and of the folders they are in, not what is inside a file. Type at least 3 letters of one word. A large project can take a few seconds. The list is refreshed from the drive a few times a day.
       </div>
       {error && <div style={{ fontSize: 12, color: P.red, marginTop: 8 }}>{error}</div>}
-      {rows && !rows.length && <div style={{ fontSize: 13, color: P.textDim, marginTop: 10 }}>No file name on the drive has "{asked}".</div>}
+      {rows && !rows.length && <div style={{ fontSize: 13, color: P.textDim, marginTop: 10 }}>No file or folder name on the drive has "{asked}".</div>}
       {rows && rows.length > 0 && (
         <div style={{ marginTop: 10 }}>
           <div style={{ fontSize: 12, color: P.textDim, marginBottom: 4 }}>
@@ -13655,6 +13656,15 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   const [genFiles, setGenFiles]   = React.useState(null); // null = looking; [] = none found
   const [genPicked, setGenPicked] = React.useState([]);   // keys, in the order ticked
   const [genNote, setGenNote]     = React.useState("");
+  // The review stamp on a submittal's page (responsePdf.js drawReviewStamp).
+  // The page and the corner are remembered per project in this browser: a
+  // contractor's cover sheet has the same layout on every submittal of a job.
+  const genStampKey = "pmsReviewStamp:" + (project.id || "");
+  const [genStamp, setGenStampState] = React.useState(() => {
+    try { const v = JSON.parse(localStorage.getItem(genStampKey) || "null"); if (v && typeof v === "object") return { on: v.on !== false, page: Math.max(1, Math.floor(Number(v.page) || 1)), place: String(v.place || "lower-right") }; } catch (_) { /* start from the default */ }
+    return { on: true, page: 1, place: "lower-right" };
+  });
+  const setGenStamp = patch => setGenStampState(cur => { const next = { ...cur, ...patch }; try { localStorage.setItem(genStampKey, JSON.stringify(next)); } catch (_) { /* not remembered */ } return next; });
   const [genResult, setGenResult] = React.useState(null); // { url, name }
 
   // Every field edit passes through the shared status rules (caStatus.js): a
@@ -14445,6 +14455,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const docx = await D.buildReturnDocx({ entity: proposalEntity(project), project, item: formRef.current, type, date: today, reviewer: responseReviewer(formRef.current), by, byTitle: issuerTitle(), logo: await fetchSettyLogoBytes() });
       const docxName = D.returnFileName(formRef.current, type, 1, today);
       let pdf = await responseDocPdf(docx, docxName);
+      let stampedOn = 0;
       if (picks.length) {
         const files = [];
         for (const p of picks) {
@@ -14461,7 +14472,14 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           files.push({ name: p.name, bytes });
         }
         setGenMsg("\u23f3 Putting " + (files.length === 1 ? "it" : "them") + " behind the cover page\u2026");
-        pdf = (await R.mergePdfs(await loadPdfLib(), pdf, files)).bytes;
+        // Submittals: Setty's review stamp on the contractor's page, the way
+        // the office adds it by hand. The comments stay on the cover form.
+        const wantStamp = !isRFI && genStamp.on;
+        if (wantStamp && !(R.RESPONSE_PDF_VERSION >= 2)) throw new Error("This tab has an older copy of part of the page, so the stamp cannot be drawn. Reload the page and try again.");
+        const merged = await R.mergePdfs(await loadPdfLib(), pdf, files, wantStamp
+          ? { stamp: { fields: { stamp: formRef.current.stamp, reviewer: responseReviewer(formRef.current), date: today }, page: genStamp.page, place: genStamp.place } } : undefined);
+        pdf = merged.bytes;
+        stampedOn = merged.stamped ? genStamp.page : 0;
       }
       const pdfName = docxName.replace(/\.docx$/, ".pdf");
       const folderUrl = formRef.current.spFolderUrl || "";
@@ -14488,10 +14506,11 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       const issued = window.CaStatus ? window.CaStatus.issuedStatus(type, cur.stamp) : (isRFI ? "Responded" : "Returned");
       const attached = picks.map(p => p.name);
       const next = { ...cur, status: issued, ...(isRFI ? { dateResponded: cur.dateResponded || today } : { dateReturned: cur.dateReturned || today }),
-        responseDoc: { at: new Date().toISOString(), by, fileName: outName, fileUrl: (sp && sp.fileUrl) || "", attached } };
+        responseDoc: { at: new Date().toISOString(), by, fileName: outName, fileUrl: (sp && sp.fileUrl) || "", attached, ...(stampedOn ? { stampPage: stampedOn } : {}) } };
       setForm(next); persist(next);
       setGenStatus(spError ? "error" : "done");
-      setGenMsg(caGenerateDoneMessage({ fileName: outName, where: issueGuide.where, isRFI, spSaved: !!sp, spError, drivePaths, status: next.status, attached }));
+      setGenMsg(caGenerateDoneMessage({ fileName: outName, where: issueGuide.where, isRFI, spSaved: !!sp, spError, drivePaths, status: next.status, attached })
+        + (stampedOn ? " The review stamp is on page " + stampedOn + " behind the cover: open the file and check it covers nothing." : (!isRFI && attached.length ? " No review stamp was added." : "")));
     } catch (e) { setGenStatus("error"); setGenMsg("\u2717 " + ((e && e.message) || e)); }
   }
 
@@ -15152,6 +15171,30 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                     onChange={e => { const list = Array.from(e.target.files || []); e.target.value = ""; addLocalPdfs(list); }} />
                 </label>
               </div>
+              {!isRFI && genPicked.length > 0 && (
+                <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                    <input type="checkbox" checked={genStamp.on} disabled={genStatus === "working"} onChange={e => setGenStamp({ on: e.target.checked })} />
+                    <b>Add the Setty review stamp</b>
+                  </label>
+                  {genStamp.on && (
+                    <>
+                      <label>on page{" "}
+                        <input type="number" min="1" step="1" value={genStamp.page} disabled={genStatus === "working"} aria-label="Page of the submittal to stamp"
+                          onChange={e => setGenStamp({ page: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} style={{ width: 56, fontSize: 12 }} />
+                        {" "}behind the cover,</label>
+                      <select value={genStamp.place} disabled={genStatus === "working"} aria-label="Where on the page" onChange={e => setGenStamp({ place: e.target.value })} style={{ fontSize: 12 }}>
+                        {window.ResponsePdf.STAMP_PLACES.map(k => <option key={k} value={k}>{window.ResponsePdf.STAMP_PLACE_LABELS[k]}</option>)}
+                      </select>
+                    </>
+                  )}
+                  {genStamp.on && (
+                    <div style={{ flex: "1 1 100%", color: P.textMuted, fontSize: 11.5 }}>
+                      A green box with "{String(form.stamp || "").toUpperCase()}", "Refer to the attached comment sheet by Setty." and the reviewer and date, drawn on the copy (the contractor's file is not changed). It covers what is under it, so open the result and check; change the page or corner and generate again if it is in the way. The choice is remembered for this project.
+                    </div>
+                  )}
+                </div>
+              )}
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
                 <Btn small onClick={generateResponseDoc} disabled={genStatus === "working" || genFiles === null}>
                   {genStatus === "working" ? "\u23f3 Generating\u2026" : genPicked.length ? "Generate with " + genPicked.length + " file" + (genPicked.length === 1 ? "" : "s") + " behind it" : "Generate the cover page only"}
@@ -16372,6 +16415,7 @@ function caListFilter(items, st, search, ctx) {
       case "returned":   if (r.status !== "Returned") return false; break;
       case "resub":      if (r.status !== "Resubmittal Required") return false; break;
       case "unreviewed": if (!isUnreviewedIntake(r)) return false; break;
+      case "ready":      if (!isAnswerReady(r, ctx.isRFI)) return false; break;
       case "dups":       if (!(ctx.dupMap && ctx.dupMap[r.id])) return false; break;
       default: break;
     }
@@ -16603,6 +16647,7 @@ function RFIsView({ project, onChange, staff, clients }) {
   const openCount     = rfis.filter(r => RFI_OPEN_STATUSES.includes(r.status)).length;
   const overdueCount  = rfis.filter(r => isOverdue(r)).length;
   const pendingSubCnt = rfis.filter(r => r.status === "Pending Sub Response").length;
+  const readyCnt      = rfis.filter(r => isAnswerReady(r, true)).length;
   const dupMap        = caRfiDuplicates(rfis);
   const dupCnt        = Object.keys(dupMap).length;
   const subLateCnt    = caSubLateCount(project, rfis);
@@ -16621,6 +16666,7 @@ function RFIsView({ project, onChange, staff, clients }) {
         <KpiBox label="Overdue" val={String(overdueCount)} color={overdueCount > 0 ? P.red : P.green} active={ls.quick === "overdue"} onClick={() => quick("overdue")} title="Show only these" />
         <KpiBox label="Pending Sub" val={String(pendingSubCnt)} color={pendingSubCnt > 0 ? P.yellow : P.textDim} active={ls.quick === "pendingSub"} onClick={() => quick("pendingSub")} title="Show only these" />
         <KpiBox label="Closed" val={String(rfis.filter(r => r.status === "Closed").length)} color={P.green} active={ls.quick === "closed"} onClick={() => quick("closed")} title="Show only these" />
+        <KpiBox label="Ready to issue" val={String(readyCnt)} color={readyCnt > 0 ? P.green : P.textDim} active={ls.quick === "ready"} onClick={() => quick("ready")} title="Answered by the engineer and waiting to be issued to the contractor. Show only these" />
         {rfis.some(isUnreviewedIntake) && <KpiBox label="Unreviewed" val={String(rfis.filter(isUnreviewedIntake).length)} color={P.yellow} active={ls.quick === "unreviewed"} onClick={() => quick("unreviewed")} title="Show only these" />}
         {dupCnt > 0 && <KpiBox label="Possible duplicates" val={String(dupCnt)} color={P.red} active={ls.quick === "dups"} onClick={() => quick("dups")} title="Show only these" />}
         {subLateCnt > 0 && <KpiBox label="Sub late" val={String(subLateCnt)} color={P.red} />}
@@ -16828,6 +16874,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
   const openCount    = subs.filter(s => SUB_OPEN_STATUSES.includes(s.status)).length;
   const overdueCount = subs.filter(s => isOverdue(s)).length;
   const pendingSubCnt= subs.filter(s => s.status === "Pending Sub Review").length;
+  const readyCnt     = subs.filter(s => isAnswerReady(s, false)).length;
   const subLateCnt   = caSubLateCount(project, subs);
   const staffList    = project.teamMembers || [];
   const listCtx      = { isRFI: false, staffList, myIds: caMyMemberIds(project) };
@@ -16844,6 +16891,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
         <KpiBox label="Pending Sub" val={String(pendingSubCnt)} color={pendingSubCnt > 0 ? P.yellow : P.textDim} active={ls.quick === "pendingSub"} onClick={() => quick("pendingSub")} title="Show only these" />
         <KpiBox label="Returned" val={String(subs.filter(s => s.status === "Returned").length)} color={P.green} active={ls.quick === "returned"} onClick={() => quick("returned")} title="Show only these" />
         <KpiBox label="Resubmittal Req." val={String(subs.filter(s => s.status === "Resubmittal Required").length)} color={P.red} active={ls.quick === "resub"} onClick={() => quick("resub")} title="Show only these" />
+        <KpiBox label="Ready to issue" val={String(readyCnt)} color={readyCnt > 0 ? P.green : P.textDim} active={ls.quick === "ready"} onClick={() => quick("ready")} title="Answered by the engineer and waiting to be issued to the contractor. Show only these" />
         {subs.some(isUnreviewedIntake) && <KpiBox label="Unreviewed" val={String(subs.filter(isUnreviewedIntake).length)} color={P.yellow} active={ls.quick === "unreviewed"} onClick={() => quick("unreviewed")} title="Show only these" />}
         {subLateCnt > 0 && <KpiBox label="Sub late" val={String(subLateCnt)} color={P.red} />}
       </div>
