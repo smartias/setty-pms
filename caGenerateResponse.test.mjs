@@ -48,6 +48,7 @@ test("no platform, or Setty's own client portal: the email stays the main button
 test("the guide names the button the job actually shows", () => {
   assert.match(H.caIssueGuide("Newforma", true).how, /Generate Response/);
   assert.match(H.caIssueGuide("Newforma", true).how, /An email alone does not close Newforma/);
+  assert.match(H.caIssueGuide("Newforma", false).how, /Stamp submittal PDF/);
   assert.match(H.caIssueGuide("Newforma", false).how, /Copy review stamp/);
   assert.match(H.caIssueGuide("Procore", true).how, /Reply in Procore/);
   assert.equal(H.caIssueGuide("Newforma?", true).where, "Newforma");
@@ -70,6 +71,7 @@ test("the message says where the PDF is and what is left to do", () => {
   assert.match(saved, /RFI Response\.pdf is saved in the item's SharePoint folder/);
   assert.doesNotMatch(saved, /Downloads|office drive/);
   assert.match(saved, /Then upload it in Newforma\. The original RFI and any sketches are not attached/);
+  assert.doesNotMatch(H.caGenerateDoneMessage({ ...base, isRFI: false, spSaved: true }), /original RFI/);
   assert.match(saved, /Marked Responded and saved\.$/);
 
   const drive = H.caGenerateDoneMessage({ ...base, drivePaths: ["N:\\SAP\\2024\\X\\RFI\\RFI-012"] });
@@ -96,7 +98,18 @@ test("the page wires the button to the rule and never drafts an email from it", 
   assert.match(g, /application\/pdf/);
   assert.doesNotMatch(g, /ensureItemSpFolder|ensureSpSubfolder/);
   // The SharePoint copy never replaces a file.
-  const s = html.slice(html.indexOf("async function saveResponsePdfToSp("), html.indexOf("async function generateResponseDoc()"));
+  const s = html.slice(html.indexOf("async function savePdfToItemSpFolder("), html.indexOf("async function itemSpFolder("));
+  assert.ok(s.length > 200);
   assert.match(s, /conflictBehavior=fail/);
   assert.doesNotMatch(s, /conflictBehavior=replace|ensureSpSubfolder/);
+});
+
+test("stamping a submittal makes a copy: it never writes over the contractor's file or creates a folder", () => {
+  const g = html.slice(html.indexOf("async function stampSubmittalPdf("), html.indexOf("  // Submittals on an outside platform: the review-box text"));
+  assert.ok(g.length > 500);
+  assert.match(g, /savePdfToItemSpFolder\(out\.bytes/);
+  assert.match(g, /stampedFileName\(name, today, rev\)/);
+  assert.doesNotMatch(g, /conflictBehavior|ensureSpSubfolder|ensureItemSpFolder|createOutlookDraft/);
+  assert.doesNotMatch(g, /graphFetch\("(PUT|PATCH|DELETE|POST)"/);
+  assert.match(html, /import \* as SubmittalStamp from "\.\/submittalStamp\.js";/);
 });

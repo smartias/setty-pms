@@ -322,9 +322,17 @@ browser (PMS pages) or from the connector (app permissions).
   `RFI-330 Response MMDDYYYY`. Return via Portal uses the same document. The
   original RFI and sketches are NOT attached: the person combines them by
   hand. A SUBMITTAL on an outside platform gets no document: the office
-  returns the contractor's own PDF with a review box on page 1, so the button
-  there is "Copy review stamp" (`caReviewStampText`), and the page does not
-  stamp a PDF.
+  returns the contractor's own PDF with a review box on page 1. "Stamp
+  submittal PDF" (`stampSubmittalPdf`; rules in `submittalStamp.js`,
+  `submittalStamp.test.mjs`) draws that box on a COPY and files it like the
+  RFI PDF (item's SharePoint folder, else a download), named `<original name>
+  Setty Reviewed M-D-YY.pdf`; the contractor's file is never written. It uses
+  pdf-lib, loaded on demand from jsdelivr with the address and hash in
+  `submittalStamp.js` (change both together); CI has no pdf-lib, so the test
+  covers the layout rules and a change to `stampPdf` itself needs a run
+  against real PDFs, rotated pages included. "Copy review stamp"
+  (`caReviewStampText`) is the fallback for a PDF that cannot be stamped
+  (password-protected, over 150 MB).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

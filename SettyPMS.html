@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v314-rfi-response-office-format";
+    window.__appVersion = "2026-12-23-pms-v315-stamp-submittal-pdf";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -165,6 +165,13 @@
 <script type="module">
   import * as PortalReturnDoc from "./portalReturnDoc.js";
   window.PortalReturnDoc = PortalReturnDoc;
+</script>
+<!-- The Setty review box drawn on a contractor's submittal PDF ("Stamp
+     submittal PDF" in the RFI / submittal window). Own block, same reason.
+     It loads pdf-lib from jsdelivr only when a PDF is stamped. -->
+<script type="module">
+  import * as SubmittalStamp from "./submittalStamp.js";
+  window.SubmittalStamp = SubmittalStamp;
 </script>
   <script>
     // Theme preference: "system" (default, follows the OS), "light" or "dark".
@@ -12329,7 +12336,7 @@ function AnswerReadyBadge({ item, isRFI }) {
 // office's practice, e.g. SAPX196006.00): no separate return document.
 function caIssueGuide(platform, isRFI) {
   const p = String(platform || "").replace(/\?$/, "");
-  const sub = where => "A submittal is returned on the contractor's own PDF: add the Setty review box to its first page (Copy review stamp gives the text), save it as \"<number> <title> Setty Reviewed <date>.pdf\" with the item's files, and upload it in " + where + ". Then set the status here to Returned (or Resubmittal Required). An email alone does not close " + where + ".";
+  const sub = where => "A submittal is returned on the contractor's own PDF: Stamp submittal PDF draws the Setty review box on its first page and files the stamped copy as \"<name> Setty Reviewed <date>.pdf\"; upload that in " + where + ". Copy review stamp gives the box text for a PDF that cannot be stamped here. An email alone does not close " + where + ".";
   if (p === "Procore") return isRFI
     ? { where: "Procore", how: "Reply in Procore: a reply to the Procore notification email, carrying the response, is logged by Procore as the RFI response. Generate Response makes the same answer as a PDF, if you need one to attach or file." }
     : { where: "Procore", how: sub("Procore") };
@@ -12379,7 +12386,7 @@ function caGenerateDoneMessage(r) {
     if (r.spError) m += " It was NOT saved to SharePoint (" + r.spError + "): save it in the item's SharePoint folder by hand.";
     else m += " This item has no SharePoint folder, so save it on the office drive: " + (paths.length ? paths[0] : "in the project's " + (r.isRFI ? "RFI" : "Submittal") + " folder, in a folder for this item") + ".";
   }
-  if (r.where && r.where !== "email") m += " Then upload it in " + r.where + ". The original RFI and any sketches are not attached: combine them into this PDF first if the response needs them.";
+  if (r.where && r.where !== "email") m += " Then upload it in " + r.where + "." + (r.isRFI ? " The original RFI and any sketches are not attached: combine them into this PDF first if the response needs them." : "");
   if (r.status) m += " Marked " + r.status + " and saved.";
   return m;
 }
@@ -13598,6 +13605,25 @@ function isProcoreRfi(project, item) {
 }
 // ── end REPLY IN PROCORE helpers ──
 
+// pdf-lib, fetched the first time a submittal PDF is stamped (address and
+// integrity hash live in submittalStamp.js, next to the code that uses it).
+let _pdfLibPromise = null;
+function loadPdfLib() {
+  if (window.PDFLib && window.PDFLib.PDFDocument) return Promise.resolve(window.PDFLib);
+  const S = window.SubmittalStamp;
+  if (!S) return Promise.reject(new Error("submittalStamp.js did not load. Reload the page and try again."));
+  if (!_pdfLibPromise) {
+    _pdfLibPromise = new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      el.src = S.PDF_LIB_URL; el.integrity = S.PDF_LIB_INTEGRITY; el.crossOrigin = "anonymous";
+      el.onload = () => (window.PDFLib && window.PDFLib.PDFDocument) ? resolve(window.PDFLib) : reject(new Error("The PDF library loaded but did not start."));
+      el.onerror = () => { _pdfLibPromise = null; reject(new Error("The PDF library could not be downloaded. Check your connection and try again.")); };
+      document.head.appendChild(el);
+    });
+  }
+  return _pdfLibPromise;
+}
+
 function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, autoAssignEmail }) {
   // Empty company fields open filled from the project (caWithCompanyDefaults);
   // that alone is not an unsaved change.
@@ -13633,6 +13659,13 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   // Generate Response / Return: the Word document for a job that runs on Procore, Newforma, ...
   const [genStatus, setGenStatus] = React.useState("idle"); // idle | working | done | error
   const [genMsg, setGenMsg]       = React.useState("");
+  // Stamp submittal PDF: the panel, the PDFs found for this item, and the result.
+  const [stampOpen, setStampOpen]     = React.useState(false);
+  const [stampFiles, setStampFiles]   = React.useState(null); // null = looking; [] = none found
+  const [stampNote, setStampNote]     = React.useState("");
+  const [stampCorner, setStampCorner] = React.useState("bottom-left");
+  const [stampBusy, setStampBusy]     = React.useState("");
+  const [stampResult, setStampResult] = React.useState(null); // { url, name }
 
   // Every field edit passes through the shared status rules (caStatus.js): a
   // status set by hand to Responded / Closed / Returned / Resubmittal Required
@@ -14322,15 +14355,13 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       catch (e) { window.settyReportError?.(e, "removing the temporary response document from OneDrive"); }
     }
   }
-  async function saveResponsePdfToSp(bytes, folderUrl, date) {
-    const D = window.PortalReturnDoc;
-    const b64 = btoa(unescape(encodeURIComponent(folderUrl))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
-    // graphFetch returns null on 404: a link SharePoint cannot resolve.
-    const it = await graphFetch("GET", "/shares/u!" + b64 + "/driveItem?$select=id,webUrl,folder,parentReference");
-    if (!it || !it.id || !it.folder || !(it.parentReference && it.parentReference.driveId)) throw new Error("the item's SharePoint folder link did not open; press Re-link next to it and try again");
+  // Save a PDF in the item's SharePoint folder. nameOf(rev) gives the file
+  // name for copy 1, 2, ...: an existing file is never replaced.
+  async function savePdfToItemSpFolder(bytes, folderUrl, nameOf) {
+    const it = await itemSpFolder(folderUrl);
     const base = "/drives/" + it.parentReference.driveId + "/items/" + it.id + ":/";
     for (let rev = 1; rev <= 9; rev++) {
-      const fileName = D.returnFileName(formRef.current, type, rev, date).replace(/\.docx$/, ".pdf");
+      const fileName = nameOf(rev);
       try {
         const r = await graphFetch("PUT", base + encodeURIComponent(fileName) + ":/content?@microsoft.graph.conflictBehavior=fail", bytes);
         if (r && r.id) return { fileName, fileUrl: r.webUrl || "" };
@@ -14342,6 +14373,107 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     }
     throw new Error("nine earlier copies already exist in that folder");
   }
+  // The item's SharePoint folder as Graph sees it, from its saved link.
+  async function itemSpFolder(folderUrl) {
+    const b64 = btoa(unescape(encodeURIComponent(folderUrl))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+    // graphFetch returns null on 404: a link SharePoint cannot resolve.
+    const it = await graphFetch("GET", "/shares/u!" + b64 + "/driveItem?$select=id,webUrl,folder,parentReference");
+    if (!it || !it.id || !it.folder || !(it.parentReference && it.parentReference.driveId)) throw new Error("the item's SharePoint folder link did not open; press Re-link next to it and try again");
+    return it;
+  }
+
+  // ── Stamp submittal PDF ──
+  // Draws the Setty review box (submittalStamp.js) on page 1 of the
+  // contractor's PDF and files the stamped COPY: in the item's SharePoint
+  // folder when it has one, else as a download to save on the office drive.
+  // The contractor's file is never changed. The PDFs offered are the ones in
+  // the item's SharePoint folder (and one level of subfolders) and in its
+  // folders on the office drive; any other PDF can be chosen from the computer.
+  async function findStampFiles() {
+    const found = [], notes = [];
+    const isPdf = n => /\.pdf$/i.test(n || "") && !/Setty Revi\w*d/i.test(n || "");
+    if (formRef.current.spFolderUrl) {
+      try {
+        const it = await itemSpFolder(formRef.current.spFolderUrl);
+        const d = it.parentReference.driveId;
+        const kids = async id => ((await graphFetch("GET", "/drives/" + d + "/items/" + id + "/children?$select=id,name,size,file,folder&$top=200")) || {}).value || [];
+        const top = await kids(it.id);
+        top.filter(k => k.file && isPdf(k.name)).forEach(k => found.push({ key: "sp:" + k.id, name: k.name, size: k.size, where: "SharePoint", src: "sp", driveId: d, itemId: k.id }));
+        for (const sub of top.filter(k => k.folder).slice(0, 8)) {
+          (await kids(sub.id)).filter(k => k.file && isPdf(k.name)).forEach(k => found.push({ key: "sp:" + k.id, name: k.name, size: k.size, where: "SharePoint / " + sub.name, src: "sp", driveId: d, itemId: k.id }));
+        }
+      } catch (e) { notes.push("SharePoint folder: " + String((e && e.message) || e)); }
+    }
+    try {
+      const rows = typeof window.caDriveFor === "function"
+        ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), "submittal", formRef.current.number) : [];
+      for (const r of rows.slice(0, 4)) {
+        const j = await driveBrowse(project.projectNumber, r.drive, r.folder);
+        (j.files || []).filter(f => isPdf(f.name) && f.url).forEach(f => found.push({ key: "drive:" + r.folder + "/" + f.name, name: f.name, size: f.size, where: window.caDriveName(r), src: "drive", url: f.url }));
+      }
+    } catch (e) { notes.push("Office drive: " + String((e && e.message) || e)); }
+    return { found, notes };
+  }
+  function openStampPanel() {
+    if (!form.stamp || form.stamp === "\u2014") { setGenStatus("error"); setGenMsg("\u2717 Pick a review stamp first."); return; }
+    if (!window.SubmittalStamp) { setGenStatus("error"); setGenMsg("\u2717 submittalStamp.js did not load. Reload the page and try again."); return; }
+    setGenMsg(""); setStampOpen(true); setStampFiles(null); setStampNote(""); setStampResult(null);
+    findStampFiles().then(r => { setStampFiles(r.found); setStampNote(r.notes.join(" ")); })
+      .catch(e => { setStampFiles([]); setStampNote(String((e && e.message) || e)); });
+  }
+  // source: one of stampFiles, or { src: "local", file } from the file chooser.
+  async function stampSubmittalPdf(source) {
+    const S = window.SubmittalStamp;
+    const name = source.src === "local" ? source.file.name : source.name;
+    setStampBusy(name); setStampResult(null); setGenStatus("working"); setGenMsg("\u23f3 Reading " + name + "\u2026");
+    try {
+      let bytes;
+      if (source.src === "local") bytes = new Uint8Array(await source.file.arrayBuffer());
+      else {
+        const res = source.src === "sp"
+          ? await fetch("https://graph.microsoft.com/v1.0/drives/" + source.driveId + "/items/" + source.itemId + "/content", { headers: { Authorization: "Bearer " + await getToken() } })
+          : await fetch(source.url);
+        if (!res.ok) throw new Error("the file could not be opened (" + res.status + ")");
+        bytes = new Uint8Array(await res.arrayBuffer());
+      }
+      setGenMsg("\u23f3 Stamping\u2026");
+      const PDFLib = await loadPdfLib();
+      const today = new Date().toISOString().slice(0, 10);
+      const reviewer = getCurrentUser();
+      const cur0 = formRef.current;
+      const notes = window.PortalReturnDoc ? window.PortalReturnDoc.htmlToText(cur0.comments) : String(cur0.comments || "").replace(/<[^>]+>/g, " ");
+      const out = await S.stampPdf(PDFLib, bytes, { date: today, stamp: cur0.stamp, notes, reviewer, corner: stampCorner });
+      const folderUrl = cur0.spFolderUrl || "";
+      let sp = null, spError = "", drivePaths = [];
+      if (folderUrl) {
+        setGenMsg("\u23f3 Saving the stamped copy in the SharePoint folder\u2026");
+        try { sp = await savePdfToItemSpFolder(out.bytes, folderUrl, rev => S.stampedFileName(name, today, rev)); }
+        catch (e) { spError = String((e && e.message) || e); window.settyReportError?.(e, "saving the stamped submittal PDF to SharePoint"); }
+      } else {
+        try {
+          const rows = typeof window.caDriveFor === "function" ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), "submittal", cur0.number) : [];
+          drivePaths = rows.map(r => window.caDrivePath(r)).filter(Boolean);
+        } catch (e) { drivePaths = []; }
+      }
+      const outName = (sp && sp.fileName) || S.stampedFileName(name, today, 1);
+      if (!sp) downloadBytes(out.bytes, outName, "application/pdf");
+      // A link to look at the result before it is uploaded anywhere.
+      setStampResult({ url: URL.createObjectURL(new Blob([out.bytes], { type: "application/pdf" })), name: outName });
+      // Same as the other issue buttons: the return now exists, so the item
+      // is Returned (or Resubmittal Required), dated and saved at once.
+      const cur = formRef.current;
+      const issued = window.CaStatus ? window.CaStatus.issuedStatus(type, cur.stamp) : "Returned";
+      const next = { ...cur, status: issued, dateReturned: cur.dateReturned || today,
+        stampedPdf: { at: new Date().toISOString(), by: reviewer, fileName: outName, fileUrl: (sp && sp.fileUrl) || "", from: name } };
+      setForm(next); persist(next);
+      setGenStatus(spError ? "error" : "done");
+      setGenMsg(caGenerateDoneMessage({ fileName: outName, where: issueGuide.where, isRFI: false, spSaved: !!sp, spError, drivePaths, status: next.status })
+        + (out.notesMoved ? " The notes were too long for the box: they are on a page added at the end." : "")
+        + " Open it and check the box does not cover anything; if it does, pick another corner and stamp again.");
+    } catch (e) { setGenStatus("error"); setGenMsg("\u2717 " + ((e && e.message) || e)); }
+    finally { setStampBusy(""); }
+  }
+
   // Submittals on an outside platform: the review-box text for the contractor's PDF.
   async function copyReviewStamp() {
     if (!form.stamp || form.stamp === "\u2014") { setGenStatus("error"); setGenMsg("\u2717 Pick a review stamp first."); return; }
@@ -14369,7 +14501,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       let sp = null, spError = "", drivePaths = [];
       if (folderUrl) {
         setGenMsg("\u23f3 Saving it in the SharePoint folder\u2026");
-        try { sp = await saveResponsePdfToSp(pdf, folderUrl, today); }
+        try { sp = await savePdfToItemSpFolder(pdf, folderUrl, rev => D.returnFileName(formRef.current, type, rev, today).replace(/\.docx$/, ".pdf")); }
         catch (e) { spError = String((e && e.message) || e); window.settyReportError?.(e, "saving the generated response PDF to SharePoint"); }
       } else {
         try {
@@ -14507,6 +14639,15 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               ? <>{": "}<a href={form.responseDoc.fileUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{form.responseDoc.fileName || "Open document"}</a></>
               : " (downloaded as " + (form.responseDoc.fileName || "a PDF") + "; not in SharePoint)"}
             {issueGuide.where !== "email" ? ". Posting it in " + issueGuide.where + " is done by hand." : "."}
+          </div>
+        )}
+        {form.stampedPdf && form.stampedPdf.at && (
+          <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
+            🖋 Stamped copy made {String(form.stampedPdf.at).slice(0, 10)}{form.stampedPdf.by ? " by " + form.stampedPdf.by : ""}
+            {form.stampedPdf.fileUrl
+              ? <>{": "}<a href={form.stampedPdf.fileUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{form.stampedPdf.fileName || "Open PDF"}</a></>
+              : " (downloaded as " + (form.stampedPdf.fileName || "a PDF") + "; not in SharePoint)"}
+            {issueGuide.where !== "email" ? ". Uploading it in " + issueGuide.where + " is done by hand." : "."}
           </div>
         )}
         {/* Waiting-for-Claude bar: the request was recorded and nothing has landed yet */}
@@ -14998,7 +15139,13 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               </Btn>
             )}
             {issueButtons.copyStamp && (
-              <Btn small variant="primary" onClick={copyReviewStamp}
+              <Btn small variant="primary" onClick={openStampPanel} disabled={!!stampBusy}
+                title={"Draws the Setty review box (review date, stamp, notes, reviewed by) on the first page of the contractor's PDF and files the stamped copy. The contractor's file is not changed. Nothing is sent. The item is marked Returned."}>
+                {"\ud83d\udd8b Stamp submittal PDF"}
+              </Btn>
+            )}
+            {issueButtons.copyStamp && (
+              <Btn small variant="ghost" onClick={copyReviewStamp}
                 title={"Copies the Setty review box (review date, stamp, notes, reviewed by) so you can paste it onto the first page of the contractor's PDF, the way returned submittals are filed. Nothing is sent and the status is not changed."}>
                 {"\ud83d\udccb Copy review stamp"}
               </Btn>
@@ -15022,6 +15169,47 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           )}
           {portalReturnMsg && (
             <span role="status" style={{ fontSize: 11, color: portalReturnStatus === "done" ? P.green : portalReturnStatus === "error" ? P.red : P.textDim, fontWeight: 500 }}>{portalReturnMsg}</span>
+          )}
+          {stampOpen && (
+            <div style={{ flex: "1 1 100%", border: "1px solid " + P.border, borderRadius: 8, padding: "10px 12px", background: P.bg, fontSize: 12.5 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+                <b>Stamp which PDF?</b>
+                <label style={{ fontSize: 11.5, color: P.textMuted }}>Box position{" "}
+                  <select value={stampCorner} onChange={e => setStampCorner(e.target.value)} disabled={!!stampBusy} style={{ fontSize: 11.5 }}>
+                    <option value="bottom-left">Bottom left</option>
+                    <option value="bottom-right">Bottom right</option>
+                    <option value="top-left">Top left</option>
+                    <option value="top-right">Top right</option>
+                  </select>
+                </label>
+                <span style={{ flex: 1 }} />
+                <Btn small variant="ghost" onClick={() => setStampOpen(false)} disabled={!!stampBusy}>Close</Btn>
+              </div>
+              <div style={{ color: P.textMuted, fontSize: 11.5, marginBottom: 8 }}>
+                The box says "Setty Review: {String(form.stamp || "").toUpperCase()}." with today's date, the review comments as its notes and your name. It goes on page 1 of a copy; the contractor's file is not changed.
+              </div>
+              {stampFiles === null && <div style={{ color: P.textDim }}>{"\u23f3 Looking for this submittal's PDFs\u2026"}</div>}
+              {stampFiles && stampFiles.length === 0 && <div style={{ color: P.textDim }}>No PDF found in this item's SharePoint folder or its folder on the office drive. Choose the file from your computer.</div>}
+              {stampFiles && stampFiles.map(f => (
+                <div key={f.key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0" }}>
+                  <Btn small onClick={() => stampSubmittalPdf(f)} disabled={!!stampBusy}>{stampBusy === f.name ? "\u23f3" : "Stamp"}</Btn>
+                  <span style={{ wordBreak: "break-all" }}>{f.name}</span>
+                  <span style={{ color: P.textDim, fontSize: 11, whiteSpace: "nowrap" }}>{f.where}{f.size ? " \u00b7 " + (f.size / 1048576).toFixed(1) + " MB" : ""}</span>
+                </div>
+              ))}
+              {stampNote && <div style={{ color: P.textDim, fontSize: 11, marginTop: 4 }}>Could not list everything. {stampNote}</div>}
+              <div style={{ marginTop: 8 }}>
+                <label style={{ fontSize: 11.5, color: P.textMuted }}>Or a PDF from your computer or the office drive:{" "}
+                  <input type="file" accept="application/pdf,.pdf" disabled={!!stampBusy}
+                    onChange={e => { const file = e.target.files && e.target.files[0]; e.target.value = ""; if (file) stampSubmittalPdf({ src: "local", file }); }} />
+                </label>
+              </div>
+              {stampResult && (
+                <div style={{ marginTop: 8 }}>
+                  <a href={stampResult.url} target="_blank" rel="noreferrer" style={{ color: P.accentLight, fontWeight: 600 }}>Open the stamped PDF to check it ↗</a>
+                </div>
+              )}
+            </div>
           )}
           {genMsg && (
             <span role="status" style={{ flex: "1 1 100%", fontSize: 11.5, color: genStatus === "done" ? P.green : genStatus === "error" ? P.red : P.textDim, fontWeight: 500 }}>{genMsg}</span>
