@@ -665,6 +665,15 @@ browser (PMS pages) or from the connector (app permissions).
   responses as `text/plain` in a CSP sandbox, so the browser shows raw source.
   Put the page in the repo (`Unsubscribe.html`) and have it call the function
   for JSON (`unsubscribe`; `?health=1` reports its `BUILD`).
+- The connector's two portfolio reads (`getProjectsUnfiltered`,
+  `loadProjectRefs`) go through `pms_projects_slim()` and `pms_project_refs()`
+  (migration 20261223140000), which unpack each project document once: 54 ms
+  against 854 ms for the same fields as `project->>x` per field. A new field
+  goes in the function AND in `SLIM` (`projectsSlimRead.test.mjs`). Most tool
+  calls land on a cold isolate and run both reads, so never add a per-field
+  read of every project document to the connector: on 2026-12-23 several
+  Claude reviews at once ran the old read 468 times in ten minutes, the
+  database restarted and PMS saves failed while it did.
 - Do NOT edit `BUILD` in `pms-mcp/index.ts`. Since 2026-11-25 it names itself
   from the deployment (`deploy-<n>`, `buildLabel.ts`), because a hand-bumped
   string made every two changes in flight conflict on that one line. To tell

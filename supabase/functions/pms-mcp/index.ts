@@ -427,6 +427,21 @@ async function sbGetAll(path: string): Promise<any[]> {
   return out;
 }
 
+// A portfolio read through its database function, which unpacks each project
+// document once (migration 20261223140000: 54 ms against 854 ms for the same
+// fields as `project->>x` per field). The functions return the same column
+// names as the PostgREST aliases in `fallback`, which is used only when the
+// function is not there (PGRST202 / 404: a database the migration has not
+// reached). Any other failure is the database's and is not retried the slow way.
+async function sbGetAllRpcOr(fn: string, fallback: string): Promise<any[]> {
+  try {
+    return await sbGetAll(`rpc/${fn}?order=pid.asc`);
+  } catch (e) {
+    if (!/PGRST202|\b404\b|Could not find the function/i.test(String((e as any)?.message ?? e))) throw e;
+    return sbGetAll(fallback);
+  }
+}
+
 // Every portfolio-wide tool flows through here, so projects.view hiding lives
 // here once instead of in 20 handlers. The cache holds the UNFILTERED list
 // (it is shared across callers with different caps); filtering happens per
@@ -488,7 +503,7 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     // they are small next to rfis/submittals and nothing like emails[].
     "milestones:project->milestones,rfis:project->rfis,submittals:project->submittals,notes:project->notes," +
     "changeOrders:project->changeOrders";
-  const rows = await sbGetAll("pms_projects?select=" + SLIM + "&order=id.asc");
+  const rows = await sbGetAllRpcOr("pms_projects_slim", "pms_projects?select=" + SLIM + "&order=id.asc");
   const data = rows.map((r: any) => withSearchExtras({
     id: r.pid, name: r.name, projectNumber: r.projectNumber, status: r.status,
     owner: r.owner, archived: r.archived === true,
@@ -648,7 +663,7 @@ function loadProjectRefs(maxAgeMs: number): Promise<any[]> {
   if (_projectRefs && now - _projectRefs.at < maxAgeMs) return _projectRefs.rows;
   const entry = {
     at: now,
-    rows: sbGetAll("pms_projects?select=pid:project->>id,pn:project->>projectNumber,nm:project->>name,team&order=id.asc"),
+    rows: sbGetAllRpcOr("pms_project_refs", "pms_projects?select=pid:project->>id,pn:project->>projectNumber,nm:project->>name,team&order=id.asc"),
   };
   _projectRefs = entry;
   // A failed read is not kept: the next call tries again.
