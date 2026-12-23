@@ -9,6 +9,7 @@ import {
   caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
   listPacketFiles, PacketListingDenied, isPacketDocument, issuedReturnName, pickIssuedReturns,
   threadQuery, pickThreadEmails, pickThreadItems, sheetLevelKey, sheetAreaKey, sheetAreaKeys, crossDisciplineSheets,
+  isOpenItemsLogName, openItemsLogStamp, pickOpenItemsLog,
 } from "./caReviewPacket.ts";
 
 const here = new URL("./", import.meta.url);
@@ -630,4 +631,72 @@ test("a plan that covers several wings is kept when one of them is the item's", 
   const current = new Map([S("E211", "GROUND FLOOR PLAN - EAST WING & WEST WING - ELECTRICAL POWER"), S("P116", "GROUND FLOOR PLAN - EAST WING - PLUMBING")]);
   const got = crossDisciplineSheets([{ sheet: "M216", title: "GROUND FLOOR PLAN - WEST WING - HVAC" }], current, "Mechanical", "SAPX1");
   assert.deepEqual(got.map((r) => r.sheet), ["E211"]);
+});
+
+// ── The open items & design assumptions log ──
+const OL = (name, folder_path, modified_at, extra = {}) => ({ item_id: "id|" + folder_path + "/" + name, name, folder_path, modified_at, size_bytes: 30000, ...extra });
+
+test("an open items log is a workbook named like one", () => {
+  for (const yes of ["SAPX256011.00_OpenItems_Log_Issue01_2026-12-15.xlsx", "SAPX266031.00 Vestacy Design Open Items Log 2026-12-10REv2.xlsx", "260415_BWI 134 Open Items Log.xlsx", "Design Assumptions Log.xlsm", "Open Item List.xls"])
+    assert.equal(isOpenItemsLogName(yes), true, yes);
+  for (const no of ["Design Assumptions.docx", "Open Items Log.pdf", "~$Open Items Log.xlsx", "Load inputs and assumption.docx", "Equipment Matrix.xlsx", "", null])
+    assert.equal(isOpenItemsLogName(no), false, String(no));
+  assert.deepEqual(openItemsLogStamp("SAPX256011.00_OpenItems_Log_Issue01_2026-12-15.xlsx"), { issue: 1, date: "2026-12-15", rev: 0 });
+  assert.deepEqual(openItemsLogStamp("SAPX266031.00_OpenItems_Log_2026-12-15Rev3.xlsx"), { issue: 0, date: "2026-12-15", rev: 3 });
+  assert.deepEqual(openItemsLogStamp("X Open Items Log 2026-12-10REv2.xlsx"), { issue: 0, date: "2026-12-10", rev: 2 });
+  assert.deepEqual(openItemsLogStamp("260415_BWI 134 Open Items Log.xlsx"), { issue: 0, date: "2026-04-15", rev: 0 });
+  assert.deepEqual(openItemsLogStamp("Open Items Log.xlsx"), { issue: 0, date: "", rev: 0 });
+  assert.deepEqual(openItemsLogStamp("OpenItems_Log_2026-12-15_Rev2.xlsx"), { issue: 0, date: "2026-12-15", rev: 2 });
+  assert.equal(openItemsLogStamp("Open Items Log Revision 4.xlsx").rev, 4);
+  assert.equal(openItemsLogStamp("Prev1 Open Items Log.xlsx").rev, 0, "a word that ends in rev is not a revision");
+  // Same date, the newer revision wins even when the older file was touched later.
+  assert.equal(pickOpenItemsLog([
+    { item_id: "a", name: "OpenItems_Log_2026-12-15_Rev1.xlsx", folder_path: "PM", modified_at: "2026-12-20T00:00:00Z" },
+    { item_id: "b", name: "OpenItems_Log_2026-12-15_Rev2.xlsx", folder_path: "PM", modified_at: "2026-12-16T00:00:00Z" },
+  ]).log.itemId, "b");
+});
+
+test("the latest open items log: issue, then date, then revision, the project's own copy before an emailed one", () => {
+  // The names on file for one project on 2026-12-23.
+  const rows = [
+    OL("SAPX266031.00 Vestacy Design Open Items Log 2026-12-08 Rev1.xlsx", "01 Project Management", "2026-12-08T10:00:00Z"),
+    OL("SAPX266031.00 Vestacy Design Open Items Log 2026-12-08 Rev1.xlsx", "Emails/2026-12-10 coordination", "2026-12-10T10:00:00Z"),
+    OL("SAPX266031.00 Vestacy Design Open Items Log 2026-12-10REv2.xlsx", "01 Project Management", "2026-12-10T12:00:00Z"),
+    OL("SAPX266031.00_OpenItems_Log_2026-12-15Rev3.xlsx", "01 Project Management", "2026-12-15T09:00:00Z", { web_url: "https://sp/log" }),
+    OL("Updated Equipment Matrix.xlsx", "1-SAPX266031.00_INCOMING/2026-12-10_Updated Equipment Matrix", "2026-12-20T09:00:00Z"),
+  ];
+  const got = pickOpenItemsLog(rows);
+  assert.equal(got.log.filename, "SAPX266031.00_OpenItems_Log_2026-12-15Rev3.xlsx");
+  assert.deepEqual([got.log.revision, got.log.dated, got.log.webUrl, got.others], [3, "2026-12-15", "https://sp/log", 2]);
+  // An issue number outranks a later date on an un-numbered file; the same file twice prefers the project folder.
+  assert.equal(pickOpenItemsLog([OL("Open Items Log 2026-12-20.xlsx", "PM", "2026-12-20T00:00:00Z"), OL("OpenItems_Log_Issue02_2026-12-01.xlsx", "PM", "2026-12-01T00:00:00Z")]).log.issue, 2);
+  assert.equal(pickOpenItemsLog([OL("Open Items Log.xlsx", "Emails/2026-12-01 x", "2026-12-01T00:00:00Z"), OL("Open Items Log.xlsx", "01 Project Management", "2026-12-01T00:00:00Z")]).log.folder, "01 Project Management");
+  assert.equal(pickOpenItemsLog([OL("Equipment Matrix.xlsx", "PM", "2026-12-01T00:00:00Z")]), null);
+  assert.equal(pickOpenItemsLog(null), null);
+});
+
+test("packet: the open items & assumptions log rides in the project thread, and an unreadable one is a gap", async () => {
+  const rows = [OL("SAPX1_OpenItems_Log_Issue02_2026-12-15.xlsx", "01 Project Management", "2026-12-15T09:00:00Z"), OL("SAPX1_OpenItems_Log_Issue01_2026-11-01.xlsx", "01 Project Management", "2026-11-01T09:00:00Z")];
+  const read = [];
+  const d = { ...deps().d, openItemsLogRows: async () => rows,
+    openItemsLogText: async (log) => { read.push(log.filename); return { text: "# Sheet: Log\nr5| 12,Assumed 480V service is existing to remain,Open\n" + "x".repeat(9000), truncated: false }; } };
+  const p = await buildCaReviewPacket(d, ARGS);
+  const log = p.projectThread.openItemsLog;
+  assert.deepEqual(read, ["SAPX1_OpenItems_Log_Issue02_2026-12-15.xlsx"]);
+  assert.deepEqual([log.issue, log.dated, log.otherVersions], [2, "2026-12-15", 1]);
+  assert.match(log.text, /Assumed 480V service/);
+  assert.ok(log.text.length < PACKET_LIMITS.openItemsLogChars + 200);
+  assert.match(log.partial, /read_document/);
+  assert.match(log.note, /contradicts a stated assumption/);
+  assert.equal("size" in log, false);
+  assert.ok(p.coverage.included.some((x) => /the open items & assumptions log/.test(x)));
+  const bad = await buildCaReviewPacket({ ...d, openItemsLogText: async () => { throw new Error("not a zip"); } }, ARGS);
+  assert.equal(bad.projectThread.openItemsLog.textError, "not a zip");
+  assert.ok(bad.coverage.gaps.some((g) => /open items log ".*Issue02.*" was found but could not be read \(not a zip\)/.test(g)));
+  const none = await buildCaReviewPacket({ ...deps().d, openItemsLogRows: async () => [] }, ARGS);
+  assert.equal(none.projectThread, undefined, "no log is not a gap: most construction-phase projects have none");
+  const src = readFileSync(new URL("index.ts", here), "utf8");
+  const q = src.slice(src.indexOf("openItemsLogRows: async"), src.indexOf("openItemsLogText: async"));
+  assert.match(q, /project_prefix=eq\./, "this project's files only");
+  assert.match(q, /deleted_at=is\.null/);
 });

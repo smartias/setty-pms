@@ -51,6 +51,7 @@ export const PACKET_LIMITS = {
   threadEmails: 5,         // filed emails on this project that match the item by meaning
   threadItems: 5,          // other log items on this project that match by meaning
   threadSheets: 6,         // other disciplines' sheets for the same level
+  openItemsLogChars: 7000, // of the project's Open Items & Design Assumptions Log
   ledgerRows: 10,
 };
 
@@ -395,6 +396,56 @@ export function crossDisciplineSheets(matched: any[], current: Map<string, any>,
   }
   return rows.sort((a, b) => a.score - b.score || String(a.row.sheet).localeCompare(String(b.row.sheet))).slice(0, limit).map((x) => x.row);
 }
+// The project's Open Items & Design Assumptions Log: one workbook per project,
+// re-issued with each submission and renamed by hand ("..._OpenItems_Log_
+// Issue01_2026-12-15.xlsx", "... Open Items Log 2026-12-10REv2.xlsx",
+// "260415_BWI 134 Open Items Log.xlsx"). It is the written record of what the
+// design assumed and what it was waiting on, which is exactly what a submittal
+// or an RFI answer can quietly contradict (the user, 2026-12-23).
+// A workbook only: "Design Assumptions.docx" in a calc folder is a different
+// thing (load inputs), and a PDF is a printed copy of a log already found.
+export function isOpenItemsLogName(name: unknown): boolean {
+  const n = String(name || "");
+  return /\.xls[xm]?$/i.test(n) && !/^~\$/.test(n) && (/open[\s_-]*items?/i.test(n) || /assumptions?[\s_-]*log/i.test(n));
+}
+// What the name says about how new it is: the issue number, a date (ISO, or
+// the YYMMDD the regional offices lead with) and the revision.
+export function openItemsLogStamp(name: unknown): { issue: number; date: string; rev: number } {
+  const n = String(name || "");
+  const issue = +((/issue[\s_-]*(\d{1,3})/i.exec(n) || [])[1] || 0);
+  // "Rev3", "_Rev2", "15Rev3", "REv2", "Revision 4": anything but a letter may come before it ("_" is a word character, so \b would miss "_Rev2").
+  const rev = +((/(?:^|[^a-z])rev(?:ision)?[\s._-]*(\d{1,3})/i.exec(n) || [])[1] || 0);
+  let date = "";
+  let m = /(20\d{2})[-_.](\d{2})[-_.](\d{2})/.exec(n);
+  if (m) date = `${m[1]}-${m[2]}-${m[3]}`;
+  else if ((m = /^(\d{2})(\d{2})(\d{2})[\s_-]/.exec(n)) && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) date = `20${m[1]}-${m[2]}-${m[3]}`;
+  return { issue, date, rev };
+}
+// rows: file-index rows of the project {item_id, name, folder_path, modified_at,
+// size_bytes, web_url}. The latest log: highest issue, then the newest date
+// (in the name, else the file's), then the highest revision; a copy filed
+// under the project's own folders before one attached to an email.
+export function pickOpenItemsLog(rows: any[]): { log: any; others: number } | null {
+  const cands = (Array.isArray(rows) ? rows : []).filter((r) => r?.item_id && isOpenItemsLogName(r.name)).map((r) => {
+    const st = openItemsLogStamp(r.name);
+    return { r, st, date: st.date || String(r.modified_at || "").slice(0, 10), copy: /(^|\/)(emails?|incoming|[^\/]*_incoming)(\/|$)/i.test(String(r.folder_path || "")) ? 1 : 0 };
+  });
+  if (!cands.length) return null;
+  cands.sort((a, b) => b.st.issue - a.st.issue || b.date.localeCompare(a.date) || b.st.rev - a.st.rev || a.copy - b.copy ||
+    String(b.r.modified_at || "").localeCompare(String(a.r.modified_at || "")));
+  const { r, st, date } = cands[0];
+  return {
+    log: { filename: String(r.name), folder: String(r.folder_path || "") || null, itemId: String(r.item_id), ...(r.web_url ? { webUrl: r.web_url } : {}),
+      ...(st.issue ? { issue: st.issue } : {}), ...(st.rev ? { revision: st.rev } : {}), dated: date || null, size: r.size_bytes ?? null },
+    others: new Set(cands.slice(1).map((c) => String(c.r.name).toLowerCase())).size,
+  };
+}
+export const OPEN_ITEMS_LOG_NOTE =
+  "The project's Open Items & Design Assumptions Log, the newest copy by its name: what the design ASSUMED and what it was still waiting on. " +
+  "Check this item against it. A submittal or an answer that contradicts a stated assumption, or that settles an open item, is worth a line in the " +
+  "internal notes naming the log row (its r-number), and a red flag when it changes a size, a load or a scope. An open item this item depends on " +
+  "is not settled by this review: say it is open. Read-only: never edit, re-issue or renumber the log. Internal: do not quote it to the contractor.";
+
 export const PROJECT_THREAD_NOTE =
   "What this project already holds on the subject. Emails and items are matched by MEANING, so read one before relying on it " +
   "(read_email {recordId}, read_rfi_submittal); a row with keywordHit:false shares none of the item's words. " +
@@ -659,6 +710,10 @@ export interface PacketDeps {
   // caRowToItem give them.
   // `errors` names a search that failed (the other one's rows still count).
   thread?: (query: string) => Promise<{ emails: any[]; items: any[]; errors?: string[] }>;
+  // The project's workbooks that could be its Open Items & Design Assumptions
+  // Log (pickOpenItemsLog chooses the latest), and one's rows as text.
+  openItemsLogRows?: () => Promise<any[]>;
+  openItemsLogText?: (log: any) => Promise<FileText>;
   issuedReturnRows?: (section: string) => Promise<any[]>;
   issuedReturnText?: (row: any) => Promise<FileText>;
 }
@@ -914,13 +969,37 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
         items = pickThreadItems(t.items, { type: a.type, number: String(a.item?.number || ""), related, limit: L.threadItems });
       } catch (e) { gaps.push("This project's emails and other log items on the same subject could not be searched: " + msg(e)); }
     }
-    if (emails.length || items.length || otherSheets.length) {
+    let openItemsLog: any = null;
+    if (deps.openItemsLogRows) {
+      try {
+        const pick = pickOpenItemsLog(await deps.openItemsLogRows());
+        if (pick) {
+          const { size: _size, ...log } = pick.log;
+          openItemsLog = { ...log, ...(pick.others ? { otherVersions: pick.others } : {}) };
+          if (deps.openItemsLogText) {
+            try {
+              const t = await deps.openItemsLogText(pick.log);
+              if (t.error) openItemsLog.textError = t.error;
+              else if (t.text) {
+                const clip = clipToBudget(t.text, L.openItemsLogChars, L.openItemsLogChars);
+                openItemsLog.text = clip.text;
+                if (clip.truncated || t.truncated) openItemsLog.partial = "Not the whole log: read_document {itemId} reads the rest, by sheet and row.";
+              } else openItemsLog.textError = t.note || "the workbook gave no rows";
+            } catch (e) { openItemsLog.textError = msg(e); }
+            if (openItemsLog.textError) gaps.push(`The open items log "${log.filename}" was found but could not be read (${openItemsLog.textError}): read_document {itemId} it before saying the log was checked.`);
+          }
+          openItemsLog.note = OPEN_ITEMS_LOG_NOTE;
+        }
+      } catch (e) { gaps.push("The project's open items log could not be looked up: " + msg(e)); }
+    }
+    if (emails.length || items.length || otherSheets.length || openItemsLog) {
       projectThread = {
         ...(emails.length ? { emails } : {}), ...(items.length ? { items } : {}),
         ...(otherSheets.length ? { otherDisciplineSheets: otherSheets } : {}),
+        ...(openItemsLog ? { openItemsLog } : {}),
         note: PROJECT_THREAD_NOTE,
       };
-      included.push("project thread (" + [emails.length && `${emails.length} email(s)`, items.length && `${items.length} similar item(s)`, otherSheets.length && `${otherSheets.length} other-discipline sheet(s)`].filter(Boolean).join(", ") + ")");
+      included.push("project thread (" + [emails.length && `${emails.length} email(s)`, items.length && `${items.length} similar item(s)`, otherSheets.length && `${otherSheets.length} other-discipline sheet(s)`, openItemsLog && "the open items & assumptions log"].filter(Boolean).join(", ") + ")");
     }
   }
 

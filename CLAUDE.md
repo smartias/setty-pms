@@ -390,6 +390,13 @@ browser (PMS pages) or from the connector (app permissions).
   the ONE project per packet: do not widen it firm-wide or add a search per
   sheet (the 2026-12-23 overload). It is internal context: the note says never
   to quote an email to the contractor.
+- `projectThread.openItemsLog` is the project's Open Items & Design
+  Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
+  WORKBOOK named like one, read with the same reader as `read_document`. On
+  2026-12-23 only about ten projects had one (20 workbooks), all in design, so
+  on most construction jobs the section is absent and that is not a gap. Do
+  not match Word or PDF files by the word "assumptions": those are calc inputs
+  and printed copies. Read-only, like the QA review's Step 1c.
 - The submittal review packet also carries `issuedPrecedent`: returns Setty
   issued on OTHER projects for the same spec section, found on the office
   drive by file name (`issuedReturnName`, `pickIssuedReturns` in
