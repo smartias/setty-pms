@@ -166,8 +166,11 @@ browser (PMS pages) or from the connector (app permissions).
   live: the index holds no pictures, so it cannot count them). Both come from
   `pms_drive_folder_summary` (migration 20261222120000).
   "🔎 Search drive files" in the project header searches one project's drive
-  files by FILE NAME (`pms_project_drive_search`, migration 20261222110000;
-  folder names are not searched because only `name` has a trigram index) and
+  files by file name and, since 2026-12-23, by the names of the folders on a
+  file's path (`pms_project_drive_search`, migration 20261223120000: each word
+  in `name` or `folder_path`). That reads all of one project's drive rows,
+  1.5 to 3.4 s on the five largest projects against the 8 s limit: do not add
+  a third column or a join to it without timing it as `authenticated`. It
   opens a hit through the same drive-browse route.
   The Field Photos page's "Pictures on the office drive"
   (`openDrivePhotos`, rules in `drivePhotoImport.js`, `?v=` bumped with

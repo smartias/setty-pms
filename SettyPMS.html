@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v318-response-by-staff-title";
+    window.__appVersion = "2026-12-23-pms-v319-drive-search-folder-names";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12792,11 +12792,12 @@ function DriveFolderFiles({ projectNumber, drive, folder, startOpen, previews, p
     </div>
   );
 }
-// Ghost rows, part 5: search one project's drive files by file name. The
+// Ghost rows, part 5: search one project's drive files by file or folder name. The
 // database function pms_project_drive_search reads the connector's file index
 // (refreshed from the drive a few times a day) and returns the newest 61
 // matches; opening one lists its folder through driveBrowse for a fresh link.
-// File names only: a folder name such as "RFI-327" is not searched.
+// Each word must be in the file name or in a folder name on its path, so
+// "RFI-327" finds the files inside a folder of that name.
 function DriveFileSearch({ projectNumber }) {
   const [q, setQ] = useState("");
   const [asked, setAsked] = useState("");
@@ -12850,15 +12851,15 @@ function DriveFileSearch({ projectNumber }) {
   return (
     <div>
       <form onSubmit={e => { e.preventDefault(); run(); }} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Words in the file name, e.g. seismic joint"
-          aria-label="Search drive file names" style={{ flex: 1, fontSize: 13 }} />
+        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Words in the file or folder name, e.g. seismic joint"
+          aria-label="Search drive file and folder names" style={{ flex: 1, fontSize: 13 }} />
         <Btn small disabled={!words.length || loading} onClick={run}>{loading ? "Searching…" : "Search"}</Btn>
       </form>
       <div style={{ fontSize: 11, color: P.textDim, marginTop: 4 }}>
-        Searches the names of this project's files on the network drive, not folder names and not what is inside a file. Type at least 3 letters of one word. The list is refreshed from the drive a few times a day.
+        Searches the names of this project's files on the network drive and of the folders they are in, not what is inside a file. Type at least 3 letters of one word. A large project can take a few seconds. The list is refreshed from the drive a few times a day.
       </div>
       {error && <div style={{ fontSize: 12, color: P.red, marginTop: 8 }}>{error}</div>}
-      {rows && !rows.length && <div style={{ fontSize: 13, color: P.textDim, marginTop: 10 }}>No file name on the drive has "{asked}".</div>}
+      {rows && !rows.length && <div style={{ fontSize: 13, color: P.textDim, marginTop: 10 }}>No file or folder name on the drive has "{asked}".</div>}
       {rows && rows.length > 0 && (
         <div style={{ marginTop: 10 }}>
           <div style={{ fontSize: 12, color: P.textDim, marginBottom: 4 }}>

@@ -261,6 +261,21 @@ test("the search migration uses the same word rule as caDriveSearchWords", () =>
   assert.match(sql, /revoke all on function public\.pms_project_drive_search\(text, text\) from public, anon/);
 });
 
+test("the drive search matches a word in the file name or in a folder on its path", () => {
+  const sql = fs.readFileSync(new URL("./supabase/migrations/20261223120000_pms_project_drive_search_folders.sql", import.meta.url), "utf8");
+  assert.match(sql, /\(d\.name ilike %L or d\.folder_path ilike %L\)/, "each word: name or folder");
+  assert.doesNotMatch(sql, /and d\.name ilike %L/, "no name-only clause left");
+  assert.match(sql, /length\(t\.x\) >= 2/);
+  assert.match(sql, /limit 5\b/);
+  assert.match(sql, /length\(u\.x\) >= 3/);
+  assert.match(sql, /pms_project_drive_number\(p_project_number\)/, "still follows the project's drive folder number");
+  assert.match(sql, /pms_project_drive_filter\(p_project_number\)/, "still honours 'show only folders containing'");
+  assert.match(sql, /limit 61\b/);
+  assert.match(sql, /revoke all on function public\.pms_project_drive_search\(text, text\) from public, anon/);
+  const page = fs.readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /not folder names/, "the page no longer says folder names are not searched");
+});
+
 test("transmittal.html loads the same caDriveGhost.js version and can copy a drive folder", () => {
   const tx = fs.readFileSync(new URL("./transmittal.html", import.meta.url), "utf8");
   const m = tx.match(/<script src="caDriveGhost\.js\?v=([^"]+)"><\/script>/);
