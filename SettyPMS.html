@@ -16373,6 +16373,7 @@ function caListFilter(items, st, search, ctx) {
       case "returned":   if (r.status !== "Returned") return false; break;
       case "resub":      if (r.status !== "Resubmittal Required") return false; break;
       case "unreviewed": if (!isUnreviewedIntake(r)) return false; break;
+      case "ready":      if (!isAnswerReady(r, ctx.isRFI)) return false; break;
       case "dups":       if (!(ctx.dupMap && ctx.dupMap[r.id])) return false; break;
       default: break;
     }
@@ -16604,6 +16605,7 @@ function RFIsView({ project, onChange, staff, clients }) {
   const openCount     = rfis.filter(r => RFI_OPEN_STATUSES.includes(r.status)).length;
   const overdueCount  = rfis.filter(r => isOverdue(r)).length;
   const pendingSubCnt = rfis.filter(r => r.status === "Pending Sub Response").length;
+  const readyCnt      = rfis.filter(r => isAnswerReady(r, true)).length;
   const dupMap        = caRfiDuplicates(rfis);
   const dupCnt        = Object.keys(dupMap).length;
   const subLateCnt    = caSubLateCount(project, rfis);
@@ -16622,6 +16624,7 @@ function RFIsView({ project, onChange, staff, clients }) {
         <KpiBox label="Overdue" val={String(overdueCount)} color={overdueCount > 0 ? P.red : P.green} active={ls.quick === "overdue"} onClick={() => quick("overdue")} title="Show only these" />
         <KpiBox label="Pending Sub" val={String(pendingSubCnt)} color={pendingSubCnt > 0 ? P.yellow : P.textDim} active={ls.quick === "pendingSub"} onClick={() => quick("pendingSub")} title="Show only these" />
         <KpiBox label="Closed" val={String(rfis.filter(r => r.status === "Closed").length)} color={P.green} active={ls.quick === "closed"} onClick={() => quick("closed")} title="Show only these" />
+        <KpiBox label="Ready to issue" val={String(readyCnt)} color={readyCnt > 0 ? P.green : P.textDim} active={ls.quick === "ready"} onClick={() => quick("ready")} title="Answered by the engineer and waiting to be issued to the contractor. Show only these" />
         {rfis.some(isUnreviewedIntake) && <KpiBox label="Unreviewed" val={String(rfis.filter(isUnreviewedIntake).length)} color={P.yellow} active={ls.quick === "unreviewed"} onClick={() => quick("unreviewed")} title="Show only these" />}
         {dupCnt > 0 && <KpiBox label="Possible duplicates" val={String(dupCnt)} color={P.red} active={ls.quick === "dups"} onClick={() => quick("dups")} title="Show only these" />}
         {subLateCnt > 0 && <KpiBox label="Sub late" val={String(subLateCnt)} color={P.red} />}
@@ -16829,6 +16832,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
   const openCount    = subs.filter(s => SUB_OPEN_STATUSES.includes(s.status)).length;
   const overdueCount = subs.filter(s => isOverdue(s)).length;
   const pendingSubCnt= subs.filter(s => s.status === "Pending Sub Review").length;
+  const readyCnt     = subs.filter(s => isAnswerReady(s, false)).length;
   const subLateCnt   = caSubLateCount(project, subs);
   const staffList    = project.teamMembers || [];
   const listCtx      = { isRFI: false, staffList, myIds: caMyMemberIds(project) };
@@ -16845,6 +16849,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
         <KpiBox label="Pending Sub" val={String(pendingSubCnt)} color={pendingSubCnt > 0 ? P.yellow : P.textDim} active={ls.quick === "pendingSub"} onClick={() => quick("pendingSub")} title="Show only these" />
         <KpiBox label="Returned" val={String(subs.filter(s => s.status === "Returned").length)} color={P.green} active={ls.quick === "returned"} onClick={() => quick("returned")} title="Show only these" />
         <KpiBox label="Resubmittal Req." val={String(subs.filter(s => s.status === "Resubmittal Required").length)} color={P.red} active={ls.quick === "resub"} onClick={() => quick("resub")} title="Show only these" />
+        <KpiBox label="Ready to issue" val={String(readyCnt)} color={readyCnt > 0 ? P.green : P.textDim} active={ls.quick === "ready"} onClick={() => quick("ready")} title="Answered by the engineer and waiting to be issued to the contractor. Show only these" />
         {subs.some(isUnreviewedIntake) && <KpiBox label="Unreviewed" val={String(subs.filter(isUnreviewedIntake).length)} color={P.yellow} active={ls.quick === "unreviewed"} onClick={() => quick("unreviewed")} title="Show only these" />}
         {subLateCnt > 0 && <KpiBox label="Sub late" val={String(subLateCnt)} color={P.red} />}
       </div>
