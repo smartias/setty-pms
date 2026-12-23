@@ -32,7 +32,7 @@ test("RFI response is a complete package on the office's RFI form", async () => 
   assert.ok(doc.includes(">General Notations:<") && doc.includes(">Response:<"));
   assert.ok(doc.indexOf(">General Notations:<") < doc.indexOf(">Response:<"));
   assert.ok(doc.includes("• slope 1/8&quot; per foot"), "list items become bullet lines");
-  assert.ok(doc.includes("By:    Sara Arias, P.E."));
+  assert.ok(doc.includes(">By:    Sara Arias, P.E., CA Coordinator<"));
   // The original RFI goes behind this page, so the question is not retyped.
   assert.ok(!doc.includes("Second question"));
   assert.ok(!doc.includes("<p>") && !doc.includes("<ul>"), "no raw html in the document");
@@ -58,7 +58,7 @@ test("a submittal goes out on the Submittal Processing Form", () => {
   assert.ok(/<w:b\/><\/w:rPr><w:t xml:space="preserve">ACTION: <\/w:t>/.test(doc) && doc.includes(">Approved as Noted<"));
   assert.ok(doc.includes(">DATE: <") && doc.includes(">11/10/2026<"));
   assert.ok(doc.includes(">NOTES:<") && doc.includes("Provide vibration isolators."));
-  assert.ok(doc.includes("By:    CA Person"));
+  assert.ok(doc.includes(">By:    CA Person, CA Coordinator<"));
   assert.ok(!doc.includes("General Notations") && !doc.includes(">Response:<"));
   // No stamp picked: the cell is empty, never a dash.
   assert.ok(!documentXml({ entity: ENTITY, project: PROJECT, item: { ...SUB, stamp: "—" }, type: "submittal", date: "2026-11-10" }).includes(">—<"));
@@ -86,7 +86,8 @@ test("the closing names the entity and its phone", () => {
   const doc = documentXml({ entity: ENTITY, project: PROJECT, item: RFI, type: "rfi", date: "2026-11-10", reviewer: "R" });
   assert.ok(doc.includes(">Please call <") && doc.includes(">Setty &amp; Associates, Ltd. PC at 646-253-9000<") && doc.includes("> if you have any questions.<"));
   assert.ok(doc.includes(">COPIES TO:        File<"));
-  assert.ok(doc.includes("By:    R"), "By falls back to the reviewer");
+  assert.ok(doc.includes(">By:    R, CA Coordinator<"), "By falls back to the reviewer");
+  assert.ok(documentXml({ entity: ENTITY, project: PROJECT, item: RFI, type: "rfi", date: "2026-11-10" }).includes(">By:    <"), "no name: no title on its own");
 });
 
 test("a missing response is said plainly, never blank", () => {

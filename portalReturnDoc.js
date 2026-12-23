@@ -195,10 +195,13 @@ export function documentXml({ entity, project, item, type, date, reviewer, by, i
     ], BOX_BORDERS);
   }
   const call = para({ runs: run("Please call ", { size: 18 }) + run(firm + (e.phone ? " at " + e.phone : ""), { size: 18, bold: true }) + run(" if you have any questions.", { size: 18 }) }, { spacingAfter: 200 });
+  // The office signs these as its CA Coordinator, as on the filed forms.
+  const signer = String(by || reviewer || "").trim();
+  const issuedBy = signer ? signer + ", CA Coordinator" : "";
   const thick = edge("top", { sz: 18 }) + edge("bottom", { sz: 18 }) + edge("left", { val: "nil", sz: 0 }) + edge("right", { val: "nil", sz: 0 }) + edge("insideH", { val: "nil", sz: 0 }) + edge("insideV", { sz: 6 });
   const copies = table([PAGE_W / 2, PAGE_W / 2], [row([
     { w: PAGE_W / 2, xml: para("COPIES TO:        File", { size: 20, spacingAfter: 0 }) },
-    { w: PAGE_W / 2, xml: para("By:    " + (by || reviewer || ""), { size: 20, spacingAfter: 0 }) },
+    { w: PAGE_W / 2, xml: para("By:    " + issuedBy, { size: 20, spacingAfter: 0 }) },
   ])], thick, [160, 60]);
   const sect = `<w:sectPr><w:headerReference w:type="default" r:id="rId2"/><w:footerReference w:type="default" r:id="rId3"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1900" w:right="1080" w:bottom="1700" w:left="1080" w:header="620" w:footer="560" w:gutter="0"/></w:sectPr>`;
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

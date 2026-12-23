@@ -318,7 +318,8 @@ browser (PMS pages) or from the connector (app permissions).
   Baltimore pair on those forms is not for every project). The two standing
   paragraphs (`RFI_GENERAL_NOTATIONS`, `SUBMITTAL_REVIEW_COMMENTS`) are word
   for word: do not reword them. REVIEWER is the people assigned to the item,
-  "By:" whoever presses the button. A layout change needs a look at the
+  "By:" whoever presses the button, followed by ", CA Coordinator" (the user's
+  choice, 2026-12-23). A layout change needs a look at the
   rendered page (LibreOffice: `soffice --headless --convert-to pdf`), not only
   the tests. The PDF is Word's rendition of that .docx, staged for a moment in
   the person's OneDrive (`PMS Temp`) and removed (`responseDocPdf`, same Graph
