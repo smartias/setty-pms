@@ -18,7 +18,7 @@
 // mergePdfs was run against real files (a marked-up one included) when it was
 // written. A change to mergePdfs needs that run again.
 
-export const RESPONSE_PDF_VERSION = 2;
+export const RESPONSE_PDF_VERSION = 3;
 // Change the address and the hash together (CLAUDE.md, "CDN libraries").
 export const PDF_LIB_URL = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js";
 export const PDF_LIB_INTEGRITY = "sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI";
@@ -64,8 +64,11 @@ export function mergeProblem(cover, files) {
 }
 
 // ── The review stamp ─────────────────────────────────────────────────────────
-export const STAMP_PLACES = ["lower-right", "lower-left", "upper-right", "upper-left", "center"];
-export const STAMP_PLACE_LABELS = { "lower-right": "Lower right", "lower-left": "Lower left", "upper-right": "Upper right", "upper-left": "Upper left", center: "Centre" };
+export const STAMP_PLACES = ["lower-right", "lower-left", "center-right", "center-left", "upper-right", "upper-left", "center"];
+// What the panel starts from: most contractors' transmittal sheet is the
+// second page behind the cover (after the platform's own cover page).
+export const STAMP_DEFAULT = { page: 2, place: "lower-right" };
+export const STAMP_PLACE_LABELS = { "lower-right": "Lower right", "lower-left": "Lower left", "center-right": "Centre right", "center-left": "Centre left", "upper-right": "Upper right", "upper-left": "Upper left", center: "Centre" };
 
 /** "2026-06-05" -> "6/5/2026", the way the office writes it in the stamp. */
 export function stampDate(date) {
@@ -137,7 +140,7 @@ export function layoutStamp(view, lines, widthOf, place) {
   const where = STAMP_PLACES.includes(place) ? place : STAMP_PLACES[0];
   const side = Math.max(12, view.width * 0.05), edge = view.height * 0.1;
   const x = where === "center" ? (view.width - width) / 2 : where.endsWith("right") ? view.width - side - width : side;
-  const y = where === "center" ? (view.height - height) / 2 : where.startsWith("upper") ? view.height - edge - height : edge;
+  const y = where.startsWith("center") ? (view.height - height) / 2 : where.startsWith("upper") ? view.height - edge - height : edge;
   return { x, y, width, height, pad, size, leading, rows };
 }
 
@@ -208,7 +211,7 @@ export async function mergePdfs(PDFLib, cover, files, opts) {
   if (st && list.length) {
     const behind = out.getPageCount() - coverPages;
     const n = st.page == null ? 1 : Math.floor(Number(st.page));
-    if (!(n >= 1 && n <= behind)) throw new Error("The stamp was asked for on page " + (st.page == null ? "" : st.page) + ", but only " + behind + " page" + (behind === 1 ? " follows" : "s follow") + " the cover page.");
+    if (!(n >= 1 && n <= behind)) throw new Error("The stamp was asked for on page " + (st.page == null ? "" : st.page) + ", but only " + behind + " page" + (behind === 1 ? " follows" : "s follow") + " the cover page. Change the page number next to \"Add the Setty review stamp\" and generate again.");
     stamped = await drawReviewStamp(PDFLib, out, coverPages + n - 1, st.fields, st.place);
   }
   return { bytes: await out.save(), pages: out.getPageCount(), coverPages, stamped };

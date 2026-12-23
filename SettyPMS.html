@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v320-submittal-review-stamp";
+    window.__appVersion = "2026-12-23-pms-v321-stamp-page-2-centre-sides";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -13661,8 +13661,8 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   // contractor's cover sheet has the same layout on every submittal of a job.
   const genStampKey = "pmsReviewStamp:" + (project.id || "");
   const [genStamp, setGenStampState] = React.useState(() => {
-    try { const v = JSON.parse(localStorage.getItem(genStampKey) || "null"); if (v && typeof v === "object") return { on: v.on !== false, page: Math.max(1, Math.floor(Number(v.page) || 1)), place: String(v.place || "lower-right") }; } catch (_) { /* start from the default */ }
-    return { on: true, page: 1, place: "lower-right" };
+    try { const v = JSON.parse(localStorage.getItem(genStampKey) || "null"); if (v && typeof v === "object") return { on: v.on !== false, page: Math.max(1, Math.floor(Number(v.page) || 2)), place: String(v.place || "lower-right") }; } catch (_) { /* start from the default */ }
+    return { on: true, page: 2, place: "lower-right" };   // ResponsePdf.STAMP_DEFAULT
   });
   const setGenStamp = patch => setGenStampState(cur => { const next = { ...cur, ...patch }; try { localStorage.setItem(genStampKey, JSON.stringify(next)); } catch (_) { /* not remembered */ } return next; });
   const [genResult, setGenResult] = React.useState(null); // { url, name }
@@ -14475,7 +14475,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
         // Submittals: Setty's review stamp on the contractor's page, the way
         // the office adds it by hand. The comments stay on the cover form.
         const wantStamp = !isRFI && genStamp.on;
-        if (wantStamp && !(R.RESPONSE_PDF_VERSION >= 2)) throw new Error("This tab has an older copy of part of the page, so the stamp cannot be drawn. Reload the page and try again.");
+        if (wantStamp && !(R.RESPONSE_PDF_VERSION >= 3)) throw new Error("This tab has an older copy of part of the page, so the stamp cannot be drawn. Reload the page and try again.");
         const merged = await R.mergePdfs(await loadPdfLib(), pdf, files, wantStamp
           ? { stamp: { fields: { stamp: formRef.current.stamp, reviewer: responseReviewer(formRef.current), date: today }, page: genStamp.page, place: genStamp.place } } : undefined);
         pdf = merged.bytes;

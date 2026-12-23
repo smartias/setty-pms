@@ -10,7 +10,7 @@ import { readFileSync, existsSync } from "node:fs";
 import {
   isOwnReturnName, sizeLabel, attachmentChoices, mergeProblem, mergePdfs,
   PDF_LIB_URL, PDF_LIB_INTEGRITY, MERGE_MAX_BYTES, MERGE_MAX_FILES,
-  RESPONSE_PDF_VERSION, STAMP_PLACES, STAMP_PLACE_LABELS, stampDate, stampLines, winAnsi, wrapLine, layoutStamp, viewMatrix, drawReviewStamp,
+  RESPONSE_PDF_VERSION, STAMP_PLACES, STAMP_DEFAULT, STAMP_PLACE_LABELS, stampDate, stampLines, winAnsi, wrapLine, layoutStamp, viewMatrix, drawReviewStamp,
 } from "./responsePdf.js";
 
 const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
@@ -125,6 +125,12 @@ test("the box stays on the page in every place, 10% in from the top or bottom", 
   const ul = layoutStamp(view, stampLines(FIELDS), widthOf, "upper-left");
   assert.ok(ul.x < 60 && Math.abs(ul.y + ul.height - (792 - 79.2)) < 1e-6);
   assert.deepEqual(layoutStamp(view, stampLines(FIELDS), widthOf, "nowhere"), lr, "an unknown place is the default");
+  // Centre right and centre left: halfway up, at the side margins.
+  const cr = layoutStamp(view, stampLines(FIELDS), widthOf, "center-right"), cl = layoutStamp(view, stampLines(FIELDS), widthOf, "center-left");
+  const mid = layoutStamp(view, stampLines(FIELDS), widthOf, "center");
+  assert.equal(cr.y, mid.y); assert.equal(cl.y, mid.y);
+  assert.equal(cr.x, lr.x); assert.equal(cl.x, ul.x);
+  assert.ok(STAMP_PLACES.includes("center-right") && STAMP_PLACES.includes("center-left"));
   // A narrow page: a smaller box and smaller type, still inside.
   const small = layoutStamp({ width: 300, height: 400 }, stampLines(FIELDS), widthOf, "lower-right");
   assert.ok(small.width <= 150 && small.size === 8 && small.x >= 0);
@@ -176,9 +182,12 @@ test("the stamp goes on the page asked for, counted from the first page behind t
 });
 
 test("the page offers the stamp on a submittal only, and refuses an older copy of this module", () => {
-  assert.ok(RESPONSE_PDF_VERSION >= 2);
+  assert.ok(RESPONSE_PDF_VERSION >= 3);
+  // The panel starts on page 2, lower right (the contractor's transmittal sheet).
+  assert.deepEqual(STAMP_DEFAULT, { page: 2, place: "lower-right" });
+  assert.match(html, /return \{ on: true, page: 2, place: "lower-right" \};/);
   assert.match(html, /const wantStamp = !isRFI && genStamp\.on;/);
-  assert.match(html, /wantStamp && !\(R\.RESPONSE_PDF_VERSION >= 2\)/);
+  assert.match(html, /wantStamp && !\(R\.RESPONSE_PDF_VERSION >= 3\)/);
   assert.match(html, /\{!isRFI && genPicked\.length > 0 && \(/);
   assert.match(html, /Add the Setty review stamp/);
   // The older stand-alone stamp module stays gone: one place draws the stamp.
