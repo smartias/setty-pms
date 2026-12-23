@@ -896,6 +896,7 @@ What it returns, for `{projectNumber, type, number}`:
 | `specs` | The record's spec section (and any the text names) matched to the register's specifications, with the section's text. A spec book over 40 pages is searched for the pages that name the section. A section the register does not list is read from its own file in the newest Outgoing set that has one (`pickSpecFile`: the file name starts with the section number), marked `inferred: true`, and `coverage.gaps` tells the reviewer to confirm no later addendum revised it. |
 | `defaultResponse` | Submittals only (1.29.0): the firm's standing review notes for the spec section, from the templates project's "Electrical Submittal Standards" folder. See below. |
 | `qaLedger`, `related` | Ledger rows on those sheets; earlier rounds of the same item, same spec section, same sheet. |
+| `issuedPrecedent` | Submittals only. Up to 6 returns Setty issued on OTHER projects for the same spec section, found on the office drive by file name (`<section>-<n>-<rev> Response MMDDYYYY.pdf`), newest first, at most two per project, only projects the caller may see. The first 3 carry the text of their first two pages (the form with the action and the comments); each has an `itemId` for `read_document`. A lead on what the office usually checks, never the answer: another job, spec and contractor. |
 | `coverage` | `included` and, above all, `gaps`: what could not be gathered and why. |
 
 Rules worth knowing before changing it:

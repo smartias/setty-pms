@@ -381,6 +381,15 @@ browser (PMS pages) or from the connector (app permissions).
   to other folders (a submittal's files start with the same digits). The
   lasting fix for one project is the transmittal page's "Log a past
   transmittal".
+- The submittal review packet also carries `issuedPrecedent`: returns Setty
+  issued on OTHER projects for the same spec section, found on the office
+  drive by file name (`issuedReturnName`, `pickIssuedReturns` in
+  `caReviewPacket.ts`; "<section>-<n>-<rev> Response MMDDYYYY.pdf", about
+  55,000 such PDFs on 2026-12-23, most on projects with no log in the PMS).
+  Only projects with a live record the caller may see, two per project, the
+  first three read (two pages each). It is a lead, never the answer, and the
+  note says so: do not have a review copy one, and do not widen it to RFIs by
+  file name (an RFI's file name carries no subject).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 

@@ -45,6 +45,9 @@ export const PACKET_LIMITS = {
   specChars: 12000,
   sheets: 12,
   related: 8,
+  issuedReturns: 6,       // other projects' issued returns for the same spec section
+  issuedReturnsRead: 3,   // of those, how many cover forms are read into the packet
+  issuedReturnChars: 2500,
   ledgerRows: 10,
 };
 
@@ -196,6 +199,66 @@ export function pickSpecFile(rows: any[], wanted: string): { row: any; setName: 
   const olderSets = new Set(ok.filter((r) => near(r) === near(best)).map(setDateOf)).size - 1;
   return { row: best, setName: best.set_name ? String(best.set_name) : null, setDate: setDateOf(best), olderSets };
 }
+
+// ── Issued returns on the office drive, as precedent ─────────────────────────
+// The office files every submittal return as "<number> Response MMDDYYYY.pdf"
+// in the item's folder under CA (portalReturnDoc.js makes the same name), and
+// the number starts with the spec section: "232116-003-0 Response
+// 12172026.pdf". On 2026-12-23 the file index held about 55,000 such PDFs,
+// most on projects with no log in the PMS at all. For a submittal under
+// review, the returns other projects issued for the SAME section are the
+// nearest thing to "how did we answer this before": page 1 is Setty's form
+// with the action and the review comments.
+// Found by file name only. It says what was issued on another job with
+// another spec and another contractor: a lead to read, never text to copy.
+export interface IssuedReturnName { section: string; number: string; issued: string | null }
+export function issuedReturnName(name: string): IssuedReturnName | null {
+  const m = /^\W*((\d{2})[\s.]?(\d{2})[\s.]?(\d{2})(?:\.(\d{2}))?|\d{5})((?:\s*-\s*[A-Za-z0-9]{1,4}){1,3})\b[^\/]*?\bResponse\b[\s_-]*(\d{8}|\d{6})?/i.exec(String(name || ""));
+  if (!m || !/\.pdf$/i.test(String(name))) return null;
+  const section = m[2] ? m[2] + m[3] + m[4] + (m[5] || "") : m[1];
+  const d = m[7] || "";
+  let issued: string | null = null;
+  if (d.length === 8 || d.length === 6) {
+    const mm = +d.slice(0, 2), dd = +d.slice(2, 4), yy = d.length === 8 ? +d.slice(4) : 2000 + +d.slice(4);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && yy >= 2000 && yy <= 2100) issued = `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+  }
+  return { section, number: (section + m[6]).replace(/\s+/g, ""), issued };
+}
+// rows: file-index rows {item_id, name, folder_path, project_number, modified_at, size_bytes}
+// the caller may see. Same section (sub-section included when the submittal
+// names one), another project, one row per submittal (its newest return), at
+// most two per project, newest first.
+export function pickIssuedReturns(rows: any[], o: { section: string; ownProject: string; limit?: number }): any[] {
+  const want = specKeyOf(o.section).replace(/\D/g, "");
+  if (want.length !== 5 && want.length < 6) return [];
+  const own = String(o.ownProject || "").trim().toLowerCase();
+  const best = new Map<string, any>();
+  for (const r of (Array.isArray(rows) ? rows : [])) {
+    const n = issuedReturnName(r?.name);
+    const project = String(r?.project_number || "").trim();
+    if (!n || !project || project.toLowerCase() === own) continue;
+    if (want.length === 5 ? n.section !== want : (n.section.slice(0, 6) !== want.slice(0, 6) || (want.length > 6 && n.section.length > 6 && n.section !== want))) continue;
+    const when = n.issued || String(r.modified_at || "").slice(0, 10) || "";
+    const key = project.toLowerCase() + "|" + n.number.replace(/-\d+$/, "");
+    const row = { project, number: n.number, issued: when || null, filename: String(r.name), folder: String(r.folder_path || "") || null, itemId: String(r.item_id), size: r.size_bytes ?? null };
+    const have = best.get(key);
+    if (!have || String(row.issued || "") > String(have.issued || "")) best.set(key, row);
+  }
+  const perProject = new Map<string, number>();
+  const out: any[] = [];
+  for (const row of [...best.values()].sort((a, b) => String(b.issued || "").localeCompare(String(a.issued || "")) || a.filename.localeCompare(b.filename))) {
+    const k = row.project.toLowerCase(), c = perProject.get(k) || 0;
+    if (c >= 2) continue;
+    perProject.set(k, c + 1);
+    out.push(row);
+    if (out.length >= (o.limit ?? PACKET_LIMITS.issuedReturns)) break;
+  }
+  return out;
+}
+export const ISSUED_PRECEDENT_NOTE =
+  "Returns Setty issued on OTHER projects for the same spec section, found by file name on the office drive. " +
+  "Another job, another spec and another contractor: use them to see what the office usually checks and how it words a comment, " +
+  "never as the answer for this submittal, and never quote one to the contractor. read_document {itemId} opens a whole file.";
 
 // ── Firm default responses ───────────────────────────────────────────────────
 // The submittal-standards folders in the templates project ("Electrical
@@ -444,6 +507,11 @@ export interface PacketDeps {
   // Files in the firm's submittal-standards folder(s) (submittals only).
   // `found` false when no such folder is in the templates project.
   defaultResponses?: () => Promise<{ found: boolean; folderUrl?: string | null; files: PacketFile[] }>;
+  // File-index rows, on projects this caller may see, that could be issued
+  // returns for this spec section (pickIssuedReturns chooses), and the text of
+  // one's first pages. Submittals only.
+  issuedReturnRows?: (section: string) => Promise<any[]>;
+  issuedReturnText?: (row: any) => Promise<FileText>;
 }
 
 export interface PacketArgs {
@@ -647,6 +715,30 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     } catch (e) { gaps.push("The firm default responses could not be read: " + msg(e)); }
   }
 
+  // ── What the office issued for this section on other projects ──
+  let issuedPrecedent: any = null;
+  const precedentSection = !isRFI ? String(a.item?.specSection || "").trim() : "";
+  if (precedentSection && deps.issuedReturnRows) {
+    try {
+      const picked = pickIssuedReturns(await deps.issuedReturnRows(precedentSection), { section: precedentSection, ownProject: a.projectNumber, limit: L.issuedReturns });
+      let read = 0;
+      for (const row of picked) {
+        if (!deps.issuedReturnText || read >= L.issuedReturnsRead) continue;
+        read++;
+        try {
+          const t = await deps.issuedReturnText(row);
+          if (t.error) row.textError = t.error;
+          else if (t.text) { const clip = clipToBudget(t.text, L.issuedReturnChars, L.issuedReturnChars); row.text = clip.text; if (t.totalPages != null) row.totalPages = t.totalPages; }
+          else row.textError = "no text on its first pages (a scan): view_drawing {itemId, page: 1} shows the form";
+        } catch (e) { row.textError = msg(e); }
+      }
+      if (picked.length) {
+        issuedPrecedent = { section: precedentSection, rows: picked.map(({ size: _s, ...r }) => r), note: ISSUED_PRECEDENT_NOTE };
+        included.push(`${picked.length} return(s) issued for this section on other projects`);
+      }
+    } catch (e) { gaps.push("Returns issued on other projects could not be looked up: " + msg(e)); }
+  }
+
   // ── QA ledger on the sheets, and related items ──
   let qaLedger: any = null;
   const ledgerSheets = resolved.sheets.map((s) => String(s.sheet));
@@ -675,6 +767,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     ...(defaultResponse ? { defaultResponse } : {}),
     ...(qaLedger ? { qaLedger } : {}),
     ...(related.length ? { related } : {}),
+    ...(issuedPrecedent ? { issuedPrecedent } : {}),
     coverage: { included, gaps },
     nextSteps: [
       "Look at the sheets with view_drawing (each sheet row carries ready `view` arguments) and at image-only attachment pages with view_drawing {itemId, page}. Nothing here replaces looking at the drawing.",
