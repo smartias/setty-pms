@@ -488,6 +488,22 @@ browser (PMS pages) or from the connector (app permissions).
   OLD nightly function and not merged (closed PR #710). If the connector
   intake's rules miss too much, port that idea to `caIntake.js`.
 
+## "Answer ready" email to the CA group
+
+- "Answer ready - hand to CA" (PMS item window) and "Ready to issue" (Tracker)
+  set `answerReady {at, by}` on the item. Since 2026-12-23 two triggers on
+  `pms_ca_items` (`pms_answer_ready_notify()`, pg_net; migration
+  20261223100000) call `pms-user-emails/answer-ready-notify`, which emails
+  settyca@setty.com once per hand-off (`pms_answer_ready_notices`; its `error`
+  column says why one did not send). The pages send nothing themselves.
+- Rules are in `answerReadyNotice.ts` (`answerReadyNotice.test.mjs`): open
+  items only, a hand-off older than 24 h is ignored, at most
+  `READY_NOTICE_DAILY_MAX` (30) in 24 h because the Resend free plan allows
+  100 emails a day for everything the PMS sends.
+- Off switch or another address: the `ANSWER_READY_TO` function secret ("off",
+  or a comma list). An admin call with `?dryRun=1` and
+  `{"project_row_id","item_type","item_id"}` previews one and sends nothing.
+
 ## OneNote (the connector reads the file, not the API)
 
 - Graph's OneNote API refuses the connector's app-only token, so pms-mcp reads

@@ -32,6 +32,14 @@
 //                    (pms_accolade_notices). Admin JWT for testing: ?dryRun=1
 //                    reports who would be emailed and sends nothing. See
 //                    migration 20261123100000_pms_accolade_instant_emails.sql.
+//   POST /answer-ready-notify — "ready to issue" email to the CA group
+//                    (settyca@setty.com; ANSWER_READY_TO secret replaces it,
+//                    "off" stops it) when an engineer marks an RFI or
+//                    submittal answer ready. Called by a database trigger on
+//                    pms_ca_items (x-pms-cron key) with {project_row_id,
+//                    item_type, item_id}; once per hand-off
+//                    (pms_answer_ready_notices). Admin JWT: ?dryRun=1 only.
+//                    See migration 20261223100000_pms_answer_ready_notify.sql.
 //
 // Digest item rules ported from the never-deployed weekly-digest draft
 // (confirmed by Sara 2026-05-29): RFI open = status "Open"; submittal open =
@@ -67,6 +75,9 @@
 // Supabase REST with the service-role key.
 
 import { type Wall, wallBlock } from "./wallDigest.ts";
+import {
+  READY_NOTICE_DAILY_MAX, type ReadyItem, readyNoticeInner, readyRecipients, readySkipReason, readySubject,
+} from "./answerReadyNotice.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -812,6 +823,66 @@ async function runAccoladeNotice(p: { kind?: string; accolade_id?: unknown; give
 }
 
 // ── Router ───────────────────────────────────────────────────────────────────
+// ── /answer-ready-notify ───────────────────────────────────────────────────
+// An engineer pressed "Answer ready - hand to CA" on an RFI or submittal. A
+// trigger on pms_ca_items posts the item's key here (migration
+// 20261223100000); this reads the item itself, so the email only ever says
+// what is saved. One email per hand-off (pms_answer_ready_notices), to the CA
+// group. ANSWER_READY_TO (function secret) replaces the address, comma
+// separated for several; "off" stops the emails.
+const ANSWER_READY_DEFAULT_TO = "settyca@setty.com";
+
+async function runAnswerReadyNotice(
+  p: { project_row_id?: unknown; item_type?: unknown; item_id?: unknown },
+  opts: { dryRun: boolean },
+) {
+  const rowId = String(p?.project_row_id || ""), type = String(p?.item_type || ""), itemId = String(p?.item_id || "");
+  if (!rowId || !itemId || (type !== "rfi" && type !== "submittal")) return { sent: [], skipped: "project_row_id, item_type and item_id are required" };
+  const to = readyRecipients(Deno.env.get("ANSWER_READY_TO"), ANSWER_READY_DEFAULT_TO);
+  if (!to.length) return { sent: [], skipped: "answer-ready emails are switched off (ANSWER_READY_TO)" };
+
+  const q = (v: string) => encodeURIComponent(v);
+  const rows: ReadyItem[] = await svc(
+    `/pms_ca_items?project_row_id=eq.${q(rowId)}&item_type=eq.${type}&item_id=eq.${q(itemId)}` +
+    "&select=project_row_id,item_type,item_id,project_number,number,subject,status,is_open,discipline,due_date,stamp,response," +
+    "ready_at:raw->answerReady->>at,ready_by:raw->answerReady->>by",
+  );
+  const item = rows[0];
+  const today = new Date();
+  const skip = readySkipReason(item, today);
+  if (skip) return { sent: [], skipped: skip };
+
+  const proj = await svc(`/pms_projects?id=eq.${q(rowId)}&select=name:project->>name`).catch(() => []);
+  const projectName = String((proj[0] && proj[0].name) || "");
+  const subject = readySubject(item, projectName);
+  const html = shell(subject, readyNoticeInner(item, { projectName, pmsUrl: PMS_URL }), today);
+  if (opts.dryRun) return { dryRun: true, wouldSend: to, subject, html };
+
+  const dayAgo = new Date(today.getTime() - 24 * 3600000).toISOString();
+  const recent = await svc(`/pms_answer_ready_notices?created_at=gte.${q(dayAgo)}&select=id&limit=${READY_NOTICE_DAILY_MAX}`);
+  if (recent.length >= READY_NOTICE_DAILY_MAX) {
+    console.warn("answer-ready-notify: daily limit reached, not sent:", rowId, type, itemId);
+    return { sent: [], skipped: `daily limit of ${READY_NOTICE_DAILY_MAX} hand-off emails reached` };
+  }
+
+  // Claim before sending: a second call for the same hand-off finds the row
+  // taken and sends nothing.
+  const claimed: { id: number }[] = await svcWrite(
+    "POST", "/pms_answer_ready_notices?on_conflict=project_row_id,item_type,item_id,ready_at",
+    [{ project_row_id: rowId, item_type: type, item_id: itemId, ready_at: item.ready_at, recipients: to }],
+    "resolution=ignore-duplicates,return=representation",
+  );
+  if (!claimed.length) return { sent: [], skipped: "already told" };
+  let error: string | null = null;
+  try { for (const addr of to) await sendEmail(addr, subject, html); }
+  catch (e: any) { error = String(e?.message || e).slice(0, 500); }
+  await svcWrite("PATCH", `/pms_answer_ready_notices?id=eq.${claimed[0].id}`,
+    error ? { error } : { sent_at: new Date().toISOString() }, "return=minimal")
+    .catch((e) => console.warn("answer-ready-notify: notice not updated:", e?.message || e));
+  if (error) { console.error("answer-ready-notify: send failed:", error); return { sent: [], failed: error }; }
+  return { sent: to, subject };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const path = new URL(req.url).pathname;
@@ -870,7 +941,16 @@ Deno.serve(async (req) => {
       }
       return json(await runAccoladeNotice(await req.json().catch(() => ({})), { dryRun }));
     }
-    return json({ error: "Unknown route", routes: ["POST /welcome", "POST /digest", "POST /cron-alert", "POST /accolade-notify"] }, 404);
+    if (req.method === "POST" && path.endsWith("/answer-ready-notify")) {
+      const dryRun = new URL(req.url).searchParams.get("dryRun") === "1";
+      // Same rule as /accolade-notify: the database trigger holds the cron
+      // key; an admin may only preview.
+      if (!(await cronKeyValid(req)) && !(dryRun && (await callerIsAdmin(req)))) {
+        return json({ error: "Not authorized (cron key, or admin JWT with ?dryRun=1)" }, 403);
+      }
+      return json(await runAnswerReadyNotice(await req.json().catch(() => ({})), { dryRun }));
+    }
+    return json({ error: "Unknown route", routes: ["POST /welcome", "POST /digest", "POST /cron-alert", "POST /accolade-notify", "POST /answer-ready-notify"] }, 404);
   } catch (e: any) {
     console.error("pms-user-emails failed:", e);
     return json({ error: e?.message || String(e) }, 500);
