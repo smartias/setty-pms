@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-pms-v310-scope-reference-when-locked";
+    window.__appVersion = "2026-12-22-pms-v311-log-drive-items-in-bulk";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
-  <script src="caDriveGhost.js?v=10"></script>
+  <script src="caDriveGhost.js?v=11"></script>
   <!-- Previews of pictures that stay on the network drive (Photos tab), shared
        with the Field Photos and Site Report pages. drivePhotoImport.js holds
        the naming rules and comes first. Bump each ?v= with the version its
@@ -12843,15 +12843,20 @@ function DriveFileSearch({ projectNumber }) {
 // Each can be looked at with "Show files" and added with "Log it". A logged
 // item starts as Unreviewed, the way a portal-email intake item does: it is
 // not counted as overdue until a person opens it, sets the status and dates
-// and presses Confirm. One item per click, never a bulk import: the folder
-// gives a number and a title, not a status.
+// and presses Confirm. The folder gives a number and a title, not a status.
+// Several can be added in one go: tick them, press "Log selected", read the
+// count and confirm (at most CA_DRIVE_BULK_MAX per press). Nothing is ticked
+// to start, and nothing is added without that second press.
 // project.driveHideUnlogged (Admin console, Drive folders tab) hides the list
 // on a project that shares its drive folder with other projects, where most
 // of these belong to someone else's log. One line still says how many.
-function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber, hidden }) {
+function DriveUnloggedPanel({ index, isRFI, items, onLog, onLogMany, projectNumber, hidden }) {
   const [open, setOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [q, setQ] = useState("");
+  const [picked, setPicked] = useState({});
+  const [confirming, setConfirming] = useState(false);
+  const [added, setAdded] = useState(0);
   const all = React.useMemo(
     () => (typeof window.caDriveUnlogged === "function" ? window.caDriveUnlogged(index, isRFI ? "rfi" : "submittal", items) : []),
     [index, isRFI, items]
@@ -12868,6 +12873,11 @@ function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber, hidden 
   const found = needle ? all.filter(u => (u.number + " " + u.title).toLowerCase().indexOf(needle) !== -1) : all;
   const shown = showAll || needle ? found.slice(0, 200) : found.slice(0, 10);
   const what = isRFI ? "RFI" : "submittal";
+  const bulkMax = window.CA_DRIVE_BULK_MAX || 100;
+  const bulk = typeof window.caDriveBulkPick === "function" && onLogMany ? window.caDriveBulkPick(all, picked, bulkMax) : { list: [], over: 0 };
+  const tick = (u, on) => { setConfirming(false); setAdded(0); setPicked(prev => { const next = { ...prev }; if (on) next[u.number] = true; else delete next[u.number]; return next; }); };
+  const tickShown = () => { setConfirming(false); setAdded(0); setPicked(prev => { const next = { ...prev }; shown.forEach(u => { next[u.number] = true; }); return next; }); };
+  const logPicked = () => { const list = bulk.list; if (!list.length) return; onLogMany(list); setPicked(prev => { const next = { ...prev }; list.forEach(u => { delete next[u.number]; }); return next; }); setConfirming(false); setAdded(list.length); };
   const day = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : ""; };
   return (
     <div style={{ marginBottom: 16, padding: "10px 12px", border: "1px dashed " + P.border, borderRadius: 8 }}>
@@ -12883,7 +12893,32 @@ function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber, hidden 
         <div style={{ marginTop: 8 }}>
           <div style={{ fontSize: 12, color: P.textDim, marginBottom: 6 }}>
             "Log it" adds the item with the number and title from its folder name and marks it Unreviewed. Open it, set the status and dates, then Confirm.
+            {onLogMany ? " To add several at once, tick them and press Log selected." : ""}
           </div>
+          {onLogMany && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+              <Btn small variant="ghost" onClick={tickShown} title={"Tick the " + shown.length + " listed below"}>Tick the {shown.length} listed</Btn>
+              {bulk.list.length + bulk.over > 0 && <Btn small variant="ghost" onClick={() => { setPicked({}); setConfirming(false); }}>Untick all</Btn>}
+              {bulk.list.length > 0 && !confirming && <Btn small onClick={() => setConfirming(true)}>＋ Log {bulk.list.length} selected…</Btn>}
+              {added > 0 && <span style={{ fontSize: 12, color: P.textDim }}>Added {added} as Unreviewed. Save the project, then open each one to set its status and dates.</span>}
+            </div>
+          )}
+          {onLogMany && confirming && bulk.list.length > 0 && (
+            <div role="alertdialog" aria-label={"Add " + bulk.list.length + " " + what + "s to this log"} style={{ margin: "0 0 8px", padding: "8px 10px", border: "1px solid " + P.border, borderRadius: 6, background: P.bg }}>
+              <div style={{ fontSize: 13, color: P.text, marginBottom: 4 }}>
+                Add <b>{bulk.list.length}</b> {what}{bulk.list.length === 1 ? "" : "s"} to this log?
+              </div>
+              <div style={{ fontSize: 12, color: P.textDim, marginBottom: 6 }}>
+                Each gets the number and title from its folder name and is marked Unreviewed: no status, no dates, so none can show as overdue until someone opens it and presses Confirm. A folder gives no status, so every one still has to be opened.
+                {bulk.over > 0 ? " One press adds at most " + bulkMax + "; the other " + bulk.over + " stay ticked for the next press." : ""}
+                {" "}Nothing is saved until you save the project, and an item added by mistake can be deleted from the log.
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Btn small onClick={logPicked}>Add {bulk.list.length} to the log</Btn>
+                <Btn small variant="ghost" onClick={() => setConfirming(false)}>Cancel</Btn>
+              </div>
+            </div>
+          )}
           {all.length > 10 && (
             <input value={q} onChange={e => setQ(e.target.value)} placeholder={"Find by number or title…"} aria-label={"Find a " + what + " that is not logged"}
               style={{ width: 240, fontSize: 12, marginBottom: 6 }} />
@@ -12894,6 +12929,7 @@ function DriveUnloggedPanel({ index, isRFI, items, onLog, projectNumber, hidden 
             return (
               <div key={u.number} style={{ padding: "4px 0", borderTop: i ? "1px solid " + P.border : "none" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {onLogMany && <input type="checkbox" checked={picked[u.number] === true} onChange={e => tick(u, e.target.checked)} aria-label={"Select " + u.number + " to log"} />}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, color: P.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={window.caDrivePath(u.rows[0])}>
                       <span style={{ fontFamily: "JetBrains Mono", fontWeight: 700 }}>{u.number}</span>
@@ -12942,6 +12978,24 @@ function caItemFromDrive(blank, u, isRFI) {
     item.specSection = typeof window.caDriveSpecSection === "function" ? window.caDriveSpecSection(u.number) : "";
   }
   return item;
+}
+// Several drive folders at once: each item is built against the log as it
+// stands after the one before, so numbers and the high-water mark stay right,
+// and the project is changed once. blankFor(items, project) is the view's
+// newRFI / newSubmittal call.
+function caLogManyFromDrive(project, isRFI, list, blankFor) {
+  const type = isRFI ? "rfi" : "submittal";
+  const key = isRFI ? "rfis" : "submittals";
+  let next = project;
+  const have = {};
+  (project[key] || []).forEach(it => { const k = window.caDriveKey(type, it && it.number); if (k) have[k] = true; });
+  (Array.isArray(list) ? list : []).forEach(u => {
+    const k = window.caDriveKey(type, u && u.number);
+    if (!k || have[k]) return;   // already in the log, or ticked twice
+    have[k] = true;
+    next = caWithNewItem(next, type, caItemFromDrive(blankFor(next[key] || [], next), u, isRFI));
+  });
+  return next;
 }
 // In the item window, under "SharePoint Folder": where the files are on the
 // drive, the first few names, and a button that copies the path for File
@@ -16207,6 +16261,10 @@ function RFIsView({ project, onChange, staff, clients }) {
     onChange(caWithNewItem(project, "rfi", r));
     setEditing(r);
   }
+  // "Log selected": several at once, none opened (each stays Unreviewed).
+  function logManyFromDrive(list) {
+    onChange(caLogManyFromDrive(project, true, list, (items, p) => newRFI(items, p.rfiDueDays || 5, (p.caNumberHighWater || {}).rfi)));
+  }
 
   function saveRFI(updated) {
     onChange(caRememberCompanies({ ...project, rfis: rfis.map(r => r.id === updated.id ? updated : r) }, updated));
@@ -16247,7 +16305,7 @@ function RFIsView({ project, onChange, staff, clients }) {
       </div>
 
       <CaPrimePanel project={project} type="rfi" onChange={onChange} onOpen={setEditing} />
-      <DriveUnloggedPanel index={driveGhosts} isRFI={true} items={rfis} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />
+      <DriveUnloggedPanel index={driveGhosts} isRFI={true} items={rfis} onLog={logFromDrive} onLogMany={logManyFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />
 
       {/* Controls */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
@@ -16415,6 +16473,10 @@ function SubmittalsView({ project, onChange, staff, clients }) {
     onChange(caWithNewItem(project, "submittal", s));
     setEditing(s);
   }
+  // "Log selected": several at once, none opened (each stays Unreviewed).
+  function logManyFromDrive(list) {
+    onChange(caLogManyFromDrive(project, false, list, (items, p) => newSubmittal(items, p.submittalDueDays || 10, (p.caNumberHighWater || {}).submittal)));
+  }
 
   function saveSubmittal(updated) {
     onChange(caRememberCompanies({ ...project, submittals: subs.map(s => s.id === updated.id ? updated : s) }, updated));
@@ -16465,7 +16527,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
       </div>
 
       <CaPrimePanel project={project} type="submittal" onChange={onChange} onOpen={setEditing} />
-      <DriveUnloggedPanel index={driveGhosts} isRFI={false} items={subs} onLog={logFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />
+      <DriveUnloggedPanel index={driveGhosts} isRFI={false} items={subs} onLog={logFromDrive} onLogMany={logManyFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />
 
       {/* Controls */}
       <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>

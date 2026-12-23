@@ -17,6 +17,8 @@ const ROWS = [
   { kind: "Submittal", number: "230500-001", drive: "SAOP", folder: "2025/P/Submittals/230500-001", files: 3, names: [] },
 ];
 
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
 test("an RFI matches whether or not the log wrote the RFI prefix or leading zeros", () => {
   const ix = g.caDriveIndex(ROWS);
   assert.equal(g.caDriveFor(ix, "rfi", "RFI-327").length, 1);
@@ -304,4 +306,30 @@ test("a submittal's revision matches whatever its zero padding; the rest is comp
   assert.equal(g.caDriveKey("submittal", "238216.11-002-0"), "23821611" + "002" + "0");
   assert.equal(g.caDriveKey("submittal", "053"), "053");
   assert.equal(g.caDriveKey("submittal", "127-01"), "12701");
+});
+
+test("log selected: only the ticked entries, in list order, capped per press", () => {
+  const all = ["5", "4", "3", "2", "1"].map((n) => ({ number: "RFI-" + n }));
+  assert.equal(g.CA_DRIVE_BULK_MAX, 100);
+  assert.deepEqual(plain(g.caDriveBulkPick(all, {}, 100)), { list: [], over: 0 }, "nothing is ticked to start");
+  const two = g.caDriveBulkPick(all, { "RFI-2": true, "RFI-5": true, "RFI-9": true }, 100);
+  assert.deepEqual(two.list.map((u) => u.number).join(), "RFI-5,RFI-2", "an entry no longer in the list is not added");
+  const capped = g.caDriveBulkPick(all, { "RFI-1": true, "RFI-2": true, "RFI-3": true }, 2);
+  assert.equal(capped.list.map((u) => u.number).join(), "RFI-3,RFI-2");
+  assert.equal(capped.over, 1);
+  assert.equal(g.caDriveBulkPick(all, { "RFI-1": "yes" }, 100).list.length, 0, "only a real tick counts");
+  assert.deepEqual(plain(g.caDriveBulkPick(null, null)), { list: [], over: 0 });
+});
+
+test("log selected: a second press is needed, and both tabs can do it", () => {
+  const pms = fs.readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.equal(pms.split("onLogMany={logManyFromDrive}").length - 1, 2, "the RFI and the Submittals tab both pass it");
+  assert.equal(pms.split("function logManyFromDrive(list)").length - 1, 2);
+  // The batch is only added from the confirm box's button.
+  assert.equal(pms.split("onLogMany(list)").length - 1, 1);
+  assert.match(pms, /const logPicked = \(\) => \{[^\n]*onLogMany\(list\)/);
+  assert.match(pms, /confirming && bulk\.list\.length > 0[\s\S]{0,2500}onClick=\{logPicked\}/);
+  // Items go in Unreviewed, without dates, and never twice.
+  assert.match(pms, /function caLogManyFromDrive[\s\S]{0,900}have\[k\][\s\S]{0,300}caItemFromDrive\(/);
+  assert.match(pms, /function caItemFromDrive[\s\S]{0,500}dateReceived: "", dueDate: ""[\s\S]{0,300}intakeReviewed: false/);
 });

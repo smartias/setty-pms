@@ -153,9 +153,14 @@ browser (PMS pages) or from the connector (app permissions).
   The RFI and Submittals tabs also list drive folders that have NO log entry
   ("On the network drive, not in this log"; `caDriveUnlogged`). "Log it" adds
   one item as Unreviewed (`intakeReviewed: false`, `intake.by: "drive-folder"`)
-  with no dates, so it cannot show as overdue until a person confirms it. Keep
-  it one item per click: on 2026-12-21 about 9,300 drive items had no entry
-  (1,400 on projects that keep a log), and a folder gives no status.
+  with no dates, so it cannot show as overdue until a person confirms it. Several
+  can be logged in one go ("Log selected", since 2026-12-22): the person ticks
+  them (none ticked to start), presses the button, reads the count and
+  confirms; at most `CA_DRIVE_BULK_MAX` (100) per press (`caDriveBulkPick`,
+  `caLogManyFromDrive`). Do not add a "log everything" button or log without
+  that second press: on 2026-12-21 about 9,300 drive items had no entry
+  (1,400 on projects that keep a log), and a folder gives no status, so each
+  one still has to be opened by a person.
   The Overview tab lists the drive's PM folder (`02-<number>_PM`, one row per
   subfolder) and the Photos tab the drive's PHOTOS folder (ONE row, listed
   live: the index holds no pictures, so it cannot count them). Both come from
