@@ -298,6 +298,13 @@ browser (PMS pages) or from the connector (app permissions).
   `visibleDriveNumber` and by the path gate `azurePathProject`. Do not create
   a shell record only to get a folder indexed. The index reads the drive of
   the record's own team, about once a day per project.
+  A folder linked to a record by hand in drive discovery ("Link to…",
+  `pms_project_candidates`) is a last resort after the by-number search
+  (`azureLinkedFolder`). It never worked before 2026-12-23: the record was
+  looked up by the exact text of a lower-cased number. It now compares
+  without case (`liveRecordForNumber`) and skips a folder another live
+  record is numbered after (`linkedFolderIsFree`), for the same two-numbers
+  reason as above.
   For that case `project.driveHideUnlogged` (same tab, migration
   20261222160100) hides "On the network drive, not in this log" on the
   project's RFI and Submittals tabs (`DriveUnloggedPanel hidden`): one line

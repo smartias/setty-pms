@@ -169,3 +169,31 @@ export function driveFilesToAdd<T extends { itemId: string }>(have: T[], extra: 
   }
   return out;
 }
+
+// A folder an admin linked to a record in drive discovery (azureLinkedFolder):
+// which record a number means, and whether a linked folder may be read as
+// that record's own.
+// The live record with this number, compared without case: callers pass the
+// number lower-cased (the file index's scope) and records store it as typed.
+// A comparison by exact text found nothing, so no link was ever followed.
+export function liveRecordForNumber<T extends { projectNumber?: string | null; archived?: boolean }>(num: string, all: T[]): T | null {
+  const want = String(num || "").toLowerCase().trim();
+  if (!want) return null;
+  return (all || []).find((x) => !x?.archived && String(x?.projectNumber || "").toLowerCase().trim() === want) ?? null;
+}
+// A linked folder is read as the record's own unless its name starts with the
+// number of ANOTHER live record: that record indexes the folder itself, and
+// one folder indexed by two records flips between them (rows are keyed by
+// file). Such a project points at the folder with project.driveNumber instead.
+export function linkedFolderIsFree(
+  folderName: string, ownNumber: string,
+  all: Array<{ projectNumber?: string | null; archived?: boolean }>,
+): boolean {
+  const name = String(folderName || "").toLowerCase().trim();
+  const own = String(ownNumber || "").toLowerCase().trim();
+  if (!name) return false;
+  return !(all || []).some((x) => {
+    const n = String(x?.projectNumber || "").toLowerCase().trim();
+    return !x?.archived && n && n !== own && name.startsWith(n);
+  });
+}

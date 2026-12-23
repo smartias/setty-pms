@@ -6,7 +6,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   safeTokens, buildDocumentsQuery, tableIsFresh, rowToFile, fullFolderPath, unlabelledFor,
-  DOCS_TABLE_MAX_AGE_MS, DOCS_TABLE_MAX_ROWS, otherDriveNumber, unownedDriveNumber, driveFilesToAdd,
+  DOCS_TABLE_MAX_AGE_MS, DOCS_TABLE_MAX_ROWS, otherDriveNumber, unownedDriveNumber, driveFilesToAdd, liveRecordForNumber, linkedFolderIsFree,
 } from "./documentSearch.ts";
 import { norm, normaliseDocType, normaliseDiscipline, DOC_TYPES } from "./documentMeta.ts";
 
@@ -201,4 +201,42 @@ test("a drive folder number that no live record carries belongs to the project t
   assert.equal(unownedDriveNumber({ projectNumber: "SAPX216001.01" }, []), null);
   assert.equal(unownedDriveNumber({ projectNumber: "SAPX216001.01", driveNumber: "sapx216001.01" }, []), null);
   assert.equal(unownedDriveNumber(null, []), null);
+});
+
+test("a hand-linked folder: the record is found whatever the letter case of the number", () => {
+  const all = [
+    { id: "a", projectNumber: "SAPX216001.01" },
+    { id: "old", projectNumber: "SAPX216001.01", archived: true },
+    { id: "b", projectNumber: " SIPQ262928.00 " },
+  ];
+  // The file index passes its scope, which is lower case.
+  assert.equal(liveRecordForNumber("sapx216001.01", all)?.id, "a");
+  assert.equal(liveRecordForNumber("SAPX216001.01", all)?.id, "a");
+  assert.equal(liveRecordForNumber("sipq262928.00", all)?.id, "b");
+  assert.equal(liveRecordForNumber("sapx999999.00", all), null);
+  assert.equal(liveRecordForNumber("", all), null);
+  assert.equal(liveRecordForNumber("sapx216001.01", [{ id: "old", projectNumber: "SAPX216001.01", archived: true }]), null, "an archived record is not indexed");
+});
+
+test("a hand-linked folder is not read when another live record is numbered after it", () => {
+  const all = [{ projectNumber: "SAPX216001.01" }, { projectNumber: "SIPQ262928.00" }, { projectNumber: "SIPQ262928.04" }, { projectNumber: "SAPQ258915.04", archived: true }];
+  // No record is numbered SAPX216001.00: the linked folder is this project's.
+  assert.equal(linkedFolderIsFree("SAPX216001.00", "sapx216001.01", all), true);
+  // A folder carrying the project's own number, with a name after it.
+  assert.equal(linkedFolderIsFree("SAPX216001.01 North Wing", "SAPX216001.01", all), true);
+  // SIPQ262928.04 has its own record, which indexes that folder itself.
+  assert.equal(linkedFolderIsFree("SIPQ262928.04", "sipq262928.00", all), false);
+  // An archived record does not own a folder.
+  assert.equal(linkedFolderIsFree("SAPQ258915.04", "sapq238915.00", all), true);
+  assert.equal(linkedFolderIsFree("", "sapx216001.01", all), false);
+});
+
+test("index.ts looks a linked folder's record up without case, and checks the folder is free", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const i = src.indexOf("async function azureLinkedFolder(");
+  const fn = src.slice(i, src.indexOf("\n}\n", i));
+  assert.ok(i > 0);
+  assert.doesNotMatch(fn, /projectNumber=eq\./, "an exact-text match misses a lower-cased number");
+  assert.match(fn, /liveRecordForNumber\(num, every\)/);
+  assert.match(fn, /linkedFolderIsFree\(/);
 });
