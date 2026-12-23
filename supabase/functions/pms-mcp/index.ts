@@ -5433,6 +5433,28 @@ mcp.tool("get_ca_review_packet", {
         ]);
         return { emails: Array.isArray(emails) ? emails : [], items: (Array.isArray(items) ? items : []).map((r: any) => caRowToItem(r, mode !== "list")), ...(errors.length ? { errors } : {}) };
       },
+      // The project's Open Items & Design Assumptions Log: workbooks of this
+      // one project whose name reads like one (SharePoint and the drive).
+      openItemsLogRows: async () => {
+        const enc = encodeURIComponent;
+        return (await sbGet("pms_documents?select=item_id,name,folder_path,ext,web_url,modified_at,size_bytes&project_prefix=eq." + enc(numPrefix) +
+          "&deleted_at=is.null&ext=in.(xlsx,xlsm,xls)&or=(name.ilike." + enc("*open*item*") + ",name.ilike." + enc("*assumption*") + ")&order=modified_at.desc.nullslast&limit=60")) ?? [];
+      },
+      openItemsLogText: async (log) => {
+        const got = await packetFileBytes(String(log.itemId), { maxBytes: PACKET_SPEC_MAX_BYTES, gated: false, name: String(log.filename || ""), size: log.size ?? null });
+        const mod: any = await import("npm:xlsx@0.18.5");
+        const XLSX: any = mod.read ? mod : mod.default;
+        const wb = XLSX.read(got.bytes, { type: "array" });
+        const wbSheets: WbSheet[] = (wb.SheetNames || []).map((sheetName: string) => {
+          const ws = wb.Sheets[sheetName];
+          const ref = ws?.["!ref"];
+          return { name: sheetName, firstRow: ref ? XLSX.utils.decode_range(ref).s.r + 1 : 1,
+            rows: ws ? XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "", blankrows: true }) : [] };
+        });
+        const r: any = workbookReadResult(wbSheets, { maxChars: 7000 });
+        if (r.error) return { error: String(r.error) };
+        return { text: String(r.text || ""), truncated: !!r.truncated };
+      },
       // Issued returns for this spec section anywhere on the office drive
       // (name search on the trigram index, about 350 ms), kept to projects with
       // a live record this caller may see: the file opens through that
