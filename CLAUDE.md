@@ -540,6 +540,20 @@ browser (PMS pages) or from the connector (app permissions).
   or a comma list). An admin call with `?dryRun=1` and
   `{"project_row_id","item_type","item_id"}` previews one and sends nothing.
 
+## "Emailed to the reviewers" mark
+
+- `item.assignEmailed {at, by, to}` is written after "Assign to the team" makes
+  the Outlook draft (PMS item window, Tracker, Outlook pane). The PMS cannot
+  see Send; it records that the email was made.
+- Since 2026-12-23 the PMS page also keeps the mark in the browser
+  (`pmsAssignMarkPending:<project id>`, helpers `caPendingMark*`,
+  `assignMarkKept.test.mjs`) until `saveProjectV2` saves a project that carries
+  it. An item loaded without it shows "You made this assignment email ..., but
+  the PMS did not save that" with a "Mark as emailed" button, and the list
+  shows "Emailed ..., not saved" in place of the Email reviewer button. Nothing
+  is restored without that press. It is per browser: another computer does not
+  know. That day four emails went out while the database refused saves.
+
 ## OneNote (the connector reads the file, not the API)
 
 - Graph's OneNote API refuses the connector's app-only token, so pms-mcp reads

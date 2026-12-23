@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v321-stamp-page-2-centre-sides";
+    window.__appVersion = "2026-12-23-pms-v322-assign-mark-kept";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -1841,7 +1841,13 @@ async function loadStateV2() {
 // duplicate, an import). Say what happened instead of showing a raw 409.
 async function saveProjectV2(project, expectedVersion) {
   try {
-    return await _saveProjectV2Unchecked(project, expectedVersion);
+    const saved = await _saveProjectV2Unchecked(project, expectedVersion);
+    // Assignment-email marks kept in this browser: drop the ones this save carried.
+    try {
+      const pend = caPendingMarkRead(project.id);
+      if (pend.length) caPendingMarkWrite(project.id, caPendingMarkSettle(pend, project, Date.now()));
+    } catch (_) {}
+    return saved;
   } catch (e) {
     if (e && /pms_projects_project_number_live_uniq/.test(String(e.message || ""))) {
       throw new Error("\"" + (project.name || "This project") + "\" was not saved: project number " +
@@ -14137,6 +14143,8 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       // list and this window show the reviewer has been emailed.
       const markEmailed = () => {
         const next = { ...formRef.current, assignEmailed: { at: new Date().toISOString(), by: caWhoName() || "(unknown)", to: assignees.map(s => s.id) } };
+        // Kept in this browser too until a save carrying it reaches the database.
+        if (next.id) caPendingMarkWrite(project.id, caPendingMarkAdd(caPendingMarkRead(project.id), isRFI ? "rfi" : "submittal", next.id, next.assignEmailed));
         setForm(next); persist(next);
       };
       const msg = await createOutlookDraft({ subject, bodyHtml, to: toAddrs });
@@ -14791,7 +14799,21 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               const box = (color, bg, border, children) => (
                 <div role="status" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, padding: "6px 10px", marginBottom: 6, borderRadius: 6, color, background: bg, border: "1px solid " + border }}>{children}</div>
               );
-              const clear = <button type="button" onClick={() => { const next = { ...formRef.current }; delete next.assignEmailed; setForm(next); persist(next); }}
+              const markKind = isRFI ? "rfi" : "submittal";
+              // This browser made the email and the item came back without the mark: the save was lost.
+              const lost = caPendingMarkFor(caPendingMarkRead(project.id), markKind, form, Date.now());
+              if (lost) {
+                const lostNames = (lost.to || []).map(id => { const m = (staffList || []).find(x => x.id === id); return m ? (m.name || m.role || "") : ""; }).filter(Boolean).join(", ");
+                const linkBtn = { background: "none", border: "none", padding: 0, font: "inherit", fontSize: 11, color: P.textDim, textDecoration: "underline", cursor: "pointer" };
+                return box(P.text, P.yellowDim, P.yellow, <>
+                  <span>✉ <b>You made this assignment email on {caPendingMarkWhen(lost)}{lostNames ? " to " + lostNames : ""}, but the PMS did not save that.</b> The save failed at the time, so the item reads as not emailed.</span>
+                  <button type="button" onClick={() => { const next = { ...formRef.current, assignEmailed: { at: lost.at, by: lost.by || caWhoName() || "(unknown)", to: lost.to || [] } }; setForm(next); persist(next); }}
+                    style={{ padding: "3px 10px", borderRadius: 5, fontSize: 12, fontWeight: 600, fontFamily: "inherit", cursor: "pointer", color: P.text, background: P.card, border: "1px solid " + P.yellow }}>Mark as emailed</button>
+                  <button type="button" title="Use this if the email was never sent" onClick={() => { caPendingMarkWrite(project.id, caPendingMarkDrop(caPendingMarkRead(project.id), markKind, form.id)); setForm({ ...formRef.current }); }}
+                    style={linkBtn}>It was never sent</button>
+                </>);
+              }
+              const clear = <button type="button" onClick={() => { const next = { ...formRef.current }; delete next.assignEmailed; caPendingMarkWrite(project.id, caPendingMarkDrop(caPendingMarkRead(project.id), markKind, next.id)); setForm(next); persist(next); }}
                 title="Use this if the email was never sent" style={{ background: "none", border: "none", padding: 0, font: "inherit", fontSize: 11, color: P.textDim, textDecoration: "underline", cursor: "pointer" }}>Not sent? Clear</button>;
               if (st.state === "none") return box(P.textMuted, "transparent", P.border,
                 <span>✉ <b>Not emailed yet.</b> Use <b>Email → Assign to the team</b> below to send {caAssigneeNames(form, staffList).join(", ") || "the assignee"} this item.</span>);
@@ -16346,6 +16368,67 @@ function caMyMemberIds(project) {
     (name && String(m.name || "").trim().toLowerCase() === name) || (mail && String(m.email || "").trim().toLowerCase() === mail)
   )).map(m => m.id);
 }
+// ── ASSIGN-EMAIL MARK KEPT IN THE BROWSER: pure helpers ──
+// "Assign to the team" makes the email and then saves item.assignEmailed. On
+// 2026-12-23 the database refused saves for a few minutes: four emails went
+// out and their marks were lost, so the items read "Not emailed yet". The
+// mark is now also kept in this browser (localStorage, per project) until a
+// save that carries it reaches the database (saveProjectV2 settles the list).
+// An item loaded without its mark offers it back in the item window; nothing
+// is restored without the person pressing the button.
+const CA_PENDING_MARK_DAYS = 14;
+function caPendingMarkKey(projectId) { return "pmsAssignMarkPending:" + projectId; }
+function caPendingMarkParse(text) {
+  try { const v = JSON.parse(text || "[]"); return Array.isArray(v) ? v.filter(m => m && m.kind && m.id && m.at) : []; }
+  catch (_) { return []; }
+}
+function caPendingMarkAdd(list, kind, itemId, mark) {
+  return [...(list || []).filter(m => !(m.kind === kind && m.id === itemId)),
+    { kind, id: itemId, at: mark.at, by: mark.by || "", to: Array.isArray(mark.to) ? mark.to : [] }];
+}
+function caPendingMarkDrop(list, kind, itemId) {
+  return (list || []).filter(m => !(m.kind === kind && m.id === itemId));
+}
+function caPendingMarkExpired(m, nowMs) {
+  const t = Date.parse(m.at);
+  return !isFinite(t) || nowMs - t > CA_PENDING_MARK_DAYS * 86400000;
+}
+// Does the item carry this mark, or a later one? ISO times compare as text.
+function caPendingMarkCarried(item, m) {
+  const have = item && item.assignEmailed && item.assignEmailed.at;
+  return !!have && String(have) >= String(m.at);
+}
+// The mark to offer back on an item as it was loaded, or null.
+function caPendingMarkFor(list, kind, item, nowMs) {
+  if (!item || !item.id) return null;
+  const m = (list || []).find(x => x.kind === kind && x.id === item.id);
+  if (!m || caPendingMarkExpired(m, nowMs) || caPendingMarkCarried(item, m)) return null;
+  return m;
+}
+// After a save reached the database: what is still not in the saved project.
+function caPendingMarkSettle(list, project, nowMs) {
+  return (list || []).filter(m => {
+    if (caPendingMarkExpired(m, nowMs)) return false;
+    const arr = (project && project[m.kind === "rfi" ? "rfis" : "submittals"]) || [];
+    return !caPendingMarkCarried(arr.find(x => x && x.id === m.id), m);
+  });
+}
+// "12/23 3:56 PM" in the person's own time zone.
+function caPendingMarkWhen(m) {
+  const d = new Date(m.at);
+  if (isNaN(d)) return "";
+  return (d.getMonth() + 1) + "/" + d.getDate() + " " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+// ── end ASSIGN-EMAIL MARK helpers ──
+function caPendingMarkRead(projectId) {
+  try { return caPendingMarkParse(window.localStorage.getItem(caPendingMarkKey(projectId))); } catch (_) { return []; }
+}
+function caPendingMarkWrite(projectId, list) {
+  try {
+    if (list && list.length) window.localStorage.setItem(caPendingMarkKey(projectId), JSON.stringify(list));
+    else window.localStorage.removeItem(caPendingMarkKey(projectId));
+  } catch (_) { /* private mode or a full store: the mark is then only on the item */ }
+}
 // Has the assignment email gone to the people assigned? item.assignEmailed =
 // { at, by, to: [staff ids] } is written when "Assign to the team" makes the
 // email. The PMS makes the email and cannot see Send being pressed, so the
@@ -16372,7 +16455,7 @@ function caAssignEmailState(item, staffList) {
 // Under the assignee in the RFI / submittal list.
 // onEmail (optional): the list passes it so an item nobody has been emailed
 // about gets a button that makes the assignment email.
-function CaAssignEmailMark({ item, staffList, isRFI, onEmail }) {
+function CaAssignEmailMark({ item, staffList, isRFI, onEmail, projectId }) {
   const emailBtn = (label, title) => (
     <button type="button" title={title} onClick={e => { e.stopPropagation(); onEmail(); }}
       style={{ display: "table", marginTop: 3, marginLeft: 4, padding: "2px 8px", borderRadius: 4, fontSize: 10.5, fontWeight: 600, fontFamily: "inherit", cursor: "pointer", color: P.accent, background: "transparent", border: "1px solid " + P.border, whiteSpace: "nowrap" }}>{label}</button>
@@ -16382,6 +16465,11 @@ function CaAssignEmailMark({ item, staffList, isRFI, onEmail }) {
   const chip = (text, color, bg, title) => (
     <div title={title} style={{ display: "table", marginTop: 3, marginLeft: 4, padding: "1px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700, color, background: bg, whiteSpace: "nowrap" }}>{text}</div>
   );
+  // This browser made the email and its mark was not saved: say so here, in
+  // place of the button that would make a second email.
+  const lost = projectId ? caPendingMarkFor(caPendingMarkRead(projectId), isRFI ? "rfi" : "submittal", item, Date.now()) : null;
+  if (lost) return chip("\u2709 Emailed " + caPendingMarkWhen(lost) + ", not saved", P.text, P.yellowDim,
+    "You made the assignment email, but the PMS did not save that (the save failed at the time). Open the item and press Mark as emailed.");
   if (st.state === "none") {
     // Only open items with someone assigned: closed history would be all noise.
     if (!open || !(item.assignedTo || []).length) return null;
@@ -16734,7 +16822,7 @@ function RFIsView({ project, onChange, staff, clients }) {
                   <td style={{ fontSize: 12, color: P.textMuted }}>{r.from || "—"}{(r.fromGc || r.fromSub) && <div style={{ fontSize: 11, color: P.textDim }}>{[r.fromGc && "GC: " + r.fromGc, r.fromSub && "sub: " + r.fromSub].filter(Boolean).join(" · ")}</div>}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={r} staffList={staffList} suggest={caAssignSuggestion(project, r.discipline)} onPatch={p => saveRFI(caInlinePatch(r, p, "rfi"))} />
-                    <CaAssignEmailMark item={r} staffList={staffList} isRFI={true} onEmail={() => emailReviewer(r)} />
+                    <CaAssignEmailMark item={r} staffList={staffList} isRFI={true} onEmail={() => emailReviewer(r)} projectId={project.id} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{r.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
@@ -17007,7 +17095,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
                   <td style={{ fontSize: 12 }}>{s.discipline}</td>
                   <td style={{ fontSize: 12 }}>
                     <CaInlineAssign item={s} staffList={staffList} suggest={caAssignSuggestion(project, s.discipline)} onPatch={p => saveSubmittal(caInlinePatch(s, p, "submittal"))} />
-                    <CaAssignEmailMark item={s} staffList={staffList} isRFI={false} onEmail={() => emailReviewer(s)} />
+                    <CaAssignEmailMark item={s} staffList={staffList} isRFI={false} onEmail={() => emailReviewer(s)} projectId={project.id} />
                   </td>
                   <td style={{ fontSize: 12, color: P.textMuted, whiteSpace: "nowrap" }}>{s.dateReceived || "—"}</td>
                   <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>
