@@ -163,7 +163,9 @@ export function matchSpecs(wanted: string[], specifications: any[]): Array<{ wan
 // ("Switchboard.docx"). A submittal is matched by section number first; when
 // several files share the number (the O&M manual set), by the words of the
 // file name that the submittal's own text contains; and only when no number
-// matches, by equipment name alone.
+// matches, by equipment name alone. Last, a discipline's general notes
+// ("Division 22 Plumbing General Notes.docx", defaultFileDivision) answer for
+// any section of that division that has no file of its own.
 // A folder of standing submittal notes, by name: "<Discipline> Submittal
 // Standards" (where the electrical set is filed) or "Submittal Default
 // Responses". A new discipline's folder named the same way is picked up
@@ -179,6 +181,15 @@ export function defaultFileSections(name: string): string[] {
   // Section numbers lead the name; a later number is a model or a date.
   const head = String(name || "").split(/[A-Za-z]{3,}/)[0] || "";
   return [...head.matchAll(/(?<!\d)(\d{6})(?!\d)/g)].map((m) => m[1]);
+}
+// A file that holds one discipline's standing notes for every section of its
+// spec division: "Division 22 Plumbing General Notes.docx". Used only when no
+// file is named for the section or the equipment (plumbing, fire protection
+// and mechanical returns carry one list per discipline; electrical has a file
+// per section). Returns the two digits, or "".
+export function defaultFileDivision(name: string): string {
+  const m = /^\s*div(?:ision)?\.?\s*(\d{2})(?!\d)/i.exec(String(name || ""));
+  return m ? m[1] : "";
 }
 export function defaultFileWords(name: string): string[] {
   const base = String(name || "").replace(/\.[A-Za-z0-9]+$/, "");
@@ -207,10 +218,16 @@ export function matchDefaultResponses<T extends { name: string }>(files: T[], it
   }
   // No file carries the section number: a file named for the equipment, when
   // every word of its name appears in the submittal's own text.
-  return list.filter((f) => !defaultFileSections(f.name).length)
+  const byName = list.filter((f) => !defaultFileSections(f.name).length && !defaultFileDivision(f.name))
     .map((f) => ({ f, ...overlap(f) })).filter((x) => x.w.length > 0 && x.hit === x.w.length)
     .sort((a, b) => b.hit - a.hit).slice(0, max)
     .map((x) => ({ file: x.f, matchedOn: "equipment name" }));
+  if (byName.length) return byName;
+  // Nothing more specific: the discipline's general notes for the division
+  // the section is in. Never guessed without a section number.
+  const div = /^\d{6}$/.test(want) ? want.slice(0, 2) : "";
+  return div ? list.filter((f) => defaultFileDivision(f.name) === div).slice(0, 1)
+    .map((f) => ({ file: f, matchedOn: "spec division " + div + " (the discipline's general notes)" })) : [];
 }
 
 export const DEFAULT_RESPONSE_NOTE =

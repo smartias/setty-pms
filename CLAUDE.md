@@ -351,7 +351,11 @@ browser (PMS pages) or from the connector (app permissions).
   they are the Word files in the templates project's "<Discipline> Submittal
   Standards" folders, which the connector hands to the Claude review as
   `defaultResponse` (`isSubmittalStandardsFolder`, `caReviewPacket.ts`). They
-  reach the form through the Review Comments box.
+  reach the form through the Review Comments box. Electrical has a file per
+  spec section; plumbing, fire protection and mechanical have ONE file each,
+  named `Division NN ... General Notes.docx` (`defaultFileDivision`), which
+  answers for any section of that division with no file of its own. Their
+  wording was copied from issued returns on 2026-12-23 (68 forms read).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
