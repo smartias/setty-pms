@@ -21,9 +21,10 @@ const flat = (s: unknown): string => String(s ?? "").replace(/<[^>]+>/g, " ").re
 
 // The office's standing RFI paragraphs talk about "additional costs", "change
 // order" and "conflicts in work" on EVERY item. They say nothing about this one.
+// Only those two paragraphs are removed: on the office's return form the
+// contractor's question sits BETWEEN "General Notations:" and "Response:".
 export function riskTextOf(parts: unknown[]): string {
   return flat(parts.map((p) => String(p ?? "")).join(" \n "))
-    .replace(/general notations:.*?(?=response:|$)/gi, " ")
     .replace(/this rfi, rfi response, and related correspondence.*?accepted change order \(aco\)\.?/gi, " ")
     .replace(/if the contractor believes an rfi response has materially changed.*?prior to acting upon the rfi response\.?/gi, " ")
     .replace(/\s+/g, " ").trim();
@@ -40,6 +41,14 @@ const LIFE_SAFETY_RE = /\b(fire alarm|sprinklers?|standpipes?|fire pumps?|fire (
 const SUBSTITUTION_RE = /\b(substitut\w+|or[- ]equal|in lieu of|alternate (?:manufacturer|product|equipment|material)|value[- ]engineer\w*|deviat\w+ from|not (?:the )?basis[- ]of[- ]design|equal to (?:the )?specified)\b/i;
 const COST_RE = /\b(change orders?|additional costs?|added costs?|cost (?:impact|increase|proposal)|credit|pco|extra work|not in (?:our )?(?:contract|scope)|out of scope|additional services?|schedule (?:impact|delay))\b/i;
 const FIELD_RE = /\b(existing conditions?|field conditions?|as[- ]built|does not fit|do not fit|will not fit|no (?:room|space|clearance)|clash\w*|conflicts? with|in conflict|interfer\w+|discrepanc\w+|not shown|cannot be installed|unforeseen)\b/i;
+
+// The item's own words, for caRiskSignals. One list for the packet and for
+// save_ca_review, so a signal the packet reported is still there when the
+// review is rated.
+export function caRiskItemText(item: any): string {
+  return [item?.title, item?.description, item?.fullDescription, item?.question, item?.notes, item?.response, item?.comments]
+    .map((x) => String(x ?? "")).filter((x) => x.trim()).join(" \n ");
+}
 
 // What the item says about itself, before any document is read.
 export function caRiskSignals(a: { type: "rfi" | "submittal"; number?: unknown; specSection?: unknown; discipline?: unknown; text?: unknown }): CaRiskSignal[] {

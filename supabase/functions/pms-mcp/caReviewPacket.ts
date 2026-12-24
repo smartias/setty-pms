@@ -26,7 +26,7 @@ export interface PacketFile {
   note?: string;           // said about a file that is listed, not read (a zip archive)
 }
 
-import { caRiskSignals, CA_RISK_NOTE } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, CA_RISK_NOTE } from "./caRisk.ts";
 
 export interface FileText {
   totalPages?: number;
@@ -959,7 +959,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
 
   // ── What the item says about its own risk, before anything is read ──
   const riskSignals = caRiskSignals({ type: a.type, number: a.item?.number, specSection: a.item?.specSection, discipline: a.item?.discipline,
-    text: [a.item?.title, a.item?.description, a.item?.fullDescription, ...a.itemTexts.map(([, t]) => t)].filter(Boolean).join(" \n ") });
+    text: caRiskItemText(a.item) });
 
   // ── The project thread ──
   let projectThread: any = null;

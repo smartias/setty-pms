@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { caRiskSignals, rateCaRisk, riskTextOf, submittalRound, CA_RISK_LEVELS } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, rateCaRisk, riskTextOf, submittalRound, CA_RISK_LEVELS } from "./caRisk.ts";
 
 const here = new URL(".", import.meta.url);
 const keys = (a) => caRiskSignals(a).map((s) => s.key);
 
 test("the office's standing RFI paragraphs are not a reason", () => {
-  const boiler = "Question: Can the unit heater be relocated? General Notations: This RFI, RFI response, and related correspondence, written, verbal, or other; is not an authorization to proceed with work which requires additional costs. If any RFI reply requires a change to the contract documents, the contractor shall issue a Proposed Change Order (PCO). ... would subsequently create conflicts in work ... Response: ";
+  // The two standing paragraphs as Newforma mails them (a real item, 2026-12).
+  const boiler = "Question: Can the unit heater be relocated? General Notations: This RFI, RFI response, and related correspondence, written, verbal, or other; is not an authorization to proceed with work which requires additional costs. If any RFI reply requires a change to the contract documents, the contractor shall issue for review, a Proposed Change Order (PCO). Additional costs are authorized only after a PCO has been reviewed, and formally issued as an Accepted Change Order (ACO). If the contractor believes an RFI response has materially changed the contract documents, or would subsequently create conflicts in work, or conflicts in coordination with their own or an associated trade; the contractor must state such concerns formally and promptly, prior to acting upon the RFI response. Response: ";
   assert.doesNotMatch(riskTextOf([boiler]), /additional costs|change order|conflicts in work/i);
+  assert.match(riskTextOf([boiler]), /unit heater be relocated/);
   assert.deepEqual(keys({ type: "rfi", text: boiler }), []);
 });
 
@@ -58,4 +60,20 @@ test("save_ca_review stores the rated level and the packet offers the signals", 
   const pkt = readFileSync(new URL("caReviewPacket.ts", here), "utf8");
   assert.match(pkt, /caRiskSignals\(/);
   assert.match(pkt, /CA_RISK_NOTE/);
+});
+
+test("the question on the office's return form survives the boilerplate strip", () => {
+  const form = "General Notations: This RFI, RFI response, and related correspondence, written, verbal, or other; is not an authorization to proceed with work which requires additional costs. If any RFI reply requires a change to the contract documents, the contractor shall issue for review, a Proposed Change Order (PCO). Additional costs are authorized only after a PCO has been reviewed, and formally issued as an Accepted Change Order (ACO). If the contractor believes an RFI response has materially changed the contract documents, or would subsequently create conflicts in work, or conflicts in coordination with their own or an associated trade; the contractor must state such concerns formally and promptly, prior to acting upon the RFI response. Question: The existing conditions do not match the drawings; will this be a change order? Response: ";
+  assert.match(riskTextOf([form]), /existing conditions do not match/);
+  assert.deepEqual(keys({ type: "rfi", text: form }), ["cost", "field-condition"]);
+});
+
+test("the packet and the save tool read the same words of the item", () => {
+  const item = { title: "Unit heater", description: "Relocate UH-3", notes: "Duct conflicts with the beam at grid C", response: "See SK-2", comments: "" };
+  assert.equal(caRiskItemText(item), "Unit heater \n Relocate UH-3 \n Duct conflicts with the beam at grid C \n See SK-2");
+  assert.deepEqual(keys({ type: "rfi", text: caRiskItemText(item) }), ["field-condition"]);
+  for (const f of ["index.ts", "caReviewPacket.ts"]) {
+    const src = readFileSync(new URL(f, here), "utf8");
+    assert.match(src, /caRiskSignals\(\{[^}]*text: caRiskItemText\(/s, f);
+  }
 });

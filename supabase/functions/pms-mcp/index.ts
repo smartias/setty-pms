@@ -181,7 +181,7 @@ import {
   addDays, nextFollowupAfter, toneForReminder, daysOutstanding, isDue,
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
-import { caRiskSignals, rateCaRisk, CA_RISK_LEVELS } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS } from "./caRisk.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
@@ -14852,7 +14852,7 @@ mcp.tool("save_ca_review", {
           ? { ...rateCaRisk({
               type, redFlags: (merged as any).redFlags, suggestedStamp: (merged as any).suggestedStamp, markedSelection: (merged as any).markedSelection,
               signals: caRiskSignals({ type, number: item.number, specSection: item.specSection, discipline: item.discipline,
-                text: [item.title, item.description, item.fullDescription, item.question].filter(Boolean).join(" \n ") }),
+                text: caRiskItemText(item) }),
               stated: risk ?? (merge ? (item.aiReview?.risk?.statedLevel ? { level: item.aiReview.risk.statedLevel } : null) : null),
             }), at: now }
           : (item.aiReview?.risk ?? null);
