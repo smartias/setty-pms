@@ -181,6 +181,7 @@ import {
   addDays, nextFollowupAfter, toneForReminder, daysOutstanding, isDue,
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
+import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS } from "./caRisk.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
@@ -14776,12 +14777,16 @@ mcp.tool("save_ca_review", {
       driveId: z.string().optional().describe("For a document that is only on the project's network drive (no webUrl): its az: id (itemId, or folderId for a set folder) exactly as the listing returned it. The PMS opens it for the signed-in person without the VPN, so a spec book on the N: drive is linkable as it is; do NOT ask for it to be copied to SharePoint just to link it."),
       kind: z.enum(["set", "sheet", "spec"]).optional().describe("What the link is: the reviewed set's folder, one drawing sheet, or a spec document. Default 'sheet'."),
     })).optional().describe("Clickable references for the review panel: the reviewed set folder, each cited sheet, the governing spec. Each needs a url or a driveId. The modal renders the set name, sheet chips, and spec sections as links when a label matches. The result's linksNotSaved names any link that was refused."),
+    risk: z.object({
+      level: z.enum(CA_RISK_LEVELS).describe("high: a wrong answer costs money, fails an inspection or touches life safety. medium: needs a careful second read (a deviation, an unconfirmed selection, a trade conflict). low: routine."),
+      why: z.string().describe("One sentence a reviewer can act on: what makes it that level, values and sheets included."),
+    }).optional().describe("How much care this item needs. Pass it on every full review. The PMS shows it on the item. The saved level is never lower than the red flags imply (life-safety / agency / cost = high): you can raise it, not lower it. The result's `risk` is what was stored."),
     sheets: z.array(z.string()).max(40).optional().describe("Every drawing sheet the review relied on, e.g. ['M-601 Rev 11','E-610']. Saved as structured links so find_related can answer 'what touched E-610' later."),
     equipmentTags: z.array(z.string()).max(30).optional().describe("Every equipment tag the item covers or the review checked, e.g. ['EF-7','RTU-1']. Saved as structured links, like sheets."),
     rootCause: z.object(ROOT_CAUSE_SHAPE).optional().describe("RFIs: why this RFI was asked and which QA check would have caught it. Pass it on EVERY RFI review: it is how the RFI log feeds the next project's QA review. Internal; never shown to the contractor."),
     merge: z.boolean().optional().describe("MERGE into the item's existing aiReview instead of replacing it: fields you pass overwrite their counterparts; everything else (markedSelection, redFlags, docLinks, coverage, the ledger backlink) is PRESERVED, and the QA ledger is left untouched unless you also pass redFlags. Use for pull-reply capture and other partial updates — a full re-review omits this so stale flags get superseded."),
   }),
-  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge }) => {
+  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
     const who = qaLedgerCaller();
     if (!who.ok) return who.response;
     if (type === "rfi" && suggestedStamp) return asText({ error: "suggestedStamp applies to submittals only — RFIs have no stamp." });
@@ -14830,6 +14835,7 @@ mcp.tool("save_ca_review", {
     // flags — the exact duplicate pile-up it exists to prevent. So resolve to
     // the item's logged number and key everything on that.
     let itemNumber: string = String(number);
+    let savedRisk: any = null;
     try {
       await updateProjectRecord(pid, (proj) => {
         const key = caArrKey(type);
@@ -14837,7 +14843,20 @@ mcp.tool("save_ca_review", {
         const item = requireCaItem(arr, number, type, "run backload_ca_item first to log it.");
         itemSubject = item.title || item.description || null;
         itemNumber = String(item.number || number);
-        const block = merge && item.aiReview ? { ...item.aiReview, ...providedOnly } : fullBlock;
+        const merged = merge && item.aiReview ? { ...item.aiReview, ...providedOnly } : fullBlock;
+        // The risk level (caRisk.ts) is rated from the block as it will be
+        // stored, so a merge that changes the stamp or the flags re-rates it.
+        // A merge that passed none of those keeps the level already there.
+        const rerate = !merge || !item.aiReview || risk !== undefined || redFlags !== undefined || suggestedStamp !== undefined || markedSelection !== undefined;
+        savedRisk = rerate
+          ? { ...rateCaRisk({
+              type, redFlags: (merged as any).redFlags, suggestedStamp: (merged as any).suggestedStamp, markedSelection: (merged as any).markedSelection,
+              signals: caRiskSignals({ type, number: item.number, specSection: item.specSection, discipline: item.discipline,
+                text: caRiskItemText(item) }),
+              stated: risk ?? (merge ? (item.aiReview?.risk?.statedLevel ? { level: item.aiReview.risk.statedLevel } : null) : null),
+            }), at: now }
+          : (item.aiReview?.risk ?? null);
+        const block = savedRisk ? { ...merged, risk: savedRisk } : merged;
         const next = arr.map((x: any) => (x === item ? { ...x, aiReview: block } : x));
         return { ...proj, [key]: next };
       });
@@ -14971,6 +14990,7 @@ mcp.tool("save_ca_review", {
       type, number: itemNumber, subject: itemSubject, savedBy: who.email,
       ...(linksNotSaved ? { linksNotSaved } : {}),
       redFlags: flags.length, ledger,
+      ...(savedRisk ? { risk: { level: savedRisk.level, reasons: savedRisk.reasons } } : {}),
       ...(rootCauseResult ? { rootCause: rootCauseResult } : (type === "rfi" ? { rootCauseHint: "No rootCause passed. Tag why this RFI was asked (rootCause, or tag_rfi_root_causes) so the log feeds the next project's QA review." } : {})),
       ...(refs ? { links: refs } : { linksHint: "Pass sheets and equipmentTags so this review's basis is findable later (find_related)." }),
       note: "The review is on the record as aiReview — the RFI/Submittal modal shows it as an accept/dismiss suggestion; it did NOT change the human's response or stamp. Tracked flags (life-safety/agency/cost) are in the QA Reviews ledger.",

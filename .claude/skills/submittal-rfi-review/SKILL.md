@@ -110,6 +110,17 @@ response wording on any contested RFI or rejected submittal.
      assumption or settles an open item gets a line naming the log row, and a
      `redFlags` entry when it changes a size, a load or scope. All of it is
      internal: never quote an email or the log to the contractor.
+   - **`risk.signals`** says, before any document is read, what makes this
+     item costlier than most to get wrong (a life-safety system, a
+     substitution, cost or scope wording, a field conflict, a late
+     resubmission). Spend the depth there. With no signals a routine depth is
+     right unless the documents show otherwise. Pass **`risk {level, why}`**
+     in `save_ca_review` on every full review: **high** when a wrong answer
+     costs money, fails an inspection or touches life safety; **medium** when
+     it needs a careful second read; **low** when it is routine. The saved
+     level is never lower than your red flags imply (life-safety / agency /
+     cost = high), so do not rate an item low to keep it quiet: the PMS shows
+     the level on the item so a person knows which returns to read hard.
    - For a submittal, **`issuedPrecedent`** lists returns Setty issued for the
      same spec section on other projects. Use them to see what the office
      usually checks and how it words a comment. They are another job's spec and

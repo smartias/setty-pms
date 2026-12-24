@@ -26,6 +26,8 @@ export interface PacketFile {
   note?: string;           // said about a file that is listed, not read (a zip archive)
 }
 
+import { caRiskSignals, caRiskItemText, CA_RISK_NOTE } from "./caRisk.ts";
+
 export interface FileText {
   totalPages?: number;
   pagesRead?: string;       // "1-12" or "3, 7"
@@ -955,6 +957,10 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
   const related = relatedItems(a.project, a.item, a.type, resolved.sheets.map((s) => keyOf(String(s.sheet))), L);
   if (related.length) included.push(`${related.length} related item(s)`);
 
+  // ── What the item says about its own risk, before anything is read ──
+  const riskSignals = caRiskSignals({ type: a.type, number: a.item?.number, specSection: a.item?.specSection, discipline: a.item?.discipline,
+    text: caRiskItemText(a.item) });
+
   // ── The project thread ──
   let projectThread: any = null;
   {
@@ -1021,13 +1027,14 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     ...(related.length ? { related } : {}),
     ...(projectThread ? { projectThread } : {}),
     ...(issuedPrecedent ? { issuedPrecedent } : {}),
+    risk: { signals: riskSignals.map((s) => s.label), note: CA_RISK_NOTE },
     coverage: { included, gaps },
     nextSteps: [
       "Look at the sheets with view_drawing (each sheet row carries ready `view` arguments) and at image-only attachment pages with view_drawing {itemId, page}. Nothing here replaces looking at the drawing.",
       isRFI ? "Check related items first: a follow-up or neighbouring RFI may already have settled the question."
             : "Reconcile the submitted model, size and options against the schedule (read_drawing_schedule) and the spec text above." + (defaultResponse ? " Start the suggested response from defaultResponse, keeping only the lines that apply." : ""),
       ...(projectThread ? ["Read projectThread before writing: open any email or item that looks like it settled this, and look at the other disciplines' sheets it lists."] : []),
-      "Carry every line of coverage.gaps into the review's coverage note, then finish with save_ca_review (reviewedAgainstSet above).",
+      "Carry every line of coverage.gaps into the review's coverage note, then finish with save_ca_review (reviewedAgainstSet above), with risk {level, why}.",
     ],
   };
 }

@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-23-pms-v322-assign-mark-kept";
+    window.__appVersion = "2026-12-24-pms-v323-review-risk-level";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12393,6 +12393,25 @@ function caWhoName() {
     return String((settyAuth.displayName && settyAuth.displayName()) || (settyAuth.email && settyAuth.email()) || "").trim();
   } catch (_) { return ""; }
 }
+// The risk level a Claude review saved on the item (the connector's caRisk.ts:
+// a floor set by the review's red flags, which the review may raise). Reviews
+// saved before 2026-12-24 have none and show nothing.
+const CA_RISK_STYLE = { high: { label: "High risk", color: "var(--c-e5534b)" }, medium: { label: "Medium risk", color: "var(--c-d4a72c)" }, low: { label: "Low risk", color: "#8b949e" } };
+function caRiskOf(ai) {
+  const r = ai && ai.risk;
+  if (!r || !CA_RISK_STYLE[r.level]) return null;
+  return { level: r.level, reasons: (Array.isArray(r.reasons) ? r.reasons : []).map(x => String(x || "")).filter(Boolean), ...CA_RISK_STYLE[r.level] };
+}
+// quiet: the list rows show high and medium only; the review panel shows all three.
+function CaRiskChip({ ai, quiet }) {
+  const r = caRiskOf(ai);
+  if (!r || (quiet && r.level === "low")) return null;
+  return (
+    <span title={r.label + (r.reasons.length ? ": " + r.reasons.join("; ") : "")}
+      style={{ marginLeft: quiet ? 6 : 0, fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em", padding: "1px 6px", borderRadius: 999,
+        border: "1px solid " + r.color, color: r.level === "high" ? "#fff" : r.color, background: r.level === "high" ? r.color : "transparent", verticalAlign: "middle", whiteSpace: "nowrap" }}>{r.label}</span>
+  );
+}
 // Row marker: ⏳ while a review is awaited, 🤖 once one is on the item.
 function AiReviewMark({ item }) {
   const st = caAiState(item);
@@ -12403,8 +12422,11 @@ function AiReviewMark({ item }) {
     : st.state === "notstarted" ? "Sent to Claude " + caAgoLabel(st.mins) + " and Claude has not started it — open to re-send"
     : "Sent to Claude " + caAgoLabel(st.mins) + " — waiting for Claude to pick it up";
   return (
-    <span title={title} role="img" aria-label={st.state === "ready" ? "Claude review pending" : "Waiting for Claude review"}
-      style={{ marginLeft: 6, fontSize: 11, verticalAlign: "middle" }}>{st.state === "ready" ? "🤖" : "⏳"}</span>
+    <>
+      <span title={title} role="img" aria-label={st.state === "ready" ? "Claude review pending" : "Waiting for Claude review"}
+        style={{ marginLeft: 6, fontSize: 11, verticalAlign: "middle" }}>{st.state === "ready" ? "🤖" : "⏳"}</span>
+      {st.state === "ready" && <CaRiskChip ai={item && item.aiReview} quiet />}
+    </>
   );
 }
 // Quiet notice toast (same element as the celebration toast, no confetti, not
@@ -14957,6 +14979,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
           <div style={{ gridColumn: "1 / -1", marginTop: 4, border: "1px solid " + P.accent, borderRadius: 10, background: P.bg, padding: "14px 16px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
               <span style={{ fontWeight: 700, fontSize: 13 }}>🤖 Claude review</span>
+              <CaRiskChip ai={ai} />
               <span style={{ fontSize: 10.5, color: P.textDim }}>
                 {ai.by ? "by " + ai.by : ""}{ai.at ? " · " + String(ai.at).slice(0, 10) : ""}{ai.reviewedAgainstSet ? <span> · vs {aiSetLink ? <ReviewDocLink link={aiSetLink} projectNumber={project.projectNumber} style={{ color: P.accentLight }}>{ai.reviewedAgainstSet}</ReviewDocLink> : ai.reviewedAgainstSet}</span> : ""}
               </span>
@@ -14967,6 +14990,11 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
             <div style={{ fontSize: 11, color: P.textDim, marginBottom: 10 }}>
               Suggestions for your sign-off — accepting copies text into the fields above; nothing was sent, stamped, or returned.
             </div>
+            {caRiskOf(ai) && caRiskOf(ai).reasons.length > 0 && (
+              <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
+                <strong style={{ color: caRiskOf(ai).color }}>{caRiskOf(ai).label}</strong>: {caRiskOf(ai).reasons.join("; ")}.
+              </div>
+            )}
 
             {ai.markedSelection && (
               <div style={{ marginBottom: 12, border: "1px solid " + (ai.markedSelection.confirmed ? P.border : P.yellow), borderRadius: 6, background: P.card, padding: "8px 10px" }}>
