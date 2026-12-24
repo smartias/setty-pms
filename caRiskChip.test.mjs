@@ -1,0 +1,30 @@
+// The risk level a Claude review saves is shown, not computed, by the pages.
+//   node --test caRiskChip.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const pms = readFileSync(new URL("SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const tracker = readFileSync(new URL("RFISubmittalSync_Preview.html", import.meta.url), "utf8");
+const fn = (src, name) => { const i = src.indexOf("function " + name + "("); assert.ok(i >= 0, name); let d = 0, j = src.indexOf("{", src.indexOf(")", i)); const s = j; for (; j < src.length; j++) { if (src[j] === "{") d++; else if (src[j] === "}" && --d === 0) break; } return src.slice(i, j + 1); };
+
+test("caRiskOf reads a saved level and ignores anything else", () => {
+  const style = /const CA_RISK_STYLE = \{[^\n]*\};/.exec(pms)[0];
+  const caRiskOf = new Function(style + fn(pms, "caRiskOf") + "; return caRiskOf;")();
+  assert.equal(caRiskOf(null), null);
+  assert.equal(caRiskOf({}), null, "a review saved before the level existed");
+  assert.equal(caRiskOf({ risk: { level: "urgent" } }), null);
+  const r = caRiskOf({ risk: { level: "high", reasons: ["2 cost red flags", "", null] } });
+  assert.deepEqual([r.level, r.label, r.reasons], ["high", "High risk", ["2 cost red flags"]]);
+  assert.equal(caRiskOf({ risk: { level: "low" } }).label, "Low risk");
+});
+
+test("the list shows high and medium only, the panel shows all three, and neither page rates", () => {
+  const chip = fn(pms, "CaRiskChip");
+  assert.match(chip, /quiet && r\.level === "low"/);
+  assert.match(fn(pms, "AiReviewMark"), /<CaRiskChip ai=\{item && item\.aiReview\} quiet \/>/);
+  assert.match(pms, /🤖 Claude review<\/span>\n\s*<CaRiskChip ai=\{ai\} \/>/);
+  assert.match(tracker, /🤖 Claude review<\/strong>\$\{caRiskChipHtml\(ai\)\}/);
+  assert.match(fn(tracker, "caRiskChipHtml"), /esc\(/, "the reasons are escaped");
+  for (const src of [pms, tracker]) assert.doesNotMatch(src, /rateCaRisk|caRiskSignals/, "the level comes from the connector");
+});

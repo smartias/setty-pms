@@ -390,6 +390,17 @@ browser (PMS pages) or from the connector (app permissions).
   the ONE project per packet: do not widen it firm-wide or add a search per
   sheet (the 2026-12-23 overload). It is internal context: the note says never
   to quote an email to the contractor.
+- A Claude review carries a risk level, `aiReview.risk {level, reasons}`
+  (`caRisk.ts`, `caRisk.test.mjs`; since 2026-12-24): high, medium or low. It
+  is a FLOOR set by rule from the review's own red flags and stamp
+  (`rateCaRisk`); the review may raise it with a reason, never lower it. The
+  packet's `risk.signals` are read off the item before the review
+  (`caRiskSignals`) and alone make an item medium, never high. The PMS item
+  window, the item list (high and medium only) and the Tracker's review panel
+  show it (`CaRiskChip`, `caRiskChipHtml`); the pages only display what was
+  saved, they do not rate. Reviews saved before that date have no level. Do
+  not let a level hide or reorder items, and do not skip a person's review of
+  a "low" item because of it: it says where to look hard, not what is safe.
 - `projectThread.openItemsLog` is the project's Open Items & Design
   Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
   WORKBOOK named like one, read with the same reader as `read_document`. On
