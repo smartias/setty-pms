@@ -932,7 +932,7 @@ function renderSection(kind, title, logged, inbox){
         :aiSt.state==="notstarted"?` <span title="Sent to Claude ${agoLabel(aiSt.mins)} and Claude has not started it — open to re-send" style="font-size:11px" role="img" aria-label="Claude review not started">⏳</span>`
         :aiSt.state==="stalled"?` <span title="Claude started this review ${agoLabel(aiSt.mins)} and has not finished — open to re-send" style="font-size:11px" role="img" aria-label="Claude review stalled">⏳</span>`:"";
       const ds=dueState(kind,r); const lateRow=ds&&ds.cls==="late"?" late":"";
-      const riskRow=caRiskRowHigh(r)?" riskhigh":""; const riskChip=riskRow?" "+caRiskChipHtml(r.aiReview):"";
+      const riskRow=caRiskRowHigh(r)?" riskhigh":""; const riskChip=caRiskChipHtml(r.aiReview)?" "+caRiskChipHtml(r.aiReview):""; /* every colour shows; only an open critical one tints the row */
       const c = kind==="rfi"
         ? `<td class="num">${numBtn}</td><td class="title">${esc(r.title||r.description||"—")}${aiMark}${riskChip}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${esc(r.from||"")}${viaLine(r,false)}</td><td>${asgBtn}${emailedMark(kind,r)}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`
         : `<td class="num">${numBtn}</td><td class="title">${esc(r.description||r.title||"—")}${aiMark}${riskChip}<div class="muted" style="font-size:11px">${esc(r.specSection||"")}</div>${viaLine(r,true)}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${asgBtn}${emailedMark(kind,r)}</td><td>${esc(r.stamp&&r.stamp!=="—"?r.stamp:"")}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`;
@@ -1114,23 +1114,24 @@ function caBackloadSeatUrl(kind, projName, projNum){
 function caDriveDocRefs(ai){ return ai&&Array.isArray(ai.docLinks)?ai.docLinks.filter(l=>l&&!l.url&&l.drive&&l.path):[]; }
 function caDriveDocPath(l){ const p=String(l.path||"").replace(/^\/+|\/+$/g,"").replace(/\//g,"\\"); const d=String(l.drive||"").trim(); return /^[A-Za-z]$/.test(d)?d.toUpperCase()+":\\"+p:(d?d+" drive: ":"")+p; }
 // The risk level a Claude review saved (the connector's caRisk.ts). Same
-// three levels and colours as the PMS item window; older reviews have none.
-const CA_RISK_STYLE={high:["High risk","var(--sev-life-safety)"],medium:["Medium risk","var(--sev-agency)"],low:["Low risk","var(--muted)"]};
+// six levels and colours as the PMS item window; older reviews have none.
+// [label, colour, loud (filled chip and banner), top (tints the list row)]
+const CA_RISK_STYLE={critical:["Critical","var(--sev-life-safety)",1,1],high:["High risk","#f97316",1],elevated:["Elevated","#ca8a04"],medium:["Moderate","#3b82f6"],caution:["Minor items","#14b8a6"],low:["Routine","var(--ok)"]};
 function caRiskChipHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; if(!st) return "";
   const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean).join("; ");
-  const high=r.level==="high";
+  const high=!!st[2];
   return `<span title="${esc(st[0]+(why?": "+why:""))}" style="font-size:${high?"11.5":"10"}px;font-weight:${high?800:700};text-transform:uppercase;letter-spacing:.04em;padding:${high?"2px 9px":"1px 6px"};border-radius:999px;border:1px solid ${st[1]};color:${high?"#fff":st[1]};background:${high?st[1]:"transparent"};white-space:nowrap">${high?"⚠ ":""}${st[0]}</span>`; }
-// An OPEN item whose saved review is high risk: its list row is tinted (class
+// An OPEN item whose saved review is critical: its list row is tinted (class
 // riskhigh) and carries the chip, as in the PMS lists (caRiskRow there).
 // Styling only: it never hides or moves a row.
-function caRiskRowHigh(r){ const k=r&&r.aiReview&&r.aiReview.risk; return !!(k&&k.level==="high"&&OPEN_STATUSES.includes(r.status||"")); }
-// The reasons for a HIGH level, as a red banner across the review panel (the
-// PMS item window's CaRiskReasons). Medium and low keep the chip's tooltip.
-function caRiskBannerHtml(ai){ const r=ai&&ai.risk; if(!r||r.level!=="high") return "";
+function caRiskRowHigh(r){ const k=r&&r.aiReview&&r.aiReview.risk, st=k&&CA_RISK_STYLE[k.level]; return !!(st&&st[3]&&OPEN_STATUSES.includes(r.status||"")); }
+// The reasons for a critical or high level, as a banner across the review panel (the
+// PMS item window's CaRiskReasons). The other levels keep the chip's tooltip.
+function caRiskBannerHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; if(!st||!st[2]) return "";
   const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean); if(!why.length) return "";
-  const c=CA_RISK_STYLE.high[1];
+  const c=st[1];
   return `<div role="alert" style="margin-bottom:10px;padding:8px 12px;border-radius:6px;border:1px solid ${c};border-left:5px solid ${c};background:color-mix(in srgb, ${c} 12%, transparent)">`+
-    `<div style="font-size:13px;font-weight:800;color:${c};text-transform:uppercase;letter-spacing:.04em">⚠ High risk: read this one hard before it goes out</div>`+
+    `<div style="font-size:13px;font-weight:800;color:${c};text-transform:uppercase;letter-spacing:.04em">⚠ ${st[0]}: read this one hard before it goes out</div>`+
     `<ul style="margin:5px 0 0;padding-left:18px;font-size:12.5px;font-weight:600">${why.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`; }
 function caAiPanelHtml(rec, kind){
   const ai=rec&&rec.aiReview; if(!ai) return "";
@@ -1142,7 +1143,7 @@ function caAiPanelHtml(rec, kind){
   const driveRefs=caDriveDocRefs(ai);
   const linkFor=(label)=>{const t=String(label||"").toLowerCase();const hit=links.find(l=>{const k=String(l.label||"").toLowerCase();return k&&(t===k||t.startsWith(k+" "));});return hit?hit.url:null;};
   const setUrl=(links.find(l=>l.kind==="set")||{}).url||null;
-  let h=`<div id="aiPanel" style="margin:0 18px 4px;border:${ai.risk&&ai.risk.level==="high"?"2px solid "+CA_RISK_STYLE.high[1]:"1px solid var(--accent)"};border-radius:10px;background:var(--card2);padding:12px 14px">`;
+  let h=`<div id="aiPanel" style="margin:0 18px 4px;border:${ai.risk&&CA_RISK_STYLE[ai.risk.level]&&CA_RISK_STYLE[ai.risk.level][2]?"2px solid "+CA_RISK_STYLE[ai.risk.level][1]:"1px solid var(--accent)"};border-radius:10px;background:var(--card2);padding:12px 14px">`;
   h+=`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><strong style="font-size:13px">🤖 Claude review</strong>${caRiskChipHtml(ai)}`+
      `<span class="muted" style="font-size:11px">${[ai.by?"by "+esc(ai.by):"",ai.at?esc(String(ai.at).slice(0,10)):"",ai.reviewedAgainstSet?("vs "+(setUrl?`<a href="${esc(setUrl)}" target="_blank" rel="noreferrer" style="color:var(--accent)">${esc(ai.reviewedAgainstSet)}</a>`:esc(ai.reviewedAgainstSet))):""].filter(Boolean).join(" · ")}</span>`+
      `<span style="flex:1"></span>`+(ai.ledgerReviewId?`<span style="font-size:11px;color:var(--ok)">Tracked in QA</span>`:"")+

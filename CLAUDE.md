@@ -410,18 +410,37 @@ browser (PMS pages) or from the connector (app permissions).
   flag marked `scheduleImpact: true` (the user's rule, 2026-12-27: a cost
   change due to an error is high, the more expensive the higher, and a delay
   can be high too). Any other agency, cost or rfi-bait flag is medium.
+  Since the end of 2026-12-27 there are SIX levels (the user: red is for the
+  most severe only, "really expensive items that are our issues", where Setty
+  may have liability exposure; a crowded orange was split): `critical` (red) =
+  a large cost flag, or a life-safety flag, marked `designError: true`; `high`
+  (orange) = a large cost that is not our error, a moderate cost that is, or
+  a delay; `elevated` (yellow) = a life-safety flag that is not our error
+  (the user: "yellow can be life safety if it's not our error"), a moderate
+  cost, a Rejected stamp; `medium` (blue, "Moderate") = an agency flag
+  (yellow for an hour, moved down because 24 of 39 yellow items had one), two or more
+  small costs, a small cost from our own error, or a life-safety,
+  substitution or cost signal; `caution` (teal, "Minor items") = one small
+  cost, rfi-bait or polish flags, an unconfirmed selection, a Revise and
+  Resubmit stamp; `low` (green, "Routine"). A cost flag with no `costSize`
+  counts as small. `high`, `medium`, `caution` and `low` keep their stored
+  names so older reviews still show; the pages' labels and colours are
+  `CA_RISK_STYLE` (`loud` = filled chip and banner: critical and high; `top`
+  = the tinted list row: critical only). On 80 open reviewed items the four
+  levels before this gave 60 orange: 41 on cost flags with no size, 26 on a
+  Revise and Resubmit stamp.
   Do not make every cost flag high again: on the 97 reviews saved by that date
   88 carried one, so 92 came out high and the level said nothing. The
   packet's `risk.signals` are read off the item before the review
   (`caRiskSignals`) and alone make an item medium, never high. The PMS item
-  window, the item list (high and medium only) and the Tracker's review panel
+  window, the item list and the Tracker's review panel
   show it (`CaRiskChip`, `caRiskChipHtml`); the pages only display what was
-  saved, they do not rate. High is made to stand out on purpose (a filled red
-  chip with a warning sign, a red border on the review panel and a banner
-  listing the reasons: `CaRiskReasons`, `caRiskBannerHtml`; in the PMS lists
-  an OPEN high-risk item's whole row is tinted red with a red left edge,
-  `caRiskRow`, and the Tracker's list does the same, `caRiskRowHigh` and the
-  `riskhigh` row class); medium and low
+  saved, they do not rate. Critical and high are made to stand out on purpose
+  (a filled chip with a warning sign, a coloured border on the review panel
+  and a banner listing the reasons: `CaRiskReasons`, `caRiskBannerHtml`; in
+  the PMS lists an OPEN critical item's whole row is tinted red with a red
+  left edge, `caRiskRow`, and the Tracker's list does the same,
+  `caRiskRowHigh` and the `riskhigh` row class); the lower levels
   stay quiet, so do not dress them up the same way. Reviews saved before that date have no level. Do
   not let a level hide or reorder items, and do not skip a person's review of
   a "low" item because of it: it says where to look hard, not what is safe.
