@@ -58,3 +58,15 @@ test("an open high-risk item tints its whole list row; nothing else does", () =>
   assert.equal((pms.match(/background: caRiskRow\((r, true|s, false)\) \? /g) || []).length, 2, "the RFI and the submittal list both use it");
   assert.equal((pms.match(/boxShadow: caRiskRow\(/g) || []).length, 2);
 });
+
+test("the Tracker's list tints an open high-risk row too", () => {
+  const high = new Function("OPEN_STATUSES", fn(tracker, "caRiskRowHigh") + "; return caRiskRowHigh;")(["Open", "Received"]);
+  assert.equal(high({ status: "Open", aiReview: { risk: { level: "high" } } }), true);
+  assert.equal(high({ status: "Closed", aiReview: { risk: { level: "high" } } }), false);
+  assert.equal(high({ status: "Open", aiReview: { risk: { level: "medium" } } }), false);
+  assert.equal(high({ status: "Open" }), false);
+  assert.match(tracker, /tbody tr\.riskhigh td \{ background:/);
+  assert.match(tracker, /tbody tr\.riskhigh td:first-child \{ box-shadow:inset 5px 0 0 /);
+  assert.match(tracker, /class="click\$\{nw\}\$\{lateRow\}\$\{riskRow\}"/);
+  assert.equal((tracker.match(/\$\{aiMark\}\$\{riskChip\}/g) || []).length, 2, "RFI and submittal rows carry the chip");
+});

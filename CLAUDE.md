@@ -420,7 +420,8 @@ browser (PMS pages) or from the connector (app permissions).
   chip with a warning sign, a red border on the review panel and a banner
   listing the reasons: `CaRiskReasons`, `caRiskBannerHtml`; in the PMS lists
   an OPEN high-risk item's whole row is tinted red with a red left edge,
-  `caRiskRow`); medium and low
+  `caRiskRow`, and the Tracker's list does the same, `caRiskRowHigh` and the
+  `riskhigh` row class); medium and low
   stay quiet, so do not dress them up the same way. Reviews saved before that date have no level. Do
   not let a level hide or reorder items, and do not skip a person's review of
   a "low" item because of it: it says where to look hard, not what is safe.
