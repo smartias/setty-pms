@@ -739,7 +739,12 @@ browser (PMS pages) or from the connector (app permissions).
   totals count a linked job ONCE (`pursuitValueTotals`: the group's highest
   fee, and its highest fee x probability, since only one prime can win), on
   the PMS pipeline board and the Marketing Suite; each row still shows its
-  own fee.
+  own fee. When one of them is awarded (any save that takes a pursuit
+  out of the pipeline statuses, caught in `updateProject`), `ClosePrimesDialog`
+  offers to close the others as Lost with the reason "Won with another
+  prime" (`pursuitClosedForAward`); nothing closes without the press. That
+  reason is not a loss: `pursuitWonElsewhere` keeps its fee out of "Fee value
+  lost".
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are

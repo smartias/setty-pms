@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v328-pipeline-job-once";
+    window.__appVersion = "2026-12-27-pms-v329-award-closes-primes";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- pursuitPrimes.js: one job pursued with more than one prime (the copy
        rule and the link between the records). Shared with SettyMarketing.html.
        The ?v= must match PURSUIT_PRIMES_VERSION in the file. -->
-  <script src="pursuitPrimes.js?v=2026-12-27b"></script>
+  <script src="pursuitPrimes.js?v=2026-12-27c"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -3477,6 +3477,43 @@ function AddPrimeDialog({ project, projects = [], clients = [], onAddClient, onC
           </div>
         </div>
       )}
+    </Modal>
+  );
+}
+
+// Shown right after one prime's pursuit is awarded: the same job's pursuits
+// with other primes are over. Ticked ones close as Lost with the reason
+// "Won with another prime" (pursuitClosedForAward); nothing closes without
+// the press, and "Leave them open" changes nothing.
+function ClosePrimesDialog({ awarded, pursuits = [], onClose, onConfirm }) {
+  const [picked, setPicked] = React.useState(() => pursuits.map(p => p.id));
+  const toggle = id => setPicked(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  const n = picked.length;
+  return (
+    <Modal title="Close the other primes' pursuits?" onClose={onClose}>
+      <div style={{ color: P.textMuted, fontSize: 13, lineHeight: 1.6, marginBottom: 14 }}>
+        <strong style={{ color: P.text }}>{awarded.name || "This job"}</strong> is awarded{awarded.prime ? <> with <strong style={{ color: P.text }}>{awarded.prime}</strong></> : null}.
+        The same job is still open with {pursuits.length === 1 ? "another prime" : "other primes"}:
+      </div>
+      <div style={{ border: `1px solid ${P.border}`, borderRadius: 8, padding: "6px 12px", marginBottom: 14 }}>
+        {pursuits.map(p => (
+          <label key={p.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "6px 0", fontSize: 13, color: P.text, cursor: "pointer" }}>
+            <input type="checkbox" checked={picked.includes(p.id)} onChange={() => toggle(p.id)} style={{ marginTop: 3 }} />
+            <span>
+              {p.prime || "No prime on record"} <span style={{ color: P.textDim }}>· {p.status}</span>
+              <div style={{ fontSize: 11.5, color: P.textDim }}>{p.name}</div>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div style={{ color: P.textDim, fontSize: 12, lineHeight: 1.5, marginBottom: 16 }}>
+        A ticked pursuit is archived and moved to Lost Pursuits with the reason "{PURSUIT_WON_ELSEWHERE}", so it is not read as a loss
+        and its fee is not counted as lost. "Restore" on that list brings one back.
+      </div>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+        <Btn variant="ghost" onClick={onClose}>Leave them open</Btn>
+        <Btn disabled={!n} onClick={() => onConfirm(picked)}>{n ? "Close " + n + " pursuit" + (n === 1 ? "" : "s") : "Tick a pursuit"}</Btn>
+      </div>
     </Modal>
   );
 }
@@ -41392,7 +41429,9 @@ function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddP
 
   // Rollups describe the VISIBLE lost rows, so the chips can never contradict
   // the table under them when a search is active.
-  const lostValue = shownLost.reduce((a, p) =>
+  // A pursuit closed because the job was won with another prime is on this
+  // list but is not a loss: its fee is left out of "Fee value lost".
+  const lostValue = shownLost.filter(p => !pursuitWonElsewhere(p)).reduce((a, p) =>
     a + (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0), 0);
   const lostByReason = {};
   shownLost.forEach(p => {
@@ -43099,6 +43138,13 @@ function updateProject(updated, options = {}) {
     pmsNudge("⏸ " + (updated.name || "This project") + " is On Hold — this change won't appear on dashboards or weekly digests until you take it off hold (status dropdown, top right).", "onhold:" + updated.id);
   }
 
+  // A pursuit just became an awarded project, and the same job is still open
+  // with other primes: ask whether to close those (ClosePrimesDialog).
+  if (oldForNudge && typeof pursuitAwardJustHappened === "function" && pursuitAwardJustHappened(oldForNudge, updated)) {
+    const open = pursuitsOpenOnAward(updated, projects);
+    if (open.length) setClosePrimesFor({ awardedId: updated.id, ids: open.map(p => p.id) });
+  }
+
   setProjects(prev => {
     const old = prev.find(p => p.id === updated.id);
 
@@ -43184,6 +43230,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
 
   // "Add another prime": the same job with a second prime (pursuitPrimes.js).
   const [addPrimeFor, setAddPrimeFor] = useState(null);
+  const [closePrimesFor, setClosePrimesFor] = useState(null); // { awardedId, ids } after an award
   function openAddPrime(p) {
     if (!pmsCanEditProjects()) { pmsReadOnlyNudge(); return; }
     setAddPrimeFor(p);
@@ -43507,6 +43554,20 @@ function renameCompanyAcrossProjects(oldName, newName) {
         <AddPrimeDialog project={projects.find(x => x.id === addPrimeFor.id) || addPrimeFor} projects={projects} clients={clients}
           onAddClient={c => setClients(prev => [...prev, c])} onClose={() => setAddPrimeFor(null)} onCreate={addPursuitPrime} />
       )}
+
+      {closePrimesFor && (() => {
+        const awarded = projects.find(x => x.id === closePrimesFor.awardedId);
+        const open = awarded ? pursuitsOpenOnAward(awarded, projects).filter(x => closePrimesFor.ids.includes(x.id)) : [];
+        if (!awarded || !open.length) return null;
+        return (
+          <ClosePrimesDialog awarded={awarded} pursuits={open} onClose={() => setClosePrimesFor(null)}
+            onConfirm={ids => {
+              const patch = pursuitClosedForAward(awarded, new Date().toISOString().slice(0, 10));
+              open.filter(x => ids.includes(x.id)).forEach(x => updateProject({ ...x, ...patch }));
+              setClosePrimesFor(null);
+            }} />
+        );
+      })()}
 
       {(view === "list" || view === "archive") && (
         <div style={{ padding: "24px 32px" }}>
