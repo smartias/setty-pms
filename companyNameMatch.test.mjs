@@ -7,9 +7,9 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 
 const page = fs.readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-const a = page.indexOf("const COMPANY_LEGAL_SUFFIXES"), b = page.indexOf("function companyDomain");
-const { sameCompany, findCompanyByName, companySquash } = new Function(
-  page.slice(a, b).replace(/const FREEMAIL_DOMAINS[^\n]*\n/, "") + "\nreturn { sameCompany, findCompanyByName, companySquash };")();
+const a = page.indexOf("const COMPANY_LEGAL_SUFFIXES"), b = page.indexOf("function CompanyDupWarning");
+const { sameCompany, findCompanyByName, companySquash, companyOtherNames, companyOtherNamesLine, parseAkaInput, companyQueryRank, companyMatchedAlias, findDuplicateCompanies } = new Function(
+  page.slice(a, page.lastIndexOf("\n//", b)) + "\nreturn { sameCompany, findCompanyByName, companySquash, companyOtherNames, companyOtherNamesLine, parseAkaInput, companyQueryRank, companyMatchedAlias, findDuplicateCompanies };")();
 const P = createRequire(import.meta.url)("./pursuitPrimes.js");
 
 test("& and + read as and; punctuation, case and legal suffixes do not matter", () => {
@@ -42,4 +42,52 @@ test("the request read, add-prime and the role lookups use it", () => {
 test("a second pursuit with the same prime spelled another way is refused", () => {
   const r = P.copyPursuitForPrime({ id: "a", name: "Res Hall", prime: "Perkins and Will" }, { prime: "Perkins&Will" });
   assert.equal(r.ok, false);
+});
+
+// Other names: company.legalName and company.aka. "SCA" finds the School
+// Construction Authority; the directory name is what a project stores.
+const sca = { id: "1", name: "School Construction Authority - New York City", aka: ["SCA", "NYC SCA"], contacts: [] };
+const ayon = { id: "2", name: "Ayon Studio", legalName: "AYON Studio Architecture . Preservation, P.C.", contacts: [] };
+const dir = [{ id: "3", name: "Scalable Design", contacts: [] }, sca, ayon];
+
+test("a company's other names are its legal name and its AKAs, without repeats of its own name", () => {
+  assert.deepEqual(companyOtherNames(sca), ["SCA", "NYC SCA"]);
+  assert.deepEqual(companyOtherNames(ayon), ["AYON Studio Architecture . Preservation, P.C."]);
+  assert.deepEqual(companyOtherNames({ name: "Perkins and Will", legalName: "Perkins&Will", aka: ["perkins + will", "P&W", "p&w"] }), ["P&W"]);
+  assert.deepEqual(companyOtherNames({ name: "X" }), []);
+  assert.deepEqual(parseAkaInput(" SCA, NYC SCA ;sca\nNYCSCA,, "), ["SCA", "NYC SCA", "NYCSCA"]);
+  assert.equal(companyOtherNamesLine(ayon), "Legal name: AYON Studio Architecture . Preservation, P.C.");
+  assert.equal(companyOtherNamesLine(sca), "Also known as: SCA, NYC SCA");
+  assert.equal(companyOtherNamesLine({ name: "A", legalName: "A Inc. of NY", aka: ["AA"] }), "Legal name: A Inc. of NY · Also known as: AA");
+  assert.equal(companyOtherNamesLine({ name: "X" }), "");
+});
+
+test("typing an AKA or a legal name finds the company, exact matches first", () => {
+  assert.equal(findCompanyByName(dir, "SCA"), sca);
+  assert.equal(findCompanyByName(dir, "nyc sca"), sca);
+  assert.equal(findCompanyByName(dir, "AYON Studio Architecture . Preservation, P.C."), ayon);
+  assert.equal(findCompanyByName(dir, "Ayon Preservation"), null, "a different name is not guessed");
+  assert.equal(companyQueryRank(sca, "sca"), 3);
+  assert.equal(companyQueryRank(dir[0], "sca"), 2, "Scalable Design only starts with it");
+  assert.equal(companyQueryRank(sca, "school"), 2);
+  assert.equal(companyQueryRank(sca, "authority"), 1);
+  assert.equal(companyQueryRank(sca, "zzz"), 0);
+  assert.equal(companyMatchedAlias(sca, "sca"), "SCA");
+  assert.equal(companyMatchedAlias(sca, "school"), "", "matched by its own name: nothing to explain");
+});
+
+test("adding a company named like an existing one's AKA is a hard duplicate", () => {
+  const d = findDuplicateCompanies({ name: "SCA", contacts: [] }, dir, null);
+  assert.equal(d[0].company, sca);
+  assert.equal(d[0].hard, true);
+});
+
+test("the directory shows and edits both, and the pick lists search them", () => {
+  assert.match(page, /<Field label="Legal Name">/);
+  assert.match(page, /<Field label="Also Known As">/);
+  assert.match(page, /\{companyOtherNamesLine\(c\)\}/);
+  assert.match(page, /if \(companyOtherNames\(c\)\.some\(a => a\.toLowerCase\(\)\.includes\(q\)\)\) return true;/);
+  assert.match(page, /companyQueryRank\(c, q\)/);
+  assert.match(page, /also known as \{companyMatchedAlias\(c, value\)\}/);
+  assert.match(page, /<option key=\{o\.name\} value=\{o\.name\} label=\{o\.label\} \/>/);
 });
