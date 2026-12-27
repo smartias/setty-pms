@@ -945,9 +945,15 @@ async function runHighRiskDigest(opts: { dryRun: boolean }) {
   }
 
   // Claim before sending: a second run finds the rows taken and sends nothing.
+  // Only what tonight's emails carry is claimed: a review whose recipients
+  // are all past the cap of HIGH_RISK_MAX_EMAILS, or that has no recipient,
+  // stays unclaimed, so the next run (within the 48 hours) picks it up.
+  const inPlan = new Set(plan.flatMap((p) => p.items.map(key)));
+  const toClaim = todo.filter((i) => inPlan.has(key(i)));
+  if (!toClaim.length) return { sent: [], items: 0, held: todo.length, note: "no recipient for tonight's reviews" };
   const claimed: { id: number; project_row_id: string; item_type: string; item_id: string; review_at: string }[] = await svcWrite(
     "POST", "/pms_high_risk_notices?on_conflict=project_row_id,item_type,item_id,review_at",
-    todo.map((i) => ({ project_row_id: i.project_row_id, item_type: i.item_type, item_id: i.item_id, review_at: i.review_at,
+    toClaim.map((i) => ({ project_row_id: i.project_row_id, item_type: i.item_type, item_id: i.item_id, review_at: i.review_at,
       recipients: (pmByProject.get(i.project_row_id) || []).length ? pmByProject.get(i.project_row_id) : fallback })),
     "resolution=ignore-duplicates,return=representation",
   );
@@ -973,7 +979,7 @@ async function runHighRiskDigest(opts: { dryRun: boolean }) {
       .catch((e) => console.warn("high-risk-digest: notice not updated:", e?.message || e));
   }
   if (Object.keys(failed).length) console.error("high-risk-digest: send failed:", JSON.stringify(failed));
-  return { sent, items: claimed.length, ...(Object.keys(failed).length ? { failed } : {}) };
+  return { sent, items: claimed.length, ...(todo.length > toClaim.length ? { held: todo.length - toClaim.length } : {}), ...(Object.keys(failed).length ? { failed } : {}) };
 }
 
 Deno.serve(async (req) => {

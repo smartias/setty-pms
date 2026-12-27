@@ -88,3 +88,12 @@ test("the route is wired: cron key or an admin preview, claimed once, capped, sc
   assert.match(mig, /unique \(project_row_id, item_type, item_id, review_at\)/);
   assert.match(mig, /enable row level security/);
 });
+
+test("a review past tonight's cap of emails is not claimed, so a later run sends it", () => {
+  const src = readFileSync(new URL("./supabase/functions/pms-user-emails/index.ts", import.meta.url), "utf8");
+  const fn = src.slice(src.indexOf("async function runHighRiskDigest"), src.indexOf("Deno.serve("));
+  assert.match(fn, /const inPlan = new Set\(plan\.flatMap\(\(p\) => p\.items\.map\(key\)\)\);/);
+  assert.match(fn, /const toClaim = todo\.filter\(\(i\) => inPlan\.has\(key\(i\)\)\);/);
+  assert.match(fn, /\n    toClaim\.map\(\(i\) => \(\{ project_row_id/, "only tonight's items are written to pms_high_risk_notices");
+  assert.doesNotMatch(fn, /\n    todo\.map\(\(i\) => \(\{ project_row_id/);
+});
