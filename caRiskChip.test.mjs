@@ -23,6 +23,8 @@ test("the list shows high and medium only, the panel shows all three, and neithe
   const chip = fn(pms, "CaRiskChip");
   assert.match(chip, /quiet && r\.level === "low"/);
   assert.match(fn(pms, "AiReviewMark"), /<CaRiskChip ai=\{item && item\.aiReview\} quiet \/>/);
+  // The chip stays on a high-risk row while a re-review is waiting, not only when the review is ready.
+  assert.match(fn(pms, "AiReviewMark"), /st\.state === "ready" \|\| \(caRiskOf\(item && item\.aiReview\) \|\| \{\}\)\.level === "high"/);
   assert.match(pms, /🤖 Claude review<\/span>\n\s*<CaRiskChip ai=\{ai\} \/>/);
   assert.match(tracker, /🤖 Claude review<\/strong>\$\{caRiskChipHtml\(ai\)\}/);
   assert.match(fn(tracker, "caRiskChipHtml"), /esc\(/, "the reasons are escaped");
