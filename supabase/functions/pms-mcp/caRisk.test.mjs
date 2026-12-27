@@ -93,3 +93,12 @@ test("the packet and the save tool read the same words of the item", () => {
     assert.match(src, /caRiskSignals\(\{[^}]*text: caRiskItemText\(/s, f);
   }
 });
+
+test("what the review is told to call high matches the narrow rule", () => {
+  const here = new URL(".", import.meta.url);
+  const idx = readFileSync(new URL("index.ts", here), "utf8");
+  const skill = readFileSync(new URL("../../../.claude/skills/submittal-rfi-review/SKILL.md", here), "utf8");
+  for (const src of [idx, skill]) assert.doesNotMatch(src.replace(/\s+/g, " "), /high\W{0,6} when a wrong answer costs money|high: a wrong answer costs money/i);
+  assert.match(idx, /An ordinary cost is medium, not high/);
+  assert.match(skill.replace(/\s+/g, " "), /An ordinary cost is medium/);
+});

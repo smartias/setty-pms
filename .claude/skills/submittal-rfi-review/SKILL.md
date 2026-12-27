@@ -115,9 +115,12 @@ response wording on any contested RFI or rejected submittal.
      substitution, cost or scope wording, a field conflict, a late
      resubmission). Spend the depth there. With no signals a routine depth is
      right unless the documents show otherwise. Pass **`risk {level, why}`**
-     in `save_ca_review` on every full review: **high** when a wrong answer
-     costs money, fails an inspection or touches life safety; **medium** when
-     it needs a careful second read; **low** when it is routine. On every **cost** red flag
+     in `save_ca_review` on every full review: **high** for life safety, a
+     rejection, a cost that comes from our own error, a large cost or a delay
+     to the job; **medium** when it needs a careful second read (an ordinary
+     cost or scope exposure, an agency comment, a deviation); **low** when it
+     is routine. An ordinary cost is medium: if most of your reviews come out
+     high, the level tells the reviewer nothing. On every **cost** red flag
      say two things: **`designError`** (true when the cost comes from an
      error, omission or conflict in Setty's own documents; false when it comes
      from the contractor, the owner or a field condition) and **`costSize`**
