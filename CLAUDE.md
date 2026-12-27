@@ -735,8 +735,11 @@ browser (PMS pages) or from the connector (app permissions).
   never travel, and a field added to the PMS later stays behind unless it is
   added to that list. Do NOT use `relatedGroup` for this: the connector
   searches a related group's emails and files together, and one prime's
-  teaming email must not surface in another prime's proposal. Each record
-  still counts on the pipeline by itself (the fee shows once per prime).
+  teaming email must not surface in another prime's proposal. The pipeline
+  totals count a linked job ONCE (`pursuitValueTotals`: the group's highest
+  fee, and its highest fee x probability, since only one prime can win), on
+  the PMS pipeline board and the Marketing Suite; each row still shows its
+  own fee.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are

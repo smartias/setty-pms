@@ -21,7 +21,7 @@
 // A plain <script src> (not a module): SettyPMS.html and SettyMarketing.html
 // load it. Bump PURSUIT_PRIMES_VERSION and both ?v= values together.
 // Tests: pursuitPrimes.test.mjs.
-var PURSUIT_PRIMES_VERSION = "2026-12-27";
+var PURSUIT_PRIMES_VERSION = "2026-12-27b";
 
 // Facts about the job itself, the same whichever prime asks.
 var PURSUIT_COPY_FIELDS = [
@@ -154,10 +154,35 @@ function pursuitSiblingsLabel(siblings) {
   return list.length ? "Also with " + list.join(", ") : "";
 }
 
+// Pipeline totals with each JOB counted once. Pursuits of one job with
+// several primes share a pursuitGroup; only one of them can be won, so the
+// group adds its highest fee to the total and its highest fee x probability
+// to the weighted value. A pursuit in no group counts by itself, as before.
+// feeOf(p) -> dollars, probOf(p) -> 0..100. Returns { total, weighted,
+// jobs, notAdded }: notAdded is how many linked pursuits were left out.
+function pursuitValueTotals(list, feeOf, probOf) {
+  var groups = {};
+  var total = 0, weighted = 0, jobs = 0, notAdded = 0;
+  (list || []).forEach(function (p) {
+    var fee = Number(feeOf(p)) || 0;
+    var w = fee * (Number(probOf(p)) || 0) / 100;
+    var g = pursuitGroupOf(p);
+    if (!g) { total += fee; weighted += w; jobs++; return; }
+    var have = groups[g];
+    if (!have) { groups[g] = { fee: fee, w: w }; jobs++; return; }
+    notAdded++;
+    if (fee > have.fee) have.fee = fee;
+    if (w > have.w) have.w = w;
+  });
+  Object.keys(groups).forEach(function (g) { total += groups[g].fee; weighted += groups[g].w; });
+  return { total: total, weighted: weighted, jobs: jobs, notAdded: notAdded };
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     PURSUIT_PRIMES_VERSION: PURSUIT_PRIMES_VERSION, PURSUIT_COPY_FIELDS: PURSUIT_COPY_FIELDS, PURSUIT_SCOPE_FIELDS: PURSUIT_SCOPE_FIELDS,
     pursuitGroupOf: pursuitGroupOf, pursuitSiblings: pursuitSiblings, pursuitNameForPrime: pursuitNameForPrime,
     pursuitIntakeForCopy: pursuitIntakeForCopy, copyPursuitForPrime: copyPursuitForPrime, pursuitSiblingsLabel: pursuitSiblingsLabel,
+    pursuitValueTotals: pursuitValueTotals,
   };
 }
