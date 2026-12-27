@@ -619,6 +619,27 @@ browser (PMS pages) or from the connector (app permissions).
   or a comma list). An admin call with `?dryRun=1` and
   `{"project_row_id","item_type","item_id"}` previews one and sends nothing.
 
+## End-of-day "high risk" email to the PM
+
+- Once a day (pg_cron `pms-high-risk-digest`, 22:07 UTC = 5:07 pm New York in
+  winter, 6:07 pm in summer; migration 20261228100000)
+  `pms-user-emails/high-risk-digest` sends each project manager ONE email
+  listing the open RFIs and submittals whose saved Claude review is HIGH risk
+  and not yet announced (`pms_high_risk_notices`, once per review time; its
+  `error` column says why one did not send). The user asked for one email at
+  the end of the day, not one per item: do not make it instant.
+- A level exists only after a review is saved, so the email follows the
+  review, not the moment an item is logged. It reads the saved level; it
+  rates nothing.
+- Rules are in `highRiskDigest.ts` (`highRiskDigest.test.mjs`): the PM is the
+  team member whose role is "Project Manager" (own email, else the staff
+  directory by name; deputies are not included), a project with no PM address
+  goes to settyca@setty.com, a review older than 48 h is ignored, at most
+  `HIGH_RISK_MAX_EMAILS` (20) a run because of the 100-a-day Resend limit.
+- Off switch or another fallback address: the `HIGH_RISK_DIGEST_TO` function
+  secret ("off", or a comma list). An admin call with `?dryRun=1` shows who
+  would get what and sends nothing.
+
 ## "Emailed to the reviewers" mark
 
 - `item.assignEmailed {at, by, to}` is written after "Assign to the team" makes

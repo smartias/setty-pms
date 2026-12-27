@@ -40,6 +40,14 @@
 //                    item_type, item_id}; once per hand-off
 //                    (pms_answer_ready_notices). Admin JWT: ?dryRun=1 only.
 //                    See migration 20261223100000_pms_answer_ready_notify.sql.
+//   POST /high-risk-digest — end-of-day email to each project manager listing
+//                    the open RFIs and submittals whose Claude review was
+//                    saved as HIGH risk and not yet announced (one email per
+//                    PM; no PM on the team = the CA group). pg_cron daily
+//                    (x-pms-cron key); once per review (pms_high_risk_notices).
+//                    HIGH_RISK_DIGEST_TO secret: "off" stops it, an address
+//                    replaces the CA group. Admin JWT: ?dryRun=1 only. See
+//                    migration 20261228100000_pms_high_risk_digest.sql.
 //
 // Digest item rules ported from the never-deployed weekly-digest draft
 // (confirmed by Sara 2026-05-29): RFI open = status "Open"; submittal open =
@@ -78,6 +86,9 @@ import { type Wall, wallBlock } from "./wallDigest.ts";
 import {
   READY_NOTICE_DAILY_MAX, type ReadyItem, readyNoticeInner, readyRecipients, readySkipReason, readySubject,
 } from "./answerReadyNotice.ts";
+import {
+  groupByRecipient, HIGH_RISK_MAX_EMAILS, pmEmailsOf, riskDigestInner, riskDigestSubject, type RiskItem, riskSkipReason,
+} from "./highRiskDigest.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -883,6 +894,88 @@ async function runAnswerReadyNotice(
   return { sent: to, subject };
 }
 
+// ── /high-risk-digest ──────────────────────────────────────────────────────
+// Once a day (pg_cron, migration 20261228100000): the open items whose saved
+// Claude review is HIGH risk and that nobody has been told about, one email
+// per project manager. The level is read as saved; nothing is rated here.
+async function runHighRiskDigest(opts: { dryRun: boolean }) {
+  const fallback = readyRecipients(Deno.env.get("HIGH_RISK_DIGEST_TO"), ANSWER_READY_DEFAULT_TO);
+  if (/^(off|none|false|0)$/i.test(String(Deno.env.get("HIGH_RISK_DIGEST_TO") ?? "").trim())) {
+    return { sent: [], skipped: "high-risk emails are switched off (HIGH_RISK_DIGEST_TO)" };
+  }
+  const today = new Date();
+  const rows: RiskItem[] = await svcAll(
+    "/pms_ca_items?raw->aiReview->risk->>level=eq.high&is_open=is.true" +
+    "&select=project_row_id,item_type,item_id,project_number,number,subject,status,is_open,discipline,due_date," +
+    "level:raw->aiReview->risk->>level,reasons:raw->aiReview->risk->reasons,review_at:raw->aiReview->>at",
+  );
+  const fresh = rows.filter((r) => !riskSkipReason(r, today));
+  if (!fresh.length) return { sent: [], items: 0, note: "no new high-risk review" };
+
+  const q = (v: string) => encodeURIComponent(v);
+  const ids = [...new Set(fresh.map((r) => r.project_row_id))];
+  const inList = ids.map((id) => '"' + id.replace(/"/g, "") + '"').join(",");
+  const told: { project_row_id: string; item_type: string; item_id: string; review_at: string }[] = await svcAll(
+    `/pms_high_risk_notices?project_row_id=in.(${q(inList)})&select=project_row_id,item_type,item_id,review_at`);
+  const key = (r: { project_row_id: string; item_type: string; item_id: string; review_at?: string | null }) =>
+    [r.project_row_id, r.item_type, r.item_id, r.review_at].join("\u0001");
+  const toldKeys = new Set(told.map(key));
+  const todo = fresh.filter((r) => !toldKeys.has(key(r)));
+  if (!todo.length) return { sent: [], items: 0, note: "every high-risk review was already announced" };
+
+  const projects: { id: string; name: string; teamMembers: any[]; projectManager: string }[] = await svcAll(
+    `/pms_projects?id=in.(${q(inList)})&select=id,name:project->>name,teamMembers:project->teamMembers,projectManager:project->>projectManager`);
+  const metaRows = await svcAll("/pms_meta?select=staff:data->staff");
+  const nameToEmail = new Map<string, string>();
+  for (const s of metaRows.flatMap((r: any) => r?.staff || []).filter(Boolean)) {
+    if (s?.name && s?.email) nameToEmail.set(String(s.name).toLowerCase().trim(), String(s.email).toLowerCase().trim());
+  }
+  const pmByProject = new Map<string, string[]>(), projectNames = new Map<string, string>();
+  for (const p of projects) { pmByProject.set(p.id, pmEmailsOf(p, nameToEmail)); projectNames.set(p.id, p.name || ""); }
+  const groups = groupByRecipient(todo, pmByProject, fallback);
+  const plan = [...groups].slice(0, HIGH_RISK_MAX_EMAILS).map(([to, items]) => {
+    const noPm = items.every((i) => !(pmByProject.get(i.project_row_id) || []).length);
+    const subject = riskDigestSubject(items);
+    return { to, items, subject, html: shell(subject, riskDigestInner(items, { pmsUrl: PMS_URL, projectNames, noPm }), today) };
+  });
+  const noOne = todo.filter((i) => !(pmByProject.get(i.project_row_id) || []).length && !fallback.length).length;
+  if (opts.dryRun) {
+    return { dryRun: true, items: todo.length, wouldSend: plan.map((p) => ({ to: p.to, subject: p.subject, items: p.items.map((i) => `${i.project_number || ""} ${i.number || ""}`.trim()) })),
+      noRecipient: noOne, html: plan[0]?.html };
+  }
+
+  // Claim before sending: a second run finds the rows taken and sends nothing.
+  const claimed: { id: number; project_row_id: string; item_type: string; item_id: string; review_at: string }[] = await svcWrite(
+    "POST", "/pms_high_risk_notices?on_conflict=project_row_id,item_type,item_id,review_at",
+    todo.map((i) => ({ project_row_id: i.project_row_id, item_type: i.item_type, item_id: i.item_id, review_at: i.review_at,
+      recipients: (pmByProject.get(i.project_row_id) || []).length ? pmByProject.get(i.project_row_id) : fallback })),
+    "resolution=ignore-duplicates,return=representation",
+  );
+  const mine = new Map(claimed.map((c) => [key(c), c.id]));
+  const sent: string[] = [], failed: Record<string, string> = {}, errorById = new Map<number, string>();
+  for (const p of plan) {
+    const items = p.items.filter((i) => mine.has(key(i)));
+    if (!items.length) continue;
+    try {
+      const subject = riskDigestSubject(items);
+      const noPm = items.every((i) => !(pmByProject.get(i.project_row_id) || []).length);
+      await sendEmail(p.to, subject, shell(subject, riskDigestInner(items, { pmsUrl: PMS_URL, projectNames, noPm }), today));
+      sent.push(p.to);
+    } catch (e: any) {
+      const msg = String(e?.message || e).slice(0, 500);
+      failed[p.to] = msg;
+      for (const i of items) errorById.set(mine.get(key(i))!, msg);
+    }
+  }
+  for (const c of claimed) {
+    const error = errorById.get(c.id) || (plan.some((p) => p.items.some((i) => key(i) === key(c))) ? "" : "no recipient, or over tonight's limit of emails");
+    await svcWrite("PATCH", `/pms_high_risk_notices?id=eq.${c.id}`, error ? { error } : { sent_at: new Date().toISOString() }, "return=minimal")
+      .catch((e) => console.warn("high-risk-digest: notice not updated:", e?.message || e));
+  }
+  if (Object.keys(failed).length) console.error("high-risk-digest: send failed:", JSON.stringify(failed));
+  return { sent, items: claimed.length, ...(Object.keys(failed).length ? { failed } : {}) };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const path = new URL(req.url).pathname;
@@ -950,7 +1043,15 @@ Deno.serve(async (req) => {
       }
       return json(await runAnswerReadyNotice(await req.json().catch(() => ({})), { dryRun }));
     }
-    return json({ error: "Unknown route", routes: ["POST /welcome", "POST /digest", "POST /cron-alert", "POST /accolade-notify", "POST /answer-ready-notify"] }, 404);
+    if (req.method === "POST" && path.endsWith("/high-risk-digest")) {
+      const dryRun = new URL(req.url).searchParams.get("dryRun") === "1";
+      // The daily job holds the cron key; an admin may only preview.
+      if (!(await cronKeyValid(req)) && !(dryRun && (await callerIsAdmin(req)))) {
+        return json({ error: "Not authorized (cron key, or admin JWT with ?dryRun=1)" }, 403);
+      }
+      return json(await runHighRiskDigest({ dryRun }));
+    }
+    return json({ error: "Unknown route", routes: ["POST /welcome", "POST /digest", "POST /cron-alert", "POST /accolade-notify", "POST /answer-ready-notify", "POST /high-risk-digest"] }, 404);
   } catch (e: any) {
     console.error("pms-user-emails failed:", e);
     return json({ error: e?.message || String(e) }, 500);
