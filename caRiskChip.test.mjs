@@ -84,3 +84,9 @@ test("four colours in both pages: red, orange, yellow, green; the stored names a
   const caRiskOf = new Function(/const CA_RISK_STYLE = \{[\s\S]*?\n\};/.exec(pms)[0] + fn(pms, "caRiskOf") + "; return caRiskOf;")();
   assert.equal(caRiskOf({ risk: { level: "caution", reasons: [] } }).label, "Minor items");
 });
+
+test("the Team Dashboard's RFI and submittal rows and the Tracker's lists carry every colour", () => {
+  assert.match(pms, /const dashRisk = dashCaItem \? caRiskRow\(dashCaItem, m\.type === "rfi"\) : null;/);
+  assert.match(pms, /\{dashCaItem && <CaRiskChip ai=\{dashCaItem\.aiReview\} quiet \/>\}/);
+  assert.match(tracker, /const riskChip=caRiskChipHtml\(r\.aiReview\)\?/, "not only on high rows; the all-projects view uses the same row");
+});

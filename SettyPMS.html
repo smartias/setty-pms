@@ -31117,12 +31117,16 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
                 onUpdateProject({ ...proj, status: newStatus });
               }
 
+              // An RFI or submittal row carries its review's colour, and a
+              // high-risk one is tinted, as in the project's own lists.
+              const dashCaItem = m.type === "rfi" ? m._rfi : m.type === "submittal" ? m._sub : null;
+              const dashRisk = dashCaItem ? caRiskRow(dashCaItem, m.type === "rfi") : null;
               return (
-                <tr key={m.id} style={isJustCompleted ? {
+                <tr key={m.id} title={dashRisk ? dashRisk.title.replace(". Click to open", "") : undefined} style={isJustCompleted ? {
                   background: P.greenDim,
                   transition: "background 4s ease-out, opacity 4s ease-out",
                   opacity: 0.55,
-                } : editedStyle}>
+                } : dashRisk ? { ...editedStyle, background: dashRisk.background, boxShadow: dashRisk.edge } : editedStyle}>
                   <td>
                     <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                       {isJustCompleted && <span style={{ color: P.green, fontWeight: 700, fontSize: 13, marginRight: 2 }} title="Just marked complete">✓</span>}
@@ -31156,6 +31160,7 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
                         {m.name}
                       </button>
                     ) : m.name}
+                    {dashCaItem && <CaRiskChip ai={dashCaItem.aiReview} quiet />}
                   </td>
                   <td>
                     {m.type === "rfi"

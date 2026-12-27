@@ -932,7 +932,7 @@ function renderSection(kind, title, logged, inbox){
         :aiSt.state==="notstarted"?` <span title="Sent to Claude ${agoLabel(aiSt.mins)} and Claude has not started it — open to re-send" style="font-size:11px" role="img" aria-label="Claude review not started">⏳</span>`
         :aiSt.state==="stalled"?` <span title="Claude started this review ${agoLabel(aiSt.mins)} and has not finished — open to re-send" style="font-size:11px" role="img" aria-label="Claude review stalled">⏳</span>`:"";
       const ds=dueState(kind,r); const lateRow=ds&&ds.cls==="late"?" late":"";
-      const riskRow=caRiskRowHigh(r)?" riskhigh":""; const riskChip=riskRow?" "+caRiskChipHtml(r.aiReview):"";
+      const riskRow=caRiskRowHigh(r)?" riskhigh":""; const riskChip=caRiskChipHtml(r.aiReview)?" "+caRiskChipHtml(r.aiReview):""; /* every colour shows; only an open high one tints the row */
       const c = kind==="rfi"
         ? `<td class="num">${numBtn}</td><td class="title">${esc(r.title||r.description||"—")}${aiMark}${riskChip}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${esc(r.from||"")}${viaLine(r,false)}</td><td>${asgBtn}${emailedMark(kind,r)}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`
         : `<td class="num">${numBtn}</td><td class="title">${esc(r.description||r.title||"—")}${aiMark}${riskChip}<div class="muted" style="font-size:11px">${esc(r.specSection||"")}</div>${viaLine(r,true)}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${asgBtn}${emailedMark(kind,r)}</td><td>${esc(r.stamp&&r.stamp!=="—"?r.stamp:"")}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`;
