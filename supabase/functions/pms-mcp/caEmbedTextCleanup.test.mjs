@@ -26,3 +26,23 @@ test("replacing the function is followed by a refresh of the stored hash", () =>
   assert.match(sql, /update public\.pms_ca_items[\s\S]*set subject = /);
   assert.match(body, /, 1500\), ''\)/);
 });
+
+test("abbreviations get their full name on a line after the subject, inside the 1,500 cut", () => {
+  // After the subject so the cut cannot remove it; only when the full name is absent.
+  assert.match(body, /concat_ws\(E'\\n', base\.s, 'Equipment: ' \|\| named\.x, base\.b/);
+  assert.match(body, /~ a\.re\s+and [^\n]*!~\* a\.has/);
+  assert.match(body, /'\\mACCUs\?\\M', 'air-cooled condensing unit', 'condensing unit'/);
+});
+
+test("a two-letter mark counts only as an equipment tag", () => {
+  // EF, CU, HX and UH are also ordinary words: "EF-1" yes, "EF" alone no.
+  const rows = [...body.matchAll(/\('\\m([A-Z]+)([^']*)', '[^']+', '[^']+'\)/g)];
+  assert.ok(rows.length >= 30, "the abbreviation list is gone");
+  for (const [, ab, tail] of rows) {
+    if (ab.length === 2) assert.equal(tail, "[- ]?\\d", ab + " must need a number after it");
+    else assert.equal(tail, "s?\\M", ab + " must be a whole word");
+  }
+  for (const ambiguous of ["AC", "FA", "FP", "HW", "EM", "RCP"]) {
+    assert.ok(!rows.some(([, ab]) => ab === ambiguous), ambiguous + " has more than one meaning: leave it out");
+  }
+});

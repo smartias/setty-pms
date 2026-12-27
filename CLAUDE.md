@@ -390,6 +390,16 @@ browser (PMS pages) or from the connector (app permissions).
   the ONE project per packet: do not widen it firm-wide or add a search per
   sheet (the 2026-12-23 overload). It is internal context: the note says never
   to quote an email to the contractor.
+- The text the RFI / submittal meaning search reads is
+  `pms_ca_items_embed_text` (newest migration that defines it;
+  `caEmbedTextCleanup.test.mjs`): subject, then a line "Equipment: ..." with
+  the full name of each abbreviation the text uses without spelling it out
+  (ACCU, FCU, DOAS ...; migration 20261227100000), then the body with the
+  routing text removed, cut at 1,500 characters. An abbreviation with two
+  common meanings stays out of that list. Replacing the function needs the
+  `update ... set subject = subject` at the end of the migration, and the
+  re-index then runs at about 25 items an hour. Score a change with
+  `docs/rfi-search-eval.md` before and after.
 - A Claude review carries a risk level, `aiReview.risk {level, reasons}`
   (`caRisk.ts`, `caRisk.test.mjs`; since 2026-12-24): high, medium or low. It
   is a FLOOR set by rule from the review's own red flags and stamp
