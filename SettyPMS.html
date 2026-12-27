@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v326-high-risk-display";
+    window.__appVersion = "2026-12-27-pms-v327-add-another-prime";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -69,6 +69,10 @@
        Shared with transmittal.html and Newsletter.html; a plain script so it
        is defined before the JSX blocks run. -->
   <script src="greetingName.js"></script>
+  <!-- pursuitPrimes.js: one job pursued with more than one prime (the copy
+       rule and the link between the records). Shared with SettyMarketing.html.
+       The ?v= must match PURSUIT_PRIMES_VERSION in the file. -->
+  <script src="pursuitPrimes.js?v=2026-12-27"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -3393,6 +3397,112 @@ function resolveRateScheduleCompany(clients, orderedNames) {
     if (hit && !matches.includes(hit)) matches.push(hit);
   }
   return matches.find(cl => Array.isArray(cl.types) && cl.types.includes("Agency")) || matches[0] || null;
+}
+
+// ─── ADD ANOTHER PRIME (pursuitPrimes.js) ─────────────────────────────────────
+// The same job, asked for by a second prime. Makes a NEW pursuit record for
+// that prime from the facts of this one and ties the two together with
+// project.pursuitGroup. The rule for what is carried is copyPursuitForPrime:
+// a whitelist, so the first prime's contacts, fee, proposal status, folders,
+// notes and emails never travel. This is not Related Projects (see the file).
+function AddPrimeDialog({ project, projects = [], clients = [], onAddClient, onClose, onCreate }) {
+  const [prime, setPrime] = React.useState("");
+  const [copyScope, setCopyScope] = React.useState(true);
+  const [error, setError] = React.useState("");
+  const loaded = typeof copyPursuitForPrime === "function";
+  const siblings = loaded ? pursuitSiblings(project, projects) : [];
+  const hasScope = proposalProgress(project).words > 0;
+  const newName = loaded ? pursuitNameForPrime(project.name, project.prime, prime) : "";
+  function create() {
+    const p = prime.trim();
+    if (!p) { setError("Name the other prime."); return; }
+    const taken = [project, ...siblings].find(x => (x.prime || "").trim().toLowerCase() === p.toLowerCase());
+    if (taken) { setError("There is already a pursuit for this job with " + p + ": " + (taken.name || "(unnamed)") + "."); return; }
+    const r = onCreate(project, { prime: p, copyScope: copyScope && hasScope });
+    if (r && r.ok === false) setError(r.error || "Could not add the prime.");
+  }
+  const li = { margin: "2px 0" };
+  return (
+    <Modal title="Add another prime" onClose={onClose}>
+      {!loaded ? (
+        <div style={{ color: P.red, fontSize: 13 }}>Part of the page did not load (pursuitPrimes.js). Reload the page and try again.</div>
+      ) : (
+        <div style={{ fontSize: 13, lineHeight: 1.5 }}>
+          <div style={{ color: P.textMuted, marginBottom: 12 }}>
+            <strong style={{ color: P.text }}>{project.name || "This pursuit"}</strong>
+            {(project.prime || "").trim() ? <> is with <strong style={{ color: P.text }}>{project.prime}</strong>.</> : <> has no prime named yet.</>}
+            {" "}This makes a separate pursuit for the same job with another prime, and links the two.
+            {siblings.length > 0 && <> Already linked: {siblings.map(x => (x.prime || "").trim() || x.name).join(", ")}.</>}
+          </div>
+          <Field label="The other prime">
+            <CompanyTypeahead value={prime} onChange={v => { setPrime(v); setError(""); }} clients={clients} filter="prime"
+              placeholder="Firm asking Setty onto its team" onAddClient={onAddClient} />
+          </Field>
+          {prime.trim() && <div style={{ fontSize: 12, color: P.textDim, margin: "4px 0 10px" }}>New pursuit: <strong style={{ color: P.text }}>{newName}</strong></div>}
+          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", margin: "10px 0", cursor: hasScope ? "pointer" : "default", color: hasScope ? P.text : P.textDim }}>
+            <input type="checkbox" checked={copyScope && hasScope} disabled={!hasScope} onChange={e => setCopyScope(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>Copy the scope as a starting point
+              <span style={{ display: "block", fontSize: 11.5, color: P.textDim }}>
+                {hasScope ? "Untick to start blank, for example when this prime wants a different role (fire protection only)." : "This pursuit has no scope written yet."}
+              </span>
+            </span>
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, fontSize: 12, color: P.textMuted, margin: "12px 0", padding: "10px 12px", border: `1px solid ${P.border}`, borderRadius: 8 }}>
+            <div>
+              <div style={{ fontWeight: 700, color: P.text, marginBottom: 4 }}>Carried over</div>
+              <ul style={{ margin: 0, paddingLeft: 16 }}>
+                <li style={li}>Owner, address, size, building type, construction cost</li>
+                <li style={li}>Request name and date, due date, schedule</li>
+                <li style={li}>Disciplines, fee type, Setty's team</li>
+                <li style={li}>Claude's read of the request</li>
+              </ul>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: P.text, marginBottom: 4 }}>Left behind</div>
+              <ul style={{ margin: 0, paddingLeft: 16 }}>
+                <li style={li}>The first prime's contacts and project number</li>
+                <li style={li}>The fee and the finalized proposal</li>
+                <li style={li}>Filed emails, notes, folders</li>
+                <li style={li}>Status: the new one starts as Proposal Due</li>
+              </ul>
+            </div>
+          </div>
+          <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 12 }}>
+            Each pursuit counts on the pipeline by itself, so the job's fee shows once per prime. File each prime's emails to its own pursuit.
+          </div>
+          {error && <div role="alert" style={{ color: P.red, fontSize: 12, marginBottom: 10 }}>{error}</div>}
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
+            <Btn onClick={create} disabled={!prime.trim()}>Add pursuit with this prime</Btn>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// "Also with Prime B (Submitted)" under a pursuit's name, each one a link.
+function PursuitSiblingLinks({ project, projects, onNavigateToProject, prefix = "Also with" }) {
+  const sibs = typeof pursuitSiblings === "function" ? pursuitSiblings(project, projects) : [];
+  if (!sibs.length) return null;
+  return (
+    <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>
+      {prefix}{" "}
+      {sibs.map((x, i) => {
+        const st = x.status === "Proposal Submitted" ? "Submitted" : x.status === "Proposal Due" ? "" : x.status;
+        return (
+          <span key={x.id}>
+            {i > 0 && ", "}
+            <button type="button" onClick={() => onNavigateToProject && onNavigateToProject(x.id)} title={"Open " + (x.name || "the other pursuit")}
+              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: P.accentLight, fontSize: 11 }}>
+              {(x.prime || "").trim() || x.name || "another prime"}
+            </button>
+            {st ? " (" + st + ")" : ""}
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 function NewProjectModal({ onClose, onCreate, clients = [], existingProjects = [] }) {
@@ -26282,7 +26392,15 @@ function showProjectUpdateBanner(version, updatedBy) {
   document.getElementById("__projectDismissBtn").onclick = () => { banner.remove(); };
 }
 
-function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, clients, staff, onAddClient, onUpdateClient, onAddStaff, projects, onNavigateToProject }) {
+function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, clients, staff, onAddClient, onUpdateClient, onAddStaff, projects, onNavigateToProject, onAddPrime }) {
+  // "#project:<id>:addprime" (the Marketing Suite's "＋ Prime") opens the
+  // Add another prime dialog once, on a pursuit only.
+  React.useEffect(() => {
+    if (window.__pmsAddPrime === project.id) {
+      delete window.__pmsAddPrime;
+      if (isPipeline(project) && onAddPrime) onAddPrime(project);
+    }
+  }, [project.id]);
   // Bumped by the Proposal strip's "Set up from the request" step (and the
   // nudge under the header); ScopeView opens its intake panel and sets it
   // back to 0.
@@ -27187,6 +27305,22 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 Whoever Setty contracts with directly. Usually = Prime (1-tier sub). For 2nd-tier subs, the Client is itself a sub to the Prime.
               </div>
             </Field>
+            )}
+            {/* The same job with other primes (pursuitPrimes.js): separate
+                records tied by pursuitGroup. Shown after award too, when
+                there are any, so the losing teams stay findable. */}
+            {(isPipeline(project) || (typeof pursuitSiblings === "function" && pursuitSiblings(project, projects).length > 0)) && (
+            <div style={{ gridColumn: "1 / -1", fontSize: 12, color: P.textMuted, padding: "8px 10px", border: `1px dashed ${P.border}`, borderRadius: 8, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <strong style={{ color: P.text }}>Other primes on this job</strong>
+                {typeof pursuitSiblings === "function" && pursuitSiblings(project, projects).length > 0
+                  ? <PursuitSiblingLinks project={project} projects={projects} onNavigateToProject={onNavigateToProject} prefix="Also pursued with" />
+                  : <div style={{ fontSize: 11.5, color: P.textDim, marginTop: 2 }}>None linked. If another prime asks Setty onto its team for this job, add it here: it gets its own pursuit, with the request facts carried over.</div>}
+              </div>
+              {isPipeline(project) && onAddPrime && (
+                <Btn small variant="ghost" onClick={() => onAddPrime(project)} title="Make a separate, linked pursuit for the same job with another prime">＋ Add another prime</Btn>
+              )}
+            </div>
             )}
 
             <OverviewSection title={isPipeline(project) ? "Proposal & fee" : "Contract & fee"} />
@@ -41172,7 +41306,7 @@ function LostPursuitModal({ project, onCancel, onConfirm }) {
 }
 
 // ─── PIPELINE DASHBOARD ───────────────────────────────────────────────────────
-function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddProject, onUpdateProject }) {
+function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddProject, onUpdateProject, onAddPrime }) {
   const pipeline = projects.filter(p => !p.archived && isPipeline(p));
   const now = new Date();
 
@@ -41459,6 +41593,7 @@ function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddP
                         {p.name}
                       </button>
                       {p.projectNumber && <div style={{ fontSize: 11, color: P.textDim }}>{p.projectNumber}</div>}
+                      <PursuitSiblingLinks project={p} projects={projects} onNavigateToProject={onNavigateToProject} />
                     </td>
                     <td style={{ color: P.textMuted, fontSize: 13 }}>{p.clientName || "—"}</td>
                     <td>
@@ -41514,6 +41649,8 @@ function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddP
                                 </Btn>
                               );
                             })()}
+                            {onAddPrime && <Btn small variant="ghost" onClick={() => onAddPrime(p)}
+                              title="The same job with another prime: make a separate, linked pursuit for that prime">＋ Prime</Btn>}
                             <Btn small variant="success" onClick={() => setConfirm({ projectId: p.id, action: "award" })}>🏆 Award</Btn>
                             <Btn small variant="danger" onClick={() => setLostFor(p)}>✗ Lost</Btn>
                           </div>
@@ -42135,6 +42272,12 @@ function App() {
       if (parts.length >= 4 && parts[2] === "tab") {
         const tl = pmsParseTabLink(hash);
         if (tl) pmsStashTabLink(tl);
+        return "project:" + parts[1];
+      }
+      // #project:<id>:addprime (Marketing Suite): open the project, then the
+      // Add another prime dialog, consumed once by ProjectDetail.
+      if (parts.length === 3 && parts[2] === "addprime") {
+        window.__pmsAddPrime = parts[1];
         return "project:" + parts[1];
       }
       return hash;
@@ -43038,6 +43181,26 @@ function renameCompanyAcrossProjects(oldName, newName) {
     setShowNewProjectModal(true);
   }
 
+  // "Add another prime": the same job with a second prime (pursuitPrimes.js).
+  const [addPrimeFor, setAddPrimeFor] = useState(null);
+  function openAddPrime(p) {
+    if (!pmsCanEditProjects()) { pmsReadOnlyNudge(); return; }
+    setAddPrimeFor(p);
+  }
+  function addPursuitPrime(source, opts) {
+    if (typeof copyPursuitForPrime !== "function") return { ok: false, error: "Part of the page did not load. Reload and try again." };
+    const r = copyPursuitForPrime(source, { prime: opts.prime, copyScope: opts.copyScope, newId: uid });
+    if (!r.ok) return r;
+    const p = newProject(r.fields);
+    Object.assign(p, r.fields);
+    // The first record joins the group the first time a prime is added.
+    if (!pursuitGroupOf(source)) updateProject({ ...source, pursuitGroup: r.groupId });
+    setProjects(prev => [p, ...prev]);
+    setAddPrimeFor(null);
+    setView(`project:${p.id}`);
+    return { ok: true };
+  }
+
   function createProjectFromForm(fields) {
     const p = newProject(fields);
     Object.assign(p, fields); // newProject() may not honor all overrides — apply explicitly
@@ -43121,6 +43284,13 @@ function renameCompanyAcrossProjects(oldName, newName) {
           const tl = pmsParseTabLink(hash);
           if (tl) pmsStashTabLink(tl);
           setCaLinkTick(t => t + 1); // remount ProjectDetail so its tab initializer reads the stash
+          const short = "project:" + parts[1];
+          setView(v => v === short ? v : short);
+          return;
+        }
+        if (parts.length === 3 && parts[2] === "addprime") {
+          window.__pmsAddPrime = parts[1];
+          setCaLinkTick(t => t + 1); // remount so ProjectDetail's effect reads the stash
           const short = "project:" + parts[1];
           setView(v => v === short ? v : short);
           return;
@@ -43326,11 +43496,15 @@ function renameCompanyAcrossProjects(oldName, newName) {
       {view === "pendingcos" && <PendingCOsView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} />}
 
       {view === "pipeline" && (
-        <PipelineDashboard projects={regionProjects} regionFilter={regionFilter} onNavigateToProject={id => setView(`project:${id}`)} onAddProject={addProject} onUpdateProject={updateProject} />
+        <PipelineDashboard projects={regionProjects} regionFilter={regionFilter} onNavigateToProject={id => setView(`project:${id}`)} onAddProject={addProject} onUpdateProject={updateProject} onAddPrime={openAddPrime} />
       )}
 
       {showNewProjectModal && (
         <NewProjectModal onClose={() => setShowNewProjectModal(false)} onCreate={createProjectFromForm} clients={clients} existingProjects={projects} />
+      )}
+      {addPrimeFor && (
+        <AddPrimeDialog project={projects.find(x => x.id === addPrimeFor.id) || addPrimeFor} projects={projects} clients={clients}
+          onAddClient={c => setClients(prev => [...prev, c])} onClose={() => setAddPrimeFor(null)} onCreate={addPursuitPrime} />
       )}
 
       {(view === "list" || view === "archive") && (
@@ -43374,7 +43548,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       )}
 
       {viewingProject && (
-        <ProjectDetail key={viewingProject.id + ":" + caLinkTick} project={viewingProject} onUpdate={updateProject} onEagerSave={updateProjectAndFlush} onBack={() => setView("list")} termContracts={termContracts} clients={clients} staff={staff} onAddClient={c => setClients(prev => [...prev, c])} onUpdateClient={c => setClients(prev => prev.map(x => x.id === c.id ? c : x))} onAddStaff={s => setStaff(prev => [...prev, s])} projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />
+        <ProjectDetail key={viewingProject.id + ":" + caLinkTick} project={viewingProject} onUpdate={updateProject} onEagerSave={updateProjectAndFlush} onBack={() => setView("list")} termContracts={termContracts} clients={clients} staff={staff} onAddClient={c => setClients(prev => [...prev, c])} onUpdateClient={c => setClients(prev => prev.map(x => x.id === c.id ? c : x))} onAddStaff={s => setStaff(prev => [...prev, s])} projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onAddPrime={openAddPrime} />
       )}
       </main>
     </div>

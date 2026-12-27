@@ -709,6 +709,21 @@ browser (PMS pages) or from the connector (app permissions).
   `project.statusCheckSentAt` through `pms_mark_status_check` (migration
   20261227120000, SECURITY INVOKER so the table's own edit rule applies).
   The page has a light theme like `Newsletter.html` (`pms-theme`).
+- One job pursued with more than one prime is one pursuit record PER prime,
+  tied by `project.pursuitGroup` (since 2026-12-27). "＋ Prime" on the PMS
+  pipeline board, "＋ Add another prime" on a pursuit's Overview (Contracting
+  chain) and "＋ Prime" on the Marketing Suite's pipeline (a link to
+  `#project:<id>:addprime`, so the copy is always made in the PMS) open
+  `AddPrimeDialog`. The copy rule is `copyPursuitForPrime` in
+  `pursuitPrimes.js` (`pursuitPrimes.test.mjs`; a plain `<script src>`, bump
+  `PURSUIT_PRIMES_VERSION` and the `?v=` in both pages together): a WHITELIST
+  of facts about the job plus, when ticked, the scope text. The first prime's
+  contacts, project number, fee, proposal status, folders, notes and emails
+  never travel, and a field added to the PMS later stays behind unless it is
+  added to that list. Do NOT use `relatedGroup` for this: the connector
+  searches a related group's emails and files together, and one prime's
+  teaming email must not surface in another prime's proposal. Each record
+  still counts on the pipeline by itself (the fee shows once per prime).
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are

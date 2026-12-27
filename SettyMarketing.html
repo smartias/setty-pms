@@ -92,6 +92,8 @@
   .pill.step.closed{background:rgba(100,116,139,.25);color:var(--grey-ink)}
   .flag{display:block;font-size:11px;margin-top:3px;color:var(--muted)}
   .flag.red{color:var(--bad-ink);font-weight:600}
+  a.add-prime{font-size:11px;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:1px 7px}
+  a.add-prime:hover{color:var(--link);border-color:var(--link)}
   .steps-key{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted);margin:0 0 12px}
   .steps-key b{color:var(--ink);font-weight:600}
   .pill.cancelled{background:rgba(100,116,139,.25);color:var(--grey-ink)}
@@ -332,6 +334,7 @@
 
 <script src="setty-auth.js"></script>
 <script src="pursuitStage.js?v=2026-12-27"></script>
+<script src="pursuitPrimes.js?v=2026-12-27"></script>
 <script src="greetingName.js"></script>
 <script src="statusCheckEmail.js?v=2026-12-27"></script>
 <script>
@@ -474,7 +477,9 @@ const PL_SELECT = "id," +
   "intakeDismissed:project->rfpIntake->>dismissedAt,intakeType:project->rfpIntake->>requestType," +
   "intakeBudget:project->rfpIntake->project->>constructionBudget,intakeQs:project->rfpIntake->openQuestions," +
   // The proposal contact(s) and the last status check-in (statusCheckEmail.js).
-  "pocs:project->projectContacts->proposal,statusSent:project->>statusCheckSentAt";
+  "pocs:project->projectContacts->proposal,statusSent:project->>statusCheckSentAt," +
+  // The same job with other primes (pursuitPrimes.js).
+  "pursuitGroup:project->>pursuitGroup";
 // "Has the scope been written?" without loading it: an id-only query for the
 // pursuits whose scope holds a letter or digit outside the HTML tags.
 const SCOPED_MATCH = "(^|>)[^<&]*[A-Za-z0-9]";
@@ -610,6 +615,20 @@ async function emailStatusCheck(id){
   }
   renderPipeline();
 }
+// The same job with other primes (pursuitPrimes.js): who else it is pursued
+// with, and "＋ Prime", which opens the PMS on this pursuit with its Add another
+// prime dialog. The copy is made there: this page never loads a whole project.
+function primesCell(p){
+  const sibs = pursuitSiblings(p, PIPELINE);
+  const also = sibs.length ? '<div class="hint" style="margin:2px 0 0">Also with ' + sibs.map(x =>
+    '<a href="' + PMS_URL + '#project:' + encodeURIComponent(x.id) + '" target="_blank" title="' + esc(x.name || "") + '">' +
+    esc((x.prime || "").trim() || x.name || "another prime") + '</a>' +
+    (x.status === "Proposal Submitted" ? " (Submitted)" : x.status === "Proposal Due" ? "" : " (" + esc(x.status || "") + ")")).join(", ") + '</div>' : '';
+  const add = PIPELINE_ACTIVE.includes(p.status)
+    ? '<div style="margin-top:4px"><a class="add-prime" href="' + PMS_URL + '#project:' + encodeURIComponent(p.id) + ':addprime" target="_blank" ' +
+      'title="The same job with another prime: opens the PMS to make a separate, linked pursuit for that prime">＋ Prime</a></div>' : '';
+  return also + add;
+}
 function dueCell(p){
   if (!p.due) return '<span class="muted">—</span>';
   const d = new Date(p.due + "T00:00:00");
@@ -648,7 +667,7 @@ function renderPipeline(){
   document.getElementById("plBody").innerHTML = rows.map(p => `
     <tr>
       <td><a href="${PMS_URL}#project:${encodeURIComponent(p.id)}" target="_blank" title="Open in the PMS — overview, emails, scope, fee table">${esc(p.name)||"(unnamed)"}</a>
-        ${p.pnum ? '<div class="hint" style="margin:0">'+esc(p.pnum)+'</div>' : ''}</td>
+        ${p.pnum ? '<div class="hint" style="margin:0">'+esc(p.pnum)+'</div>' : ''}${primesCell(p)}</td>
       <td>${esc(p.client || p.prime) || '<span class="muted">—</span>'}</td>
       <td>${statusPill(p.status)}</td>
       <td>${stepCell(p)}</td>
