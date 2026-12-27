@@ -761,7 +761,8 @@ browser (PMS pages) or from the connector (app permissions).
   The connector reads them through `companyNames.js` (pms-mcp): search_companies
   and find_contact match a firm by legal name or AKA, and search_projects
   reads every directory name of a project's owner, prime and client
-  (`companyAliasLookup`, projectSearch.ts).
+  (`companyAliasLookup`, projectSearch.ts). A company named in a project
+  search is matched as one phrase first (`companyPhrases`), then word by word.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are

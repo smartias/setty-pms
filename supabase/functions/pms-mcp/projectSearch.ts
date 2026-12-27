@@ -96,7 +96,7 @@ export function projectHaystack(p: any): string {
 // legal name and AKAs, so the owner, prime and client on a project are looked
 // up there (spelling aside) and every name of that company is added to the
 // text a search reads. Returns a function: project → that added text.
-export function companyAliasLookup(clients: any[]): (p: any) => string {
+function companyNameIndex(clients: any[]): Map<string, Set<string>> {
   const byKey = new Map<string, Set<string>>();
   for (const c of Array.isArray(clients) ? clients : []) {
     if (!c || !c.name) continue;
@@ -109,6 +109,11 @@ export function companyAliasLookup(clients: any[]): (p: any) => string {
       byKey.set(k, set);
     }
   }
+  return byKey;
+}
+
+export function companyAliasLookup(clients: any[]): (p: any) => string {
+  const byKey = companyNameIndex(clients);
   return (p: any) => {
     const out = new Set<string>();
     for (const v of [p?.owner, p?.prime, p?.clientName]) {
@@ -118,6 +123,52 @@ export function companyAliasLookup(clients: any[]): (p: any) => string {
     }
     return [...out].join(" ");
   };
+}
+
+// A company named in the query is one term, not its words (2026-12-27).
+// "Perkins and Will" used to be searched as "perkins" + "will", which also
+// returned every Perkins Eastman job with a William in its contact list. A run
+// of two or more words that is a directory company's name, legal name or AKA
+// (spelling aside) becomes a single phrase term; a project carries it when one
+// of that company's names appears whole in its fields. The caller falls back
+// to the word-by-word search when the phrase search finds nothing.
+export type CompanyPhrase = { keys: string[]; words: string[] };
+export type PhraseQuery = { terms: string[]; phrases: Map<string, CompanyPhrase> };
+const PHRASE_MAX_WORDS = 6;
+const PHRASE_MIN_KEY = 5;
+
+export function companyPhrases(raw: unknown, clients: any[]): PhraseQuery {
+  const words = String(raw ?? "").toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const phrases = new Map<string, CompanyPhrase>();
+  if (words.length < 2) return { terms: searchTerms(raw), phrases };
+  const byKey = companyNameIndex(clients);
+  const rest: string[] = [];
+  for (let i = 0; i < words.length;) {
+    let took = 0;
+    for (let n = Math.min(PHRASE_MAX_WORDS, words.length - i); n >= 2 && !took; n--) {
+      const text = words.slice(i, i + n).join(" ");
+      const key = companySquash(text);
+      const names = key.length >= PHRASE_MIN_KEY ? byKey.get(key) : undefined;
+      if (!names) continue;
+      const all = [...names];
+      phrases.set(text, {
+        keys: [...new Set(all.map((x) => companySquash(x)).filter((k) => k.length >= PHRASE_MIN_KEY))],
+        words: all.filter((x) => companySquash(x).length < PHRASE_MIN_KEY && /^[a-z0-9]+$/.test(x)),
+      });
+      took = n;
+    }
+    if (took) i += took; else rest.push(words[i++]);
+  }
+  return { terms: [...phrases.keys(), ...searchTerms(rest.join(" "))], phrases };
+}
+
+// One of the company's names, whole: a long name anywhere in the text with
+// spacing and punctuation ignored, a short one ("SCA") as a word of its own.
+function carriesCompany(text: string, ph: CompanyPhrase): boolean {
+  if (!text) return false;
+  if (ph.words.some((w) => new RegExp("(^|[^a-z0-9])" + escapeRe(w) + "([^a-z0-9]|$)").test(text))) return true;
+  const sq = companySquash(text);
+  return ph.keys.some((k) => sq.includes(k));
 }
 
 export type SearchExtra = { label: string; text: string };
@@ -155,11 +206,18 @@ export type ProjectMatch = {
   matchedOn: Record<string, string>;
 };
 
-export function matchProject(p: any, terms: string[], aliasText = ""): ProjectMatch {
+export function matchProject(p: any, terms: string[], aliasText = "", phrases?: Map<string, CompanyPhrase>): ProjectMatch {
   const hay = aliasText ? projectHaystack(p) + " " + aliasText : projectHaystack(p);
   const extras: SearchExtra[] = Array.isArray(p?.searchExtras) ? p.searchExtras : [];
   const m: ProjectMatch = { matched: [], missing: [], primaryHits: 0, matchedOn: {} };
   for (const t of terms) {
+    const ph = phrases?.get(t);
+    if (ph) {
+      if (carriesCompany(hay, ph)) { m.matched.push(t); m.primaryHits++; continue; }
+      const at = extras.find((e) => carriesCompany(e.text, ph));
+      if (at) { m.matched.push(t); m.matchedOn[t] = at.label; } else m.missing.push(t);
+      continue;
+    }
     const alias = AGENCY_ALIASES[t];
     if (hay.includes(t) || (alias && hay.includes(alias))) { m.matched.push(t); m.primaryHits++; continue; }
     const where = extras.find((e) => wordStartMatch(e.text, t));
@@ -178,11 +236,11 @@ export type ProjectSearchResult = {
   closeTotal: number;
 };
 
-export function searchProjectPool(pool: any[], terms: string[], aliasOf?: (p: any) => string): ProjectSearchResult {
+export function searchProjectPool(pool: any[], terms: string[], aliasOf?: (p: any) => string, phrases?: Map<string, CompanyPhrase>): ProjectSearchResult {
   if (!terms.length) {
     return { full: pool.map((project) => ({ project, match: { matched: [], missing: [], primaryHits: 0, matchedOn: {} } })), close: [], closeTotal: 0 };
   }
-  const all = pool.map((project) => ({ project, match: matchProject(project, terms, aliasOf ? aliasOf(project) : "") }));
+  const all = pool.map((project) => ({ project, match: matchProject(project, terms, aliasOf ? aliasOf(project) : "", phrases) }));
   const byName = (a: any, b: any) => String(a.project.name).localeCompare(String(b.project.name));
   const full = all.filter((r) => r.match.missing.length === 0)
     .sort((a, b) => b.match.primaryHits - a.match.primaryHits || byName(a, b));

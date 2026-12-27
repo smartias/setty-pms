@@ -11,7 +11,7 @@ import {
   searchTerms as termsOf, projectHaystack, projectSearchExtras, matchProject, searchProjectPool,
   matchDriveCandidates, wordStartMatch, CLOSE_MATCH_MAX, projectNameAliases,
 } from "./projectSearch.ts";
-import { companyAliasLookup, searchProjectPool as poolSearch } from "./projectSearch.ts";
+import { companyPhrases, companyAliasLookup, searchProjectPool as poolSearch } from "./projectSearch.ts";
 
 // What search_projects returns as `projects`: the projects carrying every term.
 const search = (pool, raw) => searchProjectPool(pool, termsOf(raw)).full.map((r) => r.project);
@@ -206,7 +206,7 @@ test("a drive folder with no PMS record is found by name or by number", () => {
 test("the shipped handler uses these rules and keeps close matches out of `projects`", async () => {
   const { readFileSync } = await import("node:fs");
   const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  assert.ok(shipped.includes("const found = searchProjectPool(pool, terms, aliasOf);"));
+  assert.ok(shipped.includes("let found = searchProjectPool(pool, terms, aliasOf);"));
   assert.ok(shipped.includes("count: 0, includeArchived: !!includeArchived, projects: [],\n        interpreted: { terms },\n        ...extras,"), "close matches ride beside an empty list");
   assert.ok(shipped.includes('return Object.defineProperty(p, "searchExtras", { value: projectSearchExtras(row), enumerable: false });'), "search text never leaves with a record");
   assert.ok(!/function scoreProjectMatch|const AGENCY_ALIASES/.test(shipped), "index.ts has no second copy of the rules");
@@ -257,4 +257,50 @@ test("a project is found by another name of its owner, prime or client", () => {
   assert.equal(aliasOf({}), "");
   // Without the directory the search is what it was.
   assert.deepEqual(poolSearch(pool, ["tobin"]).full, []);
+});
+
+// ── A company named in the query is one phrase (2026-12-27) ─────────────────
+test("a company name in the query is matched whole, not word by word", () => {
+  const dir = [
+    { name: "Perkins and Will", aka: ["Perkins&Will"] },
+    { name: "Perkins Eastman" },
+    { name: "School Construction Authority - New York City", aka: ["SCA", "School Construction Authority"] },
+  ];
+  const withExtras = (p, text) => Object.defineProperty(p, "searchExtras", { value: [{ label: "project directory", text }], enumerable: false });
+  const PW = { name: "MCCA Master Plan", prime: "Perkins&Will" };
+  const PE = withExtras({ name: "LaGuardia 9th Floor", prime: "Perkins Eastman" }, "perkins eastman william jones");
+  const DIRONLY = withExtras({ name: "Training Facility", prime: "Populous" }, "populous perkins + will jane roe");
+  const LAND = { name: "Landscape Plan", owner: "Parks" };
+  const PS = { name: "PS 12 Boiler", owner: "SCA" };
+  const pool = [PW, PE, DIRONLY, LAND, PS];
+  const aliasOf = companyAliasLookup(dir);
+  const run = (q) => {
+    const ph = companyPhrases(q, dir);
+    return { ph, hits: poolSearch(pool, ph.terms, aliasOf, ph.phrases).full };
+  };
+
+  const a = run("Perkins and Will");
+  assert.deepEqual(a.ph.terms, ["perkins and will"]);
+  assert.deepEqual(a.hits.map((r) => r.project), [PW, DIRONLY], "Perkins Eastman with a William is out; the prime leads");
+  assert.equal(a.hits[1].match.matchedOn["perkins and will"], "project directory");
+
+  const b = run("perkins & will master plan");
+  assert.deepEqual(b.ph.terms, ["perkins & will", "master", "plan"]);
+  assert.deepEqual(b.hits.map((r) => r.project), [PW]);
+
+  // A short AKA is a whole word: "SCA" is not in "landscape".
+  const c = run("school construction authority");
+  assert.deepEqual(c.hits.map((r) => r.project), [PS]);
+
+  // No company in the query: the terms are what they were.
+  assert.deepEqual(companyPhrases("lab fitout brooklyn", dir), { terms: ["lab", "fitout", "brooklyn"], phrases: new Map() });
+  assert.equal(companyPhrases("perkins", dir).phrases.size, 0, "one word is never a phrase");
+  assert.equal(companyPhrases("perkins and will", []).phrases.size, 0, "no directory, no phrases");
+});
+
+test("the tool searches the phrase first and falls back to the words", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.match(src, /const phrased = companyPhrases\(raw, clients\);/);
+  assert.match(src, /if \(asPhrase\.full\.length\) \{ found = asPhrase; terms = phrased\.terms; \}/);
 });
