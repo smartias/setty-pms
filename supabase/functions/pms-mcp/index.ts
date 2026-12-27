@@ -120,6 +120,7 @@ import { planFeeWrite, BUILDING_CATEGORIES, PROJECT_TYPES, type FeeWritePlan } f
 // save_proposal_intake: the facts Claude read from a saved RFP / RFQ, staged
 // for a person to tick in the PMS. A byte-identical copy of the repo-root
 // module the PMS loads (proposalIntakeDrift.test.mjs).
+import { companyOtherNames, companyQueryRank, companyMatchedAlias, companyNameKeys, findCompanyByName as findDirectoryCompany } from "./companyNames.js";
 import { cleanIntake, stageIntake, intakeFactCount, intakeFieldRules, INTAKE_FEE_TYPES, INTAKE_DISCIPLINES, INTAKE_CONTACT_ROLES } from "./proposalIntake.js";
 // record_construction_cost and the per-$1M RFI measure: the dated construction
 // cost history kept beside the Fee Calculator. A byte-identical copy of the
@@ -2330,9 +2331,12 @@ mcp.tool("search_companies", {
     "Trade Contractor, Cost Estimator, Code/Permit Consultant, Environmental, Specialty Consultant, " +
     "Vendor, Agency, Developer and Owners Rep; common shorthand is understood ('MEP', 'GC', 'CM'). " +
     "Results say whether we have WORKED WITH them before and how many contacts we hold, so a " +
-    "known firm can be preferred over a cold one. Use find_contact to get a person's email.",
+    "known firm can be preferred over a cold one. Use find_contact to get a person's email. " +
+    "A company is also found by its LEGAL NAME or what people call it: 'SCA' finds the School " +
+    "Construction Authority, 'DDC' finds NYC DDC. The result's `name` is the directory name to use; " +
+    "`alsoKnownAs` and `legalName` list the others.",
   inputSchema: z.object({
-    query: z.string().optional().describe("Free text on the company name, e.g. 'Dattner'. Optional — omit it and filter by type/cert instead."),
+    query: z.string().optional().describe("Free text on the company name, its legal name or an abbreviation, e.g. 'Dattner' or 'SCA'. Optional — omit it and filter by type/cert instead."),
     type: z.string().optional().describe("What they do, e.g. 'Architect', 'MEP', 'Structural Engineer', 'GC'"),
     cert: z.string().optional().describe("Certification: WBE, MBE or SDVOSB. 'woman owned' / 'minority owned' / 'veteran owned' also work."),
     limit: z.number().optional().describe("Max results (default 25, max 100)"),
@@ -2358,19 +2362,21 @@ mcp.tool("search_companies", {
 
     // Firms we have actually worked with, by prime/client name on any project.
     // A directory hit we already know is worth more than a cold one.
+    // Keyed by the text as written and by its spelling-free form ("~..."), so
+    // "Perkins&Will" on a project counts for the directory's "Perkins and Will".
     const worked = new Map<string, number>();
     for (const p of projects) {
       for (const nm of [p.prime, p.clientName]) {
-        const k = String(nm || "").toLowerCase().trim();
-        if (k) worked.set(k, (worked.get(k) ?? 0) + 1);
+        for (const k of companyNameKeys({ name: nm })) worked.set(k, (worked.get(k) ?? 0) + 1);
       }
     }
+    const priorOf = (c: any) => Math.max(0, ...companyNameKeys(c).map((k: string) => worked.get(k) ?? 0));
 
     const q = String(query || "").toLowerCase().trim();
     const rows = clients.filter((c: any) => {
       if (wantType && !(Array.isArray(c?.types) && c.types.includes(wantType))) return false;
       if (wantCert && !(Array.isArray(c?.certs) && c.certs.includes(wantCert))) return false;
-      if (q && !String(c?.name || "").toLowerCase().includes(q)) return false;
+      if (q && !companyQueryRank(c, q)) return false;
       return true;
     });
 
@@ -2385,10 +2391,12 @@ mcp.tool("search_companies", {
       });
     }
 
+    // An exact hit on the name or an abbreviation ("SCA") leads; then the
+    // firms we know.
     const scored = rows.map((c: any) => {
-      const priorProjects = worked.get(String(c.name || "").toLowerCase().trim()) ?? 0;
-      return { c, priorProjects };
+      return { c, priorProjects: priorOf(c), exact: q && companyQueryRank(c, q) === 3 ? 1 : 0 };
     }).sort((a, b) =>
+      b.exact - a.exact ||
       b.priorProjects - a.priorProjects ||
       String(a.c.name).localeCompare(String(b.c.name)));
 
@@ -2398,6 +2406,10 @@ mcp.tool("search_companies", {
       interpreted: { query: query ?? null, type: wantType, cert: wantCert },
       companies: scored.slice(0, lim).map(({ c, priorProjects }) => ({
         name: c.name,
+        ...(c.legalName && companyOtherNames(c).includes(String(c.legalName).trim()) ? { legalName: String(c.legalName).trim() } : {}),
+        ...(companyOtherNames(c).filter((a: string) => a !== String(c.legalName || "").trim()).length
+          ? { alsoKnownAs: companyOtherNames(c).filter((a: string) => a !== String(c.legalName || "").trim()) } : {}),
+        ...(q && companyMatchedAlias(c, q) ? { matchedOn: companyMatchedAlias(c, q) } : {}),
         types: c.types ?? [],
         certs: c.certs ?? [],
         address: c.address || null,
@@ -2416,7 +2428,8 @@ mcp.tool("find_contact", {
     "directory AND the 86-person Setty staff roster. " +
     "Built for the way people actually ask: \"can I get Daniel H from Dattner's email\" works, " +
     "because names are matched per word by PREFIX, so a first name plus an initial is enough. " +
-    "Give `company` to disambiguate when a first name is common. " +
+    "Give `company` to disambiguate when a first name is common; an abbreviation or legal name " +
+    "works there too ('SCA', 'DDC'). " +
     "`name` is REQUIRED and must not be empty: this tool looks up a person, it does not list " +
     "a firm's people (use search_companies for the firm, then ask for a person by name). " +
     "Returns name, title, company and email; pass includePhone to get phone numbers too. " +
@@ -2442,7 +2455,7 @@ mcp.tool("find_contact", {
 
     for (const c of clients) {
       const cname = String(c?.name || "");
-      if (co && !cname.toLowerCase().includes(co)) continue;
+      if (co && !companyQueryRank(c, co)) continue;
       for (const p of contactsOf(c)) {
         if (!personMatches(p?.name, terms)) continue;
         out.push({
@@ -3519,7 +3532,7 @@ function scopeDeferrals(
   for (const raw of companyNames) {
     const name = String(raw || "").trim();
     if (!name) continue;
-    const c = byName.get(name.toLowerCase());
+    const c = byName.get(name.toLowerCase()) || findDirectoryCompany(clients, name);
     for (const t of (Array.isArray(c?.types) ? c.types : [])) {
       const disc = DEFER_DISCIPLINES[t];
       const key = t + "|" + name.toLowerCase();

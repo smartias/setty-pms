@@ -758,6 +758,8 @@ browser (PMS pages) or from the connector (app permissions).
   both, the directory form edits them, and the directory search, the company
   typeahead and the New Project firm list search them. A project stores the
   directory name, not the AKA.
+  The connector reads them through `companyNames.js` (pms-mcp): search_companies
+  and find_contact match a firm by legal name or AKA.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are
