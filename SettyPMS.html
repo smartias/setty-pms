@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v325-request-read-after-award";
+    window.__appVersion = "2026-12-27-pms-v326-high-risk-display";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12411,13 +12411,36 @@ function caRiskOf(ai) {
   return { level: r.level, reasons: (Array.isArray(r.reasons) ? r.reasons : []).map(x => String(x || "")).filter(Boolean), ...CA_RISK_STYLE[r.level] };
 }
 // quiet: the list rows show high and medium only; the review panel shows all three.
+// High is made to stand out (a larger, heavier, filled red chip with a warning
+// sign): it is the one level a person must not miss. It never hides or moves
+// an item.
 function CaRiskChip({ ai, quiet }) {
   const r = caRiskOf(ai);
   if (!r || (quiet && r.level === "low")) return null;
+  const high = r.level === "high";
   return (
     <span title={r.label + (r.reasons.length ? ": " + r.reasons.join("; ") : "")}
-      style={{ marginLeft: quiet ? 6 : 0, fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em", padding: "1px 6px", borderRadius: 999,
-        border: "1px solid " + r.color, color: r.level === "high" ? "#fff" : r.color, background: r.level === "high" ? r.color : "transparent", verticalAlign: "middle", whiteSpace: "nowrap" }}>{r.label}</span>
+      style={{ marginLeft: quiet ? 6 : 0, fontSize: high ? 11.5 : 10, fontWeight: high ? 800 : 700, textTransform: "uppercase", letterSpacing: ".04em", padding: high ? "2px 9px" : "1px 6px", borderRadius: 999,
+        border: "1px solid " + r.color, color: high ? "#fff" : r.color, background: high ? r.color : "transparent", verticalAlign: "middle", whiteSpace: "nowrap" }}>{high ? "⚠ " : ""}{r.label}</span>
+  );
+}
+// The reasons under the review's heading. High gets a red banner across the
+// panel; medium and low stay a quiet line.
+function CaRiskReasons({ ai }) {
+  const r = caRiskOf(ai);
+  if (!r || !r.reasons.length) return null;
+  if (r.level !== "high") return (
+    <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
+      <strong style={{ color: r.color }}>{r.label}</strong>: {r.reasons.join("; ")}.
+    </div>
+  );
+  return (
+    <div role="alert" style={{ marginBottom: 12, padding: "9px 12px", borderRadius: 6, border: "1px solid " + r.color, borderLeft: "5px solid " + r.color, background: P.redDim }}>
+      <div style={{ fontSize: 13, fontWeight: 800, color: r.color, textTransform: "uppercase", letterSpacing: ".04em" }}>⚠ High risk: read this one hard before it goes out</div>
+      <ul style={{ margin: "5px 0 0", paddingLeft: 18, fontSize: 12.5, fontWeight: 600, color: P.text }}>
+        {r.reasons.map((x, i) => <li key={i}>{x}</li>)}
+      </ul>
+    </div>
   );
 }
 // Row marker: ⏳ while a review is awaited, 🤖 once one is on the item.
@@ -14984,7 +15007,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
 
         {/* Claude review — accept/dismiss suggestion from the submittal-rfi-review skill */}
         {ai && (
-          <div style={{ gridColumn: "1 / -1", marginTop: 4, border: "1px solid " + P.accent, borderRadius: 10, background: P.bg, padding: "14px 16px" }}>
+          <div style={{ gridColumn: "1 / -1", marginTop: 4, border: (caRiskOf(ai) && caRiskOf(ai).level === "high" ? "2px solid " + caRiskOf(ai).color : "1px solid " + P.accent), borderRadius: 10, background: P.bg, padding: "14px 16px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
               <span style={{ fontWeight: 700, fontSize: 13 }}>🤖 Claude review</span>
               <CaRiskChip ai={ai} />
@@ -14998,11 +15021,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
             <div style={{ fontSize: 11, color: P.textDim, marginBottom: 10 }}>
               Suggestions for your sign-off — accepting copies text into the fields above; nothing was sent, stamped, or returned.
             </div>
-            {caRiskOf(ai) && caRiskOf(ai).reasons.length > 0 && (
-              <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
-                <strong style={{ color: caRiskOf(ai).color }}>{caRiskOf(ai).label}</strong>: {caRiskOf(ai).reasons.join("; ")}.
-              </div>
-            )}
+            <CaRiskReasons ai={ai} />
 
             {ai.markedSelection && (
               <div style={{ marginBottom: 12, border: "1px solid " + (ai.markedSelection.confirmed ? P.border : P.yellow), borderRadius: 6, background: P.card, padding: "8px 10px" }}>

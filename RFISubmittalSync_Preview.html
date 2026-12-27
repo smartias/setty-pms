@@ -1114,7 +1114,16 @@ function caDriveDocPath(l){ const p=String(l.path||"").replace(/^\/+|\/+$/g,"").
 const CA_RISK_STYLE={high:["High risk","var(--sev-life-safety)"],medium:["Medium risk","var(--sev-agency)"],low:["Low risk","var(--muted)"]};
 function caRiskChipHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; if(!st) return "";
   const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean).join("; ");
-  return `<span title="${esc(st[0]+(why?": "+why:""))}" style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:1px 6px;border-radius:999px;border:1px solid ${st[1]};color:${r.level==="high"?"#fff":st[1]};background:${r.level==="high"?st[1]:"transparent"};white-space:nowrap">${st[0]}</span>`; }
+  const high=r.level==="high";
+  return `<span title="${esc(st[0]+(why?": "+why:""))}" style="font-size:${high?"11.5":"10"}px;font-weight:${high?800:700};text-transform:uppercase;letter-spacing:.04em;padding:${high?"2px 9px":"1px 6px"};border-radius:999px;border:1px solid ${st[1]};color:${high?"#fff":st[1]};background:${high?st[1]:"transparent"};white-space:nowrap">${high?"⚠ ":""}${st[0]}</span>`; }
+// The reasons for a HIGH level, as a red banner across the review panel (the
+// PMS item window's CaRiskReasons). Medium and low keep the chip's tooltip.
+function caRiskBannerHtml(ai){ const r=ai&&ai.risk; if(!r||r.level!=="high") return "";
+  const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean); if(!why.length) return "";
+  const c=CA_RISK_STYLE.high[1];
+  return `<div role="alert" style="margin-bottom:10px;padding:8px 12px;border-radius:6px;border:1px solid ${c};border-left:5px solid ${c};background:color-mix(in srgb, ${c} 12%, transparent)">`+
+    `<div style="font-size:13px;font-weight:800;color:${c};text-transform:uppercase;letter-spacing:.04em">⚠ High risk: read this one hard before it goes out</div>`+
+    `<ul style="margin:5px 0 0;padding-left:18px;font-size:12.5px;font-weight:600">${why.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`; }
 function caAiPanelHtml(rec, kind){
   const ai=rec&&rec.aiReview; if(!ai) return "";
   const isRFI=kind==="rfi";
@@ -1125,12 +1134,13 @@ function caAiPanelHtml(rec, kind){
   const driveRefs=caDriveDocRefs(ai);
   const linkFor=(label)=>{const t=String(label||"").toLowerCase();const hit=links.find(l=>{const k=String(l.label||"").toLowerCase();return k&&(t===k||t.startsWith(k+" "));});return hit?hit.url:null;};
   const setUrl=(links.find(l=>l.kind==="set")||{}).url||null;
-  let h=`<div id="aiPanel" style="margin:0 18px 4px;border:1px solid var(--accent);border-radius:10px;background:var(--card2);padding:12px 14px">`;
+  let h=`<div id="aiPanel" style="margin:0 18px 4px;border:${ai.risk&&ai.risk.level==="high"?"2px solid "+CA_RISK_STYLE.high[1]:"1px solid var(--accent)"};border-radius:10px;background:var(--card2);padding:12px 14px">`;
   h+=`<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><strong style="font-size:13px">🤖 Claude review</strong>${caRiskChipHtml(ai)}`+
      `<span class="muted" style="font-size:11px">${[ai.by?"by "+esc(ai.by):"",ai.at?esc(String(ai.at).slice(0,10)):"",ai.reviewedAgainstSet?("vs "+(setUrl?`<a href="${esc(setUrl)}" target="_blank" rel="noreferrer" style="color:var(--accent)">${esc(ai.reviewedAgainstSet)}</a>`:esc(ai.reviewedAgainstSet))):""].filter(Boolean).join(" · ")}</span>`+
      `<span style="flex:1"></span>`+(ai.ledgerReviewId?`<span style="font-size:11px;color:var(--ok)">Tracked in QA</span>`:"")+
      `<button type="button" class="ghost" style="font-size:11px;padding:3px 8px" onclick="caDismissAi()">Dismiss</button></div>`;
   h+=`<div class="muted" style="font-size:11px;margin-bottom:10px">Suggestions for your sign-off — accepting copies text into the fields below; nothing was sent, stamped, or returned.</div>`;
+  h+=caRiskBannerHtml(ai);
   if(ai.markedSelection){ const m=ai.markedSelection;
     h+=`<div style="border:1px solid ${m.confirmed?"var(--line)":"var(--new)"};border-radius:6px;background:var(--card);padding:7px 10px;margin-bottom:10px">`+
        `<div class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px">Marked selection on the cut sheet${m.confirmed?"":" — needs your eyes"}</div>`;

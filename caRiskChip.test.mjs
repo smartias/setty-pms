@@ -28,3 +28,18 @@ test("the list shows high and medium only, the panel shows all three, and neithe
   assert.match(fn(tracker, "caRiskChipHtml"), /esc\(/, "the reasons are escaped");
   for (const src of [pms, tracker]) assert.doesNotMatch(src, /rateCaRisk|caRiskSignals/, "the level comes from the connector");
 });
+
+test("high risk stands out: a heavier chip with a warning sign and a banner with the reasons", () => {
+  const chip = fn(pms, "CaRiskChip");
+  assert.match(chip, /fontWeight: high \? 800 : 700/);
+  assert.match(chip, /high \? "⚠ " : ""/);
+  const why = fn(pms, "CaRiskReasons");
+  assert.match(why, /r\.level !== "high"/, "medium and low stay a quiet line");
+  assert.match(why, /role="alert"/);
+  assert.match(why, /r\.reasons\.map/);
+  assert.match(pms, /<CaRiskReasons ai=\{ai\} \/>/);
+  const banner = fn(tracker, "caRiskBannerHtml");
+  assert.match(banner, /r\.level!=="high"\) return ""/);
+  assert.match(banner, /esc\(x\)/, "the reasons are escaped");
+  assert.match(tracker, /h\+=caRiskBannerHtml\(ai\);/);
+});

@@ -416,7 +416,10 @@ browser (PMS pages) or from the connector (app permissions).
   (`caRiskSignals`) and alone make an item medium, never high. The PMS item
   window, the item list (high and medium only) and the Tracker's review panel
   show it (`CaRiskChip`, `caRiskChipHtml`); the pages only display what was
-  saved, they do not rate. Reviews saved before that date have no level. Do
+  saved, they do not rate. High is made to stand out on purpose (a filled red
+  chip with a warning sign, a red border on the review panel and a banner
+  listing the reasons: `CaRiskReasons`, `caRiskBannerHtml`); medium and low
+  stay quiet, so do not dress them up the same way. Reviews saved before that date have no level. Do
   not let a level hide or reorder items, and do not skip a person's review of
   a "low" item because of it: it says where to look hard, not what is safe.
 - `projectThread.openItemsLog` is the project's Open Items & Design
