@@ -905,7 +905,7 @@ async function runHighRiskDigest(opts: { dryRun: boolean }) {
   }
   const today = new Date();
   const rows: RiskItem[] = await svcAll(
-    "/pms_ca_items?raw->aiReview->risk->>level=eq.high&is_open=is.true" +
+    "/pms_ca_items?raw->aiReview->risk->>level=in.(critical,high)&is_open=is.true" +
     "&select=project_row_id,item_type,item_id,project_number,number,subject,status,is_open,discipline,due_date," +
     "level:raw->aiReview->risk->>level,reasons:raw->aiReview->risk->reasons,review_at:raw->aiReview->>at",
   );

@@ -20,6 +20,8 @@ const item = {
 test("only a recent high-risk review on an open item is announced", () => {
   assert.equal(riskSkipReason(item, now), "");
   assert.match(riskSkipReason(null, now), /not found/);
+  assert.equal(riskSkipReason({ ...item, level: "critical" }, now), "", "red and orange both go out");
+  assert.match(riskSkipReason({ ...item, level: "elevated" }, now), /not high/);
   assert.match(riskSkipReason({ ...item, level: "medium" }, now), /not high/);
   assert.match(riskSkipReason({ ...item, level: null }, now), /not high/);
   assert.match(riskSkipReason({ ...item, is_open: false }, now), /issued or closed/);

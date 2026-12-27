@@ -35,10 +35,17 @@ export const HIGH_RISK_WINDOW_HOURS = 48;
 export const HIGH_RISK_MAX_EMAILS = 20;
 const REASONS_MAX = 6;
 
+// The two top levels of caRisk.ts (pms-mcp): critical (red: a large cost or a
+// life-safety problem from our own error) and high (orange: a large cost that
+// is not ours, a moderate one that is, or a delay). The user asked for "high
+// risk" before the six levels existed; red alone would have sent nothing on
+// the day it was built (0 of 80 open reviews).
+export const DIGEST_LEVELS = ["critical", "high"];
+
 // Why this item is not in tonight's email, or "" when it is.
 export function riskSkipReason(item: RiskItem | undefined | null, now: Date): string {
   if (!item) return "item not found";
-  if (item.level !== "high") return "not high risk";
+  if (!DIGEST_LEVELS.includes(String(item.level))) return "not high risk";
   if (item.is_open === false) return "already issued or closed";
   const at = Date.parse(String(item.review_at || ""));
   if (!Number.isFinite(at)) return "review time unreadable";
@@ -114,14 +121,17 @@ export function riskDigestInner(
     byProject.get(it.project_row_id)!.push(it);
   }
   let body = "";
-  for (const [rowId, list] of byProject) {
+  for (const [rowId, list0] of byProject) {
+    // Critical first inside a project.
+    const list = [...list0].sort((a, b) => Number(b.level === "critical") - Number(a.level === "critical"));
     const head = [list[0].project_number, o.projectNames.get(rowId)].filter(Boolean).join(" · ");
     body += `<div style="margin-top:22px;font-size:11.5pt;font-weight:700;color:#111827">${esc(head || "Project")}</div>`;
     for (const it of list) {
       const reasons = riskReasons(it);
       const facts = [it.discipline, it.status, it.due_date ? "due " + it.due_date : ""].filter(Boolean).join(" · ");
       body += `
-      <div style="margin-top:10px;padding:12px 14px;background:#fef2f2;border-left:4px solid #dc2626">
+      <div style="margin-top:10px;padding:12px 14px;background:${it.level === "critical" ? "#fef2f2" : "#fff7ed"};border-left:4px solid ${it.level === "critical" ? "#dc2626" : "#f97316"}">
+        <div style="font-size:9pt;font-weight:800;letter-spacing:.04em;color:${it.level === "critical" ? "#b91c1c" : "#c2410c"}">${it.level === "critical" ? "CRITICAL" : "HIGH RISK"}</div>
         <div style="font-size:11pt;font-weight:700;color:#111827">${esc(typeLabel(it.item_type))} ${esc(it.number || "")}${it.subject ? " · " + esc(it.subject) : ""}</div>
         ${facts ? `<div style="font-size:10pt;color:#6b7280;margin-top:2px">${esc(facts)}</div>` : ""}
         ${reasons.length
@@ -134,7 +144,7 @@ export function riskDigestInner(
   const n = items.length;
   return `
       <div style="font-size:15pt;font-weight:700;color:#991b1b">&#9888; ${n} high-risk ${n === 1 ? "item" : "items"} to read hard</div>
-      <div style="font-size:10.5pt;color:#4b5563;margin-top:6px">Claude's review rated ${n === 1 ? "this item" : "these items"} high risk: life safety, a rejected submittal, a cost that comes from our own documents or is large, or a delay to the job. Nothing has been sent to the contractor. The level says where to look hard; a person still reviews every item.</div>
+      <div style="font-size:10.5pt;color:#4b5563;margin-top:6px">Claude's review rated ${n === 1 ? "this item" : "these items"} critical or high risk. Critical: a large cost, or a life-safety problem, that comes from an error in our own documents. High: a large cost that is not our error, a moderate cost that is, or a delay to the job. Nothing has been sent to the contractor. The level says where to look hard; a person still reviews every item.</div>
       ${o.noPm ? `<div style="margin-top:10px;font-size:10pt;color:#b45309">You are getting this because no project manager with an email address is on the project team in the PMS.</div>` : ""}
       ${body}`;
 }

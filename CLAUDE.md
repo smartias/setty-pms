@@ -624,7 +624,8 @@ browser (PMS pages) or from the connector (app permissions).
 - Once a day (pg_cron `pms-high-risk-digest`, 22:07 UTC = 5:07 pm New York in
   winter, 6:07 pm in summer; migration 20261228100000)
   `pms-user-emails/high-risk-digest` sends each project manager ONE email
-  listing the open RFIs and submittals whose saved Claude review is HIGH risk
+  listing the open RFIs and submittals whose saved Claude review is CRITICAL
+  or HIGH (`DIGEST_LEVELS`; the two `loud` levels of the pages)
   and not yet announced (`pms_high_risk_notices`, once per review time; its
   `error` column says why one did not send). The user asked for one email at
   the end of the day, not one per item: do not make it instant.
