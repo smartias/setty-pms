@@ -689,6 +689,12 @@ browser (PMS pages) or from the connector (app permissions).
   budget is a red flag (`intakeRedFlags`), shown in both places until the
   record carries a construction cost; the prompt tells Claude to make it the
   first open question, never to estimate one.
+- The Marketing Suite's pipeline table (`SettyMarketing.html`) shows each
+  pursuit's proposal step and the request read's flags (`pursuitStage.js`,
+  `pursuitStage.test.mjs`; a plain `<script src>`, bump `PURSUIT_STAGE_VERSION`
+  and the `?v=` together). It stores nothing and must never select
+  `scopeContent` (up to 240 KB a pursuit): "has a scope" is a second, id-only
+  query. Its red flag is `intakeRedFlags`' rule; the test compares the two.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are
