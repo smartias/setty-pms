@@ -403,7 +403,15 @@ browser (PMS pages) or from the connector (app permissions).
 - A Claude review carries a risk level, `aiReview.risk {level, reasons}`
   (`caRisk.ts`, `caRisk.test.mjs`; since 2026-12-24): high, medium or low. It
   is a FLOOR set by rule from the review's own red flags and stamp
-  (`rateCaRisk`); the review may raise it with a reason, never lower it. The
+  (`rateCaRisk`); the review may raise it with a reason, never lower it.
+  High by rule is narrow on purpose: a life-safety flag, a Rejected stamp, or
+  a cost flag the review marked `designError: true` (the cost comes from an
+  error or omission in Setty's own documents) or `costSize: "large"`, or any
+  flag marked `scheduleImpact: true` (the user's rule, 2026-12-27: a cost
+  change due to an error is high, the more expensive the higher, and a delay
+  can be high too). Any other agency, cost or rfi-bait flag is medium.
+  Do not make every cost flag high again: on the 97 reviews saved by that date
+  88 carried one, so 92 came out high and the level said nothing. The
   packet's `risk.signals` are read off the item before the review
   (`caRiskSignals`) and alone make an item medium, never high. The PMS item
   window, the item list (high and medium only) and the Tracker's review panel
