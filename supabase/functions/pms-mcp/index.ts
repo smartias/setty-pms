@@ -117,6 +117,10 @@ import { isIssuedSetRow, notASetReason } from "./issuedSet.ts";
 import { needsOcr, pageImageMarker, pageImagesNote, PAGE_IMAGES_MAX_PER_CALL } from "./ocrPages.ts";
 import { pageMarkups, countMarkups, markupsHint, markupsNote, MARKUPS_MAX_PER_CALL, MARKUPS_MAX_PAGES, type Markup } from "./pdfMarkups.ts";
 import { planFeeWrite, BUILDING_CATEGORIES, PROJECT_TYPES, type FeeWritePlan } from "./feeCalculator.ts";
+// save_proposal_intake: the facts Claude read from a saved RFP / RFQ, staged
+// for a person to tick in the PMS. A byte-identical copy of the repo-root
+// module the PMS loads (proposalIntakeDrift.test.mjs).
+import { cleanIntake, stageIntake, intakeFactCount, intakeFieldRules, INTAKE_FEE_TYPES, INTAKE_DISCIPLINES, INTAKE_CONTACT_ROLES } from "./proposalIntake.js";
 // record_construction_cost and the per-$1M RFI measure: the dated construction
 // cost history kept beside the Fee Calculator. A byte-identical copy of the
 // repo-root module the PMS loads (constructionCostDrift.test.mjs).
@@ -331,7 +335,7 @@ function projectVisible(caps: ResolvedCaps, projectNumber?: string | null): bool
 const FEE_KEY_EXACT = new Set([
   "fee", "fees", "feetype", "feestructure", "feeschedulefinalized", "feeauditlog",
   "feecalculatorsubs", "phasesubfees", "lockedsettyfee", "manualsettyfee",
-  "manualconstructioncost", "constructioncostlog", "costdocflags", "costestimatereviews", "manualrsmeanscostpersf", "reimbursablebudget",
+  "manualconstructioncost", "constructioncostlog", "costdocflags", "costestimatereviews", "manualrsmeanscostpersf", "reimbursablebudget", "constructionbudget",
   "invoices", "invoiced", "billingmethod", "hourlyrates",
   "contractrateschedule", "contractrateschedulelockedat", "ceilingvalue", "contractvalue",
 ]);
@@ -3937,6 +3941,7 @@ const HOW_TO_USE_TOPICS: Record<string, { title: string; summary: string; prompt
   templates: { title: "Proposals and templates", summary: "Formal documents start from the firm's templates.", prompts: [
     { ask: "Draft an additional services letter on SAPX256014.00 for the added commissioning scope", note: "The add-service template with project details filled in." },
     { ask: "Draft a letter to the owner on letterhead about the schedule change", note: "Letterhead format with placeholders to complete." },
+    { ask: "Set up the Stony Brook Greenhouse proposal from the email I saved", note: "Step 1 of every proposal, fee or no fee: Claude reads the filed request and its attachments and stages the owner, client, contacts, dates, disciplines, area and budget. You tick them in the PMS (Proposal section, Set up from the request)." },
     { ask: "Set the fee on the Tabler project to $120,000: SD 18k, DD 30k, CD 42k, Bid 6k, CA 24k", note: "Puts the numbers you give in the Fee Calculator; square footage, construction cost, building category and project type work the same way. You still finalize and lock it in the PMS. Needs the fees and edit permissions." },
   ]},
   photos: { title: "Field photos", summary: "Photos from the Field Photos app, by project, phase and date.", prompts: [
@@ -15534,6 +15539,106 @@ mcp.tool("set_project_fee", {
       note: done.changed
         ? "Staged in the Fee Calculator and recorded in the Fee Schedule Audit Log. Not locked: the Schedule tab's Fee column and invoicing fill in when a person clicks 'Finalize & Lock Fee Schedule' in the PMS. Anyone with this project open in the PMS should refresh the tab before editing."
         : "The Fee Calculator already holds these values; nothing was written.",
+    });
+  },
+});
+
+// ─── PROPOSAL STEP 1: save_proposal_intake ──────────────────────────────────
+// Every proposal starts with someone filing the request (the teaming email and
+// its attachments, the RFP or RFQ) to the project. Claude reads what was filed
+// and hands the facts to the PMS here, so nobody retypes them (Sara,
+// 2026-12-27). That is the first step whether or not a fee is due: an RFQ gets
+// its record filled in now and its fee later.
+//
+// The tool only STAGES the read on project.rfpIntake. It sets no record field:
+// the Scope page's "Set up from the request" panel lists each fact with a tick
+// box and writes the ticked ones when a person presses Apply (the same rule as
+// the proposal draft import). So a wrong read costs a glance, not a cleanup.
+// Fenced like the other writes: signed-in callers, projects.edit, and
+// updateProjectRecord, so a PM saving at the same moment wins.
+const INTAKE_PHASE_HINT = [{ code: "SD", name: "Schematic Design" }, { code: "DD", name: "Design Development" }, { code: "CD", name: "Construction Documents" }, { code: "BS", name: "Bid Phase" }, { code: "CA", name: "Construction Administration" }];
+mcp.tool("save_proposal_intake", {
+  description:
+    "STEP 1 OF A PROPOSAL: hand the PMS what you read from a saved RFP, RFQ or teaming email, so the project record is " +
+    "filled in without anyone retyping it. Use it whenever the user asks to set up, start, ingest or backfill a proposal " +
+    "or pursuit from the request ('set up the Stony Brook greenhouse proposal from the email', 'read the RFQ and fill in " +
+    "the record'), and do it whether or not a fee is being asked for: an RFQ still gets its record filled in. FIRST read " +
+    "the request: search_emails on the project and read_email on the request and its thread, attachments included (the " +
+    "RFP is often attached), then list_project_documents / find_document for the Proposals folder and read_document on " +
+    "any RFP, RFQ or addendum, end to end. If nothing is filed, save nothing and tell the user to file the email to the " +
+    "project from Outlook first. This tool STAGES the facts: it changes no field on the record. The user opens the " +
+    "project in the PMS (Proposal section, 'Set up from the request'), ticks the facts and presses Apply, so always tell " +
+    "them that step is theirs and to refresh the PMS tab. Calling it again replaces the staged read. It never sets a " +
+    "fee (set_project_fee does, from numbers the user gives) and drafts no scope. After saving, tell the user in a few " +
+    "lines what the job is, whether a fee is due now, what is due when, and what the documents did not say. " +
+    "Needs a signed-in caller with the edit-project permission. THE FIELDS: " + intakeFieldRules({ categories: BUILDING_CATEGORIES, projectTypes: PROJECT_TYPES, phases: INTAKE_PHASE_HINT }).join(" "),
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name. A proposal has no number until the job is won, so use the name."),
+    sources: z.array(z.string()).describe("Each email and file you read, one line each."),
+    summary: z.string().describe("Two to four sentences: what the job is and what Setty is asked to do."),
+    requestType: z.string().optional().describe("'RFP', 'RFQ', 'teaming request', 'task order', 'fee request'."),
+    feeRequested: z.enum(["yes", "no", ""]).optional().describe("'yes' a fee is asked for with this submission, 'no' qualifications only for now, '' not stated."),
+    feeNote: z.string().optional().describe("One sentence on what the request says about the fee and when it would be due."),
+    project: z.object({
+      owner: z.string().optional(), prime: z.string().optional(), client: z.string().optional(),
+      primeProjectNumber: z.string().optional(),
+      rfpReference: z.string().optional(), rfpDate: z.string().optional().describe("YYYY-MM-DD"),
+      proposalDueDate: z.string().optional().describe("YYYY-MM-DD, full calendar dates only"),
+      anticipatedStartDate: z.string().optional().describe("YYYY-MM-DD, full calendar dates only"),
+      scheduleDates: z.array(z.object({ label: z.string(), date: z.string().describe("YYYY-MM-DD"), phase: z.string().optional() })).optional(),
+      address: z.string().optional(), city: z.string().optional(), state: z.string().optional().describe("Two-letter code"),
+      squareFootage: z.number().positive().nullable().optional(),
+      constructionBudget: z.number().positive().nullable().optional().describe("Construction cost in dollars; null for a range or when not stated."),
+      buildingCategory: z.string().nullable().optional().describe("Exactly one of: " + BUILDING_CATEGORIES.join(", ") + "; or null."),
+      projectType: z.string().nullable().optional().describe("Exactly one of: " + PROJECT_TYPES.join(", ") + "; or null."),
+      feeType: z.string().optional().describe("Exactly one of: " + INTAKE_FEE_TYPES.join(", ") + "; or ''."),
+      disciplines: z.array(z.string()).optional().describe("From: " + INTAKE_DISCIPLINES.join(", ") + ". [] when the request does not say."),
+      phases: z.array(z.string()).optional().describe("Codes of the design phases the request covers (SD, DD, CD, BS, CA). [] when it does not say."),
+    }).describe("Facts for the project record. Leave out or blank anything the documents do not state."),
+    contacts: z.array(z.object({
+      name: z.string(), title: z.string().optional(), company: z.string().optional(), email: z.string().optional(), phone: z.string().optional(),
+      role: z.string().optional().describe("One of: " + INTAKE_CONTACT_ROLES.join(", ") + "."),
+    })).optional().describe("People the request names with a part in this pursuit. No Setty staff."),
+    submission: z.object({
+      deliverTo: z.string().optional(), method: z.string().optional(), format: z.string().optional(),
+      requirements: z.array(z.string()).optional(),
+    }).optional().describe("How the response is submitted and what it must include."),
+    openQuestions: z.array(z.string()).optional().describe("What we need to know that the documents do not say, each as a question to the client."),
+  }),
+  handler: async ({ projectNumber, sources, summary, requestType, feeRequested, feeNote, project: facts, contacts, submission, openQuestions }) => {
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Saving a request read needs a signed-in Setty user behind it. Nothing was saved.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
+    }
+    const pid = await resolveProjectId(projectNumber);
+    if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects. A new pursuit is created from Outlook (the Setty PMS pane) or the PMS's New Project button; this tool does not create projects." });
+    const p = await getProjectById(pid);
+    if (!p) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const pn = p.projectNumber || null;
+    const caps = await resolveCaps();
+    if (!capFor(caps, "projects.edit", pn)) {
+      return asText({
+        error: "Your PMS role cannot edit this project. Nothing was saved.",
+        nextStep: "Give the user what you read as a summary in the chat; a PMS admin can grant the edit-project permission.",
+      });
+    }
+    const cleaned = cleanIntake({ kind: "proposal-intake", sources, summary, requestType, feeRequested, feeNote, project: facts, contacts, submission, openQuestions });
+    if (!cleaned.ok) return asText({ error: cleaned.error + " Nothing was saved.", nextStep: "Read the filed request first (search_emails, read_email, read_document), then call again with what it states." });
+    const at = new Date().toISOString();
+    try {
+      await updateProjectRecord(pid, (proj) => stageIntake(proj, cleaned.intake, { at, by: c.name || c.email!, via: "connector" }));
+    } catch (e) {
+      return asText({ error: `Could not save the read: ${String((e as any)?.message ?? e)}` });
+    }
+    const pending = intakeFactCount(cleaned.intake);
+    return asText({
+      project: pn || p.name || projectNumber, staged: true, savedBy: c.email, factsToReview: pending,
+      contacts: cleaned.intake.contacts.length, feeRequested: cleaned.intake.feeRequested || "not stated",
+      note: "Staged for review. NO field on the project record has changed yet. Tell the user: open this project in the PMS " +
+        "(refresh the tab if it is already open), go to the Proposal section, 'Set up from the request', tick the facts and press Apply. " +
+        (cleaned.intake.feeRequested === "no"
+          ? "The request asks for no fee yet, so the Fee step waits; the scope draft is the next step when they want it."
+          : "The next steps there are the scope draft and the fee."),
     });
   },
 });

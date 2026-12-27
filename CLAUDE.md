@@ -126,8 +126,8 @@ browser (PMS pages) or from the connector (app permissions).
 - Project tabs: `TAB_GROUPS` is the awarded layout. A pipeline project gets
   `tabGroupsFor(project)`, which moves Scope and Fee Calculator into one
   "Proposal" section whose sub-tab row is the step strip (`ProposalSteps`:
-  Read the RFP, Scope, Fee, Finalize, Send). The strip stores nothing: `proposalProgress`
-  reads `scopeContent`, `proposalFeeData`, `proposalFinalized` and the status.
+  Set up from the request, Scope, Fee, Finalize, Send). The strip stores nothing: `proposalProgress`
+  reads `scopeContent`, `proposalFeeData`, `proposalFinalized` and the status, and step 1 reads `rfpIntake`.
   Tab names are keys (deep links, `tab === "..."`): regroup, never rename.
 - After award, once the scope is locked, the Scope tab opens as `ScopeReference` (the scope to read, fee
   by phase, alternates, approved change orders; `scopeReference.test.mjs`),
@@ -650,6 +650,21 @@ browser (PMS pages) or from the connector (app permissions).
   Notes box; one that names the `phase` it ends is offered as a pin on that
   phase's end (`projectWithSyncedPhaseEnd`), only before the fee schedule is
   locked. `buildSchedule` keeps a pinned end (`endDateManual`). `proposalRecordFacts.test.mjs` fails if the two prompts differ.
+- Step 1 of every proposal is "Set up from the request" (since 2026-12-27),
+  fee or no fee: the request email and its attachments are filed to the
+  project, Claude reads them and STAGES the facts on `project.rfpIntake`
+  (connector tool `save_proposal_intake`, or the same JSON pasted), and a
+  person ticks them in `ProposalIntakePanel` (Scope page) and presses Apply.
+  The tool sets no record field; Apply is the only path to the record, through
+  the same `buildRecordFields` / `applyRecordFields` as the draft import. The
+  read also carries contacts (project directory, Proposal Contact),
+  disciplines, phases (only DROPPED, only on a project still on the untouched
+  default phases), fee type, the prime's project number, submission
+  requirements and open questions. `project.proposalFeeRequested = "no"` is
+  the RFQ case: the Fee step reads "not asked for yet". The field rules and the
+  prompt live in `proposalIntake.js` (`proposalIntake.test.mjs`); the connector
+  runs a byte-identical copy (`proposalIntakeDrift.test.mjs`). Bump
+  `PROPOSAL_INTAKE_VERSION` and the `?v=` in `SettyPMS.html` together.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are

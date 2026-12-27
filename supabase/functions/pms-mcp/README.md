@@ -1306,6 +1306,20 @@ are congested routes that need a person; the rest are sums nobody did.
   does not find congested routes. The table values are the model code's: the
   adopted edition and local amendments are the engineer's to confirm.
 
+## Proposal step 1 (`save_proposal_intake`)
+
+Every proposal starts with the request (teaming email with attachments, RFP or
+RFQ) filed to the project. Claude reads it (`search_emails`, `read_email`,
+`list_project_documents`, `read_document`) and calls `save_proposal_intake`,
+which STAGES what it read on `project.rfpIntake`: firms, RFP name and dates,
+address, area, budget, category, fee type, disciplines, phases, contacts,
+submission requirements, open questions, and whether a fee is due now. It sets
+no record field. A person ticks the facts in the PMS (Proposal section, "Set up
+from the request") and presses Apply. Signed-in callers with `projects.edit`;
+written through `updateProjectRecord`. The field rules are
+`intakeFieldRules` in `proposalIntake.js`, a byte-identical copy of the
+repo-root file (`proposalIntakeDrift.test.mjs`).
+
 ## Fee Calculator write (`set_project_fee`, 1.25.0; inputs 1.26.0)
 
 When a PM tells Claude a fee, this puts it in the PMS so nobody retypes it. It

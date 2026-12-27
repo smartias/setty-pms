@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-24-pms-v323-review-risk-level";
+    window.__appVersion = "2026-12-27-pms-v324-proposal-intake-step";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -152,6 +152,14 @@
 <script type="module">
   import * as ConstructionCost from "./constructionCost.js";
   window.ConstructionCost = ConstructionCost;
+</script>
+<!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
+     for the record (proposalIntake.js; the connector runs a copy). Own block,
+     same reason: without it the Proposal section works and "Set up from the
+     request" says it did not load. Bump ?v= with PROPOSAL_INTAKE_VERSION. -->
+<script type="module">
+  import * as ProposalIntake from "./proposalIntake.js?v=2026-12-27";
+  window.ProposalIntake = ProposalIntake;
 </script>
 <!-- Client portal submit convention on prime jobs: the RFIs / Submittals
      folders, form workbooks and readmes under the portal Uploads folder. Own
@@ -25903,23 +25911,35 @@ function proposalProgress(project) {
 }
 
 // The Proposal section's own sub-tab row. Scope and Fee are the two pages;
-// the dashed steps are not pages: "Read the RFP" opens the Scope page's
-// Generate Draft panel, Finalize and Send open Scope, where those buttons are.
+// the dashed steps are not pages: "Set up from the request" opens the Scope
+// page's intake panel (ProposalIntakePanel), Finalize and Send open Scope,
+// where those buttons are. Step 1 is the same on every proposal, fee or no
+// fee; a fee the request does not ask for yet (an RFQ) reads "not asked for
+// yet" instead of "not priced" (project.proposalFeeRequested = "no").
 function ProposalSteps({ project, tab, tabs, onGo, onStartFromRfp }) {
   const pr = proposalProgress(project);
   const showFee = tabs.includes("Fee Calculator");
   const drafted = (project.scopeAuditLog || []).filter(e => e && (e.action === "ai-import" || e.action === "ai-generate")).slice(-1)[0];
+  const intake = project.rfpIntake || null;
+  const intakeWaiting = !!(intake && intake.at && !intake.appliedAt && !intake.dismissedAt);
+  const intakeDone = !!(intake && intake.appliedAt);
+  const shortDay = d => d ? " " + new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+  const feeLater = project.proposalFeeRequested === "no" && !(pr.fee > 0);
   const steps = [
-    { key: "rfp", label: "Read the RFP", go: "Scope", rfp: true, done: !!drafted,
-      sub: drafted ? "draft imported" + (drafted.date ? " " + new Date(drafted.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "") : "optional: Claude drafts it",
-      title: "Claude reads the RFP, drafts the scope and fills in the address, owner, prime, due date, start date, area and construction cost for you to check. Opens the Generate Draft panel on the Scope page." },
+    { key: "rfp", label: "Set up from the request", go: "Scope", rfp: true, done: intakeDone || (!intakeWaiting && !!drafted), attention: intakeWaiting,
+      sub: intakeWaiting ? "Claude's read is ready: check it"
+        : intakeDone ? "record filled in" + shortDay(intake.appliedAt)
+        : drafted ? "draft imported" + shortDay(drafted.date)
+        : "start here: Claude fills in the record",
+      title: "Do this first on every proposal, whether or not a fee is due yet. Save the request email and its attachments to this project; Claude reads them and fills in the owner, prime, client, contacts, address, dates, disciplines, area and construction cost for you to check." },
     { key: "scope", label: "Scope", go: "Scope", page: true, done: pr.words > 0,
       sub: pr.words > 0 ? pr.words.toLocaleString() + " words" : "not started",
       title: "Write the scope, deliverables, cover letter, terms and rates" },
   ];
   if (showFee) steps.push({ key: "fee", label: "Fee", go: "Fee Calculator", page: true, done: pr.fee > 0,
-    sub: pr.fee > 0 ? fmt(pr.fee) + (project.feeScheduleFinalized ? " 🔒" : "") : "not priced",
-    title: "Price the proposal. This total is the fee the Word proposal prints." });
+    sub: pr.fee > 0 ? fmt(pr.fee) + (project.feeScheduleFinalized ? " 🔒" : "") : feeLater ? "not asked for yet" : "not priced",
+    title: feeLater ? "The request does not ask for a fee yet (qualifications only). Price it here when the client asks; change that answer in step 1."
+      : "Price the proposal. This total is the fee the Word proposal prints." });
   steps.push({ key: "approve", label: "Finalize", go: "Scope", done: pr.approved,
     sub: pr.approved ? "approved" + (pr.approvedAt ? " " + new Date(pr.approvedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "") : "not yet",
     title: "Send for Review and Finalize (approve and lock) are buttons at the top of the Scope page" });
@@ -25936,7 +25956,7 @@ function ProposalSteps({ project, tab, tabs, onGo, onStartFromRfp }) {
             {i > 0 && <span aria-hidden="true" style={{ alignSelf: "center", color: P.textDim, fontSize: 13, padding: "0 2px" }}>›</span>}
             <button onClick={() => (st.rfp && onStartFromRfp ? onStartFromRfp() : onGo(st.go))} title={st.title}
               aria-current={isActive ? "page" : undefined}
-              style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px 6px 8px", background: isActive ? P.accent : "transparent", border: st.page ? "1px solid transparent" : `1px dashed ${pAlpha(P.textMuted, 40)}`, borderRadius: 6, color: isActive ? "#fff" : P.text, cursor: "pointer", textAlign: "left" }}>
+              style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px 6px 8px", background: isActive ? P.accent : "transparent", border: st.attention ? "1px solid " + P.green : st.page ? "1px solid transparent" : `1px dashed ${pAlpha(P.textMuted, 40)}`, borderRadius: 6, color: isActive ? "#fff" : P.text, cursor: "pointer", textAlign: "left" }}>
               <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 11, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700,
                 background: st.done ? P.green : (isActive ? "rgba(255,255,255,.25)" : pAlpha(P.textMuted, 18)), color: st.done ? "#fff" : (isActive ? "#fff" : P.textMuted) }}>
                 {st.done ? "✓" : i + 1}
@@ -26235,8 +26255,9 @@ function showProjectUpdateBanner(version, updatedBy) {
 }
 
 function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, clients, staff, onAddClient, onUpdateClient, onAddStaff, projects, onNavigateToProject }) {
-  // Bumped by the Proposal strip's "Read the RFP" step; ScopeView opens its
-  // Generate Draft panel and sets it back to 0.
+  // Bumped by the Proposal strip's "Set up from the request" step (and the
+  // nudge under the header); ScopeView opens its intake panel and sets it
+  // back to 0.
   const [rfpDraftSignal, setRfpDraftSignal] = useState(0);
   // After award, once the scope is LOCKED, the Scope tab opens as a page to
   // read (ScopeReference); the editor is one click away and stays open until
@@ -27079,6 +27100,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	        );
 	      })()}
 
+      {tab !== "Scope" && <ProposalIntakeNudge project={project} onStart={() => { setTab("Scope"); setRfpDraftSignal(n => n + 1); }} />}
       <Card>
         {tab === "Overview" && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", columnGap: 16, rowGap: 4 }}>
@@ -27164,6 +27186,14 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 <input type="number" min={0} max={100} value={project.probability ?? 50} onChange={e => updateField("probability", +e.target.value)} style={{ width: 80 }} />
                 <span style={{ color: P.textMuted }}>%</span>
               </div>
+            </Field>
+            <Field label="Fee due with this submission">
+              <select value={project.proposalFeeRequested || ""} onChange={e => updateField("proposalFeeRequested", e.target.value)} style={{ width: "100%" }}
+                title="An RFQ usually asks for qualifications only. Set to Not yet and the Fee step waits until the client asks for a price.">
+                <option value="">— Not set —</option>
+                <option value="yes">Yes</option>
+                <option value="no">Not yet (RFQ / qualifications only)</option>
+              </select>
             </Field>
             </>) : (
               <Field label="Contract Status">
@@ -33399,6 +33429,268 @@ function ScopeReference({ project, onEdit, onGo }) {
   );
 }
 
+// ─── PROPOSAL STEP 1: SET UP FROM THE REQUEST (proposalIntake.js) ────────────
+// Every proposal starts the same way, fee or no fee: someone files the
+// request (the teaming email with its attachments, the RFP or RFQ) to the
+// project, Claude reads what was filed and STAGES the facts on the record
+// (project.rfpIntake, written by the connector's save_proposal_intake), and a
+// person ticks them here and presses Apply. Nothing reaches a record field
+// without that press. The fee is its own step, and "not asked for yet" is a
+// normal answer for an RFQ (project.proposalFeeRequested = "no").
+
+// Opens claude.ai with a prompt. A prompt too long for a link is copied and a
+// blank chat opened. Resolves to "opened", "copied" or "blocked".
+function openClaudeChat(text) {
+  const url = "https://claude.ai/new?q=" + encodeURIComponent(text || "");
+  if (url.length <= 15000) { window.open(url, "_blank", "noopener"); return Promise.resolve("opened"); }
+  return navigator.clipboard.writeText(text)
+    .then(() => { window.open("https://claude.ai/new", "_blank", "noopener"); return "copied"; })
+    .catch(() => "blocked");
+}
+
+// One line under the project header on every tab but Scope while step 1 is
+// still open, so a new pursuit is not started by typing into the Overview.
+function ProposalIntakeNudge({ project, onStart }) {
+  const PI = window.ProposalIntake;
+  if (!PI || !isPipeline(project) || project.status !== "Proposal Due") return null;
+  const pending = PI.intakePending(project);
+  const it = project.rfpIntake;
+  if (!pending && (it || proposalProgress(project).words > 0)) return null;
+  const n = pending ? PI.intakeFactCount(it) : 0;
+  return (
+    <div role="status" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "10px 14px", marginBottom: 12, borderRadius: 8, border: "1px solid " + (pending ? P.green : P.accent), background: pending ? P.greenDim : P.accentDim, fontSize: 13 }}>
+      <span style={{ flex: 1, minWidth: 240 }}>
+        {pending
+          ? <><b>Claude read the request.</b> {n} fact{n === 1 ? "" : "s"} {n === 1 ? "is" : "are"} waiting for you to check before {n === 1 ? "it goes" : "they go"} on this record.</>
+          : <><b>Start here: set this proposal up from the request.</b> Save the email and its attachments to this project, and Claude fills in the owner, client, contacts, dates and the rest for you to check. No typing.</>}
+      </span>
+      <Btn variant="primary" small onClick={onStart}>{pending ? "Review what Claude found" : "Set up from the request"}</Btn>
+    </div>
+  );
+}
+
+function ProposalIntakePanel({ project, onChange, buildFields, applyFields, promptText, onClose, onDraftScope, locked }) {
+  const PI = window.ProposalIntake;
+  const intake = project.rfpIntake || null;
+  const pending = !!(PI && PI.intakePending(project));
+  const [emails, setEmails] = React.useState(null);   // null = not loaded yet
+  const [fields, setFields] = React.useState([]);
+  const [note, setNote] = React.useState("");
+  const [err, setErr] = React.useState("");
+  const pasteRef = React.useRef(null);
+  const promptRef = React.useRef(null);
+  React.useEffect(() => {
+    let live = true;
+    loadProjectEmails(project.id, { limit: 5 }).then(rows => { if (live) setEmails(rows || []); }).catch(() => { if (live) setEmails([]); });
+    return () => { live = false; };
+  }, [project.id]);
+  // The tick list is rebuilt whenever a new read arrives or one is applied:
+  // a fact the record already carries is not listed again.
+  React.useEffect(() => {
+    setFields(intake ? buildFields(intake.project, intake) : []);
+  }, [intake && intake.at, intake && intake.appliedAt]);
+  if (!PI) {
+    return (
+      <div style={{ border: "1px solid " + P.red, borderRadius: 8, padding: "12px 16px", marginBottom: 16, background: P.card, fontSize: 13 }}>
+        The request reader did not load. Refresh the page (Ctrl+F5) and open this step again.
+        <Btn variant="ghost" small onClick={onClose} style={{ marginLeft: 10 }}>Close</Btn>
+      </div>
+    );
+  }
+  const currentPrompt = () => (promptRef.current && promptRef.current.value) || promptText || "";
+  function openClaude() {
+    openClaudeChat(currentPrompt()).then(r => setNote(
+      r === "opened" ? "Claude opened in a new tab. When it says the facts are saved, come back here and refresh this page."
+      : r === "copied" ? "✓ Prompt copied and Claude opened: paste it (Ctrl+V) as your first message."
+      : "The clipboard was blocked: use Copy prompt, then paste it into claude.ai/new."));
+  }
+  function copyPrompt() {
+    navigator.clipboard.writeText(currentPrompt())
+      .then(() => setNote("✓ Prompt copied. Paste it into a Claude chat that has the Setty PMS connector."))
+      .catch(() => setNote("Couldn't reach the clipboard: open the prompt below, select it and copy it."));
+  }
+  function readPasted() {
+    setErr("");
+    const raw = pasteRef.current ? pasteRef.current.value.trim() : "";
+    if (!raw) { setErr("Paste the JSON Claude gave you first."); return; }
+    let obj;
+    // Claude wraps JSON in a code fence; take the outermost braces.
+    try { obj = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)); }
+    catch (e) { setErr("That isn't valid JSON (" + e.message + "). Paste the whole block, including the outer braces."); return; }
+    const res = PI.cleanIntake(obj);
+    if (!res.ok) { setErr(res.error); return; }
+    onChange(PI.stageIntake(project, res.intake, { by: getCurrentUser(), via: "paste" }));
+    if (pasteRef.current) pasteRef.current.value = "";
+  }
+  function apply() {
+    if (locked || !intake) return;
+    const res = applyFields(project, fields);
+    const now = new Date().toISOString();
+    const entry = { id: uid(), action: "rfp-intake", user: getCurrentUser(), date: now,
+      note: "Record filled in from the request" + (res.applied.length ? ": " + res.applied.join(", ") : " (nothing ticked)") };
+    onChange({ ...res.nextProject,
+      rfpIntake: { ...intake, appliedAt: now, appliedBy: getCurrentUser(), appliedFields: (intake.appliedFields || []).concat(res.applied) },
+      scopeAuditLog: [...(res.nextProject.scopeAuditLog || []), entry] });
+    setNote(res.applied.length ? "✓ Written to the project record: " + res.applied.join(", ") + "." : "Marked as checked. Nothing was ticked, so the record is unchanged.");
+  }
+  function setAside() {
+    if (!intake) return;
+    onChange({ ...project, rfpIntake: { ...intake, dismissedAt: new Date().toISOString() } });
+  }
+  const setFee = v => onChange({ ...project, proposalFeeRequested: v });
+  const feeReq = project.proposalFeeRequested || "";
+  const ticked = fields.filter(f => f.apply).length;
+  const sub = (intake && intake.submission) || {};
+  const subLines = [sub.deliverTo && "Goes to: " + sub.deliverTo, sub.method && "How: " + sub.method, sub.format && "Format: " + sub.format].filter(Boolean).concat(sub.requirements || []);
+  const dates = (intake && intake.project && intake.project.scheduleDates) || [];
+  const stepHead = (n, title, done) => (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13, margin: "14px 0 6px" }}>
+      <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 10, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 11, background: done ? P.green : pAlpha(P.textMuted, 18), color: done ? "#fff" : P.textMuted }}>{done ? "✓" : n}</span>
+      {title}
+    </div>
+  );
+  const showVal = f => f.show != null ? f.show
+    : typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed)
+    : typeof f.proposed === "number" ? f.proposed.toLocaleString()
+    : /Date$|^phaseEnd:/.test(f.key) ? fmtDate(f.proposed) : f.proposed;
+  const showCur = f => typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current)
+    : typeof f.current === "number" ? f.current.toLocaleString()
+    : /Date$|^phaseEnd:/.test(f.key) ? fmtDate(f.current) : f.current;
+  const segBtn = (on) => ({ fontSize: 12, fontWeight: 600, padding: "4px 12px", borderRadius: 14, cursor: "pointer", fontFamily: "inherit",
+    border: "1px solid " + (on ? P.accent : P.border), background: on ? P.accentDim : "transparent", color: on ? P.accentLight : P.textDim });
+  return (
+    <div style={{ border: "1px solid " + P.accent, borderRadius: 8, padding: "14px 16px", marginBottom: 16, background: P.card }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
+        <div style={{ fontWeight: 700, fontSize: 14, flex: 1 }}>Step 1: Set up from the request</div>
+        <Btn variant="ghost" small onClick={onClose}>Close</Btn>
+      </div>
+      <div style={{ fontSize: 12, color: P.textDim, lineHeight: 1.55 }}>
+        Every proposal starts here, whether or not a fee is due yet. Save what the client sent, let Claude read it, then check what it found.
+        Nothing is written to the project record until you press Apply.
+      </div>
+
+      {stepHead(1, "Save the request to this project", !!(emails && emails.length))}
+      <div style={{ fontSize: 12.5, lineHeight: 1.6, paddingLeft: 28 }}>
+        {emails === null ? <span style={{ color: P.textDim }}>Checking what is filed…</span>
+          : emails.length ? (
+            <div>
+              {emails.slice(0, 3).map(e => (
+                <div key={e.id || e.msgId || e.subject}>✉ <b>{e.subject || "(no subject)"}</b>{e.from ? " from " + e.from : ""}
+                  {e.hasAttachments ? <span style={{ color: P.textDim }}> · {(e.attachmentNames || []).length || "with"} attachment{(e.attachmentNames || []).length === 1 ? "" : "s"}</span> : null}</div>
+              ))}
+              {emails.length > 3 && <div style={{ color: P.textDim }}>and more on the Emails tab.</div>}
+            </div>
+          ) : (
+            <div><b>No email is filed on this project yet.</b> In Outlook, open the email the request came in, open the Setty PMS pane and save it to this project: its attachments are filed with it.</div>
+          )}
+        <div style={{ color: P.textDim }}>
+          Another email or an RFP you only have as a file? File it the same way, or drop the file in the Proposals folder
+          {project.proposalFolderUrl ? <> (<a href={project.proposalFolderUrl} target="_blank" rel="noopener noreferrer" style={{ color: P.accentLight }}>open it</a>)</> : null}. Claude reads both.
+        </div>
+      </div>
+
+      {stepHead(2, "Have Claude read it", !!intake)}
+      <div style={{ paddingLeft: 28 }}>
+        <div style={{ fontSize: 12.5, lineHeight: 1.6, marginBottom: 6 }}>
+          Claude opens on your own account, reads the filed emails, their attachments and the Proposals folder through the Setty PMS connector,
+          and saves what it finds to this project for you to check. It also tells you what is due, whether a fee is being asked for, and what it could not find.
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <Btn variant="primary" small onClick={openClaude} disabled={!promptText}>💬 Open in Claude</Btn>
+          <Btn variant="ghost" small onClick={copyPrompt} disabled={!promptText}>📋 Copy prompt</Btn>
+          {note && <span style={{ color: P.textMuted, fontSize: 12 }}>{note}</span>}
+        </div>
+        <details style={{ marginTop: 6, fontSize: 12 }}>
+          <summary style={{ cursor: "pointer", color: P.textDim }}>Show or edit the prompt</summary>
+          <textarea key={promptText} ref={promptRef} defaultValue={promptText} rows={8} spellCheck={false}
+            style={{ width: "100%", marginTop: 6, fontFamily: "monospace", fontSize: 11.5, padding: 8, border: "1px solid " + P.border, borderRadius: 6, background: P.bg, color: P.text, lineHeight: 1.45 }} />
+        </details>
+      </div>
+
+      {stepHead(3, "Check what Claude found", !!(intake && intake.appliedAt))}
+      <div style={{ paddingLeft: 28, fontSize: 12.5 }}>
+        {!intake && (
+          <div style={{ color: P.textDim, lineHeight: 1.6 }}>
+            Waiting for Claude's read. When Claude says it has saved the facts, refresh this page and they appear here.
+          </div>
+        )}
+        {intake && (
+          <div>
+            <div style={{ color: P.textDim, marginBottom: 6 }}>
+              Read {intake.at ? fmtDate(String(intake.at).slice(0, 10)) : ""}{intake.by ? " for " + intake.by : ""}{intake.requestType ? " · " + intake.requestType : ""}
+              {(intake.sources || []).length ? " · from: " + intake.sources.join("; ") : ""}
+            </div>
+            {intake.summary && <div style={{ marginBottom: 8, lineHeight: 1.55 }}>{intake.summary}</div>}
+            {intake.dismissedAt && !intake.appliedAt && <div style={{ color: P.yellow, marginBottom: 6 }}>This read was set aside. You can still tick and apply facts from it.</div>}
+            {fields.length > 0 ? (
+              <div style={{ border: "1px solid " + P.border, borderRadius: 6, padding: "8px 12px", marginBottom: 8 }}>
+                <div style={{ fontWeight: 700, marginBottom: 2 }}>For the project record</div>
+                <div style={{ color: P.textDim, marginBottom: 4 }}>Ticked facts are written when you press Apply. Blank fields start ticked; a field someone already filled in, or a firm the company directory does not have, starts unticked.</div>
+                {fields.map(f => (
+                  <label key={f.key} style={{ display: "flex", gap: 8, alignItems: "baseline", padding: "2px 0", cursor: "pointer" }}>
+                    <input type="checkbox" checked={!!f.apply} disabled={locked}
+                      onChange={e => { const on = e.target.checked; setFields(prev => prev.map(x => x.key === f.key ? { ...x, apply: on } : x)); }} />
+                    <span style={{ minWidth: 130, fontWeight: 600 }}>{f.label}</span>
+                    <span>{showVal(f)}</span>
+                    {f.current ? <span style={{ color: P.yellow }}>(replaces {showCur(f)})</span> : null}
+                    {f.note ? <span style={{ color: P.textDim }}>{f.note}</span> : null}
+                  </label>
+                ))}
+                <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Btn variant="primary" small onClick={apply} disabled={locked}>{ticked ? "Apply " + ticked + " to the project record" : "Mark as checked"}</Btn>
+                  {pending && <Btn variant="ghost" small onClick={setAside} title="Leave the record as it is. The read stays here if you want it later.">Set aside</Btn>}
+                </div>
+              </div>
+            ) : (
+              <div style={{ marginBottom: 8, color: P.green }}>
+                ✓ {intake.appliedAt ? "Everything you ticked is on the project record" + ((intake.appliedFields || []).length ? " (" + intake.appliedFields.join(", ") + ")" : "") + "." : "The record already carries everything Claude found."}
+                {pending && <Btn variant="ghost" small onClick={apply} style={{ marginLeft: 8 }}>Mark as checked</Btn>}
+              </div>
+            )}
+            {dates.length > 0 && (
+              <div style={{ marginBottom: 8 }}>
+                <b>Dates in the request</b>
+                <ul style={{ margin: "2px 0 0 18px", lineHeight: 1.6 }}>{dates.map((x, i) => <li key={i}>{x.label}: {fmtDate(x.date) || x.date}</li>)}</ul>
+              </div>
+            )}
+            {subLines.length > 0 && (
+              <div style={{ marginBottom: 8 }}>
+                <b>What the submission needs</b>
+                <ul style={{ margin: "2px 0 0 18px", lineHeight: 1.6 }}>{subLines.map((x, i) => <li key={i}>{x}</li>)}</ul>
+              </div>
+            )}
+            {(intake.openQuestions || []).length > 0 && (
+              <div style={{ marginBottom: 8 }}>
+                <b>Not in the request: ask the client</b>
+                <ul style={{ margin: "2px 0 0 18px", lineHeight: 1.6 }}>{intake.openQuestions.map((x, i) => <li key={i}>{x}</li>)}</ul>
+              </div>
+            )}
+          </div>
+        )}
+        <details style={{ marginTop: 4, fontSize: 12 }}>
+          <summary style={{ cursor: "pointer", color: P.textDim }}>{intake ? "Paste a newer read from Claude" : "Claude could not save it? Paste what it gave you"}</summary>
+          <textarea ref={pasteRef} rows={5} placeholder='{"kind": "proposal-intake", …}' disabled={locked}
+            style={{ width: "100%", marginTop: 6, fontFamily: "monospace", fontSize: 12, padding: 8, border: "1px solid " + P.border, borderRadius: 6, background: P.bg, color: P.text }} />
+          <div style={{ display: "flex", gap: 8, marginTop: 6, alignItems: "center" }}>
+            <Btn variant="ghost" small onClick={readPasted} disabled={locked}>Read it</Btn>
+            {err && <span style={{ color: P.red }}>✗ {err}</span>}
+          </div>
+        </details>
+      </div>
+
+      <div style={{ marginTop: 14, borderTop: "1px solid " + P.border, paddingTop: 10, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 12.5 }}>
+        <b>Is a fee due with this submission?</b>
+        <button type="button" aria-pressed={feeReq === "yes"} onClick={() => setFee(feeReq === "yes" ? "" : "yes")} style={segBtn(feeReq === "yes")}>Yes</button>
+        <button type="button" aria-pressed={feeReq === "no"} onClick={() => setFee(feeReq === "no" ? "" : "no")} style={segBtn(feeReq === "no")}>Not yet (RFQ / qualifications only)</button>
+        <span style={{ color: P.textDim, flex: 1, minWidth: 200 }}>
+          {feeReq === "no" ? "The Fee step waits. Come back to it when the client asks for a price." : intake && intake.feeNote ? "The request says: " + intake.feeNote : "Change this any time; it only changes what the Fee step shows."}
+        </span>
+        <Btn variant="ghost" small onClick={onDraftScope} title="Step 2: Claude drafts the scope from the same request, working it through with you">Next: draft the scope →</Btn>
+      </div>
+    </div>
+  );
+}
+
 function ScopeView({ project, onChange, clients = [], staff = [], openDraftSignal = 0, onDraftSignalHandled }) {
   // One ref per box. `editorRef` is kept as a name for the dozens of toolbar
   // helpers below: it resolves to whichever box was focused last, so bold,
@@ -33453,6 +33745,8 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
   const genRfpRef = React.useRef(null);
   const genFromAIRef = React.useRef(false); // marks the next apply as ai-generate in the audit log
   const [showGenerate, setShowGenerate] = React.useState(false);
+  // Step 1 of the Proposal strip: the intake panel (ProposalIntakePanel).
+  const [showIntake, setShowIntake] = React.useState(false);
   const [genConfigured, setGenConfigured] = React.useState(null); // null = not yet checked
   const [genBusy, setGenBusy] = React.useState(false);
   const [genError, setGenError] = React.useState("");
@@ -33688,8 +33982,9 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
   // PM in the preview; nothing reaches the record until they tick it and apply.
   // Blank record fields, and ones still on the new-project default, start
   // ticked; fields someone has filled in start unticked.
-  function buildRecordFields(dp) {
+  function buildRecordFields(dp, more) {
     dp = dp || {};
+    more = more || {};
     const out = [];
     const blank = (v) => v === undefined || v === null || v === "" || v === 0;
     const parseNum = (v) => {
@@ -33766,7 +34061,116 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
           note: x.label + ". Pins this phase's end date (📌 on the Schedule tab).", apply: isPipeline(project) && !ph.endDateManual });
       });
     }
+    // ── What only the request read (step 1, proposalIntake.js) reports ──────
+    add("primeProjectNumber", "Prime's project no.", String(dp.primeProjectNumber || "").replace(/\s+/g, " ").trim().slice(0, 60), project.primeProjectNumber);
+    const feeType = ["Lump Sum", "Hourly", "Hourly Not-to-Exceed", "Unit Price"].find(t => t.toLowerCase() === String(dp.feeType || "").trim().toLowerCase());
+    add("feeType", "Fee type", feeType || "", project.feeType || "Lump Sum", "", "Lump Sum");
+    // Whether a fee is asked for now. "no" is the RFQ case: the Fee step waits.
+    const feeReq = more.feeRequested === "yes" || more.feeRequested === "no" ? more.feeRequested : "";
+    if (feeReq && feeReq !== (project.proposalFeeRequested || "")) {
+      out.push({ key: "proposalFeeRequested", label: "Fee due now", proposed: feeReq,
+        show: feeReq === "no" ? "No: qualifications only for now" : "Yes: a fee goes in with this submission",
+        current: project.proposalFeeRequested ? (project.proposalFeeRequested === "no" ? "not yet" : "yes") : "",
+        note: String(more.feeNote || "").slice(0, 300), apply: !project.proposalFeeRequested });
+    }
+    // Disciplines: the request's list sets the Scope page's discipline buttons.
+    // At least one core trade must be named, or the list says nothing usable.
+    const discNames = o => SCOPE_DISCIPLINES.filter(d => o[d.key]).map(d => d.core ? d.label : d.label.replace(/ \(.*$/, "")).join(", ");
+    const wantDisc = (Array.isArray(dp.disciplines) ? dp.disciplines : []).filter(k => SCOPE_DISCIPLINES.some(d => d.key === k));
+    if (wantDisc.some(k => SCOPE_DISCIPLINES.find(d => d.key === k).core)) {
+      const nextDisc = {};
+      SCOPE_DISCIPLINES.forEach(d => { nextDisc[d.key] = wantDisc.includes(d.key); });
+      const curDisc = scopeDisciplinesOf(project);
+      if (SCOPE_DISCIPLINES.some(d => nextDisc[d.key] !== curDisc[d.key])) {
+        out.push({ key: "scopeDisciplines", label: "Disciplines", proposed: nextDisc, show: discNames(nextDisc),
+          current: project.scopeDisciplines ? (discNames(curDisc) || "none") : "",
+          note: "Sets the discipline buttons on this page, which filter the clause library.", apply: !project.scopeDisciplines });
+      }
+    }
+    // Design phases: offered only while the project still has the untouched
+    // new-project phases (no fee typed, no progress, schedule not locked), and
+    // only to DROP the ones the request does not cover. Anything else is a
+    // Fee Calculator decision.
+    const curPh = project.phases || [];
+    const phasesUntouched = !project.feeScheduleFinalized && !(project.milestones || []).length && !(project.invoices || []).length
+      && curPh.length === DEFAULT_PHASES.length
+      && curPh.every((ph, i) => ph.code === DEFAULT_PHASES[i].code && !(Number(ph.pctComplete) > 0) && !(Number(ph.manualFee) > 0));
+    const wantPh = (Array.isArray(dp.phases) ? dp.phases : []).map(c => String(c || "").trim().toUpperCase());
+    const keepPh = curPh.filter(ph => wantPh.includes(ph.code)).map(ph => ph.code);
+    if (phasesUntouched && keepPh.length && keepPh.length < curPh.length) {
+      out.push({ key: "phases:keep", label: "Design phases", proposed: keepPh,
+        show: keepPh.join(", ") + " only (drops " + curPh.filter(ph => !keepPh.includes(ph.code)).map(ph => ph.code).join(", ") + ")",
+        current: "", note: "The request does not cover the others. Their share of the fee is spread over the phases kept.", apply: isPipeline(project) });
+    }
+    // People the request names. One the directory already has (same email, or
+    // the same name written either way round) is not added twice.
+    const nameKey = n => { const t = String(n || "").toLowerCase().replace(/[^a-z,\s]/g, " "); const m = t.split(","); return (m.length === 2 ? m[1] + " " + m[0] : t).replace(/\s+/g, " ").trim(); };
+    const ROLE_LABEL = { proposal: "Proposal Contact", pm: "PM / Project Contact", contract: "contract contacts", accounting: "accounting contacts" };
+    (Array.isArray(more.contacts) ? more.contacts : []).forEach((c, i) => {
+      const name = String((c && c.name) || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!name) return;
+      const email = String(c.email || "").trim().toLowerCase();
+      const same = x => !!x && ((email && String(x.email || "").trim().toLowerCase() === email) || nameKey(x.name) === nameKey(name));
+      const inDir = (project.directory || []).some(same);
+      const role = ROLE_LABEL[c.role] ? c.role : "";
+      const inRole = !role || (((project.projectContacts || {})[role]) || []).some(same);
+      if (inDir && inRole) return;
+      const person = { name, title: String(c.title || "").trim().slice(0, 120), company: String(c.company || "").trim().slice(0, 120), email, phone: String(c.phone || "").trim().slice(0, 40), addDir: !inDir, addRole: inRole ? "" : role };
+      out.push({ key: "contact:" + i, label: inRole ? "Contact" : ROLE_LABEL[role].replace(/s$/, ""), proposed: name, contact: person,
+        show: [name, person.title, person.company].filter(Boolean).join(", ") + (email ? " · " + email : "") + (person.phone ? " · " + person.phone : ""),
+        current: "", note: "Adds to " + [inDir ? "" : "the project directory", inRole ? "" : ROLE_LABEL[role]].filter(Boolean).join(" and ") + ".", apply: true });
+    });
     return out;
+  }
+  // Writes the ticked record facts onto a copy of `base`. Shared by the
+  // request read (step 1) and the AI draft import. Returns the new project and
+  // the labels written. Dates that move the schedule go through the schedule
+  // helpers, never in as bare fields.
+  function applyRecordFields(base, fields) {
+    const recPatch = {};
+    const applied = [];
+    let newStart = "";
+    let keepPhases = null;
+    const phaseEnds = [];
+    const people = [];
+    (fields || []).forEach(f => {
+      if (!f.apply) return;
+      // The start date is not a plain field: phases and milestones hang off it.
+      if (f.key === "startDate") newStart = f.proposed;
+      else if (f.key.indexOf("phaseEnd:") === 0) phaseEnds.push({ id: f.key.slice(9), date: f.proposed });
+      else if (f.key === "phases:keep") keepPhases = f.proposed;
+      else if (f.key.indexOf("contact:") === 0) people.push(f.contact);
+      else recPatch[f.key] = f.proposed;
+      applied.push(f.key.indexOf("contact:") === 0 ? f.label + " " + f.proposed : f.label);
+    });
+    let nextProject = { ...base, ...recPatch };
+    if (people.length) {
+      const dir = [...(nextProject.directory || [])];
+      const pc = { ...(nextProject.projectContacts || {}) };
+      people.forEach(c => {
+        if (c.addDir) dir.push(newDirectoryEntry({ name: c.name, title: c.title, company: c.company, email: c.email, phone: c.phone, addedBy: getCurrentUserIdentity().email || getCurrentUser(), notes: "Read from the RFP / RFQ" }));
+        if (c.addRole) pc[c.addRole] = [...(pc[c.addRole] || []), { id: uid(), name: c.name, title: c.title, email: c.email, phone: c.phone }];
+      });
+      nextProject = { ...nextProject, directory: dir, projectContacts: pc };
+    }
+    if (keepPhases) {
+      const kept = (nextProject.phases || []).filter(ph => keepPhases.includes(ph.code));
+      const sum = kept.reduce((s, ph) => s + (Number(ph.pct) || 0), 0);
+      if (kept.length && sum > 0) {
+        // Shares are re-spread to add up to 100%; the last phase takes the rounding.
+        let used = 0;
+        const phases = kept.map((ph, i) => {
+          const pct = i === kept.length - 1 ? Math.round((1 - used) * 10000) / 10000 : Math.round(((Number(ph.pct) || 0) / sum) * 10000) / 10000;
+          used += pct;
+          return { ...ph, pct };
+        });
+        nextProject = { ...nextProject, phases };
+        if (!newStart) newStart = nextProject.startDate || "";
+      }
+    }
+    if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);
+    phaseEnds.forEach(pe => { if ((nextProject.phases || []).some(ph => ph.id === pe.id)) nextProject = projectWithSyncedPhaseEnd(nextProject, pe.id, pe.date); });
+    return { nextProject, applied };
   }
   // A full calendar date from a draft, or "". Anything else (a month, "TBD",
   // a year outside 2015-2045) is dropped, never guessed at.
@@ -34030,6 +34434,17 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
     facts.push("- Design phases in this proposal: " + phaseNames.join(", ") + ". The scope ENDS at the last phase listed.");
     if (project.feeType) facts.push("- Fee type: " + project.feeType);
     if (project.proposalFolderUrl) facts.push("- Proposal folder: " + project.proposalFolderUrl);
+    // What step 1 (the request read) put on the record, so the draft starts
+    // from it instead of finding it again.
+    if (project.rfpReference) facts.push("- RFP / RFQ: " + project.rfpReference + (project.rfpDate ? " dated " + project.rfpDate : ""));
+    if (project.proposalDueDate) facts.push("- Proposal due: " + project.proposalDueDate);
+    if (project.proposalFeeRequested === "no") facts.push("- Fee: NOT asked for with this submission (qualifications only for now). Draft the scope; never write that a fee is enclosed or attached. suggestedPhases and basisOfFeeNote are still wanted, for when the client asks for a price.");
+    const read = project.rfpIntake || null;
+    if (read && read.appliedAt) {
+      const needs = ((read.submission || {}).requirements || []).slice(0, 10);
+      if (needs.length) facts.push("- The submission must include (read from the request " + String(read.at || "").slice(0, 10) + "): " + needs.join("; "));
+      if ((read.openQuestions || []).length) facts.push("- Still unanswered by the request: " + read.openQuestions.slice(0, 8).join("; "));
+    }
     // Catalog: only clauses this proposal can take, keys + titles + tokens.
     // Bodies stay in the library; Claude selects, the PMS stamps.
     const catalog = (lib || [])
@@ -34134,10 +34549,36 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
       })
       .catch(() => setGenNote("The prompt is too long for a link and the clipboard was blocked: use 📋 Copy prompt, then paste it into claude.ai/new."));
   }
-  // The "Read the RFP" step of the Proposal strip asks for the panel to be open.
+  // Step 1's prompt (proposalIntake.js): what the PMS has now, and the lists a
+  // category, type or phase must come from.
+  function buildIntakePromptText() {
+    const PI = window.ProposalIntake;
+    if (!PI) return "";
+    const num = project.projectNumber ? String(project.projectNumber).trim() : "";
+    const facts = [];
+    if (project.clientName) facts.push("- Client (who we contract with): " + project.clientName);
+    if (project.prime && project.prime !== project.clientName) facts.push("- Prime / architect: " + project.prime);
+    if (project.owner) facts.push("- Owner / agency: " + project.owner);
+    if (project.projectAddress) facts.push("- Location: " + [project.projectAddress, project.projectCity, project.projectState].filter(Boolean).join(", "));
+    if (project.rfpReference) facts.push("- RFP / RFQ: " + project.rfpReference);
+    if (project.proposalDueDate) facts.push("- Proposal due: " + project.proposalDueDate);
+    (project.directory || []).slice(0, 6).forEach(d => { if (d && d.name) facts.push("- Contact on file: " + d.name + (d.company ? " (" + d.company + ")" : "")); });
+    if (project.proposalFolderUrl) facts.push("- Proposal folder: " + project.proposalFolderUrl);
+    return PI.buildIntakePrompt({
+      label: (num ? num + " " : "") + (project.name || "this project"),
+      searchHint: num || project.name || "",
+      projectRef: num || project.name || "",
+      facts,
+      categories: Object.keys(RS_MEANS_COST_PER_SF),
+      projectTypes: PROJECT_TYPES,
+      phases: ((project.phases && project.phases.length) ? project.phases : DEFAULT_PHASES).map(p => ({ code: p.code, name: p.name })),
+    });
+  }
+  // The "Set up from the request" step of the Proposal strip (and the nudge
+  // under the project header) asks for the intake panel to be open.
   React.useEffect(() => {
     if (!openDraftSignal) return;
-    if (!showGenerate && !scopeLocked) toggleGeneratePanel();
+    setShowIntake(true);
     if (onDraftSignalHandled) onDraftSignalHandled();
   }, [openDraftSignal]);
   async function toggleGeneratePanel() {
@@ -34230,23 +34671,10 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
         + (r.flagged.length ? " · " + r.flagged.length + " flagged" : ""),
     };
     // Record facts the PM ticked in the preview. Untouched fields keep their value.
-    const recPatch = {};
-    const recApplied = [];
-    let newStart = "";
-    const phaseEnds = [];
-    (importParsed.recordFields || []).forEach(f => {
-      if (!f.apply) return;
-      // The start date is not a plain field: phases and milestones hang off it.
-      if (f.key === "startDate") newStart = f.proposed;
-      else if (f.key.indexOf("phaseEnd:") === 0) phaseEnds.push({ id: f.key.slice(9), date: f.proposed });
-      else recPatch[f.key] = f.proposed;
-      recApplied.push(f.label);
-    });
+    const rec = applyRecordFields({ ...project, ...snapshotSections(), proposalAlternates: nextAlts, scopeAuditLog: [...auditLog, entry] }, importParsed.recordFields);
+    const recApplied = rec.applied;
     if (recApplied.length) entry.note += " · record updated: " + recApplied.join(", ");
-    let nextProject = { ...project, ...snapshotSections(), ...recPatch, proposalAlternates: nextAlts, scopeAuditLog: [...auditLog, entry] };
-    if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);
-    phaseEnds.forEach(pe => { nextProject = projectWithSyncedPhaseEnd(nextProject, pe.id, pe.date); });
-    onChange(nextProject);
+    onChange(rec.nextProject);
     setWc(countScopeWords());
     setShowImport(false); setImportParsed(null);
     genFromAIRef.current = false;
@@ -35014,6 +35442,9 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
           <Btn variant="ghost" onClick={() => setLetterOpen(true)} disabled={scopeLocked} title="Write this proposal's own cover letter and choose who signs it (the letter and the Presented By signature). Draft it in Claude from the RFP and teaming email, then paste it back.">
             ✉ Cover Letter{project.coverLetter && (project.coverLetter.text || project.coverLetter.signerName) ? " ✓" : ""}
           </Btn>
+          <Btn variant="ghost" onClick={() => setShowIntake(v => !v)} title="Step 1 of every proposal: save the request email and its attachments to this project, have Claude read them, then check the facts it found before they go on the project record.">
+            📥 Set up from request{project.rfpIntake && project.rfpIntake.appliedAt ? " ✓" : ""}
+          </Btn>
           <Btn variant="ghost" onClick={() => { setShowImport(v => !v); setImportError(""); }} disabled={scopeLocked} title="Paste the proposal-draft JSON Claude hands back (from Generate Draft or the drafting skill). Validates against the live clause library and previews before anything is applied.">
             🤖 Import AI Draft
           </Btn>
@@ -35130,10 +35561,16 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
           The in-app API path stays underneath, shown only once the firm key
           is configured on proposal-draft; until then it is invisible rather
           than a "pending setup" note the PM cannot act on. */}
+      {showIntake && (
+        <ProposalIntakePanel project={project} onChange={onChange} buildFields={buildRecordFields} applyFields={applyRecordFields}
+          promptText={buildIntakePromptText()} locked={scopeLocked} onClose={() => setShowIntake(false)}
+          onDraftScope={() => { setShowIntake(false); if (!showGenerate && !scopeLocked) toggleGeneratePanel(); }} />
+      )}
       {showGenerate && (
         <div style={{ border: "1px solid " + P.accent, borderRadius: 8, padding: "14px 16px", marginBottom: 16, background: P.card }}>
-          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 2 }}>🪄 Generate Draft with Claude</div>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 2 }}>🪄 Step 2: Draft the scope with Claude</div>
           <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 8, lineHeight: 1.55 }}>
+            {!(project.rfpIntake && project.rfpIntake.appliedAt) && <><b>Do step 1 first</b> (<a href="#" onClick={e => { e.preventDefault(); setShowGenerate(false); setShowIntake(true); }} style={{ color: P.accentLight }}>Set up from the request</a>) so the record, disciplines and phases this draft starts from are right. </>}
             Opens Claude on your own account with the prompt below. Claude uses the Setty PMS connector to <b>find the RFP</b> in
             this project's Proposals folder, <b>read the teaming email</b> from the email log, pull agency preferences and prior work,
             then comes back with its read of the job and questions. Go back and forth until you are happy, say <b>"finalize"</b>,
@@ -35241,7 +35678,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                         <input type="checkbox" checked={!!f.apply} disabled={scopeLocked}
                           onChange={e => { const on = e.target.checked; setImportParsed(prev => prev && ({ ...prev, recordFields: prev.recordFields.map(x => x.key === f.key ? { ...x, apply: on } : x) })); }} />
                         <span style={{ minWidth: 120, fontWeight: 600 }}>{f.label}</span>
-                        <span>{typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : /Date$|^phaseEnd:/.test(f.key) ? fmtDate(f.proposed) : f.proposed}</span>
+                        <span>{f.show != null ? f.show : typeof f.proposed === "number" && f.key === "manualConstructionCost" ? fmt(f.proposed) : typeof f.proposed === "number" ? f.proposed.toLocaleString() : /Date$|^phaseEnd:/.test(f.key) ? fmtDate(f.proposed) : f.proposed}</span>
                         {f.current ? <span style={{ color: P.yellow }}>(replaces {typeof f.current === "number" && f.key === "manualConstructionCost" ? fmt(f.current) : typeof f.current === "number" ? f.current.toLocaleString() : /Date$|^phaseEnd:/.test(f.key) ? fmtDate(f.current) : f.current})</span> : null}
                         {f.note ? <span style={{ color: P.textDim }}>{f.note}</span> : null}
                       </label>
@@ -35545,12 +35982,13 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                 {[...auditLog].reverse().map(e => (
                   <tr key={e.id}>
                     <td>
-                      <span style={{ fontWeight: 600, color: e.action === "locked" || e.action === "finalized" ? P.green : e.action === "ai-import" || e.action === "ai-generate" ? P.accent : P.yellow }}>
+                      <span style={{ fontWeight: 600, color: e.action === "locked" || e.action === "finalized" ? P.green : e.action === "ai-import" || e.action === "ai-generate" || e.action === "rfp-intake" ? P.accent : P.yellow }}>
                         {e.action === "locked" ? "🔒 Locked"
                           : e.action === "finalized" ? "✅ Finalized"
                           : e.action === "unfinalized" ? "↩️ Unfinalized"
                           : e.action === "ai-import" ? "🤖 AI Import"
                           : e.action === "ai-generate" ? "🪄 AI Generate"
+                          : e.action === "rfp-intake" ? "📥 Request read"
                           : "🔓 Unlocked"}
                       </span>
                     </td>
