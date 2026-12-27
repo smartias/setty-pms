@@ -410,11 +410,23 @@ browser (PMS pages) or from the connector (app permissions).
   flag marked `scheduleImpact: true` (the user's rule, 2026-12-27: a cost
   change due to an error is high, the more expensive the higher, and a delay
   can be high too). Any other agency, cost or rfi-bait flag is medium.
+  Since late 2026-12-27 there are FOUR levels, the user's colours: high (red)
+  = life safety, a larger cost or a schedule problem; `medium` (orange,
+  "Moderate risk") = some cost or a potential issue, or a submittal going
+  back as Rejected or Revise and Resubmit when it is not our error;
+  `caution` (yellow, "Minor items") = rfi-bait or polish flags, an
+  unconfirmed selection, a trade conflict; low (green, "Routine"). A
+  `designError` cost flag is high only when its `costSize` is moderate or
+  large (a diffuser return came out high on two small ones: of 24 reviews
+  under the first rule 12 were high), and a Rejected stamp alone is orange,
+  no longer high. `medium` keeps its stored name so older reviews still
+  show; the pages' labels and colours are `CA_RISK_STYLE`, and the lists now
+  show all four.
   Do not make every cost flag high again: on the 97 reviews saved by that date
   88 carried one, so 92 came out high and the level said nothing. The
   packet's `risk.signals` are read off the item before the review
   (`caRiskSignals`) and alone make an item medium, never high. The PMS item
-  window, the item list (high and medium only) and the Tracker's review panel
+  window, the item list and the Tracker's review panel
   show it (`CaRiskChip`, `caRiskChipHtml`); the pages only display what was
   saved, they do not rate. High is made to stand out on purpose (a filled red
   chip with a warning sign, a red border on the review panel and a banner

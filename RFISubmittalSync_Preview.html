@@ -1115,7 +1115,7 @@ function caDriveDocRefs(ai){ return ai&&Array.isArray(ai.docLinks)?ai.docLinks.f
 function caDriveDocPath(l){ const p=String(l.path||"").replace(/^\/+|\/+$/g,"").replace(/\//g,"\\"); const d=String(l.drive||"").trim(); return /^[A-Za-z]$/.test(d)?d.toUpperCase()+":\\"+p:(d?d+" drive: ":"")+p; }
 // The risk level a Claude review saved (the connector's caRisk.ts). Same
 // three levels and colours as the PMS item window; older reviews have none.
-const CA_RISK_STYLE={high:["High risk","var(--sev-life-safety)"],medium:["Medium risk","var(--sev-agency)"],low:["Low risk","var(--muted)"]};
+const CA_RISK_STYLE={high:["High risk","var(--sev-life-safety)"],medium:["Moderate risk","#f97316"],caution:["Minor items","#ca8a04"],low:["Routine","var(--ok)"]};
 function caRiskChipHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; if(!st) return "";
   const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean).join("; ");
   const high=r.level==="high";
@@ -1125,7 +1125,7 @@ function caRiskChipHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; 
 // Styling only: it never hides or moves a row.
 function caRiskRowHigh(r){ const k=r&&r.aiReview&&r.aiReview.risk; return !!(k&&k.level==="high"&&OPEN_STATUSES.includes(r.status||"")); }
 // The reasons for a HIGH level, as a red banner across the review panel (the
-// PMS item window's CaRiskReasons). Medium and low keep the chip's tooltip.
+// PMS item window's CaRiskReasons). The other levels keep the chip's tooltip.
 function caRiskBannerHtml(ai){ const r=ai&&ai.risk; if(!r||r.level!=="high") return "";
   const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean); if(!why.length) return "";
   const c=CA_RISK_STYLE.high[1];

@@ -28,16 +28,20 @@ test("signals read off the item", () => {
 test("the level is a floor set by what the review found", () => {
   assert.equal(rateCaRisk({ type: "submittal", redFlags: [], suggestedStamp: "Approved" }).level, "low");
   const high = rateCaRisk({ type: "submittal", redFlags: [{ severity: "life-safety" }, { severity: "cost" }, { severity: "polish" }], suggestedStamp: "Approved as Noted" });
-  assert.deepEqual([high.level, high.reasons], ["high", ["1 life-safety red flag", "1 cost red flag"]]);
+  assert.deepEqual([high.level, high.reasons], ["high", ["1 life-safety red flag", "1 cost red flag", "1 polish red flag"]]);
   // Cost and agency flags are on nearly every review (88 of 97 on 2026-12-27): medium, not high.
   const cost = rateCaRisk({ type: "submittal", redFlags: [{ severity: "cost" }, { severity: "cost" }, { severity: "agency" }], suggestedStamp: "Approved as Noted" });
   assert.deepEqual([cost.level, cost.reasons], ["medium", ["1 agency red flag", "2 cost red flags"]]);
-  assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "polish" }] }).level, "low");
+  assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "polish" }] }).level, "caution");
   const raised = rateCaRisk({ type: "rfi", redFlags: [{ severity: "cost" }], stated: { level: "high", why: "a wrong answer re-pipes two floors" } });
   assert.deepEqual([raised.level, raised.reasons[0]], ["high", "review: a wrong answer re-pipes two floors"]);
   // The user's rule (2026-12-27): a cost that comes from an error is high, and the more expensive the higher.
-  const err = rateCaRisk({ type: "rfi", redFlags: [{ severity: "cost", designError: true, costSize: "small" }] });
-  assert.deepEqual([err.level, err.reasons[0]], ["high", "1 cost flag from an error or omission in our documents"]);
+  // ...but a SMALL one is a caution, not high (the user, same day, after a diffuser return with two small ones came out high).
+  const err = rateCaRisk({ type: "rfi", redFlags: [{ severity: "cost", designError: true, costSize: "moderate" }] });
+  assert.deepEqual([err.level, err.reasons[0]], ["high", "1 moderate or large cost flag from an error or omission in our documents"]);
+  assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "cost", designError: true, costSize: "large" }] }).level, "high");
+  const smallErr = rateCaRisk({ type: "rfi", redFlags: [{ severity: "cost", designError: true, costSize: "small" }, { severity: "cost", designError: true }] });
+  assert.deepEqual([smallErr.level, smallErr.reasons[0]], ["medium", "2 small cost flags from an error or omission in our documents"]);
   const big = rateCaRisk({ type: "submittal", redFlags: [{ severity: "cost", designError: false, costSize: "large" }, { severity: "cost", costSize: "large" }] });
   assert.deepEqual([big.level, big.reasons[0]], ["high", "2 large cost flags"]);
   assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "cost", designError: false, costSize: "moderate" }] }).level, "medium");
@@ -45,13 +49,17 @@ test("the level is a floor set by what the review found", () => {
   assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "cost", designError: "true" }] }).level, "medium", "only a real true counts");
   const late = rateCaRisk({ type: "submittal", redFlags: [{ severity: "rfi-bait", scheduleImpact: true }, { severity: "agency", scheduleImpact: false }] });
   assert.deepEqual([late.level, late.reasons[0]], ["high", "1 flag that would delay the job"]);
-  assert.equal(rateCaRisk({ type: "submittal", suggestedStamp: "Rejected" }).level, "high");
+  // The user's colours (2026-12-27): a submittal going back for the contractor's reasons is orange, not red.
+  assert.equal(rateCaRisk({ type: "submittal", suggestedStamp: "Rejected" }).level, "medium");
+  assert.equal(rateCaRisk({ type: "submittal", suggestedStamp: "Rejected", redFlags: [{ severity: "cost", designError: true, costSize: "moderate" }] }).level, "high", "rejected because of our own error stays red");
   assert.equal(rateCaRisk({ type: "submittal", suggestedStamp: "Revise and Resubmit" }).level, "medium");
   assert.equal(rateCaRisk({ type: "rfi", suggestedStamp: "Rejected" }).level, "low", "an RFI has no stamp");
-  assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "rfi-bait" }] }).level, "medium");
-  assert.equal(rateCaRisk({ type: "submittal", markedSelection: { confirmed: false } }).level, "medium");
+  // Yellow: minor coordination items and comments.
+  assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "rfi-bait" }] }).level, "caution");
+  assert.equal(rateCaRisk({ type: "submittal", markedSelection: { confirmed: false } }).level, "caution");
   assert.equal(rateCaRisk({ type: "submittal", markedSelection: { confirmed: true } }).level, "low");
-  assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "polish" }] }).level, "low");
+  assert.equal(rateCaRisk({ type: "rfi", signals: [{ key: "field-condition", label: "x" }] }).level, "caution");
+  assert.equal(rateCaRisk({ type: "rfi", redFlags: [{ severity: "rfi-bait" }, { severity: "cost" }] }).level, "medium", "orange outranks yellow");
   assert.equal(rateCaRisk({ type: "rfi", signals: [{ key: "life-safety-system", label: "x" }] }).level, "medium", "a signal alone is medium, never high");
 });
 
@@ -63,7 +71,7 @@ test("the review may raise the level, never lower it", () => {
   assert.ok(down.reasons.includes("the review rated it low; kept at high by rule"));
   assert.equal(rateCaRisk({ type: "rfi", stated: { level: "urgent" } }).statedLevel, undefined);
   assert.deepEqual(rateCaRisk({ type: "rfi" }).reasons, ["no red flags and nothing in the item that raises it"]);
-  assert.deepEqual([...CA_RISK_LEVELS], ["high", "medium", "low"]);
+  assert.deepEqual([...CA_RISK_LEVELS], ["high", "medium", "caution", "low"]);
 });
 
 test("save_ca_review stores the rated level and the packet offers the signals", () => {

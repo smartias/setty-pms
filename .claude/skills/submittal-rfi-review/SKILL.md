@@ -115,11 +115,15 @@ response wording on any contested RFI or rejected submittal.
      substitution, cost or scope wording, a field conflict, a late
      resubmission). Spend the depth there. With no signals a routine depth is
      right unless the documents show otherwise. Pass **`risk {level, why}`**
-     in `save_ca_review` on every full review: **high** for life safety, a
-     rejection, a cost that comes from our own error, a large cost or a delay
-     to the job; **medium** when it needs a careful second read (an ordinary
-     cost or scope exposure, an agency comment, a deviation); **low** when it
-     is routine. An ordinary cost is medium: if most of your reviews come out
+     in `save_ca_review` on every full review: **high** (red) for life safety, a moderate or large cost that comes
+     from our own error, any large cost or a delay to the job; **medium**
+     (orange) for some cost or a potential issue that is not our error (an
+     ordinary cost or scope exposure, an agency comment, a deviation, a
+     submittal going back as Rejected or Revise and Resubmit); **caution**
+     (yellow) for minor coordination items or comments; **low** (green) when it
+     is routine. An ordinary cost is medium, and so is a SMALL cost from our own
+     error (orange in the PMS); several small costs do
+     not add up to high: if most of your reviews come out
      high, the level tells the reviewer nothing. On every **cost** red flag
      say two things: **`designError`** (true when the cost comes from an
      error, omission or conflict in Setty's own documents; false when it comes
@@ -133,8 +137,9 @@ response wording on any contested RFI or rejected submittal.
      error is the costliest kind for the firm, the bigger the cost the higher
      the risk, and a delay can cost as much as either. The saved
      level is never lower than your red flags imply (a life-safety flag, a
-     Rejected stamp, a cost flag with `designError: true` or `costSize: large`,
-     any flag with `scheduleImpact: true` = high; any other agency, cost or rfi-bait flag = medium), so do not rate an item low to keep it quiet: the PMS shows
+     cost flag with `designError: true` and a moderate or large
+     `costSize`, any cost flag with `costSize: large`,
+     any flag with `scheduleImpact: true` = high; any other agency or cost flag, Rejected or Revise and Resubmit = medium; an rfi-bait or polish flag = caution), so do not rate an item low to keep it quiet: the PMS shows
      the level on the item so a person knows which returns to read hard.
    - For a submittal, **`issuedPrecedent`** lists returns Setty issued for the
      same spec section on other projects. Use them to see what the office

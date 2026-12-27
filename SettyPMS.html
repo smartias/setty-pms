@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v333-high-risk-chip-stays";
+    window.__appVersion = "2026-12-27-pms-v334-risk-four-colours";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12563,19 +12563,26 @@ function caWhoName() {
 // The risk level a Claude review saved on the item (the connector's caRisk.ts:
 // a floor set by the review's red flags, which the review may raise). Reviews
 // saved before 2026-12-24 have none and show nothing.
-const CA_RISK_STYLE = { high: { label: "High risk", color: "var(--c-e5534b)" }, medium: { label: "Medium risk", color: "var(--c-d4a72c)" }, low: { label: "Low risk", color: "#8b949e" } };
+// The user's four colours (2026-12-27). "medium" is the stored name of the
+// orange level, so reviews saved before the yellow one existed still show.
+const CA_RISK_STYLE = {
+  high: { label: "High risk", color: "var(--c-e5534b)" },      // red: a larger cost, a delay, life safety
+  medium: { label: "Moderate risk", color: "#f97316" },         // orange: some cost or a potential issue
+  caution: { label: "Minor items", color: "#ca8a04" },          // yellow: minor coordination items or comments
+  low: { label: "Routine", color: "var(--c-3fb950)" },          // green: sign off after a double check
+};
 function caRiskOf(ai) {
   const r = ai && ai.risk;
   if (!r || !CA_RISK_STYLE[r.level]) return null;
   return { level: r.level, reasons: (Array.isArray(r.reasons) ? r.reasons : []).map(x => String(x || "")).filter(Boolean), ...CA_RISK_STYLE[r.level] };
 }
-// quiet: the list rows show high and medium only; the review panel shows all three.
+// The list rows and the review panel show all four colours.
 // High is made to stand out (a larger, heavier, filled red chip with a warning
 // sign): it is the one level a person must not miss. It never hides or moves
 // an item.
 function CaRiskChip({ ai, quiet }) {
   const r = caRiskOf(ai);
-  if (!r || (quiet && r.level === "low")) return null;
+  if (!r) return null;
   const high = r.level === "high";
   return (
     <span title={r.label + (r.reasons.length ? ": " + r.reasons.join("; ") : "")}
@@ -12593,7 +12600,7 @@ function caRiskRow(item, isRFI) {
   return { background: "rgba(229,83,75,.16)", edge: "inset 5px 0 0 " + r.color, title: "⚠ " + r.label + (r.reasons.length ? ": " + r.reasons.join("; ") : "") + ". Click to open" };
 }
 // The reasons under the review's heading. High gets a red banner across the
-// panel; medium and low stay a quiet line.
+// panel; the other three stay a quiet line in their own colour.
 function CaRiskReasons({ ai }) {
   const r = caRiskOf(ai);
   if (!r || !r.reasons.length) return null;
