@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v327-add-another-prime";
+    window.__appVersion = "2026-12-27-pms-v328-pipeline-job-once";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- pursuitPrimes.js: one job pursued with more than one prime (the copy
        rule and the link between the records). Shared with SettyMarketing.html.
        The ?v= must match PURSUIT_PRIMES_VERSION in the file. -->
-  <script src="pursuitPrimes.js?v=2026-12-27"></script>
+  <script src="pursuitPrimes.js?v=2026-12-27b"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -3468,7 +3468,7 @@ function AddPrimeDialog({ project, projects = [], clients = [], onAddClient, onC
             </div>
           </div>
           <div style={{ fontSize: 11.5, color: P.textDim, marginBottom: 12 }}>
-            Each pursuit counts on the pipeline by itself, so the job's fee shows once per prime. File each prime's emails to its own pursuit.
+            The pipeline totals count the job once (its highest fee), however many primes it is with. File each prime's emails to its own pursuit.
           </div>
           {error && <div role="alert" style={{ color: P.red, fontSize: 12, marginBottom: 10 }}>{error}</div>}
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
@@ -41310,15 +41310,16 @@ function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddP
   const pipeline = projects.filter(p => !p.archived && isPipeline(p));
   const now = new Date();
 
-  const totalValue = pipeline.reduce((a, p) => {
-    const fee = (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0);
-    return a + fee;
-  }, 0);
-
-  const weightedValue = pipeline.reduce((a, p) => {
-    const fee = (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0);
-    return a + fee * ((p.probability ?? 50) / 100);
-  }, 0);
+  // A job pursued with several primes (pursuitGroup) is counted once: its
+  // highest fee, and its highest fee x probability (pursuitPrimes.js).
+  const pipelineValue = pursuitValueTotals(pipeline,
+    p => (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0),
+    p => p.probability ?? 50);
+  const totalValue = pipelineValue.total;
+  const weightedValue = pipelineValue.weighted;
+  const valueNote = pipelineValue.notAdded
+    ? "each job once: " + pipelineValue.notAdded + " linked pursuit" + (pipelineValue.notAdded === 1 ? "" : "s") + " not added"
+    : "";
 
   const PAST_DUE_EXEMPT = ["Proposal Submitted", "Award", "Lost", "No Bid"];
   const overdue = pipeline.filter(p => p.proposalDueDate && new Date(p.proposalDueDate) < now && !PAST_DUE_EXEMPT.includes(p.status));
@@ -41448,7 +41449,7 @@ function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddP
       {/* KPIs */}
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${canSeeLost ? 6 : 5},1fr)`, gap: 14, marginBottom: 24 }}>
         <KpiBox label="Pipeline Projects" val={pipeline.length} color={P.accent} />
-        <KpiBox label="Total Fee Value" val={fmt(totalValue)} color={P.accentLight} />
+        <KpiBox label="Total Fee Value" val={fmt(totalValue)} color={P.accentLight} sub={valueNote} />
         <KpiBox label="Weighted Value" val={fmt(weightedValue)} color={P.green} />
         <KpiBox label="Proposals Overdue" val={overdue.length} color={overdue.length > 0 ? P.red : P.textMuted} />
         <KpiBox label="Due in 14 Days" val={dueSoon.length} color={dueSoon.length > 0 ? P.yellow : P.textMuted} />

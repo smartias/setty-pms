@@ -334,7 +334,7 @@
 
 <script src="setty-auth.js"></script>
 <script src="pursuitStage.js?v=2026-12-27"></script>
-<script src="pursuitPrimes.js?v=2026-12-27"></script>
+<script src="pursuitPrimes.js?v=2026-12-27b"></script>
 <script src="greetingName.js"></script>
 <script src="statusCheckEmail.js?v=2026-12-27"></script>
 <script>
@@ -681,8 +681,14 @@ function renderPipeline(){
 
   // Stats always reflect the ACTIVE pipeline, regardless of the view filter.
   const act = PIPELINE.filter(p => PIPELINE_ACTIVE.includes(p.status));
-  const total = act.reduce((s,p) => s + (feeOf(p)||0), 0);
-  const weighted = act.reduce((s,p) => s + (feeOf(p)||0) * probOf(p)/100, 0);
+  // A job pursued with several primes is counted once (pursuitPrimes.js).
+  const value = pursuitValueTotals(act, feeOf, probOf);
+  const total = value.total, weighted = value.weighted;
+  const totalTile = document.getElementById("stTotal").parentNode;
+  totalTile.title = value.notAdded
+    ? "Each job is counted once. " + value.notAdded + " pursuit" + (value.notAdded === 1 ? "" : "s") + " of a job that is also with another prime " + (value.notAdded === 1 ? "is" : "are") + " not added: the job's highest fee is used."
+    : "";
+  totalTile.querySelector(".l").textContent = value.notAdded ? "Pipeline value (each job once)" : "Pipeline value";
   const soon = act.filter(p => {
     if (!p.due) return false;
     const days = Math.round((new Date(p.due+"T00:00:00") - new Date(new Date().toDateString())) / 86400000);

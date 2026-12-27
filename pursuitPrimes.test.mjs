@@ -162,3 +162,28 @@ test("the Marketing page shows the link and sends the copy to the PMS", () => {
   assert.ok(fn.includes("PIPELINE_ACTIVE.includes(p.status)"));
   assert.equal(/rest\/v1\/pms_projects/.test(fn), false, "the Marketing page creates no record itself");
 });
+
+test("the pipeline totals count a linked job once", () => {
+  const fee = p => p.fee, prob = p => p.prob;
+  const solo = { fee: 100, prob: 50 };
+  const a = { fee: 200, prob: 40, pursuitGroup: "pg_1" }, b = { fee: 300, prob: 20, pursuitGroup: "pg_1" }, c = { fee: 0, prob: 90, pursuitGroup: "pg_1" };
+  const other = { fee: 50, prob: 100, pursuitGroup: "pg_2" };
+  const v = P.pursuitValueTotals([solo, a, b, c, other], fee, prob);
+  assert.equal(v.total, 100 + 300 + 50, "the group's highest fee");
+  assert.equal(v.weighted, 50 + 80 + 50, "the group's highest fee x probability (200 x 40%), not the sum");
+  assert.equal(v.jobs, 3);
+  assert.equal(v.notAdded, 2);
+  // no groups: the plain sums, as before
+  const plain = P.pursuitValueTotals([solo, { fee: 10, prob: 10 }], fee, prob);
+  assert.deepEqual(plain, { total: 110, weighted: 51, jobs: 2, notAdded: 0 });
+  assert.deepEqual(P.pursuitValueTotals([], fee, prob), { total: 0, weighted: 0, jobs: 0, notAdded: 0 });
+  assert.equal(P.pursuitValueTotals([{ pursuitGroup: "pg_9" }], () => undefined, () => undefined).total, 0);
+});
+
+test("both pipeline pages use the count-once totals", () => {
+  assert.match(pms, /const pipelineValue = pursuitValueTotals\(pipeline,/);
+  assert.match(pms, /sub=\{valueNote\}/);
+  assert.doesNotMatch(pms, /fee shows once per prime/);
+  assert.match(mkt, /const value = pursuitValueTotals\(act, feeOf, probOf\);/);
+  assert.match(mkt, /Pipeline value \(each job once\)/);
+});
