@@ -614,6 +614,19 @@ browser (PMS pages) or from the connector (app permissions).
   is restored without that press. It is per browser: another computer does not
   know. That day four emails went out while the database refused saves.
 
+## Claude's read of an email's attachments
+
+- The Outlook pane's "Have Claude read the attachments" (saved-email card,
+  awarded projects) ends with the chat calling the connector's
+  `save_email_read`, which stores the read in `pms_email_reads` (migration
+  20261227130000; `emailRead.ts`). The pane then writes it into the email's
+  SharePoint folder as "Claude read - <date>.md" with the person's own access
+  and marks the row filed (it may write only the four `filed_*` columns).
+- Do not point this back at `upload_document`: the connector's SharePoint
+  consent is read-only in production (Graph 403 on 2026-12-27). A connector
+  feature that needs a file in SharePoint saves to the database and lets a
+  page write the file.
+
 ## OneNote (the connector reads the file, not the API)
 
 - Graph's OneNote API refuses the connector's app-only token, so pms-mcp reads

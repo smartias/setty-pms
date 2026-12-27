@@ -186,6 +186,7 @@ import {
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES } from "./caRisk.ts";
+import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
@@ -4330,6 +4331,12 @@ mcp.tool("read_email", {
       : (typeof r.attachment_names === "string" && r.attachment_names.trim() ? [r.attachment_names] : []);
     const folderUrl = String(r.sp_folder_url || "").trim();
     const inlinePromise = inlineRepliesFor(r);
+    // Reads of this email's attachments a Claude chat saved earlier
+    // (save_email_read). Advisory: a failed look never sinks the email.
+    const readsPromise: Promise<Record<string, unknown>> = sbGet(
+      "pms_email_reads?email_record_id=eq." + encodeURIComponent(String(r.record_id)) +
+      "&select=id,body,created_at,created_by,filed_at,file_name&order=created_at.desc&limit=" + EMAIL_READS_PER_EMAIL,
+    ).then((rows) => emailReadsForReply(rows), () => ({}));
     let files: Record<string, unknown> = {};
     if (names.length) {
       let children: FiledChild[] = [];
@@ -4358,7 +4365,75 @@ mcp.tool("read_email", {
       recordId: r.record_id, project: r.project_id, date: r.email_date, direction: r.direction,
       from: r.from_name, fromAddress: r.from_address, to: r.to_addresses, cc: r.cc_addresses,
       subject: r.subject, attachments: r.attachment_names, ...(folderUrl ? { spFolderUrl: folderUrl } : {}), ...files,
-      ...(await inlinePromise), ...emailThreadFields(r),
+      ...(await inlinePromise), ...emailThreadFields(r), ...(await readsPromise),
+    });
+  },
+});
+
+// ─── save_email_read: Claude's read of an email's attachments ────────────────
+// "Have Claude read the attachments" (Outlook pane) ends with Claude saving
+// what it read so it is there next time. It used to be a file written beside
+// the attachments with upload_document, which SharePoint refuses in
+// production (the connector's consent is read-only; Graph 403, 2026-12-27).
+// So the read is one row in pms_email_reads, and the Outlook pane, which has
+// the person's own SharePoint access, files it as "Claude read - <date>.md"
+// the next time the email's card is drawn. read_email returns the saved reads
+// either way. Fenced like the other writes: a signed-in caller with
+// projects.edit on the email's project. It changes nothing on the project.
+mcp.tool("save_email_read", {
+  description:
+    "Save your read of ONE filed email's attachments so it is there next time: what each attachment is, what it asks " +
+    "of Setty, the dates it sets, what needs action. Use it as the LAST step when the user asked you to read an " +
+    "email's attachments ('read the attachments on this email', the Outlook pane's 'Have Claude read the " +
+    "attachments'). FIRST read the email with read_email and every filed attachment with read_document or " +
+    "view_drawing; never save a read of files you did not open. The read is Markdown, starting with the email's " +
+    "subject, sender and date and the names of the files you read. It is kept with the email in the PMS, and the " +
+    "Outlook pane files it beside the attachments as 'Claude read - <date>.md' the next time the person opens that " +
+    "email there, so tell them that. Do NOT also call upload_document for this: SharePoint refuses the connector's " +
+    "writes. It changes no field on the project record. Each call adds a read; it never replaces one. Needs a " +
+    "signed-in caller with the edit-project permission.",
+  inputSchema: z.object({
+    recordId: z.string().describe("The email's recordId, exactly as search_emails / read_email gave it."),
+    markdown: z.string().describe("The read, as Markdown. Start with the email's subject, sender and date and the names of the files you read. At most 60,000 characters."),
+  }),
+  handler: async ({ recordId, markdown }) => {
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Saving a read needs a signed-in Setty user behind it. Nothing was saved.", nextStep: "Connect the connector with your Microsoft sign-in and try again. Give the user the read in the chat meanwhile." });
+    }
+    const rows = await sbGet("pms_project_emails?record_id=eq." + encodeURIComponent(String(recordId || "").trim()) + "&select=record_id,project_id,subject,sp_folder_url&limit=1");
+    const em = rows?.[0];
+    if (!em) return asText({ error: `No filed email with recordId "${recordId}". Nothing was saved.`, nextStep: "Use the recordId search_emails or read_email returned. Give the user the read in the chat." });
+    const p = await getProjectById(String(em.project_id));
+    if (!p) return asText({ error: "The email's project was not found. Nothing was saved.", nextStep: "Give the user the read in the chat." });
+    const caps = await resolveCaps();
+    if (!capFor(caps, "projects.edit", p.projectNumber || null)) {
+      return asText({ error: "Your PMS role cannot edit this project. Nothing was saved.", nextStep: "Give the user the read in the chat; a PMS admin can grant the edit-project permission." });
+    }
+    const cleaned = cleanEmailRead(markdown);
+    if (!cleaned.ok) return asText({ error: cleaned.error + " Nothing was saved." });
+    try {
+      const have = await sbGet("pms_email_reads?email_record_id=eq." + encodeURIComponent(String(em.record_id)) + "&select=id,body&order=created_at.desc&limit=" + EMAIL_READS_PER_EMAIL);
+      if ((have || []).some((h: any) => String(h.body) === cleaned.body)) {
+        return asText({ saved: true, alreadySaved: true, note: "This exact read is already saved for this email. Nothing was added." });
+      }
+      if ((have || []).length >= EMAIL_READS_PER_EMAIL) {
+        return asText({ error: `This email already has ${EMAIL_READS_PER_EMAIL} saved reads, the most it keeps. Nothing was saved.`, nextStep: "Give the user the read in the chat." });
+      }
+      await sbInsert("pms_email_reads", {
+        project_id: String(em.project_id), email_record_id: String(em.record_id),
+        sp_folder_url: String(em.sp_folder_url || "").trim(), subject: String(em.subject || "").slice(0, 300),
+        body: cleaned.body, created_by: c.email,
+      });
+    } catch (e) {
+      return asText({ error: `Could not save the read: ${String((e as any)?.message ?? e).slice(0, 200)}`, nextStep: "Give the user the read in the chat." });
+    }
+    const hasFolder = /^https:\/\//i.test(String(em.sp_folder_url || ""));
+    return asText({
+      saved: true, project: p.projectNumber || p.name || em.project_id, email: em.subject, savedBy: c.email, characters: cleaned.body.length,
+      note: "Saved with the email in the PMS. " + (hasFolder
+        ? "Tell the user: open that email in Outlook with the Setty PMS pane; the pane files this read beside the attachments as 'Claude read - <date>.md' and the green card then shows it."
+        : "This email has no SharePoint folder, so there is no file to make; a later chat finds the read through read_email."),
     });
   },
 });

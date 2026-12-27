@@ -1306,6 +1306,18 @@ are congested routes that need a person; the rest are sums nobody did.
   does not find congested routes. The table values are the model code's: the
   adopted edition and local amendments are the engineer's to confirm.
 
+## A read of an email's attachments (`save_email_read`)
+
+The Outlook pane's "Have Claude read the attachments" ends with Claude saving
+its read. `save_email_read {recordId, markdown}` stores it as one row in
+`pms_email_reads` (signed-in caller with `projects.edit` on the email's
+project; rules in `emailRead.ts`, `emailRead.test.mjs`). It writes nothing to
+SharePoint: the connector's Graph consent is read-only in production, and
+`upload_document` was refused with a 403 when this was first tried. The pane
+files the row as "Claude read - <date>.md" in the email's folder with the
+person's own access and marks it filed. `read_email` returns the newest three
+reads as `claudeReads`. An email keeps at most ten.
+
 ## Proposal step 1 (`save_proposal_intake`)
 
 Every proposal starts with the request (teaming email with attachments, RFP or
