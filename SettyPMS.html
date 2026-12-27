@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v331-company-aka";
+    window.__appVersion = "2026-12-27-pms-v332-outlook-pursuit-defaults";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -770,6 +770,17 @@ function newProject(overrides = {}) {
     reimbursables: [],
     ...overrides,
   };
+}
+
+// A pursuit created from the Outlook pane ("New opportunity") arrives without a
+// phase schedule: the pane has no schedule builder. On load it gets the default
+// schedule and any other field the New Project form would have set, in memory;
+// the next edit saves them. Everything the pane did set is kept.
+function withOutlookPursuitDefaults(p) {
+  if (!p || p.createdVia !== "outlook" || (Array.isArray(p.phases) && p.phases.length)) return p;
+  const d = newProject({ id: p.id });
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(p.startDate || "") ? p.startDate : d.startDate;
+  return { ...d, ...p, phases: buildSchedule(start, DEFAULT_PHASES.map(ph => ({ ...ph, id: uid(), pctComplete: 0 }))) };
 }
 
 // ─── MICROSOFT GRAPH / MSAL PERSISTENCE ──────────────────────────────────────
@@ -1813,7 +1824,7 @@ async function loadStateV2() {
   // team is a real column on pms_projects (set by the Admin console's Teams
   // card and by drive discovery), never a blob key. It rides on the in-memory
   // project for the Region filter and is stripped again in saveProjectV2.
-  const projects = (projectRows || []).map(r => r.project ? { ...r.project, team: r.team || null } : null).filter(Boolean);
+  const projects = (projectRows || []).map(r => r.project ? withOutlookPursuitDefaults({ ...r.project, team: r.team || null }) : null).filter(Boolean);
   const clients  = (clientRows  || []).map(r => r.client).filter(Boolean);
   const meta     = metaRows?.[0]?.data || {};
 

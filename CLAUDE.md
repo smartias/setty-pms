@@ -745,6 +745,12 @@ browser (PMS pages) or from the connector (app permissions).
   prime" (`pursuitClosedForAward`); nothing closes without the press. That
   reason is not a loss: `pursuitWonElsewhere` keeps its fee out of "Fee value
   lost".
+- The Outlook pane can create a pursuit ("New opportunity" in setty-pms-addin).
+  Its record carries `createdVia: "outlook"` and an empty `phases`;
+  `withOutlookPursuitDefaults` (SettyPMS.html) fills the default schedule and
+  any missing `newProject()` field on load. A field added to `newProject()`
+  that other code reads without a guard also belongs in the pane's
+  `newOpportunityRecord`.
 - Company names: compare them with `sameCompany` / `findCompanyByName`
   (SettyPMS.html), never letter for letter. "&" and "+" read as "and", and
   punctuation and legal suffixes are ignored. A directory company can carry
