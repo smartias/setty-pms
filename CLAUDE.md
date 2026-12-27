@@ -410,29 +410,28 @@ browser (PMS pages) or from the connector (app permissions).
   flag marked `scheduleImpact: true` (the user's rule, 2026-12-27: a cost
   change due to an error is high, the more expensive the higher, and a delay
   can be high too). Any other agency, cost or rfi-bait flag is medium.
-  Since the end of 2026-12-27 there are SIX levels (the user: red is for the
-  most severe only, "really expensive items that are our issues", where Setty
-  may have liability exposure; a crowded orange was split): `critical` (red) =
-  a large cost flag, or a life-safety flag, marked `designError: true`; `high`
-  (orange) = a large cost that is not our error, a moderate cost that is, or
-  a delay; `elevated` (yellow) = a life-safety flag that is not our error
-  (the user: "yellow can be life safety if it's not our error"), a moderate
-  cost, a Rejected stamp; `medium` (blue, "Moderate") = an agency flag
-  (yellow for an hour, moved down because 24 of 39 yellow items had one), two or more
-  small costs, a small cost from our own error, or a life-safety,
-  substitution or cost signal; `caution` (teal, "Minor items") = one small
-  cost, rfi-bait or polish flags, an unconfirmed selection, a Revise and
-  Resubmit stamp; `low` (green, "Routine"). A cost flag with no `costSize`
-  counts as small. `high`, `medium`, `caution` and `low` keep their stored
-  names so older reviews still show; the pages' labels and colours are
-  `CA_RISK_STYLE` (`loud` = filled chip and banner: critical and high; `top`
-  = the tinted list row: critical only). On 80 open reviewed items the four
-  levels before this gave 60 orange: 41 on cost flags with no size, 26 on a
-  Revise and Resubmit stamp.
+  Since the end of 2026-12-27 there are SIX levels, and what sorts them is
+  whether the problem is an error or omission in Setty's OWN documents
+  (`designError: true` on the flag; the user: "clear errors and omissions are
+  the main risk categorizer", red is where Setty may have liability
+  exposure). Ours: `critical` (red) = a large cost or a life-safety flag;
+  `high` (orange) = a moderate cost or a delay; `elevated` (yellow) = a small
+  cost or any other flag. Not ours, never above `medium` (blue, "Moderate"):
+  a life-safety flag, a moderate or large cost, a delay, a Rejected stamp.
+  `caution` (teal, "Minor items") = small costs, agency (reviews use it for
+  any spec miss by the contractor: a TAB qualifications return came out
+  Moderate on two expired certificates), rfi-bait and polish flags, an
+  unconfirmed selection, a Revise and Resubmit stamp, any signal. `low`
+  (green, "Routine"). A cost flag with no `costSize` counts as small.
+  `high`, `medium`, `caution` and `low` keep their stored names so older
+  reviews still show; the pages' labels and colours are `CA_RISK_STYLE`
+  (`loud` = filled chip and banner: critical and high; `top` = the tinted
+  list row: critical only). Do not let size alone lift a level again: with
+  four levels 60 of 80 open reviewed items were orange.
   Do not make every cost flag high again: on the 97 reviews saved by that date
   88 carried one, so 92 came out high and the level said nothing. The
   packet's `risk.signals` are read off the item before the review
-  (`caRiskSignals`) and alone make an item medium, never high. The PMS item
+  (`caRiskSignals`) and alone make an item caution (Minor), never more. The PMS item
   window, the item list and the Tracker's review panel
   show it (`CaRiskChip`, `caRiskChipHtml`); the pages only display what was
   saved, they do not rate. Critical and high are made to stand out on purpose

@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v335-risk-six-levels";
+    window.__appVersion = "2026-12-28-pms-v336-risk-errors-first";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12568,11 +12568,11 @@ function caWhoName() {
 // four levels, so older reviews still show. `loud` levels get a filled chip
 // and a banner; only `top` (critical) tints a whole list row.
 const CA_RISK_STYLE = {
-  critical: { label: "Critical", color: "var(--c-e5534b)", loud: true, top: true }, // red: a large cost or life-safety problem from our own error
-  high: { label: "High risk", color: "#f97316", loud: true },   // orange: a large cost not ours, a moderate one that is, a delay
-  elevated: { label: "Elevated", color: "#ca8a04" },            // yellow: life safety not our error, a moderate cost, Rejected
-  medium: { label: "Moderate", color: "#3b82f6" },              // blue: a code or owner issue, several small costs, a small cost from our error
-  caution: { label: "Minor items", color: "#14b8a6" },          // teal: one small cost, comments, Revise and Resubmit
+  critical: { label: "Critical", color: "var(--c-e5534b)", loud: true, top: true }, // red: our error, and a large cost or life safety
+  high: { label: "High risk", color: "#f97316", loud: true },   // orange: our error, and a moderate cost or a delay
+  elevated: { label: "Elevated", color: "#ca8a04" },            // yellow: our error, and small
+  medium: { label: "Moderate", color: "#3b82f6" },              // blue: not ours, but read it with care (life safety, a real cost, a delay, Rejected)
+  caution: { label: "Minor items", color: "#14b8a6" },          // teal: not ours and small (small costs, agency, comments, Revise and Resubmit)
   low: { label: "Routine", color: "var(--c-3fb950)" },          // green: sign off after a double check
 };
 function caRiskOf(ai) {
