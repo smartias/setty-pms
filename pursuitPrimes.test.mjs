@@ -187,3 +187,36 @@ test("both pipeline pages use the count-once totals", () => {
   assert.match(mkt, /const value = pursuitValueTotals\(act, feeOf, probOf\);/);
   assert.match(mkt, /Pipeline value \(each job once\)/);
 });
+
+test("an award offers to close the same job's other open pursuits, and only those", () => {
+  const won = { id: "a", name: "Greenhouse", prime: "Arch Partners", status: "Not Started", pursuitGroup: "pg_1" };
+  const all = [won,
+    { id: "b", prime: "BuildCo", status: "Proposal Submitted", pursuitGroup: "pg_1" },
+    { id: "c", prime: "Third", status: "Proposal Due", pursuitGroup: "pg_1" },
+    { id: "d", prime: "Gone", status: "Lost", archived: true, pursuitGroup: "pg_1" },
+    { id: "e", prime: "Other job", status: "Proposal Due", pursuitGroup: "pg_2" },
+    { id: "f", prime: "No group", status: "Proposal Due" }];
+  assert.deepEqual(P.pursuitsOpenOnAward(won, all).map(p => p.id), ["b", "c"]);
+  assert.deepEqual(P.pursuitsOpenOnAward({ id: "f", status: "Not Started" }, all), [], "a pursuit in no group has nothing to close");
+
+  assert.equal(P.pursuitAwardJustHappened({ status: "Proposal Submitted" }, { status: "Not Started" }), true);
+  assert.equal(P.pursuitAwardJustHappened({ status: "Proposal Due" }, { status: "In Progress" }), true);
+  assert.equal(P.pursuitAwardJustHappened({ status: "Proposal Due" }, { status: "Proposal Submitted" }), false);
+  assert.equal(P.pursuitAwardJustHappened({ status: "Proposal Due" }, { status: "Lost" }), false, "closing one is not an award");
+  assert.equal(P.pursuitAwardJustHappened({ status: "Proposal Due" }, { status: "Cancelled" }), false);
+  assert.equal(P.pursuitAwardJustHappened({ status: "In Progress" }, { status: "Completed" }), false);
+
+  const patch = P.pursuitClosedForAward(won, "2026-12-27");
+  assert.deepEqual(patch, { status: "Lost", archived: true, lostDate: "2026-12-27", lostReason: "Won with another prime",
+    lostNote: "Setty was awarded this job with Arch Partners (Greenhouse)." });
+  assert.equal(P.pursuitWonElsewhere(patch), true);
+  assert.equal(P.pursuitWonElsewhere({ lostReason: "Fee / Price" }), false);
+});
+
+test("the PMS asks before closing, and a pursuit closed that way is not counted as fee lost", () => {
+  assert.match(pms, /pursuitAwardJustHappened\(oldForNudge, updated\)/);
+  assert.match(pms, /function ClosePrimesDialog\(/);
+  assert.match(pms, /Leave them open/);
+  assert.match(pms, /open\.filter\(x => ids\.includes\(x\.id\)\)\.forEach\(x => updateProject\(\{ \.\.\.x, \.\.\.patch \}\)\)/, "only the ticked ones, through the normal save");
+  assert.match(pms, /shownLost\.filter\(p => !pursuitWonElsewhere\(p\)\)\.reduce/);
+});

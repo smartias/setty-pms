@@ -21,7 +21,7 @@
 // A plain <script src> (not a module): SettyPMS.html and SettyMarketing.html
 // load it. Bump PURSUIT_PRIMES_VERSION and both ?v= values together.
 // Tests: pursuitPrimes.test.mjs.
-var PURSUIT_PRIMES_VERSION = "2026-12-27b";
+var PURSUIT_PRIMES_VERSION = "2026-12-27c";
 
 // Facts about the job itself, the same whichever prime asks.
 var PURSUIT_COPY_FIELDS = [
@@ -178,11 +178,46 @@ function pursuitValueTotals(list, feeOf, probOf) {
   return { total: total, weighted: weighted, jobs: jobs, notAdded: notAdded };
 }
 
+// ── When one prime's pursuit is awarded ───────────────────────────────────
+// The job is won, so the pursuits of the same job with other primes are over.
+// They close as "Lost" (the status that archives a pursuit and keeps it on
+// the Lost Pursuits list), with this reason so nobody reads them as a loss.
+var PURSUIT_WON_ELSEWHERE = "Won with another prime";
+var PURSUIT_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
+var PURSUIT_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];
+
+// True when this save turned a pursuit into an awarded project.
+function pursuitAwardJustHappened(before, after) {
+  if (!before || !after) return false;
+  return PURSUIT_OPEN_STATUSES.indexOf(String(before.status || "")) >= 0 &&
+    PURSUIT_OPEN_STATUSES.indexOf(String(after.status || "")) < 0 &&
+    PURSUIT_NOT_A_WIN.indexOf(String(after.status || "")) < 0;
+}
+// The same job's pursuits with other primes that are still open.
+function pursuitsOpenOnAward(awarded, all) {
+  return pursuitSiblings(awarded, all).filter(function (p) {
+    return PURSUIT_OPEN_STATUSES.indexOf(String(p.status || "")) >= 0;
+  });
+}
+// The fields that close one of them. today: YYYY-MM-DD.
+function pursuitClosedForAward(awarded, today) {
+  var who = String((awarded && awarded.prime) || "").trim();
+  var name = String((awarded && awarded.name) || "").trim();
+  return {
+    status: "Lost", archived: true, lostDate: String(today || ""),
+    lostReason: PURSUIT_WON_ELSEWHERE,
+    lostNote: "Setty was awarded this job" + (who ? " with " + who : "") + (name ? " (" + name + ")" : "") + ".",
+  };
+}
+function pursuitWonElsewhere(p) { return !!p && String(p.lostReason || "") === PURSUIT_WON_ELSEWHERE; }
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     PURSUIT_PRIMES_VERSION: PURSUIT_PRIMES_VERSION, PURSUIT_COPY_FIELDS: PURSUIT_COPY_FIELDS, PURSUIT_SCOPE_FIELDS: PURSUIT_SCOPE_FIELDS,
     pursuitGroupOf: pursuitGroupOf, pursuitSiblings: pursuitSiblings, pursuitNameForPrime: pursuitNameForPrime,
     pursuitIntakeForCopy: pursuitIntakeForCopy, copyPursuitForPrime: copyPursuitForPrime, pursuitSiblingsLabel: pursuitSiblingsLabel,
     pursuitValueTotals: pursuitValueTotals,
+    PURSUIT_WON_ELSEWHERE: PURSUIT_WON_ELSEWHERE, pursuitAwardJustHappened: pursuitAwardJustHappened,
+    pursuitsOpenOnAward: pursuitsOpenOnAward, pursuitClosedForAward: pursuitClosedForAward, pursuitWonElsewhere: pursuitWonElsewhere,
   };
 }
