@@ -12424,6 +12424,15 @@ function CaRiskChip({ ai, quiet }) {
         border: "1px solid " + r.color, color: high ? "#fff" : r.color, background: high ? r.color : "transparent", verticalAlign: "middle", whiteSpace: "nowrap" }}>{high ? "⚠ " : ""}{r.label}</span>
   );
 }
+// A HIGH-risk item that is still open gets its whole list row tinted red with
+// a red left edge (the user, 2026-12-27: it must be seen when scanning the
+// list). null for anything else, so medium, low and closed items look as they
+// did. Styling only: it never hides or moves a row.
+function caRiskRow(item, isRFI) {
+  const r = caRiskOf(item && item.aiReview);
+  if (!r || r.level !== "high" || !caIsOpenStatus(isRFI, item.status)) return null;
+  return { background: "rgba(229,83,75,.16)", edge: "inset 5px 0 0 " + r.color, title: "⚠ " + r.label + (r.reasons.length ? ": " + r.reasons.join("; ") : "") + ". Click to open" };
+}
 // The reasons under the review's heading. High gets a red banner across the
 // panel; medium and low stay a quiet line.
 function CaRiskReasons({ ai }) {
@@ -16867,8 +16876,8 @@ function RFIsView({ project, onChange, staff, clients }) {
             {filtered.map(r => {
               const overdue = isOverdue(r);
               return (
-                <tr key={r.id} onClick={e => caRowClick(e, () => openItem(r))} title="Click to open" style={{ cursor: "pointer", background: overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight, maxWidth: 220 }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><DriveGhostBadge index={driveGhosts} isRFI={true} item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><AnswerReadyBadge item={r} isRFI={true} /></td>
+                <tr key={r.id} onClick={e => caRowClick(e, () => openItem(r))} title={caRiskRow(r, true) ? caRiskRow(r, true).title : "Click to open"} style={{ cursor: "pointer", background: caRiskRow(r, true) ? caRiskRow(r, true).background : overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
+                  <td style={{ boxShadow: caRiskRow(r, true) ? caRiskRow(r, true).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight, maxWidth: 220 }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><DriveGhostBadge index={driveGhosts} isRFI={true} item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><AnswerReadyBadge item={r} isRFI={true} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{r.title || <span style={{ color: P.textDim }}>No title</span>}</div>
                     {r.description && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{r.description.slice(0, 80)}{r.description.length > 80 ? "…" : ""}</div>}
@@ -17139,8 +17148,8 @@ function SubmittalsView({ project, onChange, staff, clients }) {
               const overdue = isOverdue(s);
               const stc = STAMP_COLORS[s.stamp || "—"] || {};
               return (
-                <tr key={s.id} onClick={e => caRowClick(e, () => openItem(s))} title="Click to open" style={{ cursor: "pointer", background: overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><DriveGhostBadge index={driveGhosts} isRFI={false} item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><AnswerReadyBadge item={s} isRFI={false} /></td>
+                <tr key={s.id} onClick={e => caRowClick(e, () => openItem(s))} title={caRiskRow(s, false) ? caRiskRow(s, false).title : "Click to open"} style={{ cursor: "pointer", background: caRiskRow(s, false) ? caRiskRow(s, false).background : overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
+                  <td style={{ boxShadow: caRiskRow(s, false) ? caRiskRow(s, false).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><DriveGhostBadge index={driveGhosts} isRFI={false} item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><AnswerReadyBadge item={s} isRFI={false} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{s.description || <span style={{ color: P.textDim }}>No description</span>}</div>
                     {(s.from || s.fromGc || s.fromSub) && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{[s.from && "From: " + s.from, s.fromGc && "GC: " + s.fromGc, s.fromSub && "sub: " + s.fromSub].filter(Boolean).join(" · ")}</div>}

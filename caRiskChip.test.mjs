@@ -43,3 +43,18 @@ test("high risk stands out: a heavier chip with a warning sign and a banner with
   assert.match(banner, /esc\(x\)/, "the reasons are escaped");
   assert.match(tracker, /h\+=caRiskBannerHtml\(ai\);/);
 });
+
+test("an open high-risk item tints its whole list row; nothing else does", () => {
+  const style = /const CA_RISK_STYLE = \{[^\n]*\};/.exec(pms)[0];
+  const caRiskRow = new Function("caIsOpenStatus", style + fn(pms, "caRiskOf") + fn(pms, "caRiskRow") + "; return caRiskRow;")((isRFI, st) => st === "Open");
+  const high = { status: "Open", aiReview: { risk: { level: "high", reasons: ["1 life-safety red flag"] } } };
+  const row = caRiskRow(high, true);
+  assert.match(row.background, /rgba\(/);
+  assert.match(row.edge, /^inset 5px 0 0 /);
+  assert.match(row.title, /High risk: 1 life-safety red flag/);
+  assert.equal(caRiskRow({ ...high, status: "Closed" }, true), null, "a closed item is not tinted");
+  assert.equal(caRiskRow({ status: "Open", aiReview: { risk: { level: "medium" } } }, true), null);
+  assert.equal(caRiskRow({ status: "Open" }, false), null);
+  assert.equal((pms.match(/background: caRiskRow\((r, true|s, false)\) \? /g) || []).length, 2, "the RFI and the submittal list both use it");
+  assert.equal((pms.match(/boxShadow: caRiskRow\(/g) || []).length, 2);
+});
