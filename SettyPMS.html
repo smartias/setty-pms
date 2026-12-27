@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v331-company-aka";
+    window.__appVersion = "2026-12-27-pms-v332-high-risk-chip-stays";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12613,7 +12613,8 @@ function AiReviewMark({ item }) {
     <>
       <span title={title} role="img" aria-label={st.state === "ready" ? "Claude review pending" : "Waiting for Claude review"}
         style={{ marginLeft: 6, fontSize: 11, verticalAlign: "middle" }}>{st.state === "ready" ? "🤖" : "⏳"}</span>
-      {st.state === "ready" && <CaRiskChip ai={item && item.aiReview} quiet />}
+      {/* A high-risk chip stays while the review is being re-run, so a tinted row always says why. */}
+      {(st.state === "ready" || (caRiskOf(item && item.aiReview) || {}).level === "high") && <CaRiskChip ai={item && item.aiReview} quiet />}
     </>
   );
 }
