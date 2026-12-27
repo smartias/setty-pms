@@ -21,7 +21,7 @@
 // A plain <script src> (not a module): SettyPMS.html and SettyMarketing.html
 // load it. Bump PURSUIT_PRIMES_VERSION and both ?v= values together.
 // Tests: pursuitPrimes.test.mjs.
-var PURSUIT_PRIMES_VERSION = "2026-12-27c";
+var PURSUIT_PRIMES_VERSION = "2026-12-27d";
 
 // Facts about the job itself, the same whichever prime asks.
 var PURSUIT_COPY_FIELDS = [
@@ -41,6 +41,8 @@ var PURSUIT_SCOPE_FIELDS = [
 ];
 
 function pursuitNorm(s) { return String(s == null ? "" : s).trim().toLowerCase(); }
+// One firm spelled two ways ("Perkins&Will", "Perkins and Will") is one prime.
+function pursuitFirmKey(s) { return pursuitNorm(s).replace(/\s*[&+]\s*/g, " and ").replace(/[^a-z0-9]/g, ""); }
 function pursuitClone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 
 function pursuitGroupOf(project) { return String((project && project.pursuitGroup) || "").trim(); }
@@ -97,7 +99,7 @@ function copyPursuitForPrime(source, opts) {
   var prime = String(opts.prime || "").trim();
   if (!source || !source.id) return { ok: false, error: "No pursuit to copy." };
   if (!prime) return { ok: false, error: "Name the other prime." };
-  if (pursuitNorm(prime) === pursuitNorm(source.prime)) {
+  if (pursuitFirmKey(prime) === pursuitFirmKey(source.prime)) {
     return { ok: false, error: "This pursuit is already with " + prime + "." };
   }
   var newId = typeof opts.newId === "function" ? opts.newId : function () { return Math.random().toString(36).slice(2, 10); };
@@ -117,7 +119,7 @@ function copyPursuitForPrime(source, opts) {
   fields.status = "Proposal Due";
   fields.prime = prime;
   // Setty's client is usually the prime. Carry that pattern, not the firm.
-  fields.clientName = pursuitNorm(source.clientName) && pursuitNorm(source.clientName) === pursuitNorm(source.prime) ? prime : "";
+  fields.clientName = pursuitNorm(source.clientName) && pursuitFirmKey(source.clientName) === pursuitFirmKey(source.prime) ? prime : "";
   fields.pursuitGroup = groupId;
 
   // The schedule, without the first prime's fee.

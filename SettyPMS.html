@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v329-award-closes-primes";
+    window.__appVersion = "2026-12-27-pms-v330-company-name-matching";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- pursuitPrimes.js: one job pursued with more than one prime (the copy
        rule and the link between the records). Shared with SettyMarketing.html.
        The ?v= must match PURSUIT_PRIMES_VERSION in the file. -->
-  <script src="pursuitPrimes.js?v=2026-12-27c"></script>
+  <script src="pursuitPrimes.js?v=2026-12-27d"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -3391,9 +3391,7 @@ function resolveRateScheduleCompany(clients, orderedNames) {
   if (!wanted.length) return null;
   const matches = [];
   for (const n of wanted) {
-    const hit = (clients || []).find(cl => cl && cl.name
-      && String(cl.name).trim().toLowerCase() === n
-      && Array.isArray(cl.rateSchedule) && cl.rateSchedule.length);
+    const hit = findCompanyByName(clients, n, cl => Array.isArray(cl.rateSchedule) && cl.rateSchedule.length);
     if (hit && !matches.includes(hit)) matches.push(hit);
   }
   return matches.find(cl => Array.isArray(cl.types) && cl.types.includes("Agency")) || matches[0] || null;
@@ -3416,7 +3414,7 @@ function AddPrimeDialog({ project, projects = [], clients = [], onAddClient, onC
   function create() {
     const p = prime.trim();
     if (!p) { setError("Name the other prime."); return; }
-    const taken = [project, ...siblings].find(x => (x.prime || "").trim().toLowerCase() === p.toLowerCase());
+    const taken = [project, ...siblings].find(x => sameCompany(x.prime, p));
     if (taken) { setError("There is already a pursuit for this job with " + p + ": " + (taken.name || "(unnamed)") + "."); return; }
     const r = onCreate(project, { prime: p, copyScope: copyScope && hasScope });
     if (r && r.ok === false) setError(r.error || "Could not add the prime.");
@@ -5408,7 +5406,7 @@ function buildKickoffHtml(project) {
     const prime      = e(project.prime || "");
     const clientName = e(project.clientName || "");
     const isSettyPrime    = isSettyFirm(project.prime || "");
-    const sameClientPrime = prime && clientName && prime.toLowerCase() === clientName.toLowerCase();
+    const sameClientPrime = prime && clientName && sameCompany(prime, clientName);
     const isSecondTier    = !isSettyPrime && prime && clientName && !sameClientPrime;
     const subs = (project.subconsultants || []).map(s => (s.firm || "").trim()).filter(n => n && !isSettyFirm(n));
 
@@ -14290,7 +14288,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   const primeChoices = React.useMemo(() => caCompanyChoices(project, isPrimeJob ? CA_GC_ROLES : CA_PRIME_ROLES), [project, isPrimeJob]);
   const gcChoices = React.useMemo(() => caCompanyChoices(project, CA_GC_ROLES), [project]);
   const subChoices = React.useMemo(() => caCompanyChoices(project, CA_SUB_ROLES), [project]);
-  const company = (clients || []).find(c => c.name && c.name.toLowerCase() === companyName.toLowerCase());
+  const company = findCompanyByName(clients, companyName);
   const clientContacts = company ? (company.contacts || []) : [];
 
   // preWin: a blank tab the list's "Email reviewer" button opened at click
@@ -18335,9 +18333,9 @@ function getCompanyAutoRoles(companyName, project) {
   const co = (companyName || "").trim().toLowerCase();
   if (!co) return [];
   const roles = [];
-  if ((project.owner || "").trim().toLowerCase() === co) roles.push("Owner/Agency");
-  if ((project.prime || "").trim().toLowerCase() === co) roles.push("Prime");
-  if ((project.clientName || "").trim().toLowerCase() === co) roles.push("Client");
+  if (sameCompany(project.owner, co)) roles.push("Owner/Agency");
+  if (sameCompany(project.prime, co)) roles.push("Prime");
+  if (sameCompany(project.clientName, co)) roles.push("Client");
   const subFirms = (project.subconsultants || []).map(s => (s.firm || "").trim().toLowerCase());
   if (subFirms.includes(co)) roles.push("SUB (to Setty)");
   return roles;
@@ -18813,8 +18811,8 @@ function ProjectDirectoryView({ project, onChange, clients }) {
   function guessTypeForCompany(companyName) {
     const c = (companyName || "").trim().toLowerCase();
     if (!c) return "Other";
-    if ((project.prime || "").toLowerCase() === c) return "Prime";
-    if ((project.clientName || "").toLowerCase() === c) return "Client";
+    if (sameCompany(project.prime, c)) return "Prime";
+    if (sameCompany(project.clientName, c)) return "Client";
     const subFirms = (project.subconsultants || []).map(s => (s.firm || "").toLowerCase());
     if (subFirms.includes(c)) return "SUB (to Setty)";
     return "Other";
@@ -23665,7 +23663,7 @@ function SubsView({ project, onChange, clients, onAddClient }) {
   function contactsAtFirm(firmName) {
     const target = (firmName || "").trim().toLowerCase();
     if (!target) return [];
-    const co = (clients || []).find(c => (c.name || "").trim().toLowerCase() === target);
+    const co = findCompanyByName(clients, target);
     return (co && co.contacts) || [];
   }
 
@@ -26696,7 +26694,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
               .map(s => (s.firm || "").trim())
               .filter(name => name && !isSettyFirm(name));
             const isSettyPrime = isSettyFirm(prime);
-            const sameClientPrime = prime && client && prime.toLowerCase() === client.toLowerCase();
+            const sameClientPrime = prime && client && sameCompany(prime, client);
             const isSecondTier = !isSettyPrime && prime && client && !sameClientPrime;
             const chip = (label, value, tone, onClick) => (
               <span onClick={onClick}
@@ -34080,9 +34078,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
     if (!wanted.length) return null;
     const matches = [];
     for (const n of wanted) {
-      const hit = (clients || []).find(cl => cl && cl.name
-        && String(cl.name).trim().toLowerCase() === n
-        && Array.isArray(cl.rateSchedule) && cl.rateSchedule.length);
+      const hit = findCompanyByName(clients, n, cl => Array.isArray(cl.rateSchedule) && cl.rateSchedule.length);
       if (hit && !matches.includes(hit)) matches.push(hit);
     }
     return matches.find(cl => Array.isArray(cl.types) && cl.types.includes("Agency")) || matches[0] || null;
@@ -34266,7 +34262,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
     const firm = (key, label, raw) => {
       const name = String(raw || "").replace(/\s+/g, " ").trim().slice(0, 120);
       if (!name || /^setty\b/i.test(name)) return;
-      const hit = (clients || []).find(c => String((c && c.name) || "").trim().toLowerCase() === name.toLowerCase());
+      const hit = findCompanyByName(clients, name);
       add(key, label, hit ? hit.name : name, project[key], hit ? "" : "Not in the company directory: tick it only if the spelling is right.");
       const last = out[out.length - 1];
       if (!hit && last && last.key === key) last.apply = false;
@@ -36533,8 +36529,29 @@ function getCompanyCerts(c) {
 //      contact's domain already existed on a directory company.
 const COMPANY_LEGAL_SUFFIXES = /\b(llp|llc|inc|pc|pllc|dpc|corp|co|ltd|pa)\b\.?/g;
 const FREEMAIL_DOMAINS = new Set(["gmail.com","yahoo.com","outlook.com","hotmail.com","aol.com","icloud.com","msn.com"]);
+// "&" and "+" count as "and", so "Perkins&Will", "Perkins + Will" and
+// "Perkins and Will" are one firm.
 function companySquash(name) {
-  return (name || "").toLowerCase().replace(COMPANY_LEGAL_SUFFIXES, "").replace(/[^a-z0-9]/g, "");
+  return String(name || "").toLowerCase().replace(/\s*[&+]\s*/g, " and ")
+    .replace(COMPANY_LEGAL_SUFFIXES, "").replace(/[^a-z0-9]/g, "");
+}
+// Two spellings of one firm's name. Use these wherever a company name typed
+// on a project, read from an RFP or picked from a list is compared with
+// another, so a second spelling never reads as a second firm.
+function sameCompany(a, b) {
+  const x = String(a || "").trim().toLowerCase(), y = String(b || "").trim().toLowerCase();
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const sx = companySquash(x);
+  return !!sx && sx === companySquash(y);
+}
+// The directory company a name refers to: the exact spelling first, then the
+// same firm spelled another way. ok(c) narrows the candidates.
+function findCompanyByName(clients, name, ok) {
+  const n = String(name || "").trim().toLowerCase();
+  if (!n) return null;
+  const list = (clients || []).filter(c => c && c.name && (!ok || ok(c)));
+  return list.find(c => String(c.name).trim().toLowerCase() === n) || list.find(c => sameCompany(c.name, n)) || null;
 }
 function companyDomain(email) {
   const d = ((email || "").toLowerCase().split("@")[1] || "").trim();
@@ -38566,7 +38583,7 @@ function PortalSharingModal({ project, clients, driveId, onClose, onUpdateClient
   // only persists when it can find the company by name).
   const clientCompany = React.useMemo(() => {
     const cn = (project.clientName || "").trim().toLowerCase();
-    return cn ? (clients || []).find(c => (c.name || "").trim().toLowerCase() === cn) || null : null;
+    return cn ? findCompanyByName(clients, cn) : null;
   }, [clients, project.clientName]);
 
   // Flatten all contacts with emails from the clients directory.
@@ -38575,7 +38592,7 @@ function PortalSharingModal({ project, clients, driveId, onClose, onUpdateClient
     const clientName = (project.clientName || "").trim().toLowerCase();
     const proj = [], other = [];
     (clients || []).forEach(c => {
-      const isProjectClient = clientName && (c.name || "").trim().toLowerCase() === clientName;
+      const isProjectClient = clientName && sameCompany(c.name, clientName);
       (c.contacts || []).forEach(ct => {
         if (ct.email && ct.email.includes("@")) {
           const entry = { name: ct.name || ct.email, email: ct.email.trim(),
@@ -39266,7 +39283,7 @@ function AddContactModal({ companyName, clients, onUpdateClient, onSelect, onClo
   const [title, setTitle] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
-  const company = (clients || []).find(c => c.name && companyName && c.name.toLowerCase() === companyName.toLowerCase());
+  const company = findCompanyByName(clients, companyName);
   const contacts = company ? (company.contacts || []) : [];
   function save() {
     if (!name.trim()) return;
@@ -39339,7 +39356,7 @@ function POCSection({ pocList, onChange, clients, companyName, onUpdateClient })
   const [query, setQuery] = React.useState("");
   const [typeaheadOpen, setTypeaheadOpen] = React.useState(false);
   const company = React.useMemo(() =>
-    (clients || []).find(c => c.name && companyName && c.name.toLowerCase() === companyName.toLowerCase()),
+    findCompanyByName(clients, companyName),
   [clients, companyName]);
   const dirContacts = company ? (company.contacts || []) : [];
   const filtered = React.useMemo(() => rankContacts(dirContacts, query, 8), [dirContacts, query]);
@@ -39426,7 +39443,7 @@ function ContactTypeahead({ value, onChange, clients, companyName, onUpdateClien
 
   // Find the matching client company
   const company = React.useMemo(() =>
-    (clients || []).find(c => c.name && companyName && c.name.toLowerCase() === companyName.toLowerCase()),
+    findCompanyByName(clients, companyName),
   [clients, companyName]);
 
   const contacts = company ? (company.contacts || []) : [];
