@@ -251,7 +251,7 @@
         </div>
         <div style="flex:1;min-width:200px">
           <label for="plSearch">Search pursuits</label>
-          <input type="text" id="plSearch" placeholder="name / client / PM / city…" oninput="renderPipeline()">
+          <input type="text" id="plSearch" placeholder="name / client / contact / city…" oninput="renderPipeline()">
         </div>
         <span class="hint" id="plLoaded" style="margin:0 0 9px"></span>
       </div>
@@ -259,7 +259,7 @@
         <table>
           <thead><tr>
             <th scope="col">Pursuit</th><th scope="col">Client / Prime</th><th scope="col">Status</th><th scope="col">Proposal step</th><th scope="col">Proposal due</th>
-            <th scope="col" class="num">Prob.</th><th scope="col" class="num">Fee</th><th scope="col">PM</th><th scope="col">Location</th>
+            <th scope="col" class="num">Prob.</th><th scope="col" class="num">Fee</th><th scope="col">Proposal contact</th><th scope="col">Location</th>
           </tr></thead>
           <tbody id="plBody"><tr><td colspan="9" class="muted" style="padding:18px">Loading…</td></tr></tbody>
         </table>
@@ -332,6 +332,8 @@
 
 <script src="setty-auth.js"></script>
 <script src="pursuitStage.js?v=2026-12-27"></script>
+<script src="greetingName.js"></script>
+<script src="statusCheckEmail.js?v=2026-12-27"></script>
 <script>
 /* ═══════════════════════════════════════════════════════════════════════════
    CONFIG — shared with the PMS so this tool reads the same data & login
@@ -470,7 +472,9 @@ const PL_SELECT = "id," +
   "finalized:project->proposalFinalized," +
   "intakeAt:project->rfpIntake->>at,intakeApplied:project->rfpIntake->>appliedAt," +
   "intakeDismissed:project->rfpIntake->>dismissedAt,intakeType:project->rfpIntake->>requestType," +
-  "intakeBudget:project->rfpIntake->project->>constructionBudget,intakeQs:project->rfpIntake->openQuestions";
+  "intakeBudget:project->rfpIntake->project->>constructionBudget,intakeQs:project->rfpIntake->openQuestions," +
+  // The proposal contact(s) and the last status check-in (statusCheckEmail.js).
+  "pocs:project->projectContacts->proposal,statusSent:project->>statusCheckSentAt";
 // "Has the scope been written?" without loading it: an id-only query for the
 // pursuits whose scope holds a letter or digit outside the HTML tags.
 const SCOPED_MATCH = "(^|>)[^<&]*[A-Za-z0-9]";
@@ -557,6 +561,55 @@ function stepCell(p){
   return '<span class="pill step ' + cls + '"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(text) + '</span>' +
     st.flags.map(f => '<span class="flag ' + (f.kind === "red" ? "red" : "") + '">' + (f.kind === "red" ? "⚠ " : "") + esc(f.text) + '</span>').join("");
 }
+// Proposal contact(s): project.projectContacts.proposal[], the people the
+// proposal went to. Under them, on a submitted proposal, the status check-in.
+function pocsOf(p){
+  return (Array.isArray(p.pocs) ? p.pocs : []).filter(x => x && (x.name || x.email));
+}
+function shortDate(iso){
+  const [y, m, d] = String(iso || "").split("-");
+  return y && m && d ? m + "/" + d + "/" + y : "";
+}
+function contactCell(p){
+  const pocs = pocsOf(p);
+  const names = pocs.map(x => {
+    const label = esc(x.name || x.email);
+    return x.email ? '<span title="' + esc(x.email) + '">' + label + '</span>' : label;
+  }).join(", ") || '<span class="muted">—</span>';
+  if (p.status !== "Proposal Submitted") return names;
+  const sent = shortDate(p.statusSent);
+  const tip = sent ? "Status check-in opened " + sent + ". Click to send another."
+    : pocs.length ? "Email " + pocs.map(x => x.name || x.email).join(", ") + " to check on award status"
+    : "Open a status check-in. No proposal contact listed, so you'll add the address in Outlook.";
+  return names +
+    '<div style="margin-top:5px"><button type="button" class="ghost sm" title="' + esc(tip) + '" onclick="emailStatusCheck(\'' + esc(p.id) + '\')">' +
+      (sent ? "✓ Status" : "✉ Status") + '</button>' +
+    (sent ? '<span class="flag" style="color:var(--ok-ink);white-space:nowrap">Status sent on ' + sent + '</span>' : '') +
+    (p.statusErr ? '<span class="flag red">' + esc(p.statusErr) + '</span>' : '') + '</div>';
+}
+// "✉ Status": opens the check-in as a draft in the person's mail program
+// (mailto:, nothing is sent from here), then records the day on the project,
+// the same field the PMS pipeline board writes. The stamp says a draft was
+// OPENED: mailto: cannot tell us whether it went out.
+async function emailStatusCheck(id){
+  const p = PIPELINE.find(x => x.id === id);
+  if (!p) return;
+  window.location.href = buildStatusCheckMailto({
+    name: p.name, projectNumber: p.pnum, proposalDueDate: p.due,
+    projectContacts: { proposal: pocsOf(p) },
+  });
+  try {
+    const day = await sb("POST", "/rest/v1/rpc/pms_mark_status_check", { p_project_id: id });
+    p.statusSent = typeof day === "string" && day ? day : new Date().toISOString().slice(0, 10);
+    p.statusErr = "";
+    log("Status check-in opened for " + (p.name || id) + ".", "ok");
+  } catch (e) {
+    p.statusErr = "The draft opened, but the PMS did not record it: " + String(e.message || e).slice(0, 160);
+    log("Status check-in not recorded for " + (p.name || id) + ": " + e.message, "err");
+    window.settyReportError?.(e, "marketing status check-in not recorded");
+  }
+  renderPipeline();
+}
 function dueCell(p){
   if (!p.due) return '<span class="muted">—</span>';
   const d = new Date(p.due + "T00:00:00");
@@ -582,7 +635,8 @@ function renderPipeline(){
   if (step === "red") rows = rows.filter(p => p.stage.flags.some(f => f.kind === "red"));
   else if (step) rows = rows.filter(p => p.stage.key === step);
   if (q) rows = rows.filter(p =>
-    ((p.name||"")+" "+(p.client||"")+" "+(p.prime||"")+" "+(p.pm||"")+" "+(p.city||"")+" "+(p.pnum||"")).toLowerCase().includes(q));
+    ((p.name||"")+" "+(p.client||"")+" "+(p.prime||"")+" "+(p.pm||"")+" "+(p.city||"")+" "+(p.pnum||"")+" "+
+     pocsOf(p).map(x => (x.name||"")+" "+(x.email||"")).join(" ")).toLowerCase().includes(q));
 
   rows.sort((a,b) => {
     if (sort === "fee")    return (feeOf(b)||0) - (feeOf(a)||0);
@@ -601,7 +655,7 @@ function renderPipeline(){
       <td>${dueCell(p)}</td>
       <td class="num">${probOf(p)}%</td>
       <td class="num">${feeOf(p) ? fmtMoney.format(feeOf(p)) : '<span class="muted">—</span>'}</td>
-      <td>${esc(p.pm) || '<span class="muted">—</span>'}</td>
+      <td>${contactCell(p)}</td>
       <td>${esc([p.city, p.state].filter(Boolean).join(", ")) || '<span class="muted">—</span>'}</td>
     </tr>`).join("") ||
     '<tr><td colspan="9" class="muted" style="padding:18px">No pursuits match.</td></tr>';

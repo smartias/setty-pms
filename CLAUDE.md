@@ -701,6 +701,14 @@ browser (PMS pages) or from the connector (app permissions).
   and the `?v=` together). It stores nothing and must never select
   `scopeContent` (up to 240 KB a pursuit): "has a scope" is a second, id-only
   query. Its red flag is `intakeRedFlags`' rule; the test compares the two.
+  The same table shows the proposal contact (not the PM) and, on a submitted
+  proposal, the PMS pipeline board's "Status" check-in: `statusCheckEmail.js`
+  is a copy of `buildStatusCheckEmail` / `buildStatusCheckMailto` in
+  `SettyPMS.html` (`statusCheckEmail.test.mjs` fails if they differ; change
+  both, and bump `STATUS_CHECK_EMAIL_VERSION` with the `?v=`). A press records
+  `project.statusCheckSentAt` through `pms_mark_status_check` (migration
+  20261227120000, SECURITY INVOKER so the table's own edit rule applies).
+  The page has a light theme like `Newsletter.html` (`pms-theme`).
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are
