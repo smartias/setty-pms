@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   cleanIntake, stageIntake, intakePending, intakeApplied, intakeFactCount, buildIntakePrompt, intakeFieldRules,
-  INTAKE_LIMITS, INTAKE_DISCIPLINES, INTAKE_FEE_TYPES, PROPOSAL_INTAKE_VERSION,
+  INTAKE_LIMITS, INTAKE_DISCIPLINES, INTAKE_FEE_TYPES, PROPOSAL_INTAKE_VERSION, intakeRedFlags,
 } from "./proposalIntake.js";
 
 const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
@@ -145,4 +145,39 @@ test("the tick list: firms, phases and people are offered with the guards", () =
   const nameKey = new Function(src[0] + "; return nameKey;")();
   assert.equal(nameKey("Rhoads, Mark"), nameKey("Mark Rhoads"));
   assert.notEqual(nameKey("Mark Rhoads"), nameKey("Mary Rhoads"));
+});
+
+test("a request with no construction budget is a red flag until the record has a cost", () => {
+  const read = { project: { constructionBudget: null } };
+  const flags = intakeRedFlags(read, {});
+  assert.equal(flags.length, 1);
+  assert.equal(flags[0].key, "no-construction-budget");
+  assert.match(flags[0].text, /No construction budget in the request/);
+  // A cost in the read, or one a person entered on the record, clears it.
+  assert.deepEqual(intakeRedFlags({ project: { constructionBudget: 9500000 } }, {}), []);
+  assert.deepEqual(intakeRedFlags(read, { manualConstructionCost: 4000000 }), []);
+  // No read, no flag: nothing is known about the request yet.
+  assert.deepEqual(intakeRedFlags(null, {}), []);
+  assert.equal(intakeRedFlags({}, null).length, 1);
+});
+
+test("the prompt tells Claude to raise a missing budget, not to estimate one", () => {
+  const rules = intakeFieldRules({}).join("\n");
+  assert.match(rules, /no construction cost or budget is stated, that is a red flag/);
+  assert.match(rules, /"What is the construction budget\?" the FIRST open question/);
+  assert.match(rules, /Never estimate/);
+});
+
+test("the request read is shown in the panel and after award, read-only", () => {
+  const lf = page.replace(/\r\n/g, "\n");
+  const block = (name) => { const m = lf.match(new RegExp("\\nfunction " + name + "\\([\\s\\S]*?\\n\\}\\n")); assert.ok(m, name + " not found"); return m[0]; };
+  const flags = block("RequestReadFlags"), details = block("RequestReadDetails");
+  assert.ok(flags.includes("PI.intakeRedFlags(project.rfpIntake, project)"));
+  for (const b of [flags, details]) assert.ok(!/onChange|onUpdate|saveProject|onClick/.test(b), "the request read must not write");
+  const ref = block("ScopeReference"), panel = block("ProposalIntakePanel");
+  for (const b of [ref, panel]) {
+    assert.ok(b.includes("<RequestReadFlags project={project} />"));
+    assert.ok(b.includes("<RequestReadDetails intake="));
+  }
+  assert.ok(ref.includes("From the request"));
 });

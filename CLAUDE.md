@@ -675,6 +675,12 @@ browser (PMS pages) or from the connector (app permissions).
   prompt live in `proposalIntake.js` (`proposalIntake.test.mjs`); the connector
   runs a byte-identical copy (`proposalIntakeDrift.test.mjs`). Bump
   `PROPOSAL_INTAKE_VERSION` and the `?v=` in `SettyPMS.html` together.
+  The read stays on the record after award: `ScopeReference` shows it under
+  "From the request" (`RequestReadFlags`, `RequestReadDetails`, both read-only
+  and shared with the step 1 panel). A request that states no construction
+  budget is a red flag (`intakeRedFlags`), shown in both places until the
+  record carries a construction cost; the prompt tells Claude to make it the
+  first open question, never to estimate one.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are
