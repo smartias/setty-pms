@@ -115,17 +115,21 @@ response wording on any contested RFI or rejected submittal.
      substitution, cost or scope wording, a field conflict, a late
      resubmission). Spend the depth there. With no signals a routine depth is
      right unless the documents show otherwise. Pass **`risk {level, why}`**
-     in `save_ca_review` on every full review: **high** (red) for life safety, a moderate or large cost that comes
-     from our own error, any large cost or a delay to the job; **medium**
-     (orange) for some cost or a potential issue that is not our error (an
-     ordinary cost or scope exposure, an agency comment, a deviation, a
-     submittal going back as Rejected or Revise and Resubmit); **caution**
-     (yellow) for minor coordination items or comments; **low** (green) when it
-     is routine. An ordinary cost is medium, and so is a SMALL cost from our own
-     error (orange in the PMS); several small costs do
+     in `save_ca_review` on every full review. Six levels: **critical** (red)
+     only where Setty may carry the liability: a large cost, or a life-safety
+     problem, that comes from an error or omission in our own documents;
+     **high** (orange) for a large cost that is not our error, a moderate cost
+     that is, or a delay to the job; **elevated** (yellow) for a life-safety
+     issue that is not our error, a moderate cost, a code or owner (agency)
+     issue, or a submittal going back as Rejected; **medium** (blue, shown as
+     Moderate) for two or more small costs, or a small cost from our own
+     error; **caution** (teal, shown as Minor items) for one small cost,
+     coordination comments, or a Revise and Resubmit for the contractor's
+     reasons; **low** (green) when it is routine. An ordinary cost is medium
+     at most; several small costs do
      not add up to high: if most of your reviews come out
      high, the level tells the reviewer nothing. On every **cost** red flag
-     say two things: **`designError`** (true when the cost comes from an
+     say two things (and `designError` on every **life-safety** flag too): **`designError`** (true when the cost comes from an
      error, omission or conflict in Setty's own documents; false when it comes
      from the contractor, the owner or a field condition) and **`costSize`**
      (small: a device or a few hours; moderate: one piece of equipment, a

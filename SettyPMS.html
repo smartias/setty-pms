@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v334-risk-four-colours";
+    window.__appVersion = "2026-12-27-pms-v335-risk-six-levels";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12563,12 +12563,16 @@ function caWhoName() {
 // The risk level a Claude review saved on the item (the connector's caRisk.ts:
 // a floor set by the review's red flags, which the review may raise). Reviews
 // saved before 2026-12-24 have none and show nothing.
-// The user's four colours (2026-12-27). "medium" is the stored name of the
-// orange level, so reviews saved before the yellow one existed still show.
+// Six levels (the user, late 2026-12-27): red is for the most severe only.
+// "high", "medium", "caution" and "low" are stored names from the earlier
+// four levels, so older reviews still show. `loud` levels get a filled chip
+// and a banner; only `top` (critical) tints a whole list row.
 const CA_RISK_STYLE = {
-  high: { label: "High risk", color: "var(--c-e5534b)" },      // red: a larger cost, a delay, life safety
-  medium: { label: "Moderate risk", color: "#f97316" },         // orange: some cost or a potential issue
-  caution: { label: "Minor items", color: "#ca8a04" },          // yellow: minor coordination items or comments
+  critical: { label: "Critical", color: "var(--c-e5534b)", loud: true, top: true }, // red: a large cost or life-safety problem from our own error
+  high: { label: "High risk", color: "#f97316", loud: true },   // orange: a large cost not ours, a moderate one that is, a delay
+  elevated: { label: "Elevated", color: "#ca8a04" },            // yellow: life safety not our error, a moderate cost, code or owner issue, Rejected
+  medium: { label: "Moderate", color: "#3b82f6" },              // blue: several small costs, a small cost from our error
+  caution: { label: "Minor items", color: "#14b8a6" },          // teal: one small cost, comments, Revise and Resubmit
   low: { label: "Routine", color: "var(--c-3fb950)" },          // green: sign off after a double check
 };
 function caRiskOf(ai) {
@@ -12576,42 +12580,42 @@ function caRiskOf(ai) {
   if (!r || !CA_RISK_STYLE[r.level]) return null;
   return { level: r.level, reasons: (Array.isArray(r.reasons) ? r.reasons : []).map(x => String(x || "")).filter(Boolean), ...CA_RISK_STYLE[r.level] };
 }
-// The list rows and the review panel show all four colours.
-// High is made to stand out (a larger, heavier, filled red chip with a warning
-// sign): it is the one level a person must not miss. It never hides or moves
+// The list rows and the review panel show every level.
+// Critical and high are made to stand out (a larger, heavier, filled chip with
+// a warning sign): the levels a person must not miss. It never hides or moves
 // an item.
 function CaRiskChip({ ai, quiet }) {
   const r = caRiskOf(ai);
   if (!r) return null;
-  const high = r.level === "high";
+  const high = !!r.loud;
   return (
     <span title={r.label + (r.reasons.length ? ": " + r.reasons.join("; ") : "")}
       style={{ marginLeft: quiet ? 6 : 0, fontSize: high ? 11.5 : 10, fontWeight: high ? 800 : 700, textTransform: "uppercase", letterSpacing: ".04em", padding: high ? "2px 9px" : "1px 6px", borderRadius: 999,
         border: "1px solid " + r.color, color: high ? "#fff" : r.color, background: high ? r.color : "transparent", verticalAlign: "middle", whiteSpace: "nowrap" }}>{high ? "⚠ " : ""}{r.label}</span>
   );
 }
-// A HIGH-risk item that is still open gets its whole list row tinted red with
+// A CRITICAL item that is still open gets its whole list row tinted red with
 // a red left edge (the user, 2026-12-27: it must be seen when scanning the
-// list). null for anything else, so medium, low and closed items look as they
+// list). null for anything else, so the other levels and closed items look as they
 // did. Styling only: it never hides or moves a row.
 function caRiskRow(item, isRFI) {
   const r = caRiskOf(item && item.aiReview);
-  if (!r || r.level !== "high" || !caIsOpenStatus(isRFI, item.status)) return null;
+  if (!r || !r.top || !caIsOpenStatus(isRFI, item.status)) return null;
   return { background: "rgba(229,83,75,.16)", edge: "inset 5px 0 0 " + r.color, title: "⚠ " + r.label + (r.reasons.length ? ": " + r.reasons.join("; ") : "") + ". Click to open" };
 }
-// The reasons under the review's heading. High gets a red banner across the
-// panel; the other three stay a quiet line in their own colour.
+// The reasons under the review's heading. Critical and high get a banner
+// across the panel in their colour; the others stay a quiet line.
 function CaRiskReasons({ ai }) {
   const r = caRiskOf(ai);
   if (!r || !r.reasons.length) return null;
-  if (r.level !== "high") return (
+  if (!r.loud) return (
     <div style={{ fontSize: 11.5, color: P.textMuted, marginBottom: 10 }}>
       <strong style={{ color: r.color }}>{r.label}</strong>: {r.reasons.join("; ")}.
     </div>
   );
   return (
-    <div role="alert" style={{ marginBottom: 12, padding: "9px 12px", borderRadius: 6, border: "1px solid " + r.color, borderLeft: "5px solid " + r.color, background: P.redDim }}>
-      <div style={{ fontSize: 13, fontWeight: 800, color: r.color, textTransform: "uppercase", letterSpacing: ".04em" }}>⚠ High risk: read this one hard before it goes out</div>
+    <div role="alert" style={{ marginBottom: 12, padding: "9px 12px", borderRadius: 6, border: "1px solid " + r.color, borderLeft: "5px solid " + r.color, background: "color-mix(in srgb, " + r.color + " 12%, transparent)" }}>
+      <div style={{ fontSize: 13, fontWeight: 800, color: r.color, textTransform: "uppercase", letterSpacing: ".04em" }}>⚠ {r.label}: read this one hard before it goes out</div>
       <ul style={{ margin: "5px 0 0", paddingLeft: 18, fontSize: 12.5, fontWeight: 600, color: P.text }}>
         {r.reasons.map((x, i) => <li key={i}>{x}</li>)}
       </ul>
@@ -12632,7 +12636,7 @@ function AiReviewMark({ item }) {
       <span title={title} role="img" aria-label={st.state === "ready" ? "Claude review pending" : "Waiting for Claude review"}
         style={{ marginLeft: 6, fontSize: 11, verticalAlign: "middle" }}>{st.state === "ready" ? "🤖" : "⏳"}</span>
       {/* A high-risk chip stays while the review is being re-run, so a tinted row always says why. */}
-      {(st.state === "ready" || (caRiskOf(item && item.aiReview) || {}).level === "high") && <CaRiskChip ai={item && item.aiReview} quiet />}
+      {(st.state === "ready" || (caRiskOf(item && item.aiReview) || {}).loud) && <CaRiskChip ai={item && item.aiReview} quiet />}
     </>
   );
 }
@@ -15183,7 +15187,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
 
         {/* Claude review — accept/dismiss suggestion from the submittal-rfi-review skill */}
         {ai && (
-          <div style={{ gridColumn: "1 / -1", marginTop: 4, border: (caRiskOf(ai) && caRiskOf(ai).level === "high" ? "2px solid " + caRiskOf(ai).color : "1px solid " + P.accent), borderRadius: 10, background: P.bg, padding: "14px 16px" }}>
+          <div style={{ gridColumn: "1 / -1", marginTop: 4, border: (caRiskOf(ai) && caRiskOf(ai).loud ? "2px solid " + caRiskOf(ai).color : "1px solid " + P.accent), borderRadius: 10, background: P.bg, padding: "14px 16px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" }}>
               <span style={{ fontWeight: 700, fontSize: 13 }}>🤖 Claude review</span>
               <CaRiskChip ai={ai} />
