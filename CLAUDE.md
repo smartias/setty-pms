@@ -745,6 +745,13 @@ browser (PMS pages) or from the connector (app permissions).
   prime" (`pursuitClosedForAward`); nothing closes without the press. That
   reason is not a loss: `pursuitWonElsewhere` keeps its fee out of "Fee value
   lost".
+- Company names: compare them with `sameCompany` / `findCompanyByName`
+  (SettyPMS.html), never letter for letter. "&" and "+" read as "and", and
+  punctuation and legal suffixes are ignored. A directory company can carry
+  `legalName` and `aka` (a list, e.g. "SCA"); `companyOtherNames` returns
+  both, the directory form edits them, and the directory search, the company
+  typeahead and the New Project firm list search them. A project stores the
+  directory name, not the AKA.
 - Clause library = `pms_proposal_clauses` (Supabase). UPDATEs auto-archive
   and bump `version` via trigger; the Admin Console PATCHes rows directly,
   so targeted SQL edits are equivalent. Per-phase deliverables clauses are

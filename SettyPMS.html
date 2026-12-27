@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v330-company-name-matching";
+    window.__appVersion = "2026-12-27-pms-v331-company-aka";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3597,13 +3597,16 @@ function NewProjectModal({ onClose, onCreate, clients = [], existingProjects = [
   const firmOptions = React.useMemo(() => {
     const names = Array.from(new Set(clients.map(c => (c.name || "").trim()).filter(Boolean))).sort();
     if (!names.includes("Setty")) names.unshift("Setty");
-    return names;
+    // The other names go in the option's label, so typing "SCA" lists the
+    // School Construction Authority and picking it fills in the real name.
+    const others = new Map(clients.map(c => [(c.name || "").trim(), typeof companyOtherNames === "function" ? companyOtherNames(c) : []]));
+    return names.map(n => ({ name: n, label: (others.get(n) || []).length ? n + " (" + others.get(n).join(", ") + ")" : "" }));
   }, [clients]);
 
   return (
     <Modal title="New Project" onClose={onClose}>
       <datalist id="newProjectFirmOptions">
-        {firmOptions.map(n => <option key={n} value={n} />)}
+        {firmOptions.map(o => o.label ? <option key={o.name} value={o.name} label={o.label} /> : <option key={o.name} value={o.name} />)}
       </datalist>
 
       <div style={fieldStyle}>
@@ -36551,7 +36554,49 @@ function findCompanyByName(clients, name, ok) {
   const n = String(name || "").trim().toLowerCase();
   if (!n) return null;
   const list = (clients || []).filter(c => c && c.name && (!ok || ok(c)));
-  return list.find(c => String(c.name).trim().toLowerCase() === n) || list.find(c => sameCompany(c.name, n)) || null;
+  return list.find(c => String(c.name).trim().toLowerCase() === n) || list.find(c => sameCompany(c.name, n))
+    || list.find(c => companyOtherNames(c).some(a => sameCompany(a, n))) || null;
+}
+// A company's other names: its legal name (company.legalName) and what people
+// call it (company.aka, e.g. "SCA" for the School Construction Authority).
+// Typing any of them finds the company; the directory name is what is stored
+// on a project.
+function companyOtherNames(c) {
+  const out = [];
+  const add = v => { const t = String(v || "").trim(); if (t && !sameCompany(t, c && c.name) && !out.some(x => x.toLowerCase() === t.toLowerCase())) out.push(t); };
+  if (c) { add(c.legalName); (Array.isArray(c.aka) ? c.aka : []).forEach(add); }
+  return out;
+}
+// The small line under a company's name: "Legal name: … · Also known as: …".
+function companyOtherNamesLine(c) {
+  const all = companyOtherNames(c);
+  const legal = String((c && c.legalName) || "").trim();
+  const hasLegal = !!legal && all.includes(legal);
+  const aka = all.filter(a => a !== legal);
+  return [hasLegal ? "Legal name: " + legal : "", aka.length ? "Also known as: " + aka.join(", ") : ""].filter(Boolean).join(" · ");
+}
+// "SCA, NYC SCA" typed in the form -> ["SCA", "NYC SCA"].
+function parseAkaInput(text) {
+  const out = [];
+  String(text || "").split(/[,;\n]/).forEach(v => { const t = v.replace(/\s+/g, " ").trim(); if (t && !out.some(x => x.toLowerCase() === t.toLowerCase())) out.push(t.slice(0, 120)); });
+  return out.slice(0, 20);
+}
+// How well a typed query matches a company: 3 = the name or another name
+// exactly, 2 = one of them starts with it, 1 = one contains it, 0 = no match.
+function companyQueryRank(c, query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q || !c) return 0;
+  const names = [c.name].concat(companyOtherNames(c)).map(v => String(v || "").toLowerCase()).filter(Boolean);
+  if (names.some(v => v === q)) return 3;
+  if (names.some(v => v.startsWith(q))) return 2;
+  return names.some(v => v.includes(q)) ? 1 : 0;
+}
+// The other name a query matched, when it did not match the name itself, so a
+// pick list can say why "SCA" brought up the School Construction Authority.
+function companyMatchedAlias(c, query) {
+  const q = String(query || "").trim().toLowerCase();
+  if (!q || !c || String(c.name || "").toLowerCase().includes(q)) return "";
+  return companyOtherNames(c).find(a => a.toLowerCase().includes(q)) || "";
 }
 function companyDomain(email) {
   const d = ((email || "").toLowerCase().split("@")[1] || "").trim();
@@ -36568,7 +36613,7 @@ function findDuplicateCompanies({ name, contacts }, existing, excludeId) {
   for (const c of (existing || [])) {
     if (!c || c.id === excludeId) continue;
     const cs = companySquash(c.name);
-    if (squashed && cs && cs === squashed) {
+    if (squashed && ((cs && cs === squashed) || companyOtherNames(c).some(a => companySquash(a) === squashed))) {
       out.push({ company: c, reason: "same name", hard: true });
       continue;
     }
@@ -36773,6 +36818,7 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
     if (!search) return true;
     const q = search.toLowerCase();
     if (c.name.toLowerCase().includes(q)) return true;
+    if (companyOtherNames(c).some(a => a.toLowerCase().includes(q))) return true;
     if ((c.contacts||[]).some(ct => ct.name.toLowerCase().includes(q) || ct.email.toLowerCase().includes(q))) return true;
     if (getCompanyTypes(c).some(t => t.toLowerCase().includes(q))) return true;
     if (getCompanyCerts(c).some(t => t.toLowerCase().includes(q))) return true;
@@ -36822,6 +36868,16 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
             <Field label="Company Name">
               <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })}
                 placeholder="e.g. Acme Construction" style={{ width: "100%" }} autoFocus />
+            </Field>
+            <Field label="Legal Name">
+              <input value={form.legalName || ""} onChange={e => setForm({ ...form, legalName: e.target.value })}
+                placeholder="The full registered name, if different" style={{ width: "100%" }} />
+            </Field>
+            <Field label="Also Known As">
+              <input defaultValue={(Array.isArray(form.aka) ? form.aka : []).join(", ")} key={"aka-" + (form.id || "")}
+                onChange={e => setForm({ ...form, aka: parseAkaInput(e.target.value) })}
+                placeholder="e.g. SCA, NYC SCA" style={{ width: "100%" }} />
+              <div style={{ fontSize: 11, color: P.textDim, marginTop: 6 }}>Initials and other names people type, separated by commas. Typing one in a company box brings up this company.</div>
             </Field>
             <Field label="Type">
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -37035,7 +37091,12 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
               const primary = activeContacts[0] || contacts[0];
               return (
                 <tr key={c.id} style={{ cursor: "pointer" }} onClick={() => startEdit(c)}>
-                  <td style={{ fontWeight: 600 }}>{c.name}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    {c.name}
+                    {companyOtherNamesLine(c) && (
+                      <div style={{ fontWeight: 400, fontSize: 11, color: P.textDim, marginTop: 2 }}>{companyOtherNamesLine(c)}</div>
+                    )}
+                  </td>
                   <td onClick={e => e.stopPropagation()}>
                     {(() => {
                       const { average, count, myVote } = ratingAgg(c);
@@ -39556,8 +39617,13 @@ function CompanyTypeahead({ value, onChange, clients, filter, placeholder, onAdd
     // Discipline-based global types (Architect, MEPFP Engineer, etc.) don't
     // map cleanly to Client vs. Prime — any firm could play either role on a
     // given project — so the typeahead is no longer type-gated.
+    // A name or another name (legal name, AKA) that matches comes first, best
+    // match on top, so typing "SCA" brings up the School Construction Authority.
     return (clients || [])
-      .filter(c => !q || c.name.toLowerCase().includes(q) || (c.contacts||[]).some(ct => ct.name.toLowerCase().includes(q)))
+      .map(c => ({ c, r: !q ? 1 : companyQueryRank(c, q) || ((c.contacts||[]).some(ct => (ct.name || "").toLowerCase().includes(q)) ? 0.5 : 0) }))
+      .filter(x => x.r > 0)
+      .sort((a, b) => b.r - a.r)
+      .map(x => x.c)
       .slice(0, 8);
   }, [clients, value, filter]);
 
@@ -39599,6 +39665,9 @@ function CompanyTypeahead({ value, onChange, clients, filter, placeholder, onAdd
               onMouseOver={e => e.currentTarget.style.background = P.accentDim}
               onMouseOut={e => e.currentTarget.style.background = "transparent"}>
               <span style={{ display: "block", fontWeight: 600, fontSize: 13 }}>{c.name}</span>
+              {companyMatchedAlias(c, value) && (
+                <span style={{ display: "block", fontSize: 11, color: P.accentLight }}>also known as {companyMatchedAlias(c, value)}</span>
+              )}
               {(c.contacts||[]).length > 0 && (
                 <span style={{ display: "block", fontSize: 11, color: P.textDim }}>
                   {c.contacts[0].name || ""}{c.contacts[0].name && c.contacts[0].title ? " · " + c.contacts[0].title : ""}
