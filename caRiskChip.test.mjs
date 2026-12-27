@@ -55,8 +55,10 @@ test("an open high-risk item tints its whole list row; nothing else does", () =>
   assert.equal(caRiskRow({ ...high, status: "Closed" }, true), null, "a closed item is not tinted");
   assert.equal(caRiskRow({ status: "Open", aiReview: { risk: { level: "medium" } } }, true), null);
   assert.equal(caRiskRow({ status: "Open" }, false), null);
-  assert.equal((pms.match(/background: caRiskRow\((r, true|s, false)\) \? /g) || []).length, 2, "the RFI and the submittal list both use it");
-  assert.equal((pms.match(/boxShadow: caRiskRow\(/g) || []).length, 2);
+  // withFresh: a review that arrives while the list is open tints its row at once.
+  assert.equal((pms.match(/background: caRiskRow\(withFresh\((r\), true|s\), false)\) \? /g) || []).length, 2, "the RFI and the submittal list both use it");
+  assert.equal((pms.match(/boxShadow: caRiskRow\(withFresh\(/g) || []).length, 2);
+  assert.doesNotMatch(pms, /caRiskRow\([rs], /, "never the stored item without the fresh review");
 });
 
 test("the Tracker's list tints an open high-risk row too", () => {
