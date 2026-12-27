@@ -57,6 +57,14 @@
   .pill.due{background:rgba(217,119,6,.18);color:#FBBF24}
   .pill.submitted{background:rgba(37,99,235,.18);color:#93C5FD}
   .pill.lost{background:rgba(220,38,38,.18);color:#F87171}
+  .pill.step{background:rgba(124,58,237,.18);color:#C4B5FD}
+  .pill.step.done{background:rgba(22,163,74,.18);color:#4ADE80}
+  .pill.step.check{background:rgba(22,163,74,.25);color:#4ADE80;border:1px solid #4ADE80}
+  .pill.step.closed{background:rgba(100,116,139,.25);color:#94A3B8}
+  .flag{display:block;font-size:11px;margin-top:3px;color:var(--muted)}
+  .flag.red{color:#F87171;font-weight:600}
+  .steps-key{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted);margin:0 0 12px}
+  .steps-key b{color:var(--ink);font-weight:600}
   .pill.cancelled{background:rgba(100,116,139,.25);color:#94A3B8}
   .pill.type{background:rgba(124,58,237,.18);color:#C4B5FD}
   .pill.cert{background:rgba(22,163,74,.18);color:#4ADE80}
@@ -142,6 +150,16 @@
         <div class="stat money"><div class="n" id="stTotal">—</div><div class="l">Pipeline value</div></div>
         <div class="stat money"><div class="n" id="stWeighted">—</div><div class="l">Weighted (× prob.)</div></div>
         <div class="stat"><div class="n" id="stSoon">—</div><div class="l">Due in 14 days</div></div>
+        <div class="stat"><div class="n" id="stCheck">—</div><div class="l">Reads to check</div></div>
+        <div class="stat"><div class="n" id="stFlags">—</div><div class="l">Red flags</div></div>
+      </div>
+      <div class="steps-key" aria-label="Proposal steps">
+        <span>Proposal steps:</span>
+        <span><b>1</b> Set up from the request</span><span aria-hidden="true">›</span>
+        <span><b>2</b> Scope</span><span aria-hidden="true">›</span>
+        <span><b>3</b> Fee</span><span aria-hidden="true">›</span>
+        <span><b>4</b> Finalize</span><span aria-hidden="true">›</span>
+        <span><b>5</b> Send</span>
       </div>
       <div class="row" style="align-items:flex-end;margin-bottom:12px">
         <div style="max-width:220px">
@@ -152,6 +170,20 @@
             <option value="Proposal Submitted">Proposal Submitted only</option>
             <option value="past">Past (Lost / Cancelled)</option>
             <option value="all">Everything</option>
+          </select>
+        </div>
+        <div style="max-width:220px">
+          <label for="plStep">Proposal step</label>
+          <select id="plStep" onchange="renderPipeline()">
+            <option value="">Any step</option>
+            <option value="setup">1 · Set up from the request</option>
+            <option value="check">1 · Check Claude's read</option>
+            <option value="scope">2 · Scope</option>
+            <option value="fee">3 · Fee</option>
+            <option value="finalize">4 · Finalize</option>
+            <option value="send">5 · Send</option>
+            <option value="sent">Submitted</option>
+            <option value="red">Red flags only</option>
           </select>
         </div>
         <div style="max-width:220px">
@@ -172,12 +204,13 @@
       <div class="scroll">
         <table>
           <thead><tr>
-            <th scope="col">Pursuit</th><th scope="col">Client / Prime</th><th scope="col">Status</th><th scope="col">Proposal due</th>
+            <th scope="col">Pursuit</th><th scope="col">Client / Prime</th><th scope="col">Status</th><th scope="col">Proposal step</th><th scope="col">Proposal due</th>
             <th scope="col" class="num">Prob.</th><th scope="col" class="num">Fee</th><th scope="col">PM</th><th scope="col">Location</th>
           </tr></thead>
-          <tbody id="plBody"><tr><td colspan="8" class="muted" style="padding:18px">Loading…</td></tr></tbody>
+          <tbody id="plBody"><tr><td colspan="9" class="muted" style="padding:18px">Loading…</td></tr></tbody>
         </table>
       </div>
+      <div class="hint">Proposal step = where the pursuit stands in the PMS's five steps. In step 1 the request email and its attachments are saved to the project, Claude reads them, and a person ticks the facts onto the record; "Check Claude's read" means a read is waiting for that. A red flag is a request that states no construction budget, until the record carries a construction cost. "Fee not asked for yet" is a qualifications-only request.</div>
       <div class="hint">Fee = the proposed Setty fee on each pursuit (locked fee where finalized, otherwise the manual figure). Blank = not yet priced.</div>
     </div>
 
@@ -244,6 +277,7 @@
 <div id="log" role="log" aria-live="polite"></div>
 
 <script src="setty-auth.js"></script>
+<script src="pursuitStage.js?v=2026-12-27"></script>
 <script>
 /* ═══════════════════════════════════════════════════════════════════════════
    CONFIG — shared with the PMS so this tool reads the same data & login
@@ -376,13 +410,27 @@ const PL_SELECT = "id," +
   "manualFee:project->>manualSettyFee,feeType:project->>feeType," +
   "client:project->>clientName,prime:project->>prime,pm:project->>projectManager," +
   "city:project->>projectCity,state:project->>projectState,pnum:project->>projectNumber," +
-  "archived:project->>archived";
+  "archived:project->>archived," +
+  // Proposal steps (pursuitStage.js). Small fields only: never the scope text.
+  "feeAsked:project->>proposalFeeRequested,cost:project->>manualConstructionCost," +
+  "finalized:project->proposalFinalized," +
+  "intakeAt:project->rfpIntake->>at,intakeApplied:project->rfpIntake->>appliedAt," +
+  "intakeDismissed:project->rfpIntake->>dismissedAt,intakeType:project->rfpIntake->>requestType," +
+  "intakeBudget:project->rfpIntake->project->>constructionBudget,intakeQs:project->rfpIntake->openQuestions";
+// "Has the scope been written?" without loading it: an id-only query for the
+// pursuits whose scope holds a letter or digit outside the HTML tags.
+const SCOPED_MATCH = "(^|>)[^<&]*[A-Za-z0-9]";
 
 async function loadPipeline(){
   const statuses = PIPELINE_ACTIVE.concat(PIPELINE_PAST).map(s => '"' + s + '"').join(",");
   PIPELINE = await sbAll("/rest/v1/pms_projects?select=" + PL_SELECT +
     "&project->>status=in.(" + encodeURIComponent(statuses) + ")");
+  const scoped = await sbAll("/rest/v1/pms_projects?select=id" +
+    "&project->>status=in.(" + encodeURIComponent(statuses) + ")" +
+    "&project->>scopeContent=match." + encodeURIComponent(SCOPED_MATCH));
+  const scopedIds = new Set(scoped.map(r => r.id));
   PIPELINE = PIPELINE.filter(p => p.archived !== "true");
+  PIPELINE.forEach(p => { p.scoped = scopedIds.has(p.id); p.stage = pursuitStage(p); });
   document.getElementById("plLoaded").textContent = PIPELINE.length + " pursuits · " + new Date().toLocaleTimeString();
 }
 
@@ -398,7 +446,7 @@ async function loadFirms(){
 
 async function loadEverything(){
   document.getElementById("plBody").innerHTML =
-    '<tr><td colspan="8" class="muted" style="padding:18px">Loading…</td></tr>';
+    '<tr><td colspan="9" class="muted" style="padding:18px">Loading…</td></tr>';
   document.getElementById("dirList").innerHTML =
     '<div class="muted" style="padding:18px">Loading…</div>';
   try {
@@ -421,7 +469,7 @@ function showLoadError(msg){
       '<div class="late" style="margin-bottom:10px">Couldn\'t load data — ' + esc(msg) + '.</div>' +
       '<button class="sm" onclick="loadEverything()">↻ Retry</button>' +
     '</div>';
-  document.getElementById("plBody").innerHTML = '<tr><td colspan="8">' + block + '</td></tr>';
+  document.getElementById("plBody").innerHTML = '<tr><td colspan="9">' + block + '</td></tr>';
   document.getElementById("dirList").innerHTML = block;
 }
 
@@ -444,6 +492,17 @@ function statusPill(s){
             : s === "Lost" ? "lost" : "cancelled";
   return '<span class="pill ' + cls + '">' + esc(s) + '</span>';
 }
+// The Proposal step cell: the step as a pill, then one line per flag.
+function stepCell(p){
+  const st = p.stage || pursuitStage(p);
+  const cls = st.key === "sent" ? "done" : st.key === "check" ? "check" : st.key === "closed" ? "closed" : "";
+  const text = st.key === "sent" || st.key === "closed" ? st.label : st.n + " · " + st.label;
+  const tip = st.key === "check" ? "Claude has read the request. Open the pursuit, go to Proposal, step 1, tick the facts and press Apply."
+    : st.key === "setup" ? "Save the request email and its attachments to the project, then have Claude read them (Proposal, step 1)."
+    : "";
+  return '<span class="pill step ' + cls + '"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(text) + '</span>' +
+    st.flags.map(f => '<span class="flag ' + (f.kind === "red" ? "red" : "") + '">' + (f.kind === "red" ? "⚠ " : "") + esc(f.text) + '</span>').join("");
+}
 function dueCell(p){
   if (!p.due) return '<span class="muted">—</span>';
   const d = new Date(p.due + "T00:00:00");
@@ -459,12 +518,15 @@ function renderPipeline(){
   const mode = document.getElementById("plStatus").value;
   const q = document.getElementById("plSearch").value.trim().toLowerCase();
   const sort = document.getElementById("plSort").value;
+  const step = document.getElementById("plStep").value;
 
   let rows = PIPELINE.filter(p =>
     mode === "all" ? true
     : mode === "active" ? PIPELINE_ACTIVE.includes(p.status)
     : mode === "past" ? PIPELINE_PAST.includes(p.status)
     : p.status === mode);
+  if (step === "red") rows = rows.filter(p => p.stage.flags.some(f => f.kind === "red"));
+  else if (step) rows = rows.filter(p => p.stage.key === step);
   if (q) rows = rows.filter(p =>
     ((p.name||"")+" "+(p.client||"")+" "+(p.prime||"")+" "+(p.pm||"")+" "+(p.city||"")+" "+(p.pnum||"")).toLowerCase().includes(q));
 
@@ -481,13 +543,14 @@ function renderPipeline(){
         ${p.pnum ? '<div class="hint" style="margin:0">'+esc(p.pnum)+'</div>' : ''}</td>
       <td>${esc(p.client || p.prime) || '<span class="muted">—</span>'}</td>
       <td>${statusPill(p.status)}</td>
+      <td>${stepCell(p)}</td>
       <td>${dueCell(p)}</td>
       <td class="num">${probOf(p)}%</td>
       <td class="num">${feeOf(p) ? fmtMoney.format(feeOf(p)) : '<span class="muted">—</span>'}</td>
       <td>${esc(p.pm) || '<span class="muted">—</span>'}</td>
       <td>${esc([p.city, p.state].filter(Boolean).join(", ")) || '<span class="muted">—</span>'}</td>
     </tr>`).join("") ||
-    '<tr><td colspan="8" class="muted" style="padding:18px">No pursuits match.</td></tr>';
+    '<tr><td colspan="9" class="muted" style="padding:18px">No pursuits match.</td></tr>';
 
   // Stats always reflect the ACTIVE pipeline, regardless of the view filter.
   const act = PIPELINE.filter(p => PIPELINE_ACTIVE.includes(p.status));
@@ -502,6 +565,8 @@ function renderPipeline(){
   document.getElementById("stTotal").textContent = fmtM(total);
   document.getElementById("stWeighted").textContent = fmtM(weighted);
   document.getElementById("stSoon").textContent = soon;
+  document.getElementById("stCheck").textContent = act.filter(p => p.stage.key === "check").length;
+  document.getElementById("stFlags").textContent = act.filter(p => p.stage.flags.some(f => f.kind === "red")).length;
 }
 
 /* ── Quick-find any project ─────────────────────────────────────────────── */
