@@ -194,7 +194,7 @@ import {
 } from "./zipMembers.ts";
 import { MSG_MAX_BYTES, MSG_PICTURE_EXTS, MSG_PICTURE_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles, msgPicturesToShow } from "./msgFile.ts";
 import {
-  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, matchDriveCandidates, projectNameAliases,
+  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, matchDriveCandidates, projectNameAliases,
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
@@ -2204,7 +2204,8 @@ mcp.tool("search_projects", {
     "with SCA for Morphosis' finds the right job even though none of those words is its name. " +
     "Agency acronyms are understood, and so is any LEGAL NAME or AKA the Global Directory holds " +
     "for a project's owner, prime or client ('SCA', 'Perkins and Will' for a record that says " +
-    "'Perkins&Will'). Also matches the site address, project manager, team, and the " +
+    "'Perkins&Will'). A company named in the query is matched as a whole phrase, so 'Perkins and Will' " +
+    "does not return Perkins Eastman jobs. Also matches the site address, project manager, team, and the " +
     "companies and people in the project's directory; `matchedOn` says when a term matched there. " +
     "When no project carries every term, `closeMatches` lists the nearest ones (confirm with the user " +
     "before using one) and `notSetUpInPms` lists office-drive folders that have no PMS record yet. " +
@@ -2219,15 +2220,23 @@ mcp.tool("search_projects", {
     const projects = await getProjects();
     const pool = includeArchived ? projects : projects.filter((p) => !p.archived);
     const raw = (query ?? "").toLowerCase().trim();
-    const terms = searchTerms(raw);
+    let terms = searchTerms(raw);
     // The directory's legal names and AKAs for each project's owner, prime
     // and client. The search still works without them if the load fails.
     let aliasOf: ((p: any) => string) | undefined;
+    let clients: any[] = [];
     if (terms.length) {
-      try { aliasOf = companyAliasLookup(await getClients()); }
+      try { clients = await getClients(); aliasOf = companyAliasLookup(clients); }
       catch (e) { console.warn("[search_projects] directory names not loaded:", String((e as any)?.message ?? e)); }
     }
-    const found = searchProjectPool(pool, terms, aliasOf);
+    // A company named in the query is searched as one phrase first; the
+    // word-by-word search runs when that finds nothing.
+    let found = searchProjectPool(pool, terms, aliasOf);
+    const phrased = companyPhrases(raw, clients);
+    if (phrased.phrases.size) {
+      const asPhrase = searchProjectPool(pool, phrased.terms, aliasOf, phrased.phrases);
+      if (asPhrase.full.length) { found = asPhrase; terms = phrased.terms; }
+    }
     const matched = found.full.map((r) => r.project);
     // Where a term matched outside the name/number/agency fields, keyed by
     // project, so the answer can say "Gilbane is in this project's directory".
