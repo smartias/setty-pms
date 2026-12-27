@@ -9,10 +9,13 @@
 // The level is a floor set by rule, never by the model alone: the review may
 // state a HIGHER level with its reason, never a lower one. A review that
 // found a life-safety flag cannot call the item low.
+// High by rule is narrow on purpose (see rateCaRisk): a level most items get
+// tells a person nothing.
 //
 // Import-free and erasable-syntax TS so the test runs it with plain Node.
 
 export const CA_RISK_LEVELS = ["high", "medium", "low"] as const;
+export const CA_COST_SIZES = ["small", "moderate", "large"] as const;
 export type CaRiskLevel = (typeof CA_RISK_LEVELS)[number];
 export type CaRiskSignal = { key: string; label: string };
 
@@ -71,13 +74,16 @@ export const CA_RISK_NOTE =
   "Where to spend the depth, read off the item before any document: each signal is a reason this item can cost more than most if it is answered wrong. " +
   "With signals, check every ripple effect and say what you could not check. With none, a routine depth is right unless the documents show otherwise " +
   "(an operation and maintenance manual or a closeout document is seldom high risk). Pass risk {level, why} in save_ca_review: the PMS shows it on the item " +
-  "so a person knows which returns to read hard. The level cannot be lower than what the red flags you save imply.";
+  "so a person knows which returns to read hard. The level cannot be lower than what the red flags you save imply: a life-safety flag or a Rejected stamp is high; a cost flag is high when it comes from an error or omission in Setty's own documents " +
+  "(designError: true) or when it is large (costSize: 'large'), and the more it would cost the higher it rates; a flag of any kind that would " +
+  "delay the job (scheduleImpact: true) is high; any other flag but polish is medium. " +
+  "On every cost flag say designError and costSize, and say scheduleImpact wherever a delay is real: a flag that says none of them is treated as medium, which understates a real exposure.";
 
 
 // The level for a finished review. `stated` is the review's own call.
 export function rateCaRisk(a: {
   type: "rfi" | "submittal";
-  redFlags?: Array<{ severity?: unknown; title?: unknown }> | null;
+  redFlags?: Array<{ severity?: unknown; title?: unknown; designError?: unknown; costSize?: unknown; scheduleImpact?: unknown }> | null;
   suggestedStamp?: unknown;
   markedSelection?: { confirmed?: unknown } | null;
   signals?: CaRiskSignal[] | null;
@@ -87,15 +93,30 @@ export function rateCaRisk(a: {
   let level: CaRiskLevel = "low";
   const raise = (to: CaRiskLevel, why: string) => { if (RANK[to] > RANK[level]) level = to; if (!reasons.includes(why)) reasons.push(why); };
   const flags = Array.isArray(a.redFlags) ? a.redFlags : [];
-  for (const sev of ["life-safety", "agency", "cost"]) {
-    const n = flags.filter((f) => String(f?.severity) === sev).length;
-    if (n) raise("high", `${n} ${sev} red flag${n === 1 ? "" : "s"}`);
-  }
+  // High by rule: a life-safety flag, a Rejected stamp, or a cost flag that
+  // says WHY it is costly: the cost comes from an error or omission in Setty's
+  // own documents (designError), it is large (costSize), or the flag would
+  // delay the job (scheduleImpact, any severity). The user's rule,
+  // 2026-12-27: a cost change due to an error is high, and the more expensive
+  // the higher. A cost flag that says neither is medium, and so is an agency
+  // flag. Measured on the 97 reviews saved by that date: with every agency and
+  // cost flag counting as high, 92 came out high (88 carried a cost flag), so
+  // the level said nothing.
+  const count = (sev: string) => flags.filter((f) => String(f?.severity) === sev).length;
+  const said = (n: number, sev: string) => `${n} ${sev} red flag${n === 1 ? "" : "s"}`;
+  if (count("life-safety")) raise("high", said(count("life-safety"), "life-safety"));
+  const costFlags = flags.filter((f) => String(f?.severity) === "cost");
+  const errors = costFlags.filter((f) => f?.designError === true).length;
+  const large = costFlags.filter((f) => String(f?.costSize) === "large").length;
+  if (errors) raise("high", `${errors} cost flag${errors === 1 ? "" : "s"} from an error or omission in our documents`);
+  if (large) raise("high", `${large} large cost flag${large === 1 ? "" : "s"}`);
+  // A delay is its own reason, on a flag of any severity (the user, 2026-12-27).
+  const late = flags.filter((f) => f?.scheduleImpact === true).length;
+  if (late) raise("high", `${late} flag${late === 1 ? "" : "s"} that would delay the job`);
   const stamp = String(a.suggestedStamp ?? "");
   if (a.type === "submittal" && stamp === "Rejected") raise("high", "suggested stamp is Rejected");
   if (a.type === "submittal" && stamp === "Revise and Resubmit") raise("medium", "suggested stamp is Revise and Resubmit");
-  const bait = flags.filter((f) => String(f?.severity) === "rfi-bait").length;
-  if (bait) raise("medium", `${bait} rfi-bait red flag${bait === 1 ? "" : "s"}`);
+  for (const sev of ["agency", "cost", "rfi-bait"]) if (count(sev)) raise("medium", said(count(sev), sev));
   if (a.type === "submittal" && a.markedSelection && a.markedSelection.confirmed === false) raise("medium", "the marked selection could not be confirmed on the cut sheet");
   for (const s of Array.isArray(a.signals) ? a.signals : []) {
     const short: Record<string, string> = {

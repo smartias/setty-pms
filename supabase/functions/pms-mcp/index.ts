@@ -185,7 +185,7 @@ import {
   addDays, nextFollowupAfter, toneForReminder, daysOutstanding, isDue,
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
-import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES } from "./caRisk.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
@@ -14775,6 +14775,9 @@ mcp.tool("save_ca_review", {
       evidence: z.string().optional().describe("The submitted/MARKED value vs the specified/scheduled basis of design, or the drawing/spec text supporting it."),
       sheets: z.array(z.string()).optional().describe("Sheets/schedules cited, e.g. ['M601 Rev 11','Spec 23 74 00']."),
       action: z.string().optional().describe("Suggested action."),
+      designError: z.boolean().optional().describe("Cost flags: true when the cost comes from an error, omission or conflict in Setty's OWN documents (a missing circuit, a wrong size, two sheets that disagree), false when it comes from the contractor, the owner or a field condition. Say it on every cost flag; true makes the item high risk. Say true only when the documents show it, and cite them in `evidence`."),
+      costSize: z.enum(CA_COST_SIZES).optional().describe("Cost flags: how much it would cost to put right. small: a device, fitting or a few hours of labor. moderate: one piece of equipment, a feeder, a run of duct or pipe. large: rework across a floor or a system, or re-ordering long-lead equipment. Say it on every cost flag; large makes the item high risk. Judge from the documents; if you cannot tell, leave it out and say why in `evidence`."),
+      scheduleImpact: z.boolean().optional().describe("Any flag: true when it would delay the job if it is not caught now: long-lead equipment re-ordered or released late, work that must be taken out and redone, an inspection or approval that holds other trades, a resubmission on an item already on the critical path. true makes the item high risk. Say what is delayed in `evidence`; leave it out when you cannot tell."),
     })).optional().describe("Cost/scope/coordination red flags. Keep them concrete and grounded in the documents."),
     docLinks: z.array(z.object({
       label: z.string().describe("What the link opens, matching how the review cites it: a sheet number ('M601'), a spec section ('23 21 13'), or the set name."),
@@ -14783,9 +14786,9 @@ mcp.tool("save_ca_review", {
       kind: z.enum(["set", "sheet", "spec"]).optional().describe("What the link is: the reviewed set's folder, one drawing sheet, or a spec document. Default 'sheet'."),
     })).optional().describe("Clickable references for the review panel: the reviewed set folder, each cited sheet, the governing spec. Each needs a url or a driveId. The modal renders the set name, sheet chips, and spec sections as links when a label matches. The result's linksNotSaved names any link that was refused."),
     risk: z.object({
-      level: z.enum(CA_RISK_LEVELS).describe("high: a wrong answer costs money, fails an inspection or touches life safety. medium: needs a careful second read (a deviation, an unconfirmed selection, a trade conflict). low: routine."),
+      level: z.enum(CA_RISK_LEVELS).describe("high: life safety, a rejection, a cost that comes from an error or omission in Setty's own documents, a large cost, or a delay to the job. medium: needs a careful second read (an ordinary cost or scope exposure, an agency comment, a deviation, an unconfirmed selection, a trade conflict). low: routine. An ordinary cost is medium, not high: say high only for the cases named, or with a reason in `why` that a reviewer would accept."),
       why: z.string().describe("One sentence a reviewer can act on: what makes it that level, values and sheets included."),
-    }).optional().describe("How much care this item needs. Pass it on every full review. The PMS shows it on the item. The saved level is never lower than the red flags imply (life-safety / agency / cost = high): you can raise it, not lower it. The result's `risk` is what was stored."),
+    }).optional().describe("How much care this item needs. Pass it on every full review. The PMS shows it on the item. The saved level is never lower than the red flags imply (a life-safety flag, a Rejected stamp, a cost flag marked designError, a cost flag of costSize 'large' or any flag marked scheduleImpact = high; any other agency, cost or rfi-bait flag = medium): you can raise it, not lower it. The result's `risk` is what was stored."),
     sheets: z.array(z.string()).max(40).optional().describe("Every drawing sheet the review relied on, e.g. ['M-601 Rev 11','E-610']. Saved as structured links so find_related can answer 'what touched E-610' later."),
     equipmentTags: z.array(z.string()).max(30).optional().describe("Every equipment tag the item covers or the review checked, e.g. ['EF-7','RTU-1']. Saved as structured links, like sheets."),
     rootCause: z.object(ROOT_CAUSE_SHAPE).optional().describe("RFIs: why this RFI was asked and which QA check would have caught it. Pass it on EVERY RFI review: it is how the RFI log feeds the next project's QA review. Internal; never shown to the contractor."),
