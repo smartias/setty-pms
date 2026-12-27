@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-27-pms-v324-proposal-intake-step";
+    window.__appVersion = "2026-12-27-pms-v325-request-read-after-award";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -158,7 +158,7 @@
      same reason: without it the Proposal section works and "Set up from the
      request" says it did not load. Bump ?v= with PROPOSAL_INTAKE_VERSION. -->
 <script type="module">
-  import * as ProposalIntake from "./proposalIntake.js?v=2026-12-27";
+  import * as ProposalIntake from "./proposalIntake.js?v=2026-12-27b";
   window.ProposalIntake = ProposalIntake;
 </script>
 <!-- Client portal submit convention on prime jobs: the RFIs / Submittals
@@ -33343,6 +33343,50 @@ function CoverLetterEditor({ initial, staff, entity, buildPrompt, onSave, onClos
 // read. No editor, no proposal tools; "Edit scope / proposal tools" opens
 // ScopeView. It writes nothing and renders the same boxes the documents print
 // (Internal Notes folded, team only). Pipeline projects never see it.
+// What Claude read from the request (project.rfpIntake), to read only: the
+// red flags, what the job is, the dates, what the submission needed and what
+// the request left unanswered. Shown in the step 1 panel while the proposal is
+// open and on the Scope tab's reference page after award, so the request's
+// terms stay with the job. It never writes.
+function RequestReadFlags({ project }) {
+  const PI = window.ProposalIntake;
+  const flags = (PI && PI.intakeRedFlags) ? PI.intakeRedFlags(project.rfpIntake, project) : [];
+  if (!flags.length) return null;
+  return (
+    <div style={{ border: "1px solid " + P.red, background: pAlpha(P.red, 14), borderRadius: 6, padding: "8px 12px", marginBottom: 8, fontSize: 12.5, lineHeight: 1.55 }}>
+      {flags.map(f => <div key={f.key}><b>🚩 Red flag:</b> {f.text}</div>)}
+    </div>
+  );
+}
+function RequestReadDetails({ intake }) {
+  const sub = (intake && intake.submission) || {};
+  const subLines = [sub.deliverTo && "Goes to: " + sub.deliverTo, sub.method && "How: " + sub.method, sub.format && "Format: " + sub.format].filter(Boolean).concat(sub.requirements || []);
+  const dates = (intake && intake.project && intake.project.scheduleDates) || [];
+  const list = { margin: "2px 0 0 18px", lineHeight: 1.6 };
+  return (
+    <div>
+      {dates.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <b>Dates in the request</b>
+          <ul style={list}>{dates.map((x, i) => <li key={i}>{x.label}: {fmtDate(x.date) || x.date}</li>)}</ul>
+        </div>
+      )}
+      {subLines.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <b>What the submission needs</b>
+          <ul style={list}>{subLines.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        </div>
+      )}
+      {(intake.openQuestions || []).length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <b>Not in the request: ask the client</b>
+          <ul style={list}>{intake.openQuestions.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ScopeReference({ project, onEdit, onGo }) {
   const secs = scopeSectionsOf(project);
   const clean = (h) => { try { return sanitizePastedHtml(String(h || "")); } catch (_) { return ""; } };
@@ -33416,6 +33460,21 @@ function ScopeReference({ project, onEdit, onGo }) {
             <div key={"co" + i} style={row}><span>Change Order: {co.name || co.number}</span><span style={mono}>{fmt(co.fee || 0)}</span></div>
           ))}
           <div style={{ ...row, fontWeight: 700, borderBottom: "none" }}><span>Total</span><span style={mono}>{fmt(fee.total)}</span></div>
+        </section>
+      )}
+
+      {project.rfpIntake && (
+        <section>
+          <div style={h}>From the request{project.rfpIntake.requestType ? " · " + project.rfpIntake.requestType : ""}</div>
+          <div style={{ fontSize: 13, lineHeight: 1.55 }}>
+            <RequestReadFlags project={project} />
+            {project.rfpIntake.summary && <div style={{ marginBottom: 8 }}>{project.rfpIntake.summary}</div>}
+            <RequestReadDetails intake={project.rfpIntake} />
+            <div style={{ fontSize: 12, color: P.textMuted }}>
+              Claude's read of the request{project.rfpIntake.at ? ", " + fmtDate(String(project.rfpIntake.at).slice(0, 10)) : ""}
+              {(project.rfpIntake.sources || []).length ? ". Read from: " + project.rfpIntake.sources.join("; ") : ""}. The request itself is in the filed emails and the proposal folder.
+            </div>
+          </div>
         </section>
       )}
 
@@ -33540,9 +33599,6 @@ function ProposalIntakePanel({ project, onChange, buildFields, applyFields, prom
   const setFee = v => onChange({ ...project, proposalFeeRequested: v });
   const feeReq = project.proposalFeeRequested || "";
   const ticked = fields.filter(f => f.apply).length;
-  const sub = (intake && intake.submission) || {};
-  const subLines = [sub.deliverTo && "Goes to: " + sub.deliverTo, sub.method && "How: " + sub.method, sub.format && "Format: " + sub.format].filter(Boolean).concat(sub.requirements || []);
-  const dates = (intake && intake.project && intake.project.scheduleDates) || [];
   const stepHead = (n, title, done) => (
     <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13, margin: "14px 0 6px" }}>
       <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 10, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 11, background: done ? P.green : pAlpha(P.textMuted, 18), color: done ? "#fff" : P.textMuted }}>{done ? "✓" : n}</span>
@@ -33621,6 +33677,7 @@ function ProposalIntakePanel({ project, onChange, buildFields, applyFields, prom
               {(intake.sources || []).length ? " · from: " + intake.sources.join("; ") : ""}
             </div>
             {intake.summary && <div style={{ marginBottom: 8, lineHeight: 1.55 }}>{intake.summary}</div>}
+            <RequestReadFlags project={project} />
             {intake.dismissedAt && !intake.appliedAt && <div style={{ color: P.yellow, marginBottom: 6 }}>This read was set aside. You can still tick and apply facts from it.</div>}
             {fields.length > 0 ? (
               <div style={{ border: "1px solid " + P.border, borderRadius: 6, padding: "8px 12px", marginBottom: 8 }}>
@@ -33647,24 +33704,7 @@ function ProposalIntakePanel({ project, onChange, buildFields, applyFields, prom
                 {pending && <Btn variant="ghost" small onClick={apply} style={{ marginLeft: 8 }}>Mark as checked</Btn>}
               </div>
             )}
-            {dates.length > 0 && (
-              <div style={{ marginBottom: 8 }}>
-                <b>Dates in the request</b>
-                <ul style={{ margin: "2px 0 0 18px", lineHeight: 1.6 }}>{dates.map((x, i) => <li key={i}>{x.label}: {fmtDate(x.date) || x.date}</li>)}</ul>
-              </div>
-            )}
-            {subLines.length > 0 && (
-              <div style={{ marginBottom: 8 }}>
-                <b>What the submission needs</b>
-                <ul style={{ margin: "2px 0 0 18px", lineHeight: 1.6 }}>{subLines.map((x, i) => <li key={i}>{x}</li>)}</ul>
-              </div>
-            )}
-            {(intake.openQuestions || []).length > 0 && (
-              <div style={{ marginBottom: 8 }}>
-                <b>Not in the request: ask the client</b>
-                <ul style={{ margin: "2px 0 0 18px", lineHeight: 1.6 }}>{intake.openQuestions.map((x, i) => <li key={i}>{x}</li>)}</ul>
-              </div>
-            )}
+            <RequestReadDetails intake={intake} />
           </div>
         )}
         <details style={{ marginTop: 4, fontSize: 12 }}>

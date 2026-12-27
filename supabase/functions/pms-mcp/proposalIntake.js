@@ -20,7 +20,7 @@
 // (supabase/functions/pms-mcp/proposalIntake.js, proposalIntakeDrift.test.mjs).
 // String work only, no DOM: proposalIntake.test.mjs runs it in node as is.
 
-export const PROPOSAL_INTAKE_VERSION = "2026-12-27";
+export const PROPOSAL_INTAKE_VERSION = "2026-12-27b";
 
 export const INTAKE_FEE_TYPES = ["Lump Sum", "Hourly", "Hourly Not-to-Exceed", "Unit Price"];
 export const INTAKE_CONTACT_ROLES = ["proposal", "pm", "contract", "accounting", "other"];
@@ -107,6 +107,25 @@ function cleanContacts(v) {
 }
 
 // How many separate things the read carries, for "N facts to review".
+// Red flags a person should see before pricing or agreeing to anything. One so
+// far (Sara, 2026-12-27): a request that states no construction budget. The fee
+// is checked against construction cost, so a job with none is priced blind.
+// Cleared once the record carries a cost, wherever it came from.
+// Returns [{ key, text }].
+export function intakeRedFlags(intake, project) {
+  if (!intake) return [];
+  const flags = [];
+  const read = Number(intake.project && intake.project.constructionBudget) || 0;
+  const onRecord = Number(project && project.manualConstructionCost) || 0;
+  if (read <= 0 && onRecord <= 0) {
+    flags.push({
+      key: "no-construction-budget",
+      text: "No construction budget in the request. Ask the client for it before the fee is set: the fee cannot be checked against construction cost without one.",
+    });
+  }
+  return flags;
+}
+
 export function intakeFactCount(intake) {
   if (!intake) return 0;
   const p = intake.project || {};
@@ -197,7 +216,7 @@ export function intakeFieldRules(opts) {
     "project.phases: the codes of the design phases the request covers" + (phases ? ", from " + phases : "") + ". [] when it does not say. A study or assessment with no design phases is [] with the fact in summary.",
     "contacts: every person the request names with a part in this pursuit (who sent it, who the response goes to, who answers questions, the owner's project manager). name, title, company, email, phone as written; role is \"proposal\" for the person our proposal goes to, \"pm\" for the client's project manager, \"contract\" or \"accounting\" when the document says so, else \"other\". No Setty staff.",
     "submission: deliverTo (person or address the response goes to), method (email, portal, hard copies and how many), format (page limit, file type, required sections or forms), and requirements: one line each for anything Setty must supply or meet (resumes, project sheets, MWBE or SDVOB participation, insurance limits, licenses, rate sheets, signed forms).",
-    "openQuestions: what we need to know that the documents do not say, each phrased as a question to the client.",
+    "openQuestions: what we need to know that the documents do not say, each phrased as a question to the client. When no construction cost or budget is stated, that is a red flag: leave project.constructionBudget null, make \"What is the construction budget?\" the FIRST open question, and say so plainly in your reply.",
   ];
 }
 
