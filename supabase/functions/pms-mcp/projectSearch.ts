@@ -23,6 +23,8 @@
 // matchDriveCandidates: a fifth of the searches that found nothing named a job
 // that has a folder on the office drive and has not been set up in the PMS.
 
+import { companySquash, companyOtherNames } from "./companyNames.js";
+
 export const SEARCH_STOPWORDS = new Set([
   "a", "an", "the", "with", "for", "of", "on", "at", "in", "and", "to", "by",
   "project", "job", "study", "our",
@@ -88,6 +90,36 @@ export function projectHaystack(p: any): string {
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
+// The other names of the firms on a project (2026-12-27). A record says
+// "School Construction Authority - New York City" or "Perkins&Will"; people
+// type "SCA" or "Perkins and Will". The Global Directory holds each company's
+// legal name and AKAs, so the owner, prime and client on a project are looked
+// up there (spelling aside) and every name of that company is added to the
+// text a search reads. Returns a function: project → that added text.
+export function companyAliasLookup(clients: any[]): (p: any) => string {
+  const byKey = new Map<string, Set<string>>();
+  for (const c of Array.isArray(clients) ? clients : []) {
+    if (!c || !c.name) continue;
+    const names = [String(c.name), ...companyOtherNames(c)];
+    for (const n of names) {
+      const k = companySquash(n);
+      if (!k) continue;
+      const set = byKey.get(k) ?? new Set<string>();
+      names.forEach((x) => set.add(x.toLowerCase().trim()));
+      byKey.set(k, set);
+    }
+  }
+  return (p: any) => {
+    const out = new Set<string>();
+    for (const v of [p?.owner, p?.prime, p?.clientName]) {
+      const k = companySquash(v);
+      const own = String(v || "").toLowerCase().trim();
+      for (const n of (k && byKey.get(k)) || []) if (n !== own) out.add(n);
+    }
+    return [...out].join(" ");
+  };
+}
+
 export type SearchExtra = { label: string; text: string };
 
 // The secondary fields of one project record, as lowercased text per source.
@@ -123,8 +155,8 @@ export type ProjectMatch = {
   matchedOn: Record<string, string>;
 };
 
-export function matchProject(p: any, terms: string[]): ProjectMatch {
-  const hay = projectHaystack(p);
+export function matchProject(p: any, terms: string[], aliasText = ""): ProjectMatch {
+  const hay = aliasText ? projectHaystack(p) + " " + aliasText : projectHaystack(p);
   const extras: SearchExtra[] = Array.isArray(p?.searchExtras) ? p.searchExtras : [];
   const m: ProjectMatch = { matched: [], missing: [], primaryHits: 0, matchedOn: {} };
   for (const t of terms) {
@@ -146,11 +178,11 @@ export type ProjectSearchResult = {
   closeTotal: number;
 };
 
-export function searchProjectPool(pool: any[], terms: string[]): ProjectSearchResult {
+export function searchProjectPool(pool: any[], terms: string[], aliasOf?: (p: any) => string): ProjectSearchResult {
   if (!terms.length) {
     return { full: pool.map((project) => ({ project, match: { matched: [], missing: [], primaryHits: 0, matchedOn: {} } })), close: [], closeTotal: 0 };
   }
-  const all = pool.map((project) => ({ project, match: matchProject(project, terms) }));
+  const all = pool.map((project) => ({ project, match: matchProject(project, terms, aliasOf ? aliasOf(project) : "") }));
   const byName = (a: any, b: any) => String(a.project.name).localeCompare(String(b.project.name));
   const full = all.filter((r) => r.match.missing.length === 0)
     .sort((a, b) => b.match.primaryHits - a.match.primaryHits || byName(a, b));

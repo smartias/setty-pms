@@ -11,6 +11,7 @@ import {
   searchTerms as termsOf, projectHaystack, projectSearchExtras, matchProject, searchProjectPool,
   matchDriveCandidates, wordStartMatch, CLOSE_MATCH_MAX, projectNameAliases,
 } from "./projectSearch.ts";
+import { companyAliasLookup, searchProjectPool as poolSearch } from "./projectSearch.ts";
 
 // What search_projects returns as `projects`: the projects carrying every term.
 const search = (pool, raw) => searchProjectPool(pool, termsOf(raw)).full.map((r) => r.project);
@@ -205,7 +206,7 @@ test("a drive folder with no PMS record is found by name or by number", () => {
 test("the shipped handler uses these rules and keeps close matches out of `projects`", async () => {
   const { readFileSync } = await import("node:fs");
   const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  assert.ok(shipped.includes("const found = searchProjectPool(pool, terms);"));
+  assert.ok(shipped.includes("const found = searchProjectPool(pool, terms, aliasOf);"));
   assert.ok(shipped.includes("count: 0, includeArchived: !!includeArchived, projects: [],\n        interpreted: { terms },\n        ...extras,"), "close matches ride beside an empty list");
   assert.ok(shipped.includes('return Object.defineProperty(p, "searchExtras", { value: projectSearchExtras(row), enumerable: false });'), "search text never leaves with a record");
   assert.ok(!/function scoreProjectMatch|const AGENCY_ALIASES/.test(shipped), "index.ts has no second copy of the rules");
@@ -229,4 +230,31 @@ test("an alias needs the whole word, and a plain name gets none", () => {
   assert.equal(projectNameAliases("Stem Lab Renovation"), "");
   assert.equal(projectNameAliases(null), "");
   assert.equal(projectNameAliases("BAT Annex"), "brooklyn army terminal");
+});
+
+// ── The directory's legal names and AKAs (2026-12-27) ────────────────────────
+test("a project is found by another name of its owner, prime or client", () => {
+  const dir = [
+    { name: "School Construction Authority - New York City", aka: ["SCA", "NYC SCA"] },
+    { name: "Perkins and Will", aka: ["Perkins&Will"] },
+    { name: "Ayon Studio", legalName: "AYON Studio Architecture . Preservation, P.C." },
+    { name: "Tobin Parnes Design", aka: ["TPD"] },
+  ];
+  const A = { name: "PS 12 Boiler", owner: "School Construction Authority - New York City" };
+  const B = { name: "Lab Fitout", prime: "Perkins&Will" };
+  const C = { name: "Church Roof", clientName: "Ayon Studio" };
+  const D = { name: "Office Refresh", prime: "TPD" };
+  const E = { name: "Garage", prime: "Somebody Else" };
+  const pool = [A, B, C, D, E];
+  const aliasOf = companyAliasLookup(dir);
+  const find = (q) => poolSearch(pool, q.split(" "), aliasOf).full.map((r) => r.project);
+  assert.deepEqual(find("nyc sca boiler"), [A]);
+  assert.deepEqual(find("perkins and will"), [B], "spelling aside");
+  assert.deepEqual(find("preservation"), [C], "legal name");
+  assert.deepEqual(find("tobin parnes"), [D], "the record uses the AKA, the search the name");
+  assert.deepEqual(find("tpd"), [D]);
+  assert.equal(aliasOf(E), "");
+  assert.equal(aliasOf({}), "");
+  // Without the directory the search is what it was.
+  assert.deepEqual(poolSearch(pool, ["tobin"]).full, []);
 });
