@@ -120,9 +120,9 @@ response wording on any contested RFI or rejected submittal.
      problem, that comes from an error or omission in our own documents;
      **high** (orange) for a large cost that is not our error, a moderate cost
      that is, or a delay to the job; **elevated** (yellow) for a life-safety
-     issue that is not our error, a moderate cost, a code or owner (agency)
-     issue, or a submittal going back as Rejected; **medium** (blue, shown as
-     Moderate) for two or more small costs, or a small cost from our own
+     issue that is not our error, a moderate cost, or a submittal going back
+     as Rejected; **medium** (blue, shown as Moderate) for a code or owner
+     (agency) issue, two or more small costs, or a small cost from our own
      error; **caution** (teal, shown as Minor items) for one small cost,
      coordination comments, or a Revise and Resubmit for the contractor's
      reasons; **low** (green) when it is routine. An ordinary cost is medium

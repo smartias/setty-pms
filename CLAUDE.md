@@ -417,7 +417,8 @@ browser (PMS pages) or from the connector (app permissions).
   (orange) = a large cost that is not our error, a moderate cost that is, or
   a delay; `elevated` (yellow) = a life-safety flag that is not our error
   (the user: "yellow can be life safety if it's not our error"), a moderate
-  cost, an agency flag, a Rejected stamp; `medium` (blue, "Moderate") = two or more
+  cost, a Rejected stamp; `medium` (blue, "Moderate") = an agency flag
+  (yellow for an hour, moved down because 24 of 39 yellow items had one), two or more
   small costs, a small cost from our own error, or a life-safety,
   substitution or cost signal; `caution` (teal, "Minor items") = one small
   cost, rfi-bait or polish flags, an unconfirmed selection, a Revise and

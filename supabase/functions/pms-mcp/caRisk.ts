@@ -4,8 +4,8 @@
 // large cost, or a life-safety problem, that comes from an error in our own
 // documents; high (orange) = a large cost that is not our error, a moderate
 // cost that is, or a delay; elevated (yellow) = a life-safety flag that is
-// not our error, a moderate cost, a code or owner (agency) issue, or a
-// Rejected stamp; medium (blue, "Moderate") = several small costs, a small cost from
+// not our error, a moderate cost, or a Rejected stamp; medium (blue, "Moderate") = a code or owner (agency) issue (yellow until
+// the user moved it down: 24 of 39 yellow items carried one), several small costs, a small cost from
 // our own error, or an item that reads as life-safety, substitution or cost;
 // caution (teal, "Minor items") = one small cost, coordination comments, or a
 // Revise and Resubmit; low (green) = sign off after a double check.
@@ -89,7 +89,7 @@ export const CA_RISK_NOTE =
   "so a person knows which returns to read hard. Six levels: critical (red), high (orange), elevated (yellow), medium (blue), caution (teal), low (green). " +
   "The level cannot be lower than what the red flags you save imply. Red is for an expensive problem of OUR OWN making: a large cost flag (costSize: 'large') or a life-safety flag " +
   "that comes from an error or omission in Setty's own documents (designError: true) is critical; a large cost that is not our error, a moderate cost that is, and a flag of any kind that would delay the job " +
-  "(scheduleImpact: true) are high; a life-safety flag that is not our error, a moderate cost flag, an agency flag and a Rejected stamp are elevated; two or more small cost flags, or a small cost from our own error, " +
+  "(scheduleImpact: true) are high; a life-safety flag that is not our error, a moderate cost flag and a Rejected stamp are elevated; an agency flag, two or more small cost flags, or a small cost from our own error, " +
   "are medium; one small cost flag, an rfi-bait or polish flag, an unconfirmed selection, a trade conflict and a Revise and Resubmit stamp are caution; " +
   "nothing to raise it is low (straightforward, sign off after a double check). " +
   "On every cost flag say designError and costSize, on every life-safety flag say designError, and say scheduleImpact wherever a delay is real: a cost flag with no size is counted as small, which understates a real exposure.";
@@ -140,8 +140,8 @@ export function rateCaRisk(a: {
   const stamp = String(a.suggestedStamp ?? "");
   if (lsOther) raise("elevated", said(lsOther, "life-safety"));
   if (moderate) raise("elevated", `${moderate} moderate cost flag${pl(moderate)}`);
-  if (count("agency")) raise("elevated", said(count("agency"), "agency"));
   if (a.type === "submittal" && stamp === "Rejected") raise("elevated", "suggested stamp is Rejected");
+  if (count("agency")) raise("medium", said(count("agency"), "agency"));
   if (smallErrors) raise("medium", `${smallErrors} small cost flag${pl(smallErrors)} from an error or omission in our documents`);
   if (small >= 2) raise("medium", `${small} small cost flags`);
   // Minor: one small cost, comments, or a submittal going back for the

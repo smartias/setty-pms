@@ -46,11 +46,12 @@ test("the level is a floor set by what the review found", () => {
   const late = rateCaRisk({ type: "submittal", redFlags: [{ severity: "rfi-bait", scheduleImpact: true }, { severity: "polish", scheduleImpact: false }] });
   assert.deepEqual([late.level, late.reasons[0]], ["high", "1 flag that would delay the job"]);
   assert.equal(lvl({ type: "submittal", suggestedStamp: "Rejected", redFlags: [cost({ designError: true, costSize: "moderate" })] }), "high");
-  // Elevated (yellow): a moderate cost, an agency flag, a Rejected stamp.
+  // Elevated (yellow): a moderate cost, a Rejected stamp. An agency flag alone is blue.
   const mod = rateCaRisk({ type: "rfi", redFlags: [cost({ designError: false, costSize: "moderate" })] });
   assert.deepEqual([mod.level, mod.reasons], ["elevated", ["1 moderate cost flag"]]);
-  assert.equal(lvl({ type: "rfi", redFlags: [{ severity: "agency" }] }), "elevated");
-  assert.equal(lvl({ type: "rfi", redFlags: [{ severity: "agency", designError: true, costSize: "large" }] }), "elevated", "size and error count on cost flags only");
+  assert.equal(lvl({ type: "rfi", redFlags: [{ severity: "agency" }] }), "medium");
+  assert.equal(lvl({ type: "rfi", redFlags: [{ severity: "agency" }, cost({ costSize: "moderate" })] }), "elevated");
+  assert.equal(lvl({ type: "rfi", redFlags: [{ severity: "agency", designError: true, costSize: "large" }] }), "medium", "size and error count on cost flags only");
   assert.equal(lvl({ type: "submittal", suggestedStamp: "Rejected" }), "elevated");
   assert.equal(lvl({ type: "rfi", suggestedStamp: "Rejected" }), "low", "an RFI has no stamp");
   // Moderate (blue): several small costs, or a small one from our own error.
