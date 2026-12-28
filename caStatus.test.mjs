@@ -119,4 +119,8 @@ test("no page counts a Resubmittal Required submittal as open work", () => {
   const pms = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.ok((pms.match(/!\["Returned","Resubmittal Required","Void"\]\.includes\(s\.status\)/g) || []).length >= 2,
     "the Dashboard list and the staff open-items map both leave it out");
+  const helper = pms.slice(pms.indexOf("function TimesheetHelper("));
+  assert.match(helper.slice(0, helper.indexOf("return items;")),
+    /\(p\.submittals \|\| \[\]\)\s*\.filter\(s => s\.status !== "Resubmittal Required"\)/,
+    "the Timesheet Helper leaves it out too");
 });
