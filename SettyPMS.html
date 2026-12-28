@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v349-add-services-cards";
+    window.__appVersion = "2026-12-28-pms-v351-add-services-cards";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -22270,10 +22270,20 @@ function newTermContract() {
     description: "",
     notes: "",
     folderUrl: "",
+    region: "",
   };
 }
 
-function TermContractsView({ termContracts, projects, onUpdateTermContracts, onNavigateToProject, clients, onAddClient }) {
+// The regions a term contract belongs to, for the page's region filter: its
+// own `region` when one is set, else the regions (project.team) of its task
+// orders. A contract with neither is "No region set".
+function termContractRegions(tc, taskOrders) {
+  const own = String((tc && tc.region) || "").toUpperCase().trim();
+  if (own) return [own];
+  return [...new Set((taskOrders || []).map(p => String(p.team || "").toUpperCase().trim()).filter(Boolean))].sort();
+}
+
+function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, clients, onAddClient }) {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
@@ -22415,29 +22425,27 @@ function TermContractsView({ termContracts, projects, onUpdateTermContracts, onN
 
   const today = new Date();
 
-  return (
-    <div style={{ padding: "24px 32px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+  // Region filter: the same selector and remembered choice as the project list.
+  // A region shows the contracts in it and, inside each, only that region's
+  // task orders; the ceiling still counts every task order.
+  const regionCodes = regionFilter ? regionFilter.options.filter(o => o !== "All" && o !== NO_REGION) : [];
+  const regionPick = regionFilter && regionFilter.value !== "All" ? regionFilter.value : null;
+  const taskOrderInRegion = p => !regionPick || regionPick === NO_REGION || String(p.team || "").toUpperCase().trim() === regionPick;
+  const contractInRegion = (tc, taskOrders) => {
+    if (!regionPick) return true;
+    const regions = termContractRegions(tc, taskOrders);
+    return regionPick === NO_REGION ? regions.length === 0 : regions.includes(regionPick);
+  };
+  const shownCount = regionPick ? termContracts.filter(tc => contractInRegion(tc, linkedProjects(tc.id))).length : termContracts.length;
+
+  // The edit form, in a pop-up. It used to be drawn at the top of the page,
+  // which with a long list is off screen: pressing Edit looked like nothing
+  // had opened.
+  const closeForm = () => { setEditingId(null); setForm(null); };
+  const formEl = form && (
+      <Modal title={editingId === "__new__" ? "New Term Contract" : "Edit Term Contract"} onClose={closeForm} wide>
         <div>
-          <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>Term Contracts</h2>
-          <div style={{ color: P.textMuted, fontSize: 13 }}>Master agreements with associated task orders</div>
-        </div>
-        <Btn small onClick={startNew}>+ New Term Contract</Btn>
-      </div>
-
-      {termContracts.length === 0 && !form && (
-        <div style={{ color: P.textDim, textAlign: "center", padding: 60 }}>
-          No term contracts yet. <button onClick={startNew} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Add one</button>
-        </div>
-      )}
-
-      {/* New / Edit form */}
-      {form && (
-        <div style={{ background: P.card, border: `1px solid ${P.accent}`, borderRadius: 12, padding: 24, marginBottom: 24 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <div style={{ fontWeight: 700, fontSize: 15, color: P.accentLight }}>
-              {editingId === "__new__" ? "New Term Contract" : "Edit Term Contract"}
-            </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: 16 }}>
             <div style={{ display: "flex", gap: 8 }}>
               <ViewAnalysisDropdown history={getAnalysisHistory(form)} />
               <Btn small variant="ghost" onClick={openExtractor}><span aria-hidden="true">📄</span> Extract from PDF…</Btn>
@@ -22477,6 +22485,12 @@ function TermContractsView({ termContracts, projects, onUpdateTermContracts, onN
             <Field label="Description">
               <input value={form.description} onChange={e => setF("description", e.target.value)} style={{ width: "100%" }} placeholder="Brief scope description" />
             </Field>
+            <Field label="Region">
+              <select value={String(form.region || "").toUpperCase()} onChange={e => setF("region", e.target.value)} style={{ width: "100%" }}>
+                <option value="">From its task orders</option>
+                {[...new Set([...regionCodes, String(form.region || "").toUpperCase()].filter(Boolean))].map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </Field>
           </div>
           <Field label="Contract Documents (SharePoint)" style={{ marginBottom: 16 }}>
             <TermContractFolderField termContract={form} onUpdate={setF} />
@@ -22486,26 +22500,57 @@ function TermContractsView({ termContracts, projects, onUpdateTermContracts, onN
           </Field>
           <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
             <Btn variant="success" onClick={saveForm}>Save Term Contract</Btn>
-            <Btn variant="ghost" onClick={() => { setEditingId(null); setForm(null); }}>Cancel</Btn>
+            <Btn variant="ghost" onClick={closeForm}>Cancel</Btn>
           </div>
+        </div>
+      </Modal>
+  );
+
+  return (
+    <div style={{ padding: "24px 32px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+        <div>
+          <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>Term Contracts</h2>
+          <div style={{ color: P.textMuted, fontSize: 13 }}>
+            Master agreements with associated task orders
+            {regionPick && <span> · showing {shownCount} of {termContracts.length}</span>}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {regionFilter && regionFilter.options.length > 2 && <RegionSelect filter={regionFilter} />}
+          <Btn small onClick={startNew}>+ New Term Contract</Btn>
+        </div>
+      </div>
+
+      {regionPick && shownCount === 0 && termContracts.length > 0 && !form && (
+        <div style={{ color: P.textDim, textAlign: "center", padding: 40 }}>
+          No term contracts in this region. <button onClick={() => regionFilter.onChange("All")} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Show all regions</button>
         </div>
       )}
 
+      {termContracts.length === 0 && !form && (
+        <div style={{ color: P.textDim, textAlign: "center", padding: 60 }}>
+          No term contracts yet. <button onClick={startNew} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Add one</button>
+        </div>
+      )}
+
+      {formEl}
+
       {/* Term contract cards */}
       {termContracts.map(tc => {
-        const linked = linkedProjects(tc.id);
+        const linkedAll = linkedProjects(tc.id);
+        if (!contractInRegion(tc, linkedAll)) return null;
+        const linked = linkedAll.filter(taskOrderInRegion);
+        const tcRegions = termContractRegions(tc, linkedAll);
+        const feeOf = list => list.reduce((a, p) => a + (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0), 0);
+        const allTOFee = feeOf(linkedAll);
         const isExpanded = expandedId === tc.id;
-        const isEditing = editingId === tc.id;
         const expDate = tc.expirationDate ? new Date(tc.expirationDate + "T00:00:00") : null;
         const daysToExp = expDate ? Math.ceil((expDate - today) / 86400000) : null;
         const isExpired = daysToExp !== null && daysToExp < 0;
         const isExpiringSoon = daysToExp !== null && daysToExp >= 0 && daysToExp <= 90;
-        const totalTOFee = linked.reduce((a, p) => {
-          return a + (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0);
-        }, 0);
+        const totalTOFee = feeOf(linked);
         const statusColor = CONTRACT_COLORS[tc.contractStatus] || { bg: P.border, text: P.textMuted };
-
-        if (isEditing) return null; // shown in edit form above
 
         return (
           <div key={tc.id} style={{ background: P.card, border: `1px solid ${isExpired ? P.red : isExpiringSoon ? P.yellow : P.border}`, borderRadius: 12, marginBottom: 16, overflow: "hidden" }}>
@@ -22521,10 +22566,11 @@ function TermContractsView({ termContracts, projects, onUpdateTermContracts, onN
                   {isExpiringSoon && !isExpired && <span style={{ background: "var(--c-2a1a00)", color: P.yellow, fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 6 }}>EXP IN {daysToExp}d</span>}
                 </div>
                 <div style={{ fontSize: 12, color: P.textMuted, marginTop: 4 }}>
+                  {tcRegions.length > 0 && <span style={{ marginRight: 16 }}>{tcRegions.join(", ")}</span>}
                   {tc.client && <span style={{ marginRight: 16 }}>{tc.client}</span>}
                   {tc.expirationDate && <span style={{ marginRight: 16 }}>Expires: {tc.expirationDate}</span>}
                   {tc.ceilingValue > 0 && <span style={{ marginRight: 16 }}>Ceiling: {fmt(tc.ceilingValue)}</span>}
-                  <span style={{ color: P.accentLight }}>{linked.length} task order{linked.length !== 1 ? "s" : ""}</span>
+                  <span style={{ color: P.accentLight }}>{linked.length}{linked.length !== linkedAll.length ? " of " + linkedAll.length : ""} task order{linkedAll.length !== 1 ? "s" : ""}</span>
                   {totalTOFee > 0 && <span style={{ marginLeft: 10, color: P.green }}>{fmt(totalTOFee)} awarded</span>}
                 </div>
               </div>
@@ -22551,7 +22597,7 @@ function TermContractsView({ termContracts, projects, onUpdateTermContracts, onN
                 )}
 
                 {/* Task orders table */}
-                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: P.accentLight }}>Task Orders ({linked.length})</div>
+                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: P.accentLight }}>Task Orders ({linked.length}{linked.length !== linkedAll.length ? " of " + linkedAll.length + ", " + regionPick + " only" : ""})</div>
                 {linked.length === 0 ? (
                   <div style={{ color: P.textDim, fontSize: 12, marginBottom: 12 }}>No task orders linked to this contract yet. When creating a project, select "Task Order under Term Contract" and choose this contract.</div>
                 ) : (
@@ -22592,7 +22638,7 @@ function TermContractsView({ termContracts, projects, onUpdateTermContracts, onN
                       {tc.ceilingValue > 0 && (
                         <tr>
                           <td colSpan={4} style={{ textAlign: "right", color: P.textDim }}>Remaining Ceiling</td>
-                          <td style={{ textAlign: "right", fontFamily: "JetBrains Mono", color: totalTOFee > tc.ceilingValue ? P.red : P.accentLight }}>{fmt(tc.ceilingValue - totalTOFee)}</td>
+                          <td style={{ textAlign: "right", fontFamily: "JetBrains Mono", color: allTOFee > tc.ceilingValue ? P.red : P.accentLight }}>{fmt(tc.ceilingValue - allTOFee)}</td>
                         </tr>
                       )}
                     </tfoot>
@@ -43931,7 +43977,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       {view === "clients" && <ClientDirectoryView clients={clients} onUpdateClients={setClients} projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onRenameCompany={renameCompanyAcrossProjects} />}
       {view === "teamwbs" && <TeamWBSView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
       {view === "cashflow" && <CashFlowView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
-      {view === "termcontracts" && <TermContractsView termContracts={termContracts} projects={projects} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} />}
+      {view === "termcontracts" && <TermContractsView termContracts={termContracts} projects={projects} regionFilter={regionFilter} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} />}
       {view === "pendingcos" && <PendingCOsView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} />}
 
       {view === "pipeline" && (
