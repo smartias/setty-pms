@@ -244,6 +244,10 @@
   window.dispatchEvent(new Event("caintake-ready"));
 </script>
 <script src="setty-auth.js"></script>
+<!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with SettyPMS.html. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
+<script src="caReviewEmail.js?v=2026-12-28a"></script>
+<!-- Microsoft sign-in library (same version and hash as SettyPMS.html): only used to put the assignment email in Outlook Drafts with its formatting. -->
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.23.0/lib/msal-browser.min.js" integrity="sha384-leLuz4IOcklwCqvHdLBqO4nJyhJRCq7ZMxv0Pxa8U91EHPzte5Z4l9cCIZDQ9PnN" crossorigin="anonymous"></script>
 <script>
 /* ---- Supabase config (same anon path SettyPMS.html uses, ~line 695) ---- */
 const SUPABASE_URL = "https://khxmgjilwhdguuepbhne.supabase.co";
@@ -1111,7 +1115,7 @@ function caPullReplySeatUrl(kind, rec, projName, projNum){
   return caSeatUrl([
     "Pull the reviewer's emailed reply for "+(isRFI?"RFI":"submittal")+" "+num+" on "+caProjRef(projNum, projName)+" into the PMS.",
     "",
-    "Use the Setty PMS connector and the submittal-rfi-review skill's pull-reply mode: search_emails on this project for the newest reply to the assignment email (subject contains \""+(isRFI?"RFI":"Submittal")+" "+num+"\" or \"Assigned to you\"), read it, and save it with save_ca_review using merge:true — so the existing review's red flags, references, and marked selection are PRESERVED — as the suggestedResponse (the reviewer's words verbatim, trimmed of quoted history and signatures) with internalNotes naming the sender, date, and subject it came from. Never write the response/comments field directly and never invent content; if no reply is on record yet, say so and save nothing.",
+    "Use the Setty PMS connector and the submittal-rfi-review skill's pull-reply mode: search_emails on this project for the newest reply to the assignment email (subject contains \""+(isRFI?"RFI":"Submittal")+" Assignment: "+num+"\", \""+(isRFI?"RFI":"Submittal")+" "+num+"\" or \"Assigned to you\", or the item number "+num+"), read it, and save it with save_ca_review using merge:true — so the existing review's red flags, references, and marked selection are PRESERVED — as the suggestedResponse (the reviewer's words verbatim, trimmed of quoted history and signatures) with internalNotes naming the sender, date, and subject it came from. Never write the response/comments field directly and never invent content; if no reply is on record yet, say so and save nothing.",
   ]);
 }
 function caBackloadSeatUrl(kind, projName, projNum){
@@ -1124,6 +1128,8 @@ function caBackloadSeatUrl(kind, projName, projNum){
 }
 // A review's references to files on the office drive: { label, drive, path },
 // no url (the connector's docLinkDrive.ts). Shown as a path here.
+/* A review's long text laid out by its own shape (numbered items, bullets, heading lines, bold lead-ins): caReviewEmail.js, same as the PMS item window. Escaped there; plain text if the file did not load. */
+function caReviewTextHtml(t){ return window.CaReviewEmail ? window.CaReviewEmail.textHtml(t,{size:"12.5px",head:"font-size:11px;font-weight:700;letter-spacing:.04em;margin:12px 0 4px;opacity:.85"}) : `<div style="white-space:pre-wrap">${esc(t)}</div>`; }
 function caDriveDocRefs(ai){ return ai&&Array.isArray(ai.docLinks)?ai.docLinks.filter(l=>l&&!l.url&&l.drive&&l.path):[]; }
 function caDriveDocPath(l){ const p=String(l.path||"").replace(/^\/+|\/+$/g,"").replace(/\//g,"\\"); const d=String(l.drive||"").trim(); return /^[A-Za-z]$/.test(d)?d.toUpperCase()+":\\"+p:(d?d+" drive: ":"")+p; }
 // The risk level a Claude review saved (the connector's caRisk.ts). Same
@@ -1188,14 +1194,14 @@ function caAiPanelHtml(rec, kind){
   }
   if(ai.suggestedResponse){
     h+=`<div style="margin-bottom:10px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px"><span class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em">Suggested ${isRFI?"response":"review comments"}</span><button type="button" class="ghost" style="font-size:11px;padding:3px 8px" onclick="caAcceptResponse()">Copy into ${isRFI?"Response":"Comments"}</button></div>`+
-       `<div style="font-size:12.5px;white-space:pre-wrap;background:var(--card);border-radius:6px;padding:8px 10px">${esc(ai.suggestedResponse)}</div></div>`;
+       `<div style="font-size:12.5px;line-height:1.5;background:var(--card);border-radius:6px;padding:10px 12px">${caReviewTextHtml(ai.suggestedResponse)}</div></div>`;
   }
   if(!isRFI && ai.suggestedStamp){
     h+=`<div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em">Suggested stamp</span><strong style="font-size:13px">${esc(ai.suggestedStamp)}</strong><button type="button" class="ghost" style="font-size:11px;padding:3px 8px" onclick="caAcceptStamp()">Use this stamp</button></div>`;
   }
   if(ai.internalNotes){
     h+=`<div style="margin-bottom:4px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px"><span class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em">Internal notes — verify before returning</span><button type="button" class="ghost" style="font-size:11px;padding:3px 8px" onclick="caAcceptNotes()">Append to Internal notes</button></div>`+
-       `<div class="muted" style="font-size:12px;white-space:pre-wrap;background:var(--card);border-radius:6px;padding:8px 10px">${esc(ai.internalNotes)}</div></div>`;
+       `<div style="font-size:12.5px;line-height:1.5;background:var(--card);border-radius:6px;padding:10px 12px">${caReviewTextHtml(ai.internalNotes)}</div></div>`;
   }
   if(links.length||driveRefs.length) h+=`<div style="font-size:11px;margin-bottom:6px"><span class="muted" style="font-weight:700;text-transform:uppercase;letter-spacing:.05em;font-size:10.5px">References</span> ${links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noreferrer" style="color:var(--accent);text-decoration:none;margin-left:8px">${esc((l.kind==="spec"?"Spec ":"")+l.label)} ↗</a>`).join("")}${driveRefs.map(l=>`<span class="muted" style="margin-left:8px" title="${esc("On the office drive: "+caDriveDocPath(l)+". Open this item in the PMS to open the file without the VPN.")}">${esc((l.kind==="spec"?"Spec ":"")+l.label)} (office drive)</span>`).join("")}</div>`;
   if(ai.coverage) h+=`<div class="muted" style="font-size:10.5px;font-style:italic">Coverage: ${esc(ai.coverage)}</div>`;
@@ -1406,6 +1412,29 @@ function collectEdits(kind){
   const sp=document.getElementById("f_spFolderUrl"); if(sp) e.spFolderUrl=sp.value;
   return e;
 }
+/* A formatted draft in the person's Outlook Drafts, through Microsoft Graph, as the PMS does (createOutlookDraft).
+   The Microsoft sign-in is the one the PMS made in this browser (same address, same saved sign-in): this page only
+   asks for a token silently and never opens a sign-in window. No sign-in here, or an expired one, rejects, and the
+   caller falls back to the plain-text email. */
+const MS_TENANT_ID="f374c024-71c2-48b6-8420-076fff97327c", MSAL_CLIENT_ID="c4739c11-e89b-4a04-9580-f2d886356301";
+let _msalApp=null;
+async function graphMailToken(){
+  if(!window.msal) throw new Error("the Microsoft sign-in library did not load");
+  if(!_msalApp){
+    const app=new msal.PublicClientApplication({ auth:{ clientId:MSAL_CLIENT_ID, authority:"https://login.microsoftonline.com/"+MS_TENANT_ID, redirectUri:"https://smartias.github.io/setty-pms/SettyPMS.html" },
+      cache:{ cacheLocation:"localStorage", storeAuthStateInCookie:false }, system:{ allowNativeBroker:false } });
+    await app.initialize(); _msalApp=app; }
+  const account=_msalApp.getActiveAccount()||_msalApp.getAllAccounts()[0];
+  if(!account) throw new Error("not signed in to Microsoft here");
+  return (await _msalApp.acquireTokenSilent({ scopes:["Mail.ReadWrite"], account })).accessToken;
+}
+async function outlookDraft(subject, html, to){
+  const token=await graphMailToken();
+  const res=await fetch("https://graph.microsoft.com/v1.0/me/messages", { method:"POST", headers:{ Authorization:"Bearer "+token, "Content-Type":"application/json" },
+    body:JSON.stringify({ subject, body:{ contentType:"HTML", content:html }, toRecipients:(to||[]).map(address=>({ emailAddress:{ address } })) }) });
+  if(!res.ok){ const e=await res.json().catch(()=>({})); throw new Error((e&&e.error&&e.error.message)||"Outlook refused the draft"); }
+  return res.json();
+}
 function mailto(to, subject, body){ window.location.href="mailto:"+(to||"")+"?subject="+encodeURIComponent(subject||"")+"&body="+encodeURIComponent(body||""); }
 /* The review travels with the item when it goes out for review: the assign
    draft carries Claude's suggestion, the internal notes, and the reference
@@ -1485,7 +1514,31 @@ function emailAction(kind, which){
     ].join("\n");
     const head=[`${lbl} · ${title}`, `Due back to the contractor: ${due||"—"}`, [(EDIT&&EDIT.projName)||"", g("discipline"), via].filter(Boolean).join(" · ")].join("\n");
     const linkLines=[dl&&`Open in the PMS: ${dl}`, `SharePoint folder: ${sp||"(no folder link on the item yet)"}`].filter(Boolean).join("\n");
-    mailto(to, `[${lbl}] Assigned to you — ${title}${proj}`, `${head}\n\n${linkLines}\n${qBlock}${caAiEmailText(true)}\nHOW TO ANSWER\n${steps}\n\nNot yours, or the date will not work? Tell ${pm||"the project manager"} today.`);
+    // The same email the PMS makes (caReviewEmail.js), put in Outlook Drafts
+    // with its formatting. The tab is opened now, inside the click, so a
+    // pop-up blocker allows it. If this browser cannot get a Microsoft token
+    // the plain-text email below is made instead, as before.
+    const plain=()=>mailto(to, `[${lbl}] Assigned to you — ${title}${proj}`, `${head}\n\n${linkLines}\n${qBlock}${caAiEmailText(true)}\nHOW TO ANSWER\n${steps}\n\nNot yours, or the date will not work? Tell ${pm||"the project manager"} today.`);
+    if(!window.CaReviewEmail||!window.msal){ plain(); return; }
+    const ai=(EDIT&&EDIT.ai)||null;
+    const mail=window.CaReviewEmail.assignEmail({
+      isRFI, number:num, subject:isRFI?(g("title")||desc):(desc||g("title")), question:desc,
+      projectName:(EDIT&&EDIT.projName)||"", projectNumber:(EDIT&&EDIT.projNum)||"", discipline:g("discipline"),
+      from, fromGc:g("fromGc"), fromSub:g("fromSub"),
+      dueText:due?fmtDate(due):"", receivedText:g("dateReceived")?fmtDate(g("dateReceived")):"",
+      deepLink:dl, spFolderUrl:sp, driveRows:[],
+      ai, links:ai?[...(Array.isArray(ai.docLinks)?ai.docLinks.filter(l=>l&&/^https:\/\//i.test(l.url)):[]), ...caDriveDocRefs(ai).map(l=>({label:l.label, kind:l.kind, path:caDriveDocPath(l)}))]:[],
+      pmName:pm, issueWhere:caIssueGuide(P0.platform||P0.detected||"", kind).where });
+    const win=window.open("", "_blank");
+    outlookDraft(mail.subject, mail.html, ticked.map(m=>m.email).filter(a=>a&&/@/.test(a))).then(msg=>{
+      const link=msg&&msg.webLink;
+      if(link&&win&&!win.closed){ win.location=link; toast("Assignment email made. Outlook opened in a new tab: open the top draft and press Send.", true); }
+      else { if(win&&!win.closed) win.close(); toast("Assignment email made. It is in your Outlook Drafts folder.", true); }
+    }).catch(err=>{
+      if(win&&!win.closed) win.close();
+      toast("Made the plain-text email instead: this browser has no Microsoft sign-in for the PMS ("+((err&&err.message)||err)+"). Open the PMS once in this browser, then the Tracker makes the formatted email.", false);
+      plain();
+    });
   } else if(which==="sub"){
     const sv=g("subAssigned"); const so=EDIT_SUBS.find(s=>((s&&s.name)||(s&&s.company)||String(s))===sv);
     mailto((so&&so.email)||"", `[${lbl}] For your input — ${title}${proj}`, `Please review and advise on ${lbl}: ${title}\n${qBlock}${dlLine}`);

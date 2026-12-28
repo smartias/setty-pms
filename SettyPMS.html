@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v341-reviewer-questions";
+    window.__appVersion = "2026-12-28-pms-v342-review-format-shared-email";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -77,6 +77,8 @@
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
   <script src="caDriveGhost.js?v=11"></script>
+  <!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with the Tracker. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
+  <script src="caReviewEmail.js?v=2026-12-28a"></script>
   <!-- Previews of pictures that stay on the network drive (Photos tab), shared
        with the Field Photos and Site Report pages. drivePhotoImport.js holds
        the naming rules and comes first. Bump each ?v= with the version its
@@ -12649,6 +12651,14 @@ function AiReviewMark({ item, noChip }) {
 // request asks for the reviewer's questions to be saved (aiReview.reviewerQuestions).
 const CA_REVIEWER_QUESTIONS_ASK = " The reviewing engineer will usually not read this chat, only what you save: put every question they have to answer in save_ca_review's reviewerQuestions (they show in the PMS item window and the assignment email), not only in your reply here.";
 function caReviewerQuestions(ai) { return (ai && Array.isArray(ai.reviewerQuestions) ? ai.reviewerQuestions : []).map(q => String(q || "").trim()).filter(Boolean); }
+// A review's long text (suggested response, internal notes) laid out by its own
+// shape: numbered items, bullets, heading lines and bold lead-ins, read back by
+// caReviewEmail.js (textHtml escapes everything; no word is changed). The text
+// that "Copy into Response" puts in the form is still the plain text.
+function CaReviewText({ text, style }) {
+  if (!window.CaReviewEmail) return <div style={{ ...style, whiteSpace: "pre-wrap" }}>{text}</div>;
+  return <div style={style} dangerouslySetInnerHTML={{ __html: window.CaReviewEmail.textHtml(text, { size: "12.5px", head: "font-size:11px;font-weight:700;letter-spacing:.04em;margin:12px 0 4px;opacity:.85" }) }} />;
+}
 // The questions, at the top of the review panel: they are what the reviewer has to answer.
 function CaReviewerQuestions({ ai }) {
   const qs = caReviewerQuestions(ai);
@@ -14191,49 +14201,15 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   // Questions pasted from Newforma or Procore arrive as one run of text with
   // the list items glued on ("…shown for it.- T701 Det. 1…"). Give each item
   // its own line; text that already has line breaks is left as typed.
-  function caQuestionHtml(text) {
-    return caNl(String(text || "").trim()).replace(/([.;:])[ \t]?[-\u2013\u2022][ \t]+(?=[A-Z0-9])/g, "$1<br>&bull; ");
-  }
-  // Two buttons that survive Outlook: it ignores padding on a link, so the
-  // colour and padding sit on a table cell.
-  // driveRows: the item's folders on the office drive (caDriveFor). When the
-  // files are there, the SharePoint folder is the empty one, so its button is
-  // left out. The email to Setty's own reviewer gives the drive path in its
-  // place. The email to a subconsultant (outside) gives no path, because an
-  // outside firm cannot reach the drive: the sender attaches the files, and
-  // draftSubEmail tells them so.
+  function caQuestionHtml(text) { return window.CaReviewEmail.questionHtml(text); }
+  // The buttons, the office-drive path, Claude's section and the whole
+  // assignment email are built in caReviewEmail.js, which the Tracker uses
+  // too, so both pages make the same email.
   function caEmailButtons(driveRows, outside) {
-    const onDrive = Array.isArray(driveRows) && driveRows.length > 0;
-    const cell = (href, primary, label) => "<td" + (primary ? " bgcolor='#111827'" : "") + " style='" + (primary ? "background:#111827;border:1px solid #111827" : "border:1px solid #D1D5DB") + ";padding:8px 16px'>"
-      + "<a href='" + String(href).replace(/'/g, "%27") + "' style='color:" + (primary ? "#ffffff" : "#111827") + ";text-decoration:none;font-size:13px'><span style='color:" + (primary ? "#ffffff" : "#111827") + "'>" + label + "</span></a></td>";
-    const cells = [];
-    if (caDeepLink) cells.push(cell(caDeepLink, true, "Open in the PMS"));
-    if (form.spFolderUrl && !onDrive) cells.push(cell(form.spFolderUrl, !caDeepLink, "SharePoint folder"));
-    const buttons = cells.length
-      ? "<table cellspacing='0' cellpadding='0' border='0' style='border-collapse:separate;margin:18px 0'><tr>" + cells.join("<td width='8' style='width:8px'>&nbsp;</td>") + "</tr></table>"
-      : "";
-    return buttons + (onDrive && !outside ? caEmailDriveBlock(driveRows, !!buttons) : "");
-  }
-  // Where the files are on the office drive. A browser cannot open a drive,
-  // but desktop Outlook follows a file: link on the office network or VPN, so
-  // a drive-letter path is one. The path is also plain text, for Outlook on
-  // the web and for a share that has a name and no letter (Baltimore SAOP).
-  function caEmailDriveBlock(rows, underButtons) {
-    return "<div style='margin:" + (underButtons ? "0 0 18px" : "18px 0") + ";font-size:12px;color:#6B7280;line-height:1.5'>"
-      + rows.map(r => {
-          const path = window.caDrivePath(r);
-          const n = Number(r.files) || 0;
-          const href = /^[A-Za-z]:\\/.test(path)
-            ? "file:///" + encodeURI(path.replace(/\\/g, "/")).replace(/#/g, "%23").replace(/\?/g, "%3F").replace(/'/g, "%27")
-            : "";
-          const shown = "<span style='font-family:Consolas,monospace;color:#111827'>" + caNl(path) + "</span>";
-          return "<div style='margin-bottom:4px'>The files are on the " + caNl(window.caDriveName(r)) + (n ? " (" + n + " file" + (n === 1 ? "" : "s") + ")" : "") + ", not in SharePoint:<br>"
-            + (href ? "<a href='" + href + "' style='color:#111827'>" + shown + "</a>" : shown) + "</div>";
-        }).join("")
-      + "<div>Paste the path into File Explorer on the office network or VPN" + (caDeepLink ? ", or press Show files on the item in the PMS, which needs no VPN" : "") + ".</div></div>";
+    return window.CaReviewEmail.buttons({ deepLink: caDeepLink, spFolderUrl: form.spFolderUrl, driveRows, outside });
   }
   // Small grey caption used above each block of an email.
-  const caEmailLabel = t => "<div style='font-size:11px;color:#6B7280;letter-spacing:.6px;text-transform:uppercase;margin-bottom:6px'>" + t + "</div>";
+  const caEmailLabel = t => window.CaReviewEmail.label(t);
   // The plain top of an email: a grey line saying what it is, the item as the
   // title, one line of dates, one grey line of project facts. "RFI-331"
   // already says what it is; a bare "331" gets the word in front.
@@ -14249,32 +14225,10 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   const caEmailProjectLine = () => caNl((project.name || "") + (project.projectNumber ? " (" + project.projectNumber + ")" : ""));
   const caEmailFoot = note => "<div style='margin-top:18px;padding-top:12px;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280'>" + note + "</div>"
     + "<div style='margin-top:12px;font-size:11px;color:#9CA3AF'>Setty &amp; Associates</div></div>";
-  function questionEmailBlock() {
-    if (!isRFI || !form.description) return "";
-    return "<div style='margin:18px 0;background:#F6F7F9;padding:14px 16px'>"
-      + caEmailLabel("Contractor's question")
-      + "<div style='font-size:14px;line-height:1.55;color:#111827'>" + caQuestionHtml(form.description) + "</div></div>";
-  }
+  function questionEmailBlock() { return isRFI ? window.CaReviewEmail.questionBlock(form.description) : ""; }
   function aiEmailSection(includeInternalNotes) {
-    if (!ai) return "";
-    const nl = caNl;
-    const sub = t => "<div style='font-size:12px;color:#6B7280;margin:12px 0 3px'>" + t + "</div>";
-    let h = "<div style='margin:18px 0;border:1px solid #E5E7EB;padding:14px 16px;font-size:13px;line-height:1.5;color:#111827'>"
-      + caEmailLabel("Claude's review &middot; a suggestion to check, not an answer");
-    if (ai.reviewedAgainstSet) h += "<div style='font-size:12px;color:#6B7280'>Checked against " + nl(ai.reviewedAgainstSet) + "</div>";
-    // Internal emails only, like the notes: the questions are for our reviewer.
-    const qs = includeInternalNotes ? caReviewerQuestions(ai) : [];
-    if (qs.length) h += "<div style='margin:12px 0;padding:10px 12px;background:#FEF9C3;border:1px solid #EAB308'>"
-      + "<div style='font-size:12px;font-weight:700;color:#111827;margin-bottom:4px'>Questions for you &middot; please answer before this goes back</div>"
-      + "<ol style='margin:0;padding-left:20px'>" + qs.map(q => "<li style='margin-bottom:3px'>" + nl(q) + "</li>").join("") + "</ol></div>";
-    if (ai.suggestedResponse) h += sub("Suggested " + (isRFI ? "response" : "review comments")) + "<div>" + nl(ai.suggestedResponse) + "</div>";
-    if (!isRFI && ai.suggestedStamp) h += sub("Suggested stamp") + "<div>" + nl(ai.suggestedStamp) + "</div>";
-    if (includeInternalNotes && ai.internalNotes) h += sub("Internal notes &middot; verify before returning") + "<div>" + nl(ai.internalNotes) + "</div>";
-    if (aiLinks.length) h += sub("References") + "<div style='font-size:12px'>" + aiLinks.map(l => l.url
-      ? "<a href='" + String(l.url).replace(/'/g, "%27") + "' style='color:#1D4ED8'>" + nl((l.kind === "spec" ? "Spec " : "") + l.label) + "</a>"
-      : nl((l.kind === "spec" ? "Spec " : "") + l.label + " (office drive: " + reviewDocLinkPath(l) + ")")).join(" &middot; ") + "</div>";
-    h += "</div>";
-    return h;
+    return window.CaReviewEmail.aiSection({ ai, isRFI, internal: !!includeInternalNotes,
+      links: aiLinks.map(l => l.url ? l : { label: l.label, kind: l.kind, path: reviewDocLinkPath(l) }) });
   }
   // Deep link straight to THIS item's modal (#project:<id>:rfi:<number>) — the
   // assignment email's "Open in PMS" button, so the reviewer never hunts.
@@ -14381,43 +14335,19 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       ? window.caDriveFor(await loadCaDriveFiles(project.projectNumber), isRFI ? "rfi" : "submittal", form.number)
       : [];
     const driveNames = driveRows.map(r => window.caDriveName(r)).filter((d, i, a) => a.indexOf(d) === i).join(" and the ");
-    const esc = v => String(v == null ? "" : v).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-    // Order: what it is and when it is due, the two links, the contractor's
-    // question, Claude's review, and only then the how-to (three short steps).
-    const who = esc(pmName) || "the project manager";
-    const li = t => "<li style='margin:0 0 4px'>" + t + "</li>";
-    // "RFI-331" already says what it is; a bare "331" gets the word in front.
-    const itemLabel = new RegExp("^" + typLabel, "i").test(String(form.number || "")) ? esc(form.number) : typLabel + " " + esc(form.number);
-    const dot = " &middot; ";
-    const fromBits = [form.from && "from " + esc(form.from), form.fromGc && "GC " + esc(form.fromGc), form.fromSub && "sub " + esc(form.fromSub)].filter(Boolean).join(dot);
-    const metaLine = [esc(project.name || "") + (project.projectNumber ? " (" + esc(project.projectNumber) + ")" : ""), esc(form.discipline || ""), fromBits].filter(Boolean).join(dot);
-    const dateLine = [form.dueDate ? "Due back to the contractor " + esc(fmtDate(form.dueDate)) : "", form.dateReceived ? "received " + esc(fmtDate(form.dateReceived)) : ""].filter(Boolean).join(dot);
-    const stepsHtml = "<div style='margin-top:20px;padding-top:14px;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280;line-height:1.5'>"
-      + caEmailLabel("How to answer")
-      + "<ol style='margin:0 0 8px 18px;padding:0'>"
-      + li(ai ? "Check Claude's suggestion against the current set, red flags first."
-              : driveRows.length
-                ? "Read the " + (isRFI ? "question" : "submittal") + " and its attachments in the folder on the " + esc(driveNames) + " (path above)."
-                : "Read the " + (isRFI ? "question" : "submittal") + " and its attachments in the SharePoint folder" + (form.spFolderUrl ? "" : " (no link on the item yet; ask " + who + ")") + ".")
-      + li(isRFI ? "Write your answer in the Response field in the PMS" + (ai ? "; Copy into Response starts it from Claude's suggestion" : "") + ". Internal notes never leave the office."
-                 : "Pick the stamp and write the review comments in the PMS. Internal notes never leave the office.")
-      + li("When it is final, issue it yourself (the Issue it panel shows how; this job uses " + esc(issueGuide.where) + "), or press Answer ready and " + (esc(pmName) || "the CA coordinator") + " issues it.")
-      + "</ol>"
-      + "Not yours, or the date will not work? Tell " + who + " today.</div>";
-    const bodyHtml = "<div style='font-family:Segoe UI,Arial,sans-serif;font-size:13px;color:#111827;max-width:680px'>"
-      + "<div style='font-size:12px;color:#6B7280;margin-bottom:4px'>Assigned to you for review</div>"
-      + "<div style='font-size:20px;font-weight:600;color:#111827;line-height:1.3'>" + itemLabel + " &middot; " + esc(isRFI ? form.title : form.description) + "</div>"
-      + (dateLine ? "<div style='font-size:14px;color:#111827;margin:8px 0 2px'>" + dateLine + "</div>" : "")
-      + "<div style='font-size:12px;color:#6B7280'>" + metaLine + "</div>"
-      + caEmailButtons(driveRows)
-      + questionEmailBlock()
-      + aiEmailSection(true)
-      + stepsHtml
-      + "<div style='margin-top:16px;font-size:11px;color:#9CA3AF'>Setty &amp; Associates &middot; sent from the PMS</div>"
-      + "</div>";
+    const mail = window.CaReviewEmail.assignEmail({
+      isRFI, number: form.number, subject: isRFI ? form.title : form.description, question: form.description,
+      projectName: project.name, projectNumber: project.projectNumber, discipline: form.discipline,
+      from: form.from, fromGc: form.fromGc, fromSub: form.fromSub,
+      dueText: form.dueDate ? fmtDate(form.dueDate) : "", receivedText: form.dateReceived ? fmtDate(form.dateReceived) : "",
+      deepLink: caDeepLink, spFolderUrl: form.spFolderUrl, driveRows, driveNames,
+      ai, links: aiLinks.map(l => l.url ? l : { label: l.label, kind: l.kind, path: reviewDocLinkPath(l) }),
+      pmName, issueWhere: issueGuide.where,
+    });
+    const bodyHtml = mail.html;
     try {
       const toAddrs = assignees.map(s => s.email).filter(a => a && /@/.test(a));
-      const subject = typLabel + " Assignment: " + form.number + " — " + (isRFI ? form.title : form.description) + " · " + (project.name || "Project");
+      const subject = mail.subject;
       // Record it on the item at once (same as the review request), so the
       // list and this window show the reviewer has been emailed.
       const markEmailed = () => {
@@ -15305,7 +15235,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                   <span style={{ fontSize: 11, fontWeight: 700, color: P.textMuted, textTransform: "uppercase", letterSpacing: ".05em" }}>Suggested {isRFI ? "response" : "review comments"}</span>
                   <Btn small variant="ghost" onClick={acceptAiResponse} disabled={responseApplied}>{responseApplied ? "Added" : "Copy into " + (isRFI ? "Response" : "Comments")}</Btn>
                 </div>
-                <div style={{ fontSize: 12.5, lineHeight: 1.5, whiteSpace: "pre-wrap", background: P.card, borderRadius: 6, padding: "8px 10px" }}>{ai.suggestedResponse}</div>
+                <CaReviewText text={ai.suggestedResponse} style={{ fontSize: 12.5, lineHeight: 1.5, background: P.card, borderRadius: 6, padding: "10px 12px" }} />
               </div>
             )}
 
@@ -15330,7 +15260,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                   <span style={{ fontSize: 11, fontWeight: 700, color: P.textMuted, textTransform: "uppercase", letterSpacing: ".05em" }}>Internal notes — verify before returning</span>
                   <Btn small variant="ghost" onClick={acceptAiNotes} disabled={notesApplied}>{notesApplied ? "Added" : "Append to Internal Notes"}</Btn>
                 </div>
-                <div style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: "pre-wrap", color: P.textDim, background: P.card, borderRadius: 6, padding: "8px 10px" }}>{ai.internalNotes}</div>
+                <CaReviewText text={ai.internalNotes} style={{ fontSize: 12.5, lineHeight: 1.5, background: P.card, borderRadius: 6, padding: "10px 12px" }} />
               </div>
             )}
 

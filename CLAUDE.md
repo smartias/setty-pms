@@ -469,6 +469,21 @@ browser (PMS pages) or from the connector (app permissions).
   (`CA_REVIEWER_QUESTIONS_ASK`, same words in both pages) say so. A new thing
   the reviewer must see goes in the saved block, not in the chat reply. The
   Outlook pane does not show the questions yet.
+- The reviewer's assignment email is built in ONE place, `caReviewEmail.js`
+  (`assignEmail`, `caReviewEmail.test.mjs`; a plain `<script src>`, bump
+  `CA_REVIEW_EMAIL_VERSION` and the `?v=` in `SettyPMS.html` and the Tracker
+  together), so the PMS and the Tracker make the same email. Neither page
+  keeps its own copy (the test fails one that does). The same file lays out a
+  review's long texts (`textHtml`: numbered items, bullets, heading lines,
+  bold lead-ins) for the email, the PMS item window (`CaReviewText`) and the
+  Tracker panel. It only reads the shape the text already has: it must never
+  change, drop or reorder a word, and "Copy into Response" still copies the
+  plain text. The Tracker puts the email in Outlook Drafts through Graph
+  (`outlookDraft`), with the Microsoft sign-in the PMS made in the same
+  browser: it asks for a token silently and never opens a sign-in window, so
+  no new redirect address is needed in Azure. With no token it makes the old
+  plain-text `mailto` email and says why. The Tracker has no office-drive
+  lookup, so its email always offers the SharePoint folder button.
 - `projectThread.openItemsLog` is the project's Open Items & Design
   Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
   WORKBOOK named like one, read with the same reader as `read_document`. On
