@@ -17,6 +17,8 @@ Try the fixes in section 2 before you report anything; they clear most problems.
 
 You sign in to all of them with your Setty Microsoft account. There is no separate PMS password.
 
+Logging and returning a submittal, step by step: [submittal workflow guide](SUBMITTAL-WORKFLOW-GUIDE.md).
+
 ## 2. Try this first
 
 Work down the list and stop when it is fixed.
