@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v342-review-format-shared-email";
+    window.__appVersion = "2026-12-28-pms-v343-resub-off-staff-lists";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -30426,7 +30426,8 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
         projectStatus: p.status, _rfi: r, _project: p,
       }))),
     ...active.flatMap(p => (p.submittals || [])
-      .filter(s => !["Returned","Void"].includes(s.status) && !isUnreviewedIntake(s))
+      // Resubmittal Required is the contractor's move: not on anyone's list here.
+      .filter(s => !["Returned","Resubmittal Required","Void"].includes(s.status) && !isUnreviewedIntake(s))
       .map(s => ({
         id: s.id, type: "submittal", name: s.number + (s.description ? " — " + s.description : ""),
         dueDate: s.dueDate, pctComplete: 0, notes: s.status,
@@ -40406,7 +40407,7 @@ function buildStaffOpenItemsMap(projects) {
         map[key].push({ ms: { id: r.id, name: r.number + (r.title ? " — " + r.title : ""), dueDate: r.dueDate, pctComplete: 0, status: r.status }, project: p, role: mbr.role, itemType: "rfi", _rfi: r, _project: p });
       }));
     // Submittals assigned to staff
-    (p.submittals || []).filter(s => !["Returned","Void"].includes(s.status) && s.dueDate)
+    (p.submittals || []).filter(s => !["Returned","Resubmittal Required","Void"].includes(s.status) && s.dueDate)
       .forEach(s => (s.assignedTo || []).forEach(sid => {
         const mbr = memberById[sid];
         if (!mbr || !mbr.name) return;

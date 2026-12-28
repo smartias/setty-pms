@@ -106,3 +106,17 @@ test("the PMS and the Tracker load caStatus.js and apply it", () => {
   assert.ok(open, "Tracker open lists found");
   for (const s of [...JSON.parse(open[1]), ...JSON.parse(open[2])]) assert.ok(!DONE_STATUSES.includes(s), s + " is open in the Tracker but done in caStatus.js");
 });
+
+// The user, 2026-12-28: a submittal marked Resubmittal Required is with the
+// contractor, so it is on no dashboard or staff task list. A list of "closed"
+// submittal statuses in the page that names Returned must name it too.
+test("no page counts a Resubmittal Required submittal as open work", () => {
+  for (const page of ["SettyPMS.html", "RFISubmittalSync_Preview.html"]) {
+    const src = readFileSync(new URL("./" + page, import.meta.url), "utf8");
+    const lists = src.match(/!\[[^\]]*"Returned"[^\]]*\]\.includes\(/g) || [];
+    for (const l of lists) assert.ok(l.includes("Resubmittal Required"), page + ": " + l);
+  }
+  const pms = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.ok((pms.match(/!\["Returned","Resubmittal Required","Void"\]\.includes\(s\.status\)/g) || []).length >= 2,
+    "the Dashboard list and the staff open-items map both leave it out");
+});
