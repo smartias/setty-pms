@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-28b";
+export const ADD_SERVICES_VERSION = "2026-12-28c";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // Only "manual" is written today; the others are for the design-side reviews
@@ -169,6 +169,15 @@ export function stageOf(co) {
   if (co.approved) return "approved";
   if (co.declined && co.declined.at) return "declined";
   return co.sentToClient ? "sent" : "draft";
+}
+// How many add services on a project still need someone: possible ones not
+// decided, plus drafts and sent ones with no answer. The star on the Fee tab.
+export function openCount(project) {
+  const cos = list(project && project.changeOrders).filter((co) => {
+    const s = stageOf(co);
+    return s === "draft" || s === "sent";
+  });
+  return openLeads(project).length + cos.length;
 }
 export const STAGE_LABELS = { possible: "Possible", draft: "Draft", sent: "Sent to client", approved: "Approved", declined: "Declined" };
 

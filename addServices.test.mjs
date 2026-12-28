@@ -163,3 +163,18 @@ test("SettyPMS.html loads this version and keeps the stored tab key", () => {
   assert.ok(/TAB_LABELS\s*=\s*\{[^}]*"Change Orders":\s*"Add Services"/.test(html));
   assert.ok(html.includes('"addServiceLeads"'), "leads merge by id on a concurrent save (ARRAY_FIELDS_BY_ID_V2)");
 });
+
+test("openCount: possible, draft and sent count; approved and declined do not", () => {
+  const p = {
+    addServiceLeads: [{ id: "a", status: "open" }, { id: "b", status: "dismissed" }],
+    changeOrders: [
+      { id: "1" },
+      { id: "2", sentToClient: true },
+      { id: "3", sentToClient: true, approved: true },
+      { id: "4", declined: { at: "2026-12-01" } },
+    ],
+  };
+  assert.equal(A.openCount(p), 3);
+  assert.equal(A.openCount({}), 0);
+  assert.equal(A.openCount(null), 0);
+});
