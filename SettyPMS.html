@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v343-resub-off-staff-lists";
+    window.__appVersion = "2026-12-28-pms-v344-resub-off-timesheet-helper";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -39915,8 +39915,10 @@ function TimesheetHelper({ staff, projects, onClose }) {
           }
         });
 
-      // Submittals assigned to this staff member, due or closed in period
+      // Submittals assigned to this staff member, due or closed in period.
+      // Resubmittal Required is with the contractor: not listed (the user, 2026-12-28).
       (p.submittals || [])
+        .filter(s => s.status !== "Resubmittal Required")
         .filter(s => (s.assignedTo || []).some(sid => {
           const mbr = (p.teamMembers || []).find(m => m.id === sid);
           return mbr && mbr.name && mbr.name.trim().toLowerCase() === staffName;
