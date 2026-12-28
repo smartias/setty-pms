@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v347-add-services-pending";
+    window.__appVersion = "2026-12-28-pms-v348-team-name-typing";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -21449,12 +21449,27 @@ function TeamView({ project, onChange, staff, onAddStaff }) {
   const [showWBS, setShowWBS] = useState(false);
   const [typeaheadOpen, setTypeaheadOpen] = useState(null); // memberId with open dropdown
   const [staffModalFor, setStaffModalFor] = useState(null); // memberId to add staff for
+  // The name being typed is held here, not in the project: a change to the
+  // project re-renders the whole app and rewrites the local snapshot of every
+  // project, and doing that per letter made this box lag (same reason as
+  // CommitInput). It reaches the project once, on blur or when a person is picked.
+  const [nameDraft, setNameDraftState] = useState(null); // { id, text }
+  const nameDraftRef = React.useRef(null);
+  function setNameDraft(d) { nameDraftRef.current = d; setNameDraftState(d); }
+  function commitNameDraft(memberId) {
+    const d = nameDraftRef.current;
+    if (!d || d.id !== memberId) return;
+    setNameDraft(null);
+    const cur = team.find(m => m.id === memberId);
+    if (cur && d.text !== (cur.name || "")) updateMember(memberId, { name: d.text });
+  }
 
   function addMember() {
     onChange({ ...project, teamMembers: [...team, { id: uid(), name: "", role: "Engineer", disciplines: [], rate: 0 }] });
   }
 
   function pickFromDirectory(memberId, s) {
+    setNameDraft(null); // the pick replaces whatever was typed
     const existing = team.find(m => m.id === memberId);
     // Preserve the row's role if it's PM or DPM — those slots are fixed by position,
     // not by whatever role the person holds in the staff directory
@@ -21650,23 +21665,25 @@ function TeamView({ project, onChange, staff, onAddStaff }) {
           {team.map(m => {
             const isPM = m.role === "Project Manager" || m.role === "Deputy Project Manager";
             const memberDiscs = m.disciplines || (m.discipline ? [m.discipline] : []);
+            const shownName = nameDraft && nameDraft.id === m.id ? nameDraft.text : (m.name || "");
             return (
               <tr key={m.id}>
                 <td style={{ position: "relative", whiteSpace: "nowrap" }}>
                   <StaffAvatar person={m} size={26} style={{ display: "inline-flex", verticalAlign: "middle", marginRight: 8 }} />
                   <input
-                    value={m.name}
+                    value={shownName}
                     onChange={e => {
-                      updateMember(m.id, { name: e.target.value });
+                      setNameDraft({ id: m.id, text: e.target.value });
                       setTypeaheadOpen(m.id);
                     }}
                     onFocus={() => setTypeaheadOpen(m.id)}
-                    onBlur={() => setTimeout(() => setTypeaheadOpen(null), 150)}
+                    onBlur={() => setTimeout(() => { setTypeaheadOpen(null); commitNameDraft(m.id); }, 150)}
+                    onKeyDown={e => { if (e.key === "Enter") e.target.blur(); }}
                     style={{ width: 180 }}
                     placeholder="Type to search staff…"
                   />
                   {typeaheadOpen === m.id && (() => {
-                    const q = (m.name || "").toLowerCase();
+                    const q = shownName.toLowerCase();
                     // Inactive staff are excluded from the picker. They stay on any
                     // team they're already on; this only stops them being added anew.
                     const matches = (staff || []).filter(s =>
@@ -21688,14 +21705,14 @@ function TeamView({ project, onChange, staff, onAddStaff }) {
                           </div>
                         ))}
                         {showAdd && (
-                          <div onMouseDown={() => { setStaffModalFor(m.id); setTypeaheadOpen(null); }}
+                          <div onMouseDown={() => { commitNameDraft(m.id); setStaffModalFor(m.id); setTypeaheadOpen(null); }}
                             style={{ padding: "9px 12px", cursor: "pointer", borderTop: matches.length > 0 ? "1px solid " + P.border : "none",
                               background: P.accentDim, display: "flex", alignItems: "center", gap: 8 }}
                             onMouseOver={e => e.currentTarget.style.opacity = ".8"}
                             onMouseOut={e => e.currentTarget.style.opacity = "1"}>
                             <span style={{ fontSize: 15, color: P.accentLight }}>+</span>
                             <div>
-                              <div style={{ fontSize: 12, fontWeight: 700, color: P.accentLight }}>Add "{m.name}" to directory</div>
+                              <div style={{ fontSize: 12, fontWeight: 700, color: P.accentLight }}>Add "{shownName}" to directory</div>
                               <div style={{ fontSize: 11, color: P.textDim }}>Create new staff member and select</div>
                             </div>
                           </div>
