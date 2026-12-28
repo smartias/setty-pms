@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v346-dashboard-clear-region";
+    window.__appVersion = "2026-12-28-pms-v347-add-services-pending";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -158,6 +158,14 @@
 <script type="module">
   import * as ConstructionCost from "./constructionCost.js";
   window.ConstructionCost = ConstructionCost;
+</script>
+<!-- Add services (Setty's own fee with the client): possible, draft, sent,
+     approved or declined. Rules for the Add Services page and a project's
+     Add Services tab. Own block, same reason: without it both say the module
+     did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
+<script type="module">
+  import * as AddServices from "./addServices.js?v=2026-12-28b";
+  window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
      for the record (proposalIntake.js; the connector runs a copy). Own block,
@@ -746,6 +754,7 @@ function newProject(overrides = {}) {
     ],
     milestones: [],
     changeOrders: [],
+    addServiceLeads: [],
     emails: [],
     invoices: [],
     startDate: new Date().toISOString().slice(0, 10),
@@ -5631,7 +5640,7 @@ ${h2("Next Meeting")}
 // user's additions).
 const ARRAY_FIELDS_BY_ID_V2 = [
   "rfis", "submittals", "submittalRegister", "notes", "milestones",
-  "phases", "changeOrders", "emails", "invoices", "teamMembers",
+  "phases", "changeOrders", "addServiceLeads", "emails", "invoices", "teamMembers",
   "externalLinks", "reimbursables", "feeCalculatorSubs",
   "scopeAuditLog",
   "directory", "subconsultants", "checklists",
@@ -17352,6 +17361,15 @@ function ChangeOrdersView({ project, onChange }) {
   const [emailMsgs, setEmailMsgs] = React.useState({});
   const [expandedScope, setExpandedScope] = React.useState(null);
   const [copiedCo, setCopiedCo] = React.useState(null); // coId briefly shown as "Copied"
+  // Possible add services and the declined mark: addServices.js.
+  const AS = window.AddServices;
+  const [flagging, setFlagging] = React.useState(false);
+  const leadRows = AS ? AS.openLeads(project).map(lead => ({ lead, proj: project })) : [];
+  function declineOne(co) {
+    const why = window.prompt((co.sentToClient ? "Mark as declined by the client" : "Drop this draft") + ": why? (optional)\n\nIt leaves the pending list, is kept here and can be reopened.", "");
+    if (why === null) return;
+    onChange(AS.declineCo(project, co.id, why, asCtx()));
+  }
 
   function copyASAEmail(co) {
     const pmPocs        = project.projectContacts?.pm || [];
@@ -17408,7 +17426,7 @@ Setty
     onChange({
       ...project,
       changeOrders: [...cos, {
-        id: newId, number: `CO-${cos.length + 1}`, name: "", scope: "",
+        id: newId, number: window.AddServices ? window.AddServices.nextNumber(cos) : `CO-${cos.length + 1}`, name: "", scope: "",
         fee: 0,  // derived: sum of milestones
         milestones: [{ id: uid(), name: "", fee: 0, dueDate: new Date().toISOString().slice(0, 10) }],
         sentToClient: false, approved: false,
@@ -17425,6 +17443,8 @@ Setty
         updates = { ...updates, dateSent: localDateStr(new Date()) };
       }
     }
+    // Approving a declined add service clears the declined mark.
+    if (updates.approved === true) updates = { ...updates, declined: undefined };
     const newCOs = cos.map(c => c.id === id ? { ...c, ...updates } : c);
     const co = newCOs.find(c => c.id === id);
     let milestones = project.milestones || [];
@@ -17553,18 +17573,33 @@ Setty
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
         <div>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>Change Orders</div>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>Add Services</div>
           {cos.length > 0 && (
             <div style={{ fontSize: 12, color: P.textDim, marginTop: 3 }}>
               Approved total: <span style={{ color: P.green, fontWeight: 600, fontFamily: "JetBrains Mono" }}>{fmt(approvedTotal)}</span>
             </div>
           )}
         </div>
-        <Btn small onClick={addCO}>+ Add Change Order</Btn>
+        <div style={{ display: "flex", gap: 8 }}>
+          {AS && <Btn small variant="ghost" onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>}
+          <Btn small onClick={addCO}>+ Add Service</Btn>
+        </div>
       </div>
+      {AS && leadRows.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: P.accentLight, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>
+            Possible add services: to decide ({leadRows.length})
+          </div>
+          <AddServiceLeadRows rows={leadRows} onUpdateProject={onChange} />
+        </div>
+      )}
+      {flagging && (
+        <FlagAddServiceDialog project={project} onClose={() => setFlagging(false)}
+          onSave={p => { onChange(p); setFlagging(false); }} />
+      )}
       {cos.length === 0 && (
         <div style={{ color: P.textDim, fontSize: 13, padding: "20px 0" }}>
-          No change orders. Click "+ Add Change Order" to create one.
+          No add services. Click "+ Add Service" to create one, or flag a possible one to decide on later.
         </div>
       )}
       {cos.length > 0 && (
@@ -17577,7 +17612,14 @@ Setty
                 return (
                 <React.Fragment key={co.id}>
                 <tr>
-                  <td style={{ fontFamily: "JetBrains Mono" }}>{co.number}</td>
+                  <td style={{ fontFamily: "JetBrains Mono" }}>
+                    {co.number}
+                    {/* The number it is billed under when it has one (.01, .02): most add
+                        services are a line under the parent with no folders of their own. */}
+                    <div><input value={co.subNumber || ""} onChange={e => updateCO(co.id, { subNumber: e.target.value.slice(0, 24) })}
+                      placeholder=".01" title="The project number this add service is billed under, if it has its own (for example .01). Leave empty when it has none."
+                      aria-label="Billing number of this add service" style={{ width: 70, fontSize: 11, marginTop: 4 }} /></div>
+                  </td>
                   <td><input value={co.name} onChange={e => updateCO(co.id, { name: e.target.value })} style={{ width: 130 }} /></td>
                   <td>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -17651,6 +17693,13 @@ Setty
                   <td>
                     <input type="checkbox" checked={!!co.approved} onChange={e => updateCO(co.id, { approved: e.target.checked })} />
                     {co.approved && <span style={{ color: P.green, fontSize: 11, marginLeft: 5 }}>✓ Approved</span>}
+                    {AS && !co.approved && (co.declined
+                      ? <div style={{ fontSize: 11, color: P.red, marginTop: 4, maxWidth: 150 }}>
+                          Declined{co.declined.reason ? ": " + co.declined.reason : ""}
+                          <button onClick={() => onChange(AS.reopenCo(project, co.id))} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 11, padding: "0 0 0 6px" }}>Reopen</button>
+                        </div>
+                      : <div><button onClick={() => declineOne(co)} title="The client said no, or we are not going ahead. It leaves the pending list and never counts as fee."
+                          style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 11, padding: "4px 0 0" }}>Mark declined</button></div>)}
                   </td>
                   <td><input type="date" value={co.date} onChange={e => updateCO(co.id, { date: e.target.value })} /></td>
                   <td><input value={co.notes || ""} onChange={e => updateCO(co.id, { notes: e.target.value })} style={{ width: 130 }} /></td>
@@ -17710,7 +17759,7 @@ Setty
             </tbody>
           </table>
           <div style={{ marginTop: 12, fontSize: 12, color: P.textDim }}>
-            Approved COs generate a Billable milestone in the Schedule tab.
+            An approved add service generates a Billable milestone in the Schedule tab. One marked declined never counts as fee.
           </div>
         </>
       )}
@@ -22541,139 +22590,333 @@ function TermContractsView({ termContracts, projects, onUpdateTermContracts, onN
   );
 }
 
-// ─── PENDING COs VIEW ─────────────────────────────────────────────────────────
+// ─── ADD SERVICES: possible → draft → sent → approved / declined ─────────────
+// Rules in addServices.js (window.AddServices, addServices.test.mjs). The view
+// key stays "pendingcos" and the record stays project.changeOrders; only the
+// words on screen say "Add Services". Add services are a DESIGN matter: the
+// contractor's change orders are the Construction Changes tab.
 
-function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
-  const today = new Date();
-  const todayStr = localDateStr(today);
+function asCtx() {
+  const now = new Date();
+  return { id: uid(), milestoneId: uid(), today: localDateStr(now), at: now.toISOString(), by: ccWho() };
+}
+function asDay(iso) { return fmtShortDate(String(iso || "").slice(0, 10)) || "—"; }
+function asWho(email) { return String(email || "").split("@")[0]; }
 
-  // Collect all unapproved COs across active non-archived projects
-  const pendingItems = [];
-  projects.filter(p => !p.archived).forEach(proj => {
-    (proj.changeOrders || []).forEach(co => {
-      if (!co.approved) {
-        const daysSent = co.dateSent
-          ? Math.floor((today - new Date(co.dateSent + "T00:00:00")) / 86400000)
-          : null;
-        pendingItems.push({
-          co, proj,
-          daysSent,
-          isUrgent: daysSent !== null && daysSent > 14,
-          isWaiting: co.sentToClient && !co.approved,
-        });
-      }
-    });
-  });
-
-  // Sort: sent-to-client (oldest first), then unsent
-  pendingItems.sort((a, b) => {
-    if (a.isWaiting && !b.isWaiting) return -1;
-    if (!a.isWaiting && b.isWaiting) return 1;
-    if (a.daysSent !== null && b.daysSent !== null) return b.daysSent - a.daysSent;
-    return (a.co.date || "") > (b.co.date || "") ? -1 : 1;
-  });
-
-  const totalPendingFee = pendingItems.reduce((a, i) => a + (i.co.fee || 0), 0);
-  const sentCount = pendingItems.filter(i => i.isWaiting).length;
-  const urgentCount = pendingItems.filter(i => i.isUrgent).length;
-  const draftCount = pendingItems.filter(i => !i.isWaiting).length;
-
-  function markSent(proj, coId) {
-    const updated = {
-      ...proj,
-      changeOrders: (proj.changeOrders || []).map(c =>
-        c.id === coId ? { ...c, sentToClient: true, dateSent: todayStr } : c
-      ),
-    };
-    onUpdateProject(updated);
+// "Flag a possible add service": one line on what was noticed. It becomes a
+// lead, not an add service. `project` fixes the project (the project's own
+// tab); without it the person picks one.
+function FlagAddServiceDialog({ projects, project, onSave, onClose }) {
+  const AS = window.AddServices;
+  const [projId, setProjId] = React.useState(project ? project.id : "");
+  const [q, setQ] = React.useState("");
+  const [title, setTitle] = React.useState("");
+  const [note, setNote] = React.useState("");
+  const [fee, setFee] = React.useState("");
+  const [err, setErr] = React.useState("");
+  const matches = React.useMemo(() => {
+    if (project) return [];
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    return (projects || []).filter(p => !p.archived).filter(p => {
+      const hay = ((p.projectNumber || "") + " " + (p.name || "")).toLowerCase();
+      return words.every(w => hay.includes(w));
+    }).slice(0, 40);
+  }, [projects, q, project]);
+  const chosen = project || (projects || []).find(p => p.id === projId) || null;
+  function save() {
+    if (!chosen) { setErr("Pick the project first."); return; }
+    const r = AS.addLead(chosen, { title, note, estFee: fee, source: "manual" }, asCtx());
+    if (r.error) { setErr(r.error); return; }
+    onSave(r.project);
   }
-
-  function markApproved(proj, coId) {
-    const co = (proj.changeOrders || []).find(c => c.id === coId);
-    if (!co) return;
-    let milestones = proj.milestones || [];
-    const existing = milestones.find(m => m.coId === coId);
-    if (!existing) {
-      milestones = [...milestones, {
-        id: uid(), coId,
-        type: "billable", phase: "__CO__",
-        name: `CO: ${co.name || co.number}`,
-        fee: co.fee, startDate: co.date, dueDate: co.date,
-        pctComplete: 0, status: "Not Started", notes: co.notes || "",
-      }];
-    }
-    const updated = {
-      ...proj,
-      changeOrders: (proj.changeOrders || []).map(c =>
-        c.id === coId ? { ...c, approved: true } : c
-      ),
-      milestones,
-    };
-    onUpdateProject(updated);
-  }
-
-  if (pendingItems.length === 0) return (
-    <div style={{ padding: "24px 32px" }}>
-      <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 8 }}>Pending Change Orders</h2>
-      <div style={{ color: P.green, fontSize: 14, marginTop: 40, textAlign: "center", padding: "40px 0" }}>
-        ✓ No pending change orders — all COs are approved!
+  const lbl = { display: "block", fontSize: 12, fontWeight: 600, color: P.textMuted, margin: "12px 0 4px" };
+  return (
+    <Modal title="Flag a possible add service" onClose={onClose}>
+      <div style={{ fontSize: 12.5, color: P.textDim, marginBottom: 4 }}>
+        Work the client is asking for that may be outside the design scope. This only puts it on the list so someone decides; it does not create an add service.
       </div>
+      {!project && (
+        <>
+          <label style={lbl} htmlFor="as-flag-proj">Project</label>
+          {chosen ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <span style={{ fontWeight: 600 }}>{chosen.projectNumber ? "[" + chosen.projectNumber + "] " : ""}{chosen.name}</span>
+              <Btn small variant="ghost" onClick={() => setProjId("")}>Change</Btn>
+            </div>
+          ) : (
+            <>
+              <input id="as-flag-proj" value={q} onChange={e => setQ(e.target.value)} placeholder="Type a project number or name" style={{ width: "100%" }} autoFocus />
+              {q.trim() && matches.length === 0 && <div style={{ fontSize: 12, color: P.textDim, marginTop: 6 }}>No active project matches.</div>}
+              {matches.length > 0 && (
+                <div style={{ maxHeight: 180, overflowY: "auto", border: "1px solid " + P.border, borderRadius: 6, marginTop: 6 }}>
+                  {matches.map(p => (
+                    <button key={p.id} onClick={() => { setProjId(p.id); setErr(""); }}
+                      style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", borderBottom: "1px solid " + P.border, color: P.text, cursor: "pointer", fontSize: 13, padding: "6px 10px" }}>
+                      {p.projectNumber ? "[" + p.projectNumber + "] " : ""}{p.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+      <label style={lbl} htmlFor="as-flag-title">What was noticed</label>
+      <input id="as-flag-title" value={title} maxLength={AS.LEAD_TITLE_MAX} onChange={e => setTitle(e.target.value)}
+        placeholder="e.g. Owner added a generator after DD" style={{ width: "100%" }} />
+      <label style={lbl} htmlFor="as-flag-note">Details (optional)</label>
+      <textarea id="as-flag-note" value={note} maxLength={AS.LEAD_NOTE_MAX} onChange={e => setNote(e.target.value)} rows={4}
+        placeholder="Who asked, when, and why it is outside the scope" style={{ width: "100%" }} />
+      <label style={lbl} htmlFor="as-flag-fee">Rough fee (optional)</label>
+      <input id="as-flag-fee" type="number" min="0" step="500" value={fee} onChange={e => setFee(e.target.value)} placeholder="$" style={{ width: 140, fontFamily: "JetBrains Mono" }} />
+      {err && <div role="alert" style={{ color: P.red, fontSize: 12.5, marginTop: 10 }}>{err}</div>}
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+        <Btn small variant="ghost" onClick={onClose}>Cancel</Btn>
+        <Btn small onClick={save}>Add to the list</Btn>
+      </div>
+    </Modal>
+  );
+}
+
+// The "Possible" rows: on the Add Services page (showProject) and at the top
+// of a project's Add Services tab. rows = [{ lead, proj }].
+function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdateProject }) {
+  const AS = window.AddServices;
+  function start(proj, lead) {
+    const r = AS.startFromLead(proj, lead.id, asCtx());
+    if (r.error) { window.alert(r.error); return; }
+    onUpdateProject(r.project);
+  }
+  function dismiss(proj, lead) {
+    const why = window.prompt("Not an add service: why? (optional)\n\n\"" + lead.title + "\" leaves the list and stays on the project's record.", "");
+    if (why === null) return;
+    onUpdateProject(AS.dismissLead(proj, lead.id, why, asCtx()));
+  }
+  return (
+    <table style={{ marginBottom: 28 }}>
+      <thead>
+        <tr>
+          {showProject && <th scope="col">Project</th>}
+          <th scope="col">What was noticed</th><th scope="col">From</th><th scope="col">Rough fee</th><th scope="col">Flagged</th>
+          <th scope="col"><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ lead, proj }) => (
+          <tr key={lead.id}>
+            {showProject && (
+              <td>
+                <button onClick={() => onNavigateToProject(proj.id)}
+                  style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
+                  {proj.projectNumber ? `[${proj.projectNumber}] ` : ""}{proj.name}
+                </button>
+              </td>
+            )}
+            <td style={{ maxWidth: 360 }}>
+              <div style={{ fontWeight: 500 }}>{lead.title}</div>
+              {lead.note && <div style={{ color: P.textDim, fontSize: 12, marginTop: 2, whiteSpace: "pre-wrap" }}>{lead.note.length > 220 ? lead.note.slice(0, 220) + "…" : lead.note}</div>}
+            </td>
+            <td style={{ color: P.textMuted, fontSize: 12 }}>{AS.leadSourceLabel(lead.source)}{lead.ref ? " · " + lead.ref : ""}</td>
+            <td style={{ fontFamily: "JetBrains Mono", color: lead.estFee ? P.green : P.textDim }}>{lead.estFee ? fmt(lead.estFee) : "—"}</td>
+            <td style={{ color: P.textMuted, fontSize: 12, whiteSpace: "nowrap" }}>{asDay(lead.at)}{lead.by ? " · " + asWho(lead.by) : ""}</td>
+            <td style={{ whiteSpace: "nowrap" }}>
+              <div style={{ display: "flex", gap: 6 }}>
+                <Btn small onClick={() => start(proj, lead)} title="Make a draft add service on this project from this line. Nothing is sent.">Start add service</Btn>
+                <Btn small variant="ghost" onClick={() => dismiss(proj, lead)} title="Take it off the list. It stays on the project's record so it is not raised twice.">Not an add service</Btn>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// My Projects: the add services waiting on the person, on the projects they
+// manage (Project Manager or Deputy on the Team tab). No fees: the card is on
+// a page everyone opens. Nothing here when there is nothing to do.
+function MyAddServicesCard({ projects, email, myName, onUpdateProject, onNavigateToProject }) {
+  const AS = window.AddServices;
+  const todayStr = localDateStr(new Date());
+  const rows = React.useMemo(() => {
+    if (!AS || (!email && !myName)) return [];
+    const managed = (projects || []).filter(p => !p.archived && (p.teamMembers || []).some(m =>
+      /project manager/i.test(m.role || "") &&
+      ((m.email && m.email.trim().toLowerCase() === email) || (myName && m.name && m.name.trim().toLowerCase() === myName))));
+    return AS.dueActions(managed, todayStr);
+  }, [projects, email, myName, todayStr]);
+  if (!rows.length) return null;
+  const overdue = rows.filter(r => r.overdue).length;
+  function followUp(proj, co) {
+    window.location.href = AS.followUpMailto(proj, co, greetingFirstName);
+    onUpdateProject(AS.markFollowUp(proj, co.id, todayStr));
+  }
+  const ago = d => d === null ? "" : d === 0 ? "today" : d + " day" + (d === 1 ? "" : "s");
+  return (
+    <div style={{ background: P.card, border: "1px solid " + (overdue ? P.red : P.yellow), borderRadius: 10, marginBottom: 22, overflow: "hidden" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 18px", borderBottom: "1px solid " + P.border }}>
+        <div style={{ fontWeight: 700, fontSize: 14, flex: 1 }}>Add services to act on</div>
+        {overdue > 0 && (
+          <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: P.redDim, color: P.red, border: "1px solid " + P.red }}>
+            {overdue} overdue
+          </span>
+        )}
+        <a href="#pendingcos" style={{ fontSize: 12, color: P.accentLight }}>All add services</a>
+      </div>
+      <table style={{ margin: 0 }}>
+        <tbody>
+          {rows.map(r => {
+            const item = r.co || r.lead;
+            const what = r.kind === "follow-up"
+              ? "Follow up with the client: no answer, and nothing from us for " + ago(r.days)
+              : r.kind === "send" ? "Send it: a draft for " + ago(r.days)
+              : "Decide: is this an add service?" + (r.days ? " Flagged " + ago(r.days) + " ago" : " Flagged today");
+            return (
+              <tr key={r.kind + item.id}>
+                <td style={{ width: "30%" }}>
+                  <button onClick={() => onNavigateToProject(r.proj.id)}
+                    style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
+                    {r.proj.projectNumber ? `[${r.proj.projectNumber}] ` : ""}{r.proj.name}
+                  </button>
+                </td>
+                <td>
+                  <div style={{ fontWeight: 500 }}>{r.co ? (r.co.name || r.co.number) : r.lead.title}</div>
+                  <div style={{ fontSize: 12, color: r.overdue ? P.red : P.textDim, marginTop: 2 }}>{what}</div>
+                </td>
+                <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                  {r.kind === "follow-up"
+                    ? <Btn small variant="ghost" onClick={() => followUp(r.proj, r.co)} title="Open a follow-up email to the client's project manager. The reminder comes back in a week if there is still no answer.">✉ Status</Btn>
+                    : <Btn small variant="ghost" onClick={() => onNavigateToProject(r.proj.id)}>Open project</Btn>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
+}
+
+function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
+  const AS = window.AddServices;
+  const [flagging, setFlagging] = React.useState(false);
+  const todayStr = localDateStr(new Date());
+  if (!AS) return <div style={{ padding: "24px 32px", color: P.red, fontSize: 13 }}>The add-services module (addServices.js) did not load. Reload the page.</div>;
+
+  const board = AS.pendingBoard(projects, todayStr);
+  const t = board.totals;
+
+  function markSent(proj, coId) {
+    onUpdateProject({
+      ...proj,
+      changeOrders: (proj.changeOrders || []).map(c => c.id === coId ? { ...c, sentToClient: true, dateSent: todayStr } : c),
+    });
+  }
+  function markApproved(proj, coId) { onUpdateProject(AS.approveCo(proj, coId, uid)); }
+  function decline(proj, co, sent) {
+    const why = window.prompt((sent ? "Mark as declined by the client" : "Drop this draft") + ": why? (optional)\n\n\"" + (co.name || co.number) + "\" leaves the pending list. It is kept on the project and can be reopened.", "");
+    if (why === null) return;
+    onUpdateProject(AS.declineCo(proj, co.id, why, asCtx()));
+  }
+  // The stamp records that the message was OPENED: mailto: gives no callback,
+  // so the page cannot know it was sent (same as the pipeline's Status).
+  function followUp(proj, co) {
+    window.location.href = AS.followUpMailto(proj, co, greetingFirstName);
+    onUpdateProject(AS.markFollowUp(proj, co.id, todayStr));
+  }
+
+  const projCell = proj => (
+    <td>
+      <button onClick={() => onNavigateToProject(proj.id)}
+        style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
+        {proj.projectNumber ? `[${proj.projectNumber}] ` : ""}{proj.name}
+      </button>
+    </td>
+  );
+  const hiddenTh = <th scope="col"><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Actions</span></th>;
+  const heading = (label, bg, color, count) => (
+    <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10, display: "flex", alignItems: "center", gap: 10 }}>
+      <span style={{ background: bg, color, padding: "2px 10px", borderRadius: 8, fontSize: 12 }}>{label}</span>
+      <span style={{ color: P.textDim, fontWeight: 400, fontSize: 13 }}>{count}</span>
+    </div>
+  );
+  const nothing = t.possible + t.sent + t.drafts === 0;
 
   return (
     <div style={{ padding: "24px 32px" }}>
-      <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 6 }}>Pending Change Orders</h2>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, marginBottom: 6 }}>
+        <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>Add Services</h2>
+        <Btn small onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>
+      </div>
       <div style={{ color: P.textMuted, fontSize: 13, marginBottom: 24 }}>
-        Unapproved change orders requiring follow-up across all active projects.
+        Additional design services across all active projects, from first noticed to approved: possible, draft, sent, then approved or declined.
       </div>
 
-      {/* KPIs */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12, marginBottom: 28 }}>
-        <KpiBox label="Total Pending" val={pendingItems.length} sub="unapproved COs" />
-        <KpiBox label="Sent to Client" val={sentCount} color={P.yellow} sub="awaiting approval" />
-        <KpiBox label="Overdue Follow-up" val={urgentCount} color={urgentCount > 0 ? P.red : P.textDim} sub=">14 days since sent" />
-        <KpiBox label="Pending Fee Value" val={fmt(totalPendingFee)} color={P.purple} sub="not yet approved" />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 12, marginBottom: 28 }}>
+        <KpiBox label="Possible" val={t.possible} color={t.possible > 0 ? P.accentLight : P.textDim} sub="to decide" />
+        <KpiBox label="Draft" val={t.drafts} sub="not sent yet" />
+        <KpiBox label="Sent to Client" val={t.sent} color={P.yellow} sub="awaiting approval" />
+        <KpiBox label="Overdue Follow-up" val={t.overdue} color={t.overdue > 0 ? P.red : P.textDim} sub={">" + AS.FOLLOW_UP_DAYS + " days with nothing from us"} />
+        <KpiBox label="Pending Fee Value" val={fmt(t.pendingFee)} color={P.purple} sub="draft + sent, not approved" />
       </div>
 
-      {/* Sent to client — awaiting approval */}
-      {sentCount > 0 && (
+      {nothing && (
+        <div style={{ color: P.green, fontSize: 14, textAlign: "center", padding: "30px 0 40px" }}>
+          ✓ Nothing pending: no possible, draft or sent add services.
+        </div>
+      )}
+
+      {t.possible > 0 && (
         <>
-          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10, display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ background: P.yellowDim, color: P.yellow, padding: "2px 10px", borderRadius: 8, fontSize: 12 }}>Sent to Client — Awaiting Approval</span>
-            <span style={{ color: P.textDim, fontWeight: 400, fontSize: 13 }}>{sentCount} CO{sentCount !== 1 ? "s" : ""}</span>
-          </div>
+          {heading("Possible: to decide", pAlpha(P.accentLight, 16), P.accentLight, t.possible + (t.possibleFee ? " · about " + fmt(t.possibleFee) : ""))}
+          <AddServiceLeadRows rows={board.possible} showProject onNavigateToProject={onNavigateToProject} onUpdateProject={onUpdateProject} />
+        </>
+      )}
+
+      {t.sent > 0 && (
+        <>
+          {heading("Sent to Client: Awaiting Approval", P.yellowDim, P.yellow, t.sent + " · " + fmt(t.sentFee))}
           <table style={{ marginBottom: 28 }}>
             <thead>
               <tr>
-                <th scope="col">Project</th><th scope="col">CO #</th><th scope="col">Name</th><th scope="col">Fee</th>
-                <th scope="col">Date Sent</th><th scope="col">Days Out</th><th scope="col">Notes</th><th scope="col"><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Actions</span></th>
+                <th scope="col">Project</th><th scope="col">#</th><th scope="col">Name</th><th scope="col">Fee</th>
+                <th scope="col">Date Sent</th><th scope="col">Days Out</th><th scope="col">Notes</th>{hiddenTh}
               </tr>
             </thead>
             <tbody>
-              {pendingItems.filter(i => i.isWaiting).map(({ co, proj, daysSent, isUrgent }) => (
-                <tr key={co.id} style={{ background: isUrgent ? "var(--c-1a0a00)" : "transparent" }}>
-                  <td>
-                    <button onClick={() => onNavigateToProject(proj.id)}
-                      style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
-                      {proj.projectNumber ? `[${proj.projectNumber}] ` : ""}{proj.name}
-                    </button>
-                  </td>
-                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}</td>
+              {board.sent.map(({ co, proj, fee, daysSent, overdue, followUpDue }) => (
+                <tr key={co.id} style={{ background: overdue ? "var(--c-1a0a00)" : "transparent" }}>
+                  {projCell(proj)}
+                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}</td>
                   <td style={{ fontWeight: 500 }}>{co.name || "—"}</td>
-                  <td style={{ fontFamily: "JetBrains Mono", color: P.green }}>{fmt(co.fee || 0)}</td>
+                  <td style={{ fontFamily: "JetBrains Mono", color: P.green }}>{fmt(fee)}</td>
                   <td style={{ color: P.textMuted, whiteSpace: "nowrap" }}>{co.dateSent || "—"}</td>
                   <td>
                     {daysSent !== null && (
-                      <span style={{ fontFamily: "JetBrains Mono", fontWeight: 600,
-                        color: isUrgent ? P.red : daysSent > 7 ? P.yellow : P.textMuted }}>
-                        {daysSent}d {isUrgent && "⚠"}
+                      <span style={{ fontFamily: "JetBrains Mono", fontWeight: 600, color: overdue ? P.red : daysSent > 7 ? P.yellow : P.textMuted }}>
+                        {daysSent}d {overdue && "⚠"}
                       </span>
                     )}
                   </td>
                   <td style={{ color: P.textDim, fontSize: 12, maxWidth: 200 }}>{co.notes || "—"}</td>
                   <td style={{ whiteSpace: "nowrap" }}>
-                    <Btn small variant="success" onClick={() => markApproved(proj, co.id)}>✓ Approve</Btn>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <Btn small variant="ghost" onClick={() => followUp(proj, co)}
+                        title={co.statusCheckSentAt
+                          ? "Follow-up opened " + fmtShortDate(co.statusCheckSentAt) + ". Click to open another."
+                          : "Open a follow-up email to the client's project manager"}>
+                        {co.statusCheckSentAt ? "✓ Status" : "✉ Status"}
+                      </Btn>
+                      <Btn small variant="success" onClick={() => markApproved(proj, co.id)}>✓ Approve</Btn>
+                      <Btn small variant="danger" onClick={() => decline(proj, co, true)}>✗ Declined</Btn>
+                    </div>
+                    {co.statusCheckSentAt && (
+                      <div style={{ fontSize: 11, color: P.green, marginTop: 5 }}>Status sent on {fmtShortDate(co.statusCheckSentAt)}</div>
+                    )}
+                    {followUpDue && (
+                      <div style={{ fontSize: 11, color: overdue ? P.red : P.yellow, marginTop: 3, fontWeight: 600 }}>Follow-up due</div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -22682,43 +22925,74 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
         </>
       )}
 
-      {/* Draft / not yet sent */}
-      {draftCount > 0 && (
+      {t.drafts > 0 && (
         <>
-          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10, display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ background: P.border, color: P.textMuted, padding: "2px 10px", borderRadius: 8, fontSize: 12 }}>Draft — Not Yet Sent</span>
-            <span style={{ color: P.textDim, fontWeight: 400, fontSize: 13 }}>{draftCount} CO{draftCount !== 1 ? "s" : ""}</span>
-          </div>
+          {heading("Draft: Not Yet Sent", P.border, P.textMuted, t.drafts)}
           <table style={{ marginBottom: 28 }}>
             <thead>
               <tr>
-                <th scope="col">Project</th><th scope="col">CO #</th><th scope="col">Name</th><th scope="col">Fee</th>
-                <th scope="col">Date Created</th><th scope="col">Scope</th><th scope="col">Notes</th><th scope="col"><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Actions</span></th>
+                <th scope="col">Project</th><th scope="col">#</th><th scope="col">Name</th><th scope="col">Fee</th>
+                <th scope="col">Date Created</th><th scope="col">Scope</th><th scope="col">Notes</th>{hiddenTh}
               </tr>
             </thead>
             <tbody>
-              {pendingItems.filter(i => !i.isWaiting).map(({ co, proj }) => (
+              {board.drafts.map(({ co, proj, fee }) => {
+                const scope = String(co.scope || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+                return (
+                  <tr key={co.id}>
+                    {projCell(proj)}
+                    <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}</td>
+                    <td style={{ fontWeight: 500 }}>{co.name || "—"}</td>
+                    <td style={{ fontFamily: "JetBrains Mono", color: P.green }}>{fmt(fee)}</td>
+                    <td style={{ color: P.textMuted, whiteSpace: "nowrap" }}>{co.date || "—"}</td>
+                    <td style={{ color: P.textDim, fontSize: 12, maxWidth: 180 }}>{scope ? scope.slice(0, 60) + (scope.length > 60 ? "…" : "") : "—"}</td>
+                    <td style={{ color: P.textDim, fontSize: 12, maxWidth: 150 }}>{co.notes || "—"}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <Btn small variant="ghost" onClick={() => markSent(proj, co.id)}>📤 Mark Sent</Btn>
+                        <Btn small variant="ghost" onClick={() => decline(proj, co, false)} title="Not going ahead with this one. It leaves the pending list and is kept on the project.">✗ Drop</Btn>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      )}
+
+      {board.declined.length > 0 && (
+        <details style={{ marginBottom: 28 }}>
+          <summary style={{ cursor: "pointer", fontSize: 13, color: P.textMuted, fontWeight: 600 }}>
+            Declined or dropped ({board.declined.length})
+          </summary>
+          <table style={{ marginTop: 10 }}>
+            <thead>
+              <tr>
+                <th scope="col">Project</th><th scope="col">#</th><th scope="col">Name</th><th scope="col">Fee</th>
+                <th scope="col">Closed</th><th scope="col">Reason</th>{hiddenTh}
+              </tr>
+            </thead>
+            <tbody>
+              {board.declined.map(({ co, proj, fee }) => (
                 <tr key={co.id}>
-                  <td>
-                    <button onClick={() => onNavigateToProject(proj.id)}
-                      style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
-                      {proj.projectNumber ? `[${proj.projectNumber}] ` : ""}{proj.name}
-                    </button>
-                  </td>
-                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}</td>
-                  <td style={{ fontWeight: 500 }}>{co.name || "—"}</td>
-                  <td style={{ fontFamily: "JetBrains Mono", color: P.green }}>{fmt(co.fee || 0)}</td>
-                  <td style={{ color: P.textMuted, whiteSpace: "nowrap" }}>{co.date || "—"}</td>
-                  <td style={{ color: P.textDim, fontSize: 12, maxWidth: 180 }}>{co.scope ? co.scope.slice(0, 60) + (co.scope.length > 60 ? "…" : "") : "—"}</td>
-                  <td style={{ color: P.textDim, fontSize: 12, maxWidth: 150 }}>{co.notes || "—"}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>
-                    <Btn small variant="ghost" onClick={() => markSent(proj, co.id)}>📤 Mark Sent</Btn>
-                  </td>
+                  {projCell(proj)}
+                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}</td>
+                  <td>{co.name || "—"}</td>
+                  <td style={{ fontFamily: "JetBrains Mono", color: P.textDim }}>{fmt(fee)}</td>
+                  <td style={{ color: P.textMuted, fontSize: 12, whiteSpace: "nowrap" }}>{asDay(co.declined.at)}{co.declined.by ? " · " + asWho(co.declined.by) : ""}</td>
+                  <td style={{ color: P.textDim, fontSize: 12, maxWidth: 260 }}>{co.declined.reason || "—"}</td>
+                  <td><Btn small variant="ghost" onClick={() => onUpdateProject(AS.reopenCo(proj, co.id))}>Reopen</Btn></td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </>
+        </details>
+      )}
+
+      {flagging && (
+        <FlagAddServiceDialog projects={projects} onClose={() => setFlagging(false)}
+          onSave={p => { onUpdateProject(p); setFlagging(false); }} />
       )}
     </div>
   );
@@ -26154,6 +26428,10 @@ function ProposalSteps({ project, tab, tabs, onGo, onStartFromRfp }) {
   );
 }
 
+// What a tab is CALLED on screen when that differs from its name. The name is
+// a key (deep links, tab === "..."), so a tab is relabelled here, never renamed.
+// "Change Orders" is Setty's additional services with the client.
+const TAB_LABELS = { "Change Orders": "Add Services" };
 const PIPELINE_HIDDEN_TABS = ["Change Orders", "RFIs", "Submittals", "Construction Changes", "Closeout", "Gantt"];
 
 // ── Project Timeline ─────────────────────────────────────────────────────────
@@ -27275,7 +27553,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	                    <button key={t} onClick={() => setTab(t)}
 	                      aria-current={isActive ? "page" : undefined}
 	                      style={{ padding: "6px 14px", background: isActive ? P.accent : "transparent", border: "1px solid transparent", borderRadius: 6, color: isActive ? "#fff" : P.text, fontWeight: isActive ? 600 : 500, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
-	                      {t}
+	                      {TAB_LABELS[t] || t}
 	                      {isNotesTab && openNoteActions > 0 && (
 	                        <span title={`${openNoteActions} open action item${openNoteActions !== 1 ? "s" : ""}`} style={{ fontSize: 11 }}>🚩</span>
 	                      )}
@@ -40747,6 +41025,9 @@ function MyProjectsView({ projects, staff, onUpdateStaff, onUpdateProject, onNav
         </Card>
       )}
 
+      {/* Add services waiting on this person (their PM / Deputy projects). */}
+      <MyAddServicesCard projects={projects} email={email} myName={myName} onUpdateProject={onUpdateProject} onNavigateToProject={onNavigateToProject} />
+
       {/* My deadlines & open items — same digest as the Staff tab, On Hold excluded */}
       <div style={{ background: P.card, border: "1px solid " + P.border, borderRadius: 10, marginBottom: 22, overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 18px", borderBottom: "1px solid " + P.border }}>
@@ -42207,7 +42488,7 @@ const PMS_TIPS = [
   "The Outlook add-in suggests the right project based on subject + sender — usually one click to file an email.",
   "Date detection in the add-in catches 'May 18', '5/18', 'next Friday', 'by Tuesday' — much smarter than just looking for the word 'deadline'.",
   "Keep the Outlook task pane pinned (📌 in top-right) so it stays open as you switch between emails.",
-  "The Pending COs tab shows every unapproved change order across all projects in one place — useful for chasing approvals on Friday.",
+  "The Add Services tab shows every possible, draft and sent add service across all projects in one place — useful for chasing approvals on Friday.",
   "The dashboard filters by PM let you focus on just your own projects when the firm-wide list gets noisy.",
   "Cash Flow tab projects revenue based on milestone due dates and % complete — a quick look at the next 90 days.",
   "Photos tab supports per-project image uploads — drag from File Explorer or paste from clipboard.",
@@ -43547,7 +43828,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
             managed in the Admin Console); everyone gets My Projects instead. */}
         {[{ label: "Dashboard", key: "dashboard" }, { label: "My Projects", key: "myprojects" }, { label: "Pipeline", key: "pipeline" }, { label: "Projects", key: "list" }, { label: "Term Contracts", key: "termcontracts" },
           ...(pmsCan("staffing.view") ? [{ label: "Team WBS", key: "teamwbs" }] : []),
-          { label: "Pending COs", key: "pendingcos" },
+          { label: "Add Services", key: "pendingcos" },
           ...(pmsCan("staffing.view") ? [{ label: "Staff", key: "staff" }] : []),
           { label: "Global Directory", key: "clients" }, { label: "Archive", key: "archive" }].map(({ label, key }) => (
           // My Projects is everyone's home base — render it as a filled pill so

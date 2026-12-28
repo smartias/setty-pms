@@ -510,6 +510,42 @@ browser (PMS pages) or from the connector (app permissions).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
+## Add services (Setty's own fee with the client)
+
+- An add service is one entry in `project.changeOrders`, and its tab is still
+  NAMED "Change Orders" (a key: deep links, `tab === "..."`). On screen it reads
+  "Add Services" through `TAB_LABELS`; the top-bar page (view key `pendingcos`,
+  `PendingCOsView`) is "Add Services" too. Relabel, never rename. The numbers
+  stay `CO-n`, and the printed form still says CHANGE ORDER.
+- Add services are a DESIGN matter (the user, 2026-12-28). The contractor's
+  change orders are the Construction Changes tab, a different record. Do not
+  raise a possible add service from an RFI or submittal review.
+- Stages, like the pipeline: possible, draft, sent, then approved or declined.
+  Rules in `addServices.js` (`window.AddServices`, `addServices.test.mjs`; bump
+  `ADD_SERVICES_VERSION` and the `?v=` in `SettyPMS.html` together).
+  A POSSIBLE one is a line in `project.addServiceLeads` ("+ Flag possible add
+  service" on the page or the tab): a person presses "Start add service" (a
+  draft, never sent or approved) or "Not an add service" (kept on the record
+  as dismissed so it is not raised twice). Nothing becomes an add service
+  without that press. `co.declined {at, by, reason}` takes one out of the
+  pending list; approving clears it. `LEAD_SOURCES` already names
+  `cost-estimate`, `scope` and `rule` for the leads the cost estimate review,
+  a scope review and PMS checks will raise; only `manual` is written today.
+- Follow-up reminders: a sent add service is due a follow-up `NUDGE_DAYS` (7)
+  after it was sent or last followed up, and overdue past `FOLLOW_UP_DAYS`
+  (14); a draft is due to be sent after `DRAFT_STALE_DAYS` (5); a possible one
+  is due a decision at once (`dueActions`). My Projects shows them in "Add
+  services to act on" (`MyAddServicesCard`) to the project's PM and Deputy
+  only, with no fees because everyone opens that page. No email is sent.
+- The page's "Status" button opens a follow-up to the client's PM contacts
+  (`followUpEmail`, mailto like the pipeline's check-in) and stamps
+  `co.statusCheckSentAt`: it records that the email was opened, not sent.
+- Most add services are a line under the parent project, billed under their
+  own number with no folders (`co.subNumber`, for example `.01`). One that
+  needs its own set-up is a separate project record tied to the parent with
+  the Related Projects group; the line and that record are not linked yet, so
+  its fee can be on both.
+
 ## Staff photos
 
 - A staff record holds only `photoPath`; the picture is a 256px JPEG in the

@@ -1,0 +1,165 @@
+// node --test addServices.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as A from "./addServices.js";
+
+const ctx = (n) => ({ id: "id" + n, milestoneId: "ms" + n, today: "2026-12-28", at: "2026-12-28T15:00:00.000Z", by: "pm@setty.com" });
+const base = () => ({ id: "p1", name: "Pier 9", projectNumber: "SAPX1.00", changeOrders: [], milestones: [] });
+
+test("a lead needs a title and starts open", () => {
+  assert.ok(A.addLead(base(), { title: "  " }, ctx(1)).error);
+  const r = A.addLead(base(), { title: "Third site visit asked for", note: "Owner asked on the call", estFee: "4500", source: "nope" }, ctx(1));
+  assert.equal(r.lead.status, "open");
+  assert.equal(r.lead.source, "manual");
+  assert.equal(r.lead.estFee, 4500);
+  assert.equal(A.openLeads(r.project).length, 1);
+  assert.deepEqual(base().addServiceLeads, undefined, "the input project is not changed");
+});
+
+test("dismissing keeps the lead on the record and reopen brings it back", () => {
+  let p = A.addLead(base(), { title: "Extra visit" }, ctx(1)).project;
+  p = A.dismissLead(p, "id1", "in the base scope", ctx(2));
+  assert.equal(A.openLeads(p).length, 0);
+  assert.equal(A.leadsOf(p)[0].closed.reason, "in the base scope");
+  p = A.reopenLead(p, "id1");
+  assert.equal(A.openLeads(p).length, 1);
+  assert.equal(A.leadsOf(p)[0].closed, undefined);
+});
+
+test("starting from a lead makes a DRAFT, never sent or approved", () => {
+  let p = A.addLead(base(), { title: "CA extension", note: "12 to 30 months\n<b>bold</b>", estFee: 9000 }, ctx(1)).project;
+  const r = A.startFromLead(p, "id1", ctx(2));
+  assert.equal(r.co.sentToClient, false);
+  assert.equal(r.co.approved, false);
+  assert.equal(r.co.name, "CA extension");
+  assert.equal(r.co.fee, 9000);
+  assert.equal(r.co.milestones[0].fee, 9000);
+  assert.ok(r.co.scope.includes("&lt;b&gt;"), "the note is escaped before it goes in the HTML scope box");
+  assert.equal(A.stageOf(r.co), "draft");
+  assert.equal(A.openLeads(r.project).length, 0);
+  assert.equal(A.leadsOf(r.project)[0].coId, "id2");
+  assert.equal(r.project.milestones.length, 0, "a draft adds nothing to the schedule");
+  assert.ok(A.startFromLead(r.project, "id1", ctx(3)).error, "a lead cannot be started twice");
+});
+
+test("the next number is one past the highest in use", () => {
+  assert.equal(A.nextNumber([]), "CO-1");
+  assert.equal(A.nextNumber([{ number: "CO-1" }, { number: "CO-3" }]), "CO-4");
+  assert.equal(A.nextNumber([{ number: "x" }, { number: "y" }]), "CO-3");
+});
+
+test("stages: approved wins, declined leaves pending", () => {
+  assert.equal(A.stageOf({}), "draft");
+  assert.equal(A.stageOf({ sentToClient: true }), "sent");
+  assert.equal(A.stageOf({ sentToClient: true, declined: { at: "x" } }), "declined");
+  assert.equal(A.stageOf({ approved: true, declined: { at: "x" } }), "approved");
+});
+
+test("decline, reopen, and an approved one is never declined", () => {
+  let p = { ...base(), changeOrders: [{ id: "a", sentToClient: true }, { id: "b", approved: true }] };
+  p = A.declineCo(p, "a", "client will do it in house", ctx(1));
+  p = A.declineCo(p, "b", "x", ctx(1));
+  assert.equal(p.changeOrders[0].declined.reason, "client will do it in house");
+  assert.equal(p.changeOrders[1].declined, undefined);
+  p = A.reopenCo(p, "a");
+  assert.equal(A.stageOf(p.changeOrders[0]), "sent");
+});
+
+test("approving makes one billable milestone per add-service milestone and clears declined", () => {
+  let n = 0;
+  const mk = () => "new" + ++n;
+  const co = { id: "a", number: "CO-1", name: "Visits", date: "2026-12-01", declined: { at: "x" },
+    milestones: [{ id: "m1", name: "First", fee: 1000, dueDate: "2027-01-10" }, { id: "m2", name: "", fee: 500 }] };
+  let p = A.approveCo({ ...base(), changeOrders: [co], milestones: [{ id: "keep", name: "SD" }] }, "a", mk);
+  assert.equal(p.changeOrders[0].approved, true);
+  assert.equal(p.changeOrders[0].declined, undefined);
+  const mine = p.milestones.filter((m) => m.coId === "a");
+  assert.deepEqual(mine.map((m) => [m.name, m.fee, m.dueDate, m.phase, m.type]), [
+    ["CO: Visits — First", 1000, "2027-01-10", "__CO__", "billable"],
+    ["CO: Visits", 500, "2026-12-01", "__CO__", "billable"],
+  ]);
+  assert.equal(p.milestones[0].id, "keep");
+  // Approving again keeps the rows (and their progress), it does not double them.
+  p.milestones = p.milestones.map((m) => (m.coMilestoneId === "m1" ? { ...m, pctComplete: 50 } : m));
+  const again = A.approveCo(p, "a", mk);
+  assert.equal(again.milestones.filter((m) => m.coId === "a").length, 2);
+  assert.equal(again.milestones.find((m) => m.coMilestoneId === "m1").pctComplete, 50);
+});
+
+test("an add service with no milestones bills as one row", () => {
+  const p = A.approveCo({ ...base(), changeOrders: [{ id: "a", number: "CO-2", fee: 700, date: "2026-12-01" }] }, "a", () => "n");
+  assert.equal(p.milestones.length, 1);
+  assert.equal(p.milestones[0].fee, 700);
+  assert.equal(p.milestones[0].name, "CO: CO-2");
+});
+
+test("the board sorts each stage and counts fee once", () => {
+  const projects = [
+    { id: "p1", name: "A", addServiceLeads: [{ id: "l1", title: "x", status: "open", at: "2026-12-01", estFee: 100 }, { id: "l2", title: "y", status: "dismissed" }],
+      changeOrders: [
+        { id: "c1", sentToClient: true, dateSent: "2026-12-20", fee: 1000 },
+        { id: "c2", sentToClient: true, dateSent: "2026-12-01", milestones: [{ fee: 200 }, { fee: 300 }], fee: 9999 },
+        { id: "c3", fee: 50, date: "2026-12-02" },
+        { id: "c4", approved: true, fee: 7777 },
+        { id: "c5", sentToClient: true, declined: { at: "2026-12-10" }, fee: 400 },
+      ] },
+    { id: "p2", name: "B", archived: true, changeOrders: [{ id: "z", fee: 5 }], addServiceLeads: [{ id: "l9", title: "z", status: "open" }] },
+  ];
+  const b = A.pendingBoard(projects, "2026-12-28");
+  assert.deepEqual(b.possible.map((r) => r.lead.id), ["l1"]);
+  assert.deepEqual(b.sent.map((r) => r.co.id), ["c2", "c1"], "longest out first");
+  assert.equal(b.sent[0].overdue, true);
+  assert.equal(b.sent[1].overdue, false);
+  assert.deepEqual(b.drafts.map((r) => r.co.id), ["c3"]);
+  assert.deepEqual(b.declined.map((r) => r.co.id), ["c5"]);
+  assert.equal(b.totals.pendingFee, 1000 + 500 + 50, "milestones win over the fee field; declined and approved are out");
+  assert.equal(b.totals.overdue, 1);
+  assert.equal(b.totals.possibleFee, 100);
+});
+
+test("a follow-up quiets the row, and the to-act list names what waits on us", () => {
+  const mk = (cos, leads) => [{ id: "p", name: "A", changeOrders: cos, addServiceLeads: leads || [] }];
+  // Sent 27 days ago, followed up 2 days ago: not due, not overdue.
+  let b = A.pendingBoard(mk([{ id: "c", sentToClient: true, dateSent: "2026-12-01", statusCheckSentAt: "2026-12-26" }]), "2026-12-28");
+  assert.equal(b.sent[0].quiet, 2);
+  assert.equal(b.sent[0].followUpDue, false);
+  assert.equal(b.totals.overdue, 0);
+  const rows = A.dueActions(mk([
+    { id: "s1", sentToClient: true, dateSent: "2026-12-21" },   // 7 days quiet: due
+    { id: "s2", sentToClient: true, dateSent: "2026-12-24" },   // 4 days: not yet
+    { id: "s3", sentToClient: true, dateSent: "2026-12-01" },   // 27 days: overdue
+    { id: "d1", date: "2026-12-23" },                           // draft 5 days old: due
+    { id: "d2", date: "2026-12-27" },                           // new draft
+    { id: "x", approved: true, sentToClient: true, dateSent: "2026-11-01" },
+  ], [{ id: "l1", title: "t", status: "open", at: "2026-12-28T10:00:00Z" }, { id: "l2", title: "u", status: "dismissed" }]), "2026-12-28");
+  assert.deepEqual(rows.map((r) => [r.kind, (r.co || r.lead).id, r.days, r.overdue]), [
+    ["follow-up", "s3", 27, true], ["follow-up", "s1", 7, false], ["send", "d1", 5, false], ["decide", "l1", 0, false],
+  ]);
+});
+
+test("the follow-up greets one person by first name and names the add service", () => {
+  const first = (n) => String(n || "").split(" ")[0];
+  const proj = { name: "Pier 9", projectNumber: "SAPX1.00", projectContacts: { pm: [{ name: "Dana Reyes", email: "dana@client.com" }] } };
+  const m = A.followUpEmail(proj, { name: "Added site visits", dateSent: "2026-12-05" }, first);
+  assert.equal(m.subject, "Following up on additional services: Pier 9 (SAPX1.00)");
+  assert.ok(m.text.startsWith("Hi Dana,"));
+  assert.ok(m.text.includes("Pier 9, Added site visits, sent on December 5, 2026."));
+  assert.deepEqual(m.toEmails, ["dana@client.com"]);
+  const two = A.followUpEmail({ ...proj, projectContacts: { pm: [{ name: "A B", email: "a@x.com" }, { name: "C D", email: "c@x.com" }] } }, {}, first);
+  assert.ok(two.text.startsWith("Hello,"));
+  assert.equal(A.followUpEmail({ name: "X" }, {}, first).noContact, true);
+  const url = A.followUpMailto(proj, { name: "Added site visits" }, first);
+  assert.ok(url.startsWith("mailto:dana@client.com?subject="));
+  assert.ok(url.includes("%0D%0A%0D%0A"));
+});
+
+test("SettyPMS.html loads this version and keeps the stored tab key", () => {
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "latin1");
+  assert.ok(html.includes('./addServices.js?v=' + A.ADD_SERVICES_VERSION + '"'), "bump the ?v= with ADD_SERVICES_VERSION");
+  assert.ok(html.includes("window.AddServices = AddServices"));
+  // The tab NAME is a key (deep links, tab === "..."): only its label changes.
+  assert.ok(html.includes('tab === "Change Orders"'));
+  assert.ok(/TAB_LABELS\s*=\s*\{[^}]*"Change Orders":\s*"Add Services"/.test(html));
+  assert.ok(html.includes('"addServiceLeads"'), "leads merge by id on a concurrent save (ARRAY_FIELDS_BY_ID_V2)");
+});
