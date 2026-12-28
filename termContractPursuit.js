@@ -1,0 +1,117 @@
+// termContractPursuit.js: a pipeline pursuit that is FOR a term contract
+// (IDIQ, on-call, master agreement), and how it reaches the Term Contracts page.
+//
+// A term contract is not a project: it is one entry in the Term Contracts list
+// (pms_meta, `termContracts`), and the jobs under it are task orders. While it
+// is being pursued, though, it is an ordinary pipeline record, because that is
+// where the request emails, the proposal and the award status live. This file
+// is the link between the two:
+//
+//   - `project.termContractPursuit: true` marks the pursuit ("Term Contract"
+//     on the pipeline board, a tick box on the Overview tab).
+//   - The Term Contracts page lists marked pursuits under "Being pursued" with
+//     their award status. That list is READ from the projects: nothing is
+//     stored for it.
+//   - On award a person is offered "Move to Term Contracts": that makes the
+//     Term Contracts entry (`fromProjectId` = the pursuit's id) and archives
+//     the pursuit record, which keeps its filed emails. Nothing moves without
+//     that press, and a pursuit that already has an entry is never moved twice.
+//
+// On 2026-12-28 about 80 term contracts that had been logged as project
+// records were moved to the list by hand. This is so that does not build up
+// again: do not make the award create a second ACTIVE record of the contract.
+//
+// A plain <script src> (not a module): SettyPMS.html loads it. Bump
+// TERM_CONTRACT_PURSUIT_VERSION and the ?v= together.
+// Tests: termContractPursuit.test.mjs.
+var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-28a";
+
+var TCP_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
+var TCP_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];
+var TCP_STAGE_LABEL = { pursuing: "Being pursued", awarded: "Awarded", lost: "Not won" };
+
+function tcpIsFlagged(p) { return !!(p && p.termContractPursuit); }
+
+// Where the pursuit stands: "pursuing", "awarded" or "lost".
+function tcpStage(p) {
+  var s = String((p && p.status) || "");
+  if (TCP_OPEN_STATUSES.indexOf(s) >= 0) return "pursuing";
+  if (TCP_NOT_A_WIN.indexOf(s) >= 0) return "lost";
+  return "awarded";
+}
+
+// The Term Contracts entry made from this pursuit, if there is one.
+function tcpEntryFor(p, termContracts) {
+  var id = p && p.id;
+  if (!id) return null;
+  var list = termContracts || [];
+  for (var i = 0; i < list.length; i++) if (list[i] && list[i].fromProjectId === id) return list[i];
+  return null;
+}
+
+// True when this save turned a marked pursuit into an awarded one.
+function tcpAwardJustHappened(before, after) {
+  if (!before || !after || !tcpIsFlagged(after)) return false;
+  return tcpStage(before) === "pursuing" && tcpStage(after) === "awarded";
+}
+
+// The rows of "Being pursued": marked pursuits with no entry yet. An archived
+// record is left out unless it was lost (marking a pursuit Lost archives it,
+// and a lost term contract is still part of the award history). Awarded ones
+// waiting to be moved come first, then open ones by due date, then lost.
+function tcpRows(projects, termContracts) {
+  var order = { awarded: 0, pursuing: 1, lost: 2 };
+  var rows = [];
+  (projects || []).forEach(function (p) {
+    if (!tcpIsFlagged(p) || tcpEntryFor(p, termContracts)) return;
+    var stage = tcpStage(p);
+    if (p.archived && stage !== "lost") return;
+    rows.push({ project: p, stage: stage });
+  });
+  rows.sort(function (a, b) {
+    if (order[a.stage] !== order[b.stage]) return order[a.stage] - order[b.stage];
+    var da = String(a.project.proposalDueDate || "9999"), db = String(b.project.proposalDueDate || "9999");
+    if (da !== db) return da < db ? -1 : 1;
+    return String(a.project.name || "").localeCompare(String(b.project.name || ""));
+  });
+  return rows;
+}
+
+// The Term Contracts entry for an awarded pursuit. `ctx` = { id, today }.
+// Only what the pursuit record already holds is carried; the rest is filled
+// in on the Term Contracts page.
+function tcpEntryFromPursuit(p, ctx) {
+  p = p || {}; ctx = ctx || {};
+  var number = String(p.projectNumber || "").trim();
+  var note = "Awarded pursuit moved from the pipeline" + (ctx.today ? " on " + ctx.today : "") + "." +
+    (number ? " Setty number " + number + "." : "");
+  return {
+    id: ctx.id,
+    name: String(p.name || "").trim(),
+    contractNumber: String(p.contractNumber || "").trim(),
+    client: String(p.clientName || p.prime || "").trim(),
+    contractStatus: p.contractStatus || "Waiting for NTP/Contract",
+    startDate: p.contractDate || "",
+    expirationDate: p.contractExpirationDate || "",
+    ceilingValue: 0,
+    description: "",
+    notes: note,
+    folderUrl: p.contractFolderUrl || "",
+    region: String(p.team || "").toUpperCase().trim(),
+    fromProjectId: p.id,
+  };
+}
+
+// Whether "Move to Term Contracts" may be offered for this pursuit.
+function tcpCanMove(p, termContracts) {
+  return tcpIsFlagged(p) && !p.archived && tcpStage(p) === "awarded" && !tcpEntryFor(p, termContracts);
+}
+
+var TermContractPursuit = {
+  VERSION: TERM_CONTRACT_PURSUIT_VERSION, STAGE_LABEL: TCP_STAGE_LABEL,
+  isFlagged: tcpIsFlagged, stage: tcpStage, entryFor: tcpEntryFor,
+  awardJustHappened: tcpAwardJustHappened, rows: tcpRows,
+  entryFromPursuit: tcpEntryFromPursuit, canMove: tcpCanMove,
+};
+if (typeof window !== "undefined") window.TermContractPursuit = TermContractPursuit;
+if (typeof module !== "undefined" && module.exports) module.exports = TermContractPursuit;

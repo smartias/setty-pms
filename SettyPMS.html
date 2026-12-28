@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v351-add-services-cards";
+    window.__appVersion = "2026-12-28-pms-v352-term-contract-pursuit";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -73,6 +73,10 @@
        rule and the link between the records). Shared with SettyMarketing.html.
        The ?v= must match PURSUIT_PRIMES_VERSION in the file. -->
   <script src="pursuitPrimes.js?v=2026-12-27d"></script>
+  <!-- termContractPursuit.js: a pipeline pursuit that is for a term contract,
+       its award status on the Term Contracts page and the move there on award.
+       The ?v= must match TERM_CONTRACT_PURSUIT_VERSION in the file. -->
+  <script src="termContractPursuit.js?v=2026-12-28a"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -22283,7 +22287,7 @@ function termContractRegions(tc, taskOrders) {
   return [...new Set((taskOrders || []).map(p => String(p.team || "").toUpperCase().trim()).filter(Boolean))].sort();
 }
 
-function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, clients, onAddClient }) {
+function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, onMovePursuit, clients, onAddClient }) {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
@@ -22536,6 +22540,59 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
 
       {formEl}
 
+      {/* Being pursued (termContractPursuit.js): pipeline pursuits marked
+          "Term Contract", with their award status. Read from the projects;
+          nothing is stored for this list. */}
+      {(() => {
+        const TCP = window.TermContractPursuit;
+        if (!TCP) return null;
+        const inPick = p => !regionPick || (regionPick === NO_REGION ? !String(p.team || "").trim() : String(p.team || "").toUpperCase().trim() === regionPick);
+        const rows = TCP.rows(projects, termContracts).filter(r => inPick(r.project));
+        if (!rows.length) return null;
+        const stageColor = { pursuing: { bg: P.accentDim, text: P.accentLight }, awarded: { bg: P.greenDim, text: P.green }, lost: { bg: P.border, text: P.textMuted } };
+        return (
+          <div style={{ background: P.card, border: `1px solid ${P.border}`, borderRadius: 12, marginBottom: 20, padding: "14px 20px" }}>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 2 }}>Being pursued ({rows.length})</div>
+            <div style={{ fontSize: 12, color: P.textDim, marginBottom: 10 }}>
+              Pipeline pursuits marked "Term Contract". An awarded one becomes a term contract below when you press "Move to Term Contracts".
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Pursuit</th><th scope="col">Client / Prime</th><th scope="col">Region</th>
+                  <th scope="col">Award status</th><th scope="col">Proposal due</th><th scope="col"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(({ project: p, stage }) => (
+                  <tr key={p.id}>
+                    <td>
+                      <button onClick={() => onNavigateToProject(p.id)}
+                        style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
+                        {p.name || "Unnamed pursuit"}
+                      </button>
+                    </td>
+                    <td style={{ color: P.textMuted, fontSize: 12 }}>{p.clientName || p.prime || "—"}</td>
+                    <td style={{ color: P.textMuted, fontSize: 12 }}>{String(p.team || "").toUpperCase() || "—"}</td>
+                    <td>
+                      <Badge color={stageColor[stage]} text={stage === "pursuing" ? p.status : TCP.STAGE_LABEL[stage]} />
+                      {stage === "lost" && p.lostReason && <span style={{ fontSize: 11, color: P.textDim, marginLeft: 8 }}>{p.lostReason}</span>}
+                    </td>
+                    <td style={{ color: P.textMuted, fontSize: 12 }}>{stage === "pursuing" && p.proposalDueDate ? fmtShortDate(p.proposalDueDate) : "—"}</td>
+                    <td style={{ textAlign: "right" }}>
+                      {onMovePursuit && TCP.canMove(p, termContracts) && (
+                        <Btn small variant="success" onClick={() => onMovePursuit(p.id)}
+                          title="Make the term contract from this awarded pursuit and archive the pursuit record (its emails stay on it)">Move to Term Contracts</Btn>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
+
       {/* Term contract cards */}
       {termContracts.map(tc => {
         const linkedAll = linkedProjects(tc.id);
@@ -22568,6 +22625,11 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
                 <div style={{ fontSize: 12, color: P.textMuted, marginTop: 4 }}>
                   {tcRegions.length > 0 && <span style={{ marginRight: 16 }}>{tcRegions.join(", ")}</span>}
                   {tc.client && <span style={{ marginRight: 16 }}>{tc.client}</span>}
+                  {tc.fromProjectId && projects.some(p => p.id === tc.fromProjectId) && (
+                    <button onClick={e => { e.stopPropagation(); onNavigateToProject(tc.fromProjectId); }}
+                      title="The pipeline record this contract was pursued under (archived): its emails and proposal"
+                      style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, padding: 0, marginRight: 16 }}>Pursuit record</button>
+                  )}
                   {tc.expirationDate && <span style={{ marginRight: 16 }}>Expires: {tc.expirationDate}</span>}
                   {tc.ceilingValue > 0 && <span style={{ marginRight: 16 }}>Ceiling: {fmt(tc.ceilingValue)}</span>}
                   <span style={{ color: P.accentLight }}>{linked.length}{linked.length !== linkedAll.length ? " of " + linkedAll.length : ""} task order{linkedAll.length !== 1 ? "s" : ""}</span>
@@ -27721,6 +27783,19 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 <Btn small variant="ghost" onClick={() => onAddPrime(project)} title="Make a separate, linked pursuit for the same job with another prime">＋ Add another prime</Btn>
               )}
             </div>
+            )}
+            {/* A pursuit that is for a term contract (termContractPursuit.js).
+                Shown after award too while the mark is on, so it can be taken off. */}
+            {(isPipeline(project) || project.termContractPursuit) && (
+            <label style={{ gridColumn: "1 / -1", fontSize: 12, color: P.textMuted, padding: "8px 10px", border: `1px dashed ${P.border}`, borderRadius: 8, display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer" }}>
+              <input type="checkbox" checked={!!project.termContractPursuit}
+                onChange={e => updateField("termContractPursuit", e.target.checked)}
+                style={{ width: 16, height: 16, cursor: "pointer", marginTop: 1 }} />
+              <span>
+                <strong style={{ color: P.text }}>This pursuit is for a term contract</strong> (IDIQ, on-call, master agreement)
+                <span style={{ display: "block", fontSize: 11.5, color: P.textDim, marginTop: 2 }}>It is listed on the Term Contracts page with its award status. When it is awarded you are offered to move it there; this record is then archived with its emails.</span>
+              </span>
+            </label>
             )}
 
             <OverviewSection title={isPipeline(project) ? "Proposal & fee" : "Contract & fee"} />
@@ -42128,6 +42203,12 @@ function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddP
                             })()}
                             {onAddPrime && <Btn small variant="ghost" onClick={() => onAddPrime(p)}
                               title="The same job with another prime: make a separate, linked pursuit for that prime">＋ Prime</Btn>}
+                            <Btn small variant={p.termContractPursuit ? "purple" : "ghost"}
+                              onClick={() => onUpdateProject({ ...p, termContractPursuit: !p.termContractPursuit }, { notifyTeams: false })}
+                              title={p.termContractPursuit
+                                ? "Marked as a term contract pursuit: it shows on the Term Contracts page, and on award you are offered to move it there. Click to unmark."
+                                : "This pursuit is for a term contract (IDIQ, on-call, master agreement): show it on the Term Contracts page and offer to move it there on award"}>
+                              {p.termContractPursuit ? "✓ Term Contract" : "Term Contract"}</Btn>
                             <Btn small variant="success" onClick={() => setConfirm({ projectId: p.id, action: "award" })}>🏆 Award</Btn>
                             <Btn small variant="danger" onClick={() => setLostFor(p)}>✗ Lost</Btn>
                           </div>
@@ -43581,6 +43662,11 @@ function updateProject(updated, options = {}) {
     const open = pursuitsOpenOnAward(updated, projects);
     if (open.length) setClosePrimesFor({ awardedId: updated.id, ids: open.map(p => p.id) });
   }
+  // A pursuit marked "Term Contract" was just awarded: offer to move it to
+  // the Term Contracts page (termContractPursuit.js). Nothing moves here.
+  if (oldForNudge && window.TermContractPursuit && window.TermContractPursuit.awardJustHappened(oldForNudge, updated)) {
+    setTcAwardFor(updated.id);
+  }
 
   setProjects(prev => {
     const old = prev.find(p => p.id === updated.id);
@@ -43668,6 +43754,19 @@ function renameCompanyAcrossProjects(oldName, newName) {
   // "Add another prime": the same job with a second prime (pursuitPrimes.js).
   const [addPrimeFor, setAddPrimeFor] = useState(null);
   const [closePrimesFor, setClosePrimesFor] = useState(null); // { awardedId, ids } after an award
+  const [tcAwardFor, setTcAwardFor] = useState(null); // id of an awarded term contract pursuit offered the move
+
+  // "Move to Term Contracts": the one place an awarded pursuit becomes a term
+  // contract. Makes the entry and archives the pursuit record, which keeps its
+  // filed emails. A pursuit that already has an entry is left alone.
+  function moveToTermContracts(projectId) {
+    const TCP = window.TermContractPursuit;
+    const p = projects.find(x => x.id === projectId);
+    if (!TCP || !p || !TCP.canMove(p, termContracts)) return;
+    const entry = TCP.entryFromPursuit(p, { id: uid(), today: localDateStr(new Date()) });
+    setTermContracts(prev => prev.some(t => t.fromProjectId === p.id) ? prev : [...prev, entry]);
+    updateProject({ ...p, archived: true }, { notifyTeams: false });
+  }
   function openAddPrime(p) {
     if (!pmsCanEditProjects()) { pmsReadOnlyNudge(); return; }
     setAddPrimeFor(p);
@@ -43977,7 +44076,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       {view === "clients" && <ClientDirectoryView clients={clients} onUpdateClients={setClients} projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onRenameCompany={renameCompanyAcrossProjects} />}
       {view === "teamwbs" && <TeamWBSView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
       {view === "cashflow" && <CashFlowView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
-      {view === "termcontracts" && <TermContractsView termContracts={termContracts} projects={projects} regionFilter={regionFilter} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} />}
+      {view === "termcontracts" && <TermContractsView termContracts={termContracts} projects={projects} regionFilter={regionFilter} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} onMovePursuit={id => setTcAwardFor(id)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} />}
       {view === "pendingcos" && <PendingCOsView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} />}
 
       {view === "pipeline" && (
@@ -43991,6 +44090,29 @@ function renameCompanyAcrossProjects(oldName, newName) {
         <AddPrimeDialog project={projects.find(x => x.id === addPrimeFor.id) || addPrimeFor} projects={projects} clients={clients}
           onAddClient={c => setClients(prev => [...prev, c])} onClose={() => setAddPrimeFor(null)} onCreate={addPursuitPrime} />
       )}
+
+      {tcAwardFor && (() => {
+        const TCP = window.TermContractPursuit;
+        const p = projects.find(x => x.id === tcAwardFor);
+        if (!TCP || !p || !TCP.canMove(p, termContracts)) return null;
+        const close = () => setTcAwardFor(null);
+        return (
+          <Modal title="Move to Term Contracts?" onClose={close}>
+            <div style={{ fontSize: 13, lineHeight: 1.55, marginBottom: 14 }}>
+              <strong>{p.name || "This pursuit"}</strong> is marked as a term contract and has been awarded.
+            </div>
+            <ul style={{ fontSize: 13, lineHeight: 1.6, margin: "0 0 16px 18px", color: P.textMuted }}>
+              <li>A term contract is added to the Term Contracts page with this name, client, region and any contract number, dates and folder already on the record.</li>
+              <li>This pipeline record is archived, not deleted. Its emails, proposal and notes stay on it, and the term contract links back to it.</li>
+              <li>Jobs awarded under it are then entered as task orders of the term contract.</li>
+            </ul>
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+              <Btn variant="ghost" onClick={close}>Not now</Btn>
+              <Btn variant="success" onClick={() => { moveToTermContracts(p.id); close(); }}>Move to Term Contracts</Btn>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {closePrimesFor && (() => {
         const awarded = projects.find(x => x.id === closePrimesFor.awardedId);
