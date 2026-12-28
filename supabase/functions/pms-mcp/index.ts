@@ -12892,7 +12892,7 @@ mcp.tool("get_qa_review_packet", {
       // Received from others: the Incoming and Emails areas of the file index.
       backgroundFiles: async () => (await sbGet("pms_documents?select=item_id,name,folder_path,discipline,modified_at,set_date,ext,size_bytes&project_prefix=eq." + enc(numPrefix) +
         "&ext=eq.pdf&area=in.(Incoming,Emails)&order=modified_at.desc.nullslast&limit=1000")) || [],
-      openFindings: async () => (await sbGet("pms_qa_findings?select=id,source,severity,title,sheets,discipline,key_item,created_at&project=eq." + enc(project) +
+      openFindings: async () => (await sbGet("pms_qa_findings?select=id,source,severity,risk_level,title,sheets,discipline,key_item,created_at&project=eq." + enc(project) +
         "&status=in.(open,ready_to_backcheck)&order=created_at.desc&limit=300")) || [],
       reviews: async () => (await sbGet("pms_qa_reviews?select=id,set_name,phase,kind,run_at&project=eq." + enc(project) + "&order=run_at.desc&limit=8")) || [],
       rfiHistory: async () => {
@@ -13293,7 +13293,9 @@ mcp.tool("record_qa_findings", {
       title: z.string().describe("One-sentence finding, sheets and values included."),
       itemId: z.string().optional().describe("QA checklist item id (qa-060 ...) when the finding maps to one."),
       source: z.enum(QA_FINDING_SOURCES).optional().describe("Default 'qa'. External comments: drchecks/owner/architect/agency."),
-      severity: z.enum(QA_FINDING_SEVERITIES).optional(),
+      severity: z.enum(QA_FINDING_SEVERITIES).optional().describe("The kind of finding. With costSize and scheduleImpact it sets the finding's risk level, the same six levels as an RFI or submittal review, read as what it would cost us if it went out uncaught: critical = life-safety, or a large cost; high = a moderate cost, or a delay; elevated = a small cost, or an agency (code or owner) rejection; medium = rfi-bait; caution = polish."),
+      costSize: z.enum(CA_COST_SIZES).optional().describe("Cost findings: what it would cost to put right after the set is issued. small: a device, fitting or a few hours of labor. moderate: one piece of equipment, a feeder, a run of duct or pipe. large: rework across a floor or a system, or re-ordered long-lead equipment. Say it on every cost finding; one with no size is counted as small. Judge from the drawings; leave it out when you cannot tell."),
+      scheduleImpact: z.boolean().optional().describe("Any finding: true when it would delay the job if it went out uncaught (long-lead equipment re-ordered, work taken out and redone, an approval that holds other trades). Makes the finding high risk; say what is delayed in `evidence`."),
       sheets: z.array(z.string()).optional().describe("Sheets cited, with revisions: ['M601 Rev 11', 'E602 Rev 15']."),
       evidence: z.string().optional().describe("The text/values supporting it."),
       action: z.string().optional().describe("The instruction the team works from, one or two sentences: the discipline first, an imperative verb, the sheet (and schedule row, keynote, detail or spec section) to change, and the value or wording it should read when done, e.g. 'Mechanical: on M-601, change FCU-1-1 from 220/1/60 to 208/1/60 to match E-601.' Name every sheet that has to change. Written so a back-check is a lookup on the named sheet. Never just 'coordinate' or 'verify': an internal finding with such an action is recorded and returned under actionNeedsRewrite."),
@@ -13465,6 +13467,9 @@ mcp.tool("record_qa_findings", {
           item_id: f.itemId ?? null, source: f.source ?? "qa", severity: f.severity ?? null,
           title: f.title, sheets: f.sheets ?? null, evidence: f.evidence ?? null,
           action: f.action ?? null, external_ref: f.externalRef ?? null,
+          // Sets the generated risk_level (migration 20261228110000).
+          ...(f.costSize ? { cost_size: f.costSize } : {}),
+          ...(f.scheduleImpact === true ? { schedule_impact: true } : {}),
           // Only sent when given, so a database that has not run the
           // discipline migration yet still accepts the row.
           ...(discipline ? { discipline } : {}),
@@ -13738,7 +13743,7 @@ mcp.tool("list_qa_findings", {
         commentLogsNotIngested: notIngested,
         commentLogsNote: "These attachments look like review comment registers and no comment-log review names them as sourceDoc. Read each: read_email {recordId} returns the filed attachment's itemId under filedAttachments (open it with read_document), or says under attachmentsNotFiled that the file never reached SharePoint, in which case stop and ask for it to be filed rather than ingesting from the email body. find_document docType 'Comment Log' also finds a filed copy. Ingest with record_qa_findings kind:'comment-log', sourceDoc = the attachment name; a false positive (a Setty-issued responses register, a forwarded duplicate) needs no action.",
       } : {}),
-      note: "Ordered worst-first (life-safety > agency > cost > rfi-bait > polish), external reviewer comments before internal findings at the same severity. 'ready_to_backcheck' external rows await a HUMAN close. Back-check: verify each open row against the newest revision of its cited sheets (search_drawings history / read_drawing_schedule / view_drawing), then update_qa_finding with the evidence. Responses: external rows without `response` are unanswered; draft with save_comment_responses (review-comment-responses skill), a person accepts in the QA Reviews tab.",
+      note: "Ordered worst-first (life-safety > agency > cost > rfi-bait > polish), external reviewer comments before internal findings at the same severity. Each row's risk_level is one of critical, high, elevated, medium, caution, low (the levels an RFI or submittal review uses), set by rule from severity, cost_size and schedule_impact; a finding recorded before 2026-12-28 has no cost size, so a cost finding reads elevated. 'ready_to_backcheck' external rows await a HUMAN close. Back-check: verify each open row against the newest revision of its cited sheets (search_drawings history / read_drawing_schedule / view_drawing), then update_qa_finding with the evidence. Responses: external rows without `response` are unanswered; draft with save_comment_responses (review-comment-responses skill), a person accepts in the QA Reviews tab.",
     });
   },
 });
@@ -15019,6 +15024,11 @@ mcp.tool("save_ca_review", {
             title: f.title,
             sheets: f.sheets ?? null, evidence: f.evidence ?? null,
             action: f.action ?? null, external_ref: itemNumber,
+            // The same three marks that rate the review (caRisk.ts), so the
+            // mirrored row's risk_level agrees with the item's.
+            ...(["moderate", "large"].includes(String((f as any).costSize)) ? { cost_size: (f as any).costSize } : {}),
+            ...((f as any).scheduleImpact === true ? { schedule_impact: true } : {}),
+            ...((f as any).designError === true ? { design_error: true } : {}),
             created_by: who.email,
           });
           ids.push(row.id);

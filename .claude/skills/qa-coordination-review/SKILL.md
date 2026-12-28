@@ -244,7 +244,18 @@ in the report header:
    FIX-BEFORE-ISSUE: severity leans practical (what would embarrass us,
    draw agency comments, or come back as an RFI or a change order). Use
    severity `cost` for anything a contractor would price or dispute, and
-   `rfi-bait` for anything a bidder would have to ask about. This is the
+   `rfi-bait` for anything a bidder would have to ask about. On every
+   `cost` finding say **`costSize`** (small: a device or a few hours;
+   moderate: one piece of equipment, a feeder, a run of duct or pipe;
+   large: rework across a floor or a system, or re-ordered long-lead
+   equipment), and on any finding say **`scheduleImpact: true`** when it
+   would delay the job if it went out uncaught. The PMS shows each finding
+   on the six risk levels an RFI or submittal review uses, read as what it
+   would cost us if missed: critical (red) = life-safety or a large cost;
+   high (orange) = a moderate cost or a delay; elevated (yellow) = a small
+   cost or an agency rejection; medium (blue) = rfi-bait; caution (teal) =
+   polish. A cost finding with no size counts as small, so leaving it out
+   hides a large one. This is the
    highest-leverage review — run every pass in full.
 2. **Pre-issuance coordination comments.** Comments from the architect or
    other disciplines on the QAQC set ingest as `kind:'comment-log'`

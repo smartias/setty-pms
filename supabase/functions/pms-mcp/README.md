@@ -677,6 +677,18 @@ only) and refuses a vague one. Reviewer comments are exempt. The cross-disciplin
 pass of the skill is also on the checklist as `qa-610` to `qa-616` (migration
 `20261116220000`).
 
+**Risk level (2026-12-28).** `pms_qa_findings.risk_level` is a generated column
+(migration 20261228110000): the six levels of an RFI or submittal review
+(`caRisk.ts`), read as what the finding would cost us if it went out uncaught.
+life-safety, or a cost with `cost_size` large = critical; a moderate cost, or
+`schedule_impact` = high; a small or unsized cost, or agency = elevated;
+rfi-bait = medium; polish = caution. A row mirrored from a CA review (source
+`rfi` / `submittal`) is the contractor's unless `design_error` is true, and then
+is never above medium. `record_qa_findings` takes `costSize` and
+`scheduleImpact` per finding; `save_ca_review` passes its flags' marks to the
+rows it mirrors. Never write the column. Findings recorded before that date
+have no size.
+
 **Key items (2026-11-16).** `pms_qa_findings.key_item` / `key_reason` mark the
 few findings the team must see first: recurring, a clear miss, or high
 consequence (migration `20261116200000`). `record_qa_findings` takes
