@@ -186,7 +186,7 @@ import {
   addDays, nextFollowupAfter, toneForReminder, daysOutstanding, isDue,
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
-import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
 import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
@@ -13294,7 +13294,7 @@ mcp.tool("record_qa_findings", {
       itemId: z.string().optional().describe("QA checklist item id (qa-060 ...) when the finding maps to one."),
       source: z.enum(QA_FINDING_SOURCES).optional().describe("Default 'qa'. External comments: drchecks/owner/architect/agency."),
       severity: z.enum(QA_FINDING_SEVERITIES).optional().describe("The kind of finding. With costSize and scheduleImpact it sets the finding's risk level, the same six levels as an RFI or submittal review, read as what it would cost us if it went out uncaught: critical = life-safety, or a large cost; high = a moderate cost, or a delay; elevated = a small cost, or an agency (code or owner) rejection; medium = rfi-bait; caution = polish."),
-      costSize: z.enum(CA_COST_SIZES).optional().describe("Cost findings: what it would cost to put right after the set is issued. small: a device, fitting or a few hours of labor. moderate: one piece of equipment, a feeder, a run of duct or pipe. large: rework across a floor or a system, or re-ordered long-lead equipment. Say it on every cost finding; one with no size is counted as small. Judge from the drawings; leave it out when you cannot tell."),
+      costSize: z.enum(CA_COST_SIZES).optional().describe("Cost findings: what it would cost to put right after the set is issued. " + CA_COST_SIZE_GUIDE + " Put the estimate in the finding's text. Say a size on every cost finding; one with no size is counted as small."),
       scheduleImpact: z.boolean().optional().describe("Any finding: true when it would delay the job if it went out uncaught (long-lead equipment re-ordered, work taken out and redone, an approval that holds other trades). Makes the finding high risk; say what is delayed in `evidence`."),
       sheets: z.array(z.string()).optional().describe("Sheets cited, with revisions: ['M601 Rev 11', 'E602 Rev 15']."),
       evidence: z.string().optional().describe("The text/values supporting it."),
@@ -14899,7 +14899,7 @@ mcp.tool("save_ca_review", {
       sheets: z.array(z.string()).optional().describe("Sheets/schedules cited, e.g. ['M601 Rev 11','Spec 23 74 00']."),
       action: z.string().optional().describe("Suggested action."),
       designError: z.boolean().optional().describe("ANY flag: true when the problem comes from an error, omission or conflict in Setty's OWN documents (a missing circuit, a wrong size, two sheets that disagree), false when it comes from the contractor, the owner or a field condition. This is what sorts the risk level: only a flag marked true can make an item critical, high or elevated. Say it on every flag. Say true only when the documents show it, and cite them in `evidence`."),
-      costSize: z.enum(CA_COST_SIZES).optional().describe("Cost flags: how much it would cost to put right. small: a device, fitting or a few hours of labor. moderate: one piece of equipment, a feeder, a run of duct or pipe. large: rework across a floor or a system, or re-ordering long-lead equipment. Say it on every cost flag. With designError true: large = critical, moderate = high, small = elevated. Without it: moderate or large = medium, small = caution. A flag with no size is counted as small. Judge from the documents; if you cannot tell, leave it out and say why in `evidence`."),
+      costSize: z.enum(CA_COST_SIZES).optional().describe("Cost flags: how much it would cost to put right. " + CA_COST_SIZE_GUIDE + " Put the estimate in `evidence`. Say a size on every cost flag. With designError true: large = critical, moderate = high, small = elevated. Without it: moderate or large = medium, small = caution. A flag with no size is counted as small."),
       scheduleImpact: z.boolean().optional().describe("Any flag: true when it would delay the job if it is not caught now: long-lead equipment re-ordered or released late, work that must be taken out and redone, an inspection or approval that holds other trades, a resubmission on an item already on the critical path. With designError true it makes the item high risk; without it, medium. Say what is delayed in `evidence`; leave it out when you cannot tell."),
     })).optional().describe("Cost/scope/coordination red flags. Keep them concrete and grounded in the documents."),
     docLinks: z.array(z.object({

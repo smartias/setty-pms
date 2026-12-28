@@ -130,19 +130,20 @@ response wording on any contested RFI or rejected submittal.
      (true when the problem comes from an error, omission or conflict in
      Setty's own documents; false when it comes from the contractor, the
      owner or a field condition; true only when the documents show it), and
-     on every **cost** flag say **`costSize`**
-     (small: a device or a few hours; moderate: one piece of equipment, a
-     feeder, a run of duct or pipe; large: rework across a floor or a system,
-     or re-ordered long-lead equipment). On a flag of ANY severity say
+     on every **cost** flag say **`costSize`** by the construction cost to
+     put it right (small: under $5,000, a device or a few hours; moderate:
+     $5,000 to $50,000, one piece of equipment, a feeder, a run of duct or
+     pipe; large: over $50,000, rework across a floor or a system, or
+     re-ordered long-lead equipment). The documents seldom give a figure:
+     estimate one, pick the size from it, and state the estimate and what it
+     rests on in the flag's `evidence` so a person can correct it. On a flag of ANY severity say
      **`scheduleImpact: true`** when it would delay the job if it is not
      caught now (long-lead equipment released late, work taken out and redone,
      an inspection that holds other trades). A cost that comes from our own
      error is the costliest kind for the firm, the bigger the cost the higher
      the risk, and a delay can cost as much as either. The saved
-     level is never lower than your red flags imply (a life-safety flag, a
-     cost flag with `designError: true` and a moderate or large
-     `costSize`, any cost flag with `costSize: large`,
-     any flag with `scheduleImpact: true` = high; any other agency or cost flag, Rejected or Revise and Resubmit = medium; an rfi-bait or polish flag = caution), so do not rate an item low to keep it quiet: the PMS shows
+     level is never lower than your red flags imply (the six levels above are
+     the floor), so do not rate an item low to keep it quiet: the PMS shows
      the level on the item so a person knows which returns to read hard.
    - For a submittal, **`issuedPrecedent`** lists returns Setty issued for the
      same spec section on other projects. Use them to see what the office

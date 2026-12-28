@@ -423,6 +423,13 @@ browser (PMS pages) or from the connector (app permissions).
   Moderate on two expired certificates), rfi-bait and polish flags, an
   unconfirmed selection, a Revise and Resubmit stamp, any signal. `low`
   (green, "Routine"). A cost flag with no `costSize` counts as small.
+  The sizes have dollar lines (the user's choice, 2026-12-28; construction
+  cost to put it right): small under $5,000, moderate $5,000 to $50,000,
+  large over $50,000 (`CA_COST_SIZE_GUIDE`, `CA_COST_SIZE_LIMITS` in
+  `caRisk.ts`, read by `save_ca_review`, `record_qa_findings` and the packet
+  note; the two skills repeat the figures, and `caRisk.test.mjs` fails if one
+  differs). The review estimates when the documents give no figure and states
+  the estimate. Sizes saved before that date were judged without the lines.
   `high`, `medium`, `caution` and `low` keep their stored names so older
   reviews still show; the pages' labels and colours are `CA_RISK_STYLE`
   (`loud` = filled chip and banner: critical and high; `top` = the tinted
