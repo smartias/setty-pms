@@ -83,13 +83,16 @@ test("the list knows whether the assignment email went to everyone assigned", ()
 });
 
 test("the assignment email leads with the question, not a details table, and says RFI once", () => {
+  // The email is built in caReviewEmail.js (shared with the Tracker); the PMS only hands it the item.
   const fn = page.slice(page.indexOf("async function draftAssignEmail("), page.indexOf("async function draftSubEmail("));
-  assert.ok(!/<table style='border-collapse:collapse;width:100%/.test(fn), "no details table");
-  assert.ok(!/typLabel \+ " " \+ esc\(form\.number\) \+ "<\/b>"/.test(fn));
-  assert.ok(fn.includes("const itemLabel ="));
-  assert.ok(fn.indexOf("+ questionEmailBlock()") < fn.indexOf("+ aiEmailSection(true)"));
-  assert.ok(fn.indexOf("+ aiEmailSection(true)") < fn.indexOf("+ stepsHtml\n      + \"<div style='margin-top:16px"));
-  assert.ok(!/var\(--/.test(page.slice(page.indexOf("function questionEmailBlock()"), page.indexOf("function aiEmailSection("))), "no CSS variables in an email");
+  assert.ok(fn.includes("window.CaReviewEmail.assignEmail({"));
+  const mod = readFileSync(new URL("./caReviewEmail.js", import.meta.url), "utf8");
+  const build = mod.slice(mod.indexOf("function assignEmail("), mod.indexOf("root.CaReviewEmail ="));
+  assert.ok(!/<table style='border-collapse:collapse;width:100%/.test(build), "no details table");
+  assert.ok(build.includes("var itemLabel ="));
+  assert.ok(build.indexOf("questionBlock(o.question)") < build.indexOf("+ aiSection({"));
+  assert.ok(build.indexOf("+ aiSection({") < build.indexOf("+ stepsHtml\n      + \"<div style='margin-top:16px"));
+  assert.ok(!/var\(--/.test(mod), "no CSS variables in an email");
 });
 
 test("the list's Email reviewer button opens the item and makes the email once", () => {

@@ -36,7 +36,9 @@ test("the tool, the packet, the skill and both Send to Claude requests say the r
 
 test("the item window, the Tracker panel and both assignment emails show them; an outside forward does not", () => {
   assert.match(pms, /<CaRiskReasons ai=\{ai\} \/>\r?\n\s*<CaReviewerQuestions ai=\{ai\} \/>/);
-  assert.match(pms, /const qs = includeInternalNotes \? caReviewerQuestions\(ai\) : \[\];/);
+  // The PMS email's Claude section is built in caReviewEmail.js: internal emails only.
+  assert.match(pms, /aiSection\(\{ ai, isRFI, internal: !!includeInternalNotes,/);
+  assert.match(read("./caReviewEmail.js"), /var qs = o\.internal \? reviewerQuestions\(ai\) : \[\];/);
   assert.match(tracker, /Questions for the reviewer — answer before this goes back/);
   assert.match(tracker, /const qs=includeInternal\?caReviewerQuestions\(ai\):\[\];/);
 });
