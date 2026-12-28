@@ -245,10 +245,13 @@ in the report header:
    draw agency comments, or come back as an RFI or a change order). Use
    severity `cost` for anything a contractor would price or dispute, and
    `rfi-bait` for anything a bidder would have to ask about. On every
-   `cost` finding say **`costSize`** (small: a device or a few hours;
-   moderate: one piece of equipment, a feeder, a run of duct or pipe;
-   large: rework across a floor or a system, or re-ordered long-lead
-   equipment), and on any finding say **`scheduleImpact: true`** when it
+   `cost` finding say **`costSize`** by the construction cost to put it
+   right after the set is issued (small: under $5,000, a device or a few
+   hours; moderate: $5,000 to $50,000, one piece of equipment, a feeder, a
+   run of duct or pipe; large: over $50,000, rework across a floor or a
+   system, or re-ordered long-lead equipment). The drawings seldom give a
+   figure: estimate one, pick the size from it, and state the estimate and
+   what it rests on in the finding's text so a person can correct it. And on any finding say **`scheduleImpact: true`** when it
    would delay the job if it went out uncaught. The PMS shows each finding
    on the six risk levels an RFI or submittal review uses, read as what it
    would cost us if missed: critical (red) = life-safety or a large cost;

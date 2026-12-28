@@ -33,6 +33,16 @@
 
 export const CA_RISK_LEVELS = ["critical", "high", "elevated", "medium", "caution", "low"] as const;
 export const CA_COST_SIZES = ["small", "moderate", "large"] as const;
+// Where the lines between the sizes are (the user's choice, 2026-12-28): the
+// construction cost to put the problem right, not Setty's fee. One place, read
+// by save_ca_review, record_qa_findings and the packet note.
+export const CA_COST_SIZE_LIMITS = { moderateFrom: 5000, largeOver: 50000 } as const;
+export const CA_COST_SIZE_GUIDE =
+  "small: under $5,000 to put right (a device, a fitting, a few hours of labor). " +
+  "moderate: $5,000 to $50,000 (one piece of equipment, a feeder, a run of duct or pipe). " +
+  "large: over $50,000 (rework across a floor or a system, or re-ordered long-lead equipment). " +
+  "The amount is the construction cost to put it right, not Setty's fee. The documents seldom give a figure: estimate one, pick the size from it, " +
+  "and state the estimate and what it rests on, so a person can correct it.";
 export type CaRiskLevel = (typeof CA_RISK_LEVELS)[number];
 export type CaRiskSignal = { key: string; label: string };
 
@@ -97,7 +107,8 @@ export const CA_RISK_NOTE =
   "A problem that is NOT ours never goes above medium: a life-safety flag, a moderate or large cost, a delay or a Rejected stamp is medium; small costs, an agency flag, an rfi-bait or polish flag, " +
   "an unconfirmed selection and a Revise and Resubmit stamp are caution; nothing to raise it is low. The saved level cannot be lower than the flags imply. " +
   "On EVERY red flag say designError (true only when the documents show the error is ours, with the sheet or section in evidence), on every cost flag say costSize, " +
-  "and say scheduleImpact wherever a delay is real: a flag that does not say designError is treated as not ours, which hides a real exposure.";
+  "and say scheduleImpact wherever a delay is real: a flag that does not say designError is treated as not ours, which hides a real exposure. " +
+  "Cost sizes: " + CA_COST_SIZE_GUIDE;
 
 
 // The level for a finished review. `stated` is the review's own call.
