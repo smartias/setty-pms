@@ -5,6 +5,9 @@ log it from Outlook, send it to Claude, assign it, write the review, then stamp
 and issue it from the PMS. Button names are written the way they appear on
 screen.
 
+RFIs follow the same path without the stamp: see the
+[RFI workflow guide](RFI-WORKFLOW-GUIDE.md).
+
 If something on your screen does not match, try the fixes in section 2 of the
 [quick help](PMS-STAFF-QUICK-GUIDE.md) first (an old copy of the page is the
 usual reason), then report it.
