@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v350-term-contract-edit-in-place";
+    window.__appVersion = "2026-12-28-pms-v350-term-contract-edit-popup";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -22431,15 +22431,14 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
   };
   const shownCount = regionPick ? termContracts.filter(tc => contractInRegion(tc, linkedProjects(tc.id))).length : termContracts.length;
 
-  // The edit form. A new contract opens it at the top of the page; an existing
-  // one opens it in place of its own card, so with a long list it appears where
-  // Edit was pressed and not off screen at the top.
+  // The edit form, in a pop-up. It used to be drawn at the top of the page,
+  // which with a long list is off screen: pressing Edit looked like nothing
+  // had opened.
+  const closeForm = () => { setEditingId(null); setForm(null); };
   const formEl = form && (
-        <div style={{ background: P.card, border: `1px solid ${P.accent}`, borderRadius: 12, padding: 24, marginBottom: 24 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <div style={{ fontWeight: 700, fontSize: 15, color: P.accentLight }}>
-              {editingId === "__new__" ? "New Term Contract" : "Edit Term Contract"}
-            </div>
+      <Modal title={editingId === "__new__" ? "New Term Contract" : "Edit Term Contract"} onClose={closeForm} wide>
+        <div>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: 16 }}>
             <div style={{ display: "flex", gap: 8 }}>
               <ViewAnalysisDropdown history={getAnalysisHistory(form)} />
               <Btn small variant="ghost" onClick={openExtractor}><span aria-hidden="true">📄</span> Extract from PDF…</Btn>
@@ -22494,9 +22493,10 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
           </Field>
           <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
             <Btn variant="success" onClick={saveForm}>Save Term Contract</Btn>
-            <Btn variant="ghost" onClick={() => { setEditingId(null); setForm(null); }}>Cancel</Btn>
+            <Btn variant="ghost" onClick={closeForm}>Cancel</Btn>
           </div>
         </div>
+      </Modal>
   );
 
   return (
@@ -22527,13 +22527,11 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
         </div>
       )}
 
-      {/* New contract form (an existing one is edited in place, below) */}
-      {editingId === "__new__" && formEl}
+      {formEl}
 
       {/* Term contract cards */}
       {termContracts.map(tc => {
         const linkedAll = linkedProjects(tc.id);
-        if (editingId === tc.id) return <div key={tc.id}>{formEl}</div>;
         if (!contractInRegion(tc, linkedAll)) return null;
         const linked = linkedAll.filter(taskOrderInRegion);
         const tcRegions = termContractRegions(tc, linkedAll);
