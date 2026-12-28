@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v339-emailed-under-review";
+    window.__appVersion = "2026-12-28-pms-v340-dashboard-ready-chip";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -31197,6 +31197,7 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
                       const key = m.type === "rfi" ? "rfis" : "submittals";
                       onUpdateProject({ ...p, [key]: (p[key] || []).map(x => x.id === updated.id ? { ...x, aiReviewRequested: updated.aiReviewRequested } : x) });
                     }} />}
+                    {dashCaItem && <AnswerReadyBadge item={dashCaItem} isRFI={m.type === "rfi"} />}
                     {dashCaItem && <CaRiskChip ai={dashCaItem.aiReview} quiet />}
                   </td>
                   <td>
