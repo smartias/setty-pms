@@ -17,7 +17,7 @@ Try the fixes in section 2 before you report anything; they clear most problems.
 
 You sign in to all of them with your Setty Microsoft account. There is no separate PMS password.
 
-Logging and returning a submittal, step by step: [submittal workflow guide](SUBMITTAL-WORKFLOW-GUIDE.md).
+Step by step, from the contractor's email to the issued answer: the [RFI workflow guide](RFI-WORKFLOW-GUIDE.md) and the [submittal workflow guide](SUBMITTAL-WORKFLOW-GUIDE.md).
 
 ## 2. Try this first
 
