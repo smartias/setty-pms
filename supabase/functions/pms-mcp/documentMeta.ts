@@ -231,7 +231,8 @@ export function parseRecordFolder(
         if (code && seg.length <= 2) { discipline = code; continue; }
         if (j === i + 1 && /^mis(c(ellaneous)?)?\.?$/i.test(seg.trim())) { grouped = true; continue; }
       }
-      if (j > i + 1 && !discipline && !grouped) break;
+      // Under Misc only the folder directly inside it can name the item.
+      if (j > i + 1 && !discipline) break;
     }
     return null;
   }

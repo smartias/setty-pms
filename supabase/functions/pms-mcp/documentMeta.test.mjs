@@ -195,6 +195,7 @@ test("RFI and submittal records nested under a discipline letter are found", () 
   assert.deepEqual(parseRecordFolder("RFIs/Miscellaneous/RFI-014/IN"), { kind: "RFI", number: "RFI-014" });
   assert.equal(parseRecordFolder("Submittals/Misc"), null, "the Misc folder alone is not a record");
   assert.equal(parseRecordFolder("Submittals/Misc/Old logs/230517-077-0 Sleeves"), null, "only directly under Misc");
+  assert.equal(parseRecordFolder("Submittals/Misc/Old logs/SUB-144"), null, "a prefixed number deeper under Misc is not read either");
   assert.equal(parseRecordFolder("Submittals/Submittal logs/2021-11-09"), null, "any other named folder still groups nothing");
   assert.equal(parseRecordFolder("Submittals/M/Misc/loose"), null);
   const r = deriveDocumentRow(file({ name: "cut sheet.pdf", folderPath: "Submittals/M/SUB-144/IN/2026-05-19 NYCEDC" }), ctx());
