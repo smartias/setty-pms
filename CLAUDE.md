@@ -530,6 +530,29 @@ browser (PMS pages) or from the connector (app permissions).
   the milestone (`scopeCheck {at, by, answer}`); the other button opens the
   possible-add-service form. It never creates an add service by itself and is
   not asked again for an answered milestone.
+- Construction cost check (`costGrowth` in `addServices.js`): when the newest
+  entry of `project.constructionCostLog` is `COST_GROWTH_PCT` (10) or more
+  above the figure the fee was set on (the Fee Calculator's
+  `manualConstructionCost`, else the first entry of the history), the Schedule
+  and Add Services tabs, the PM's My Projects card and the Add Services page
+  ask whether our scope grew with it (`CostGrowthNotice`). It is computed, not
+  stored, and it only asks: "Flag a possible add service" or "Not an add
+  service", and either answer is kept as a lead carrying `costAt`, so the
+  question returns only when the cost grows 10% past that. Lump-sum and
+  not-to-exceed fees on awarded projects only. The 10% is my proposal; the
+  user has not confirmed it.
+- "✨ Scope review: send to Claude" on the Add Services tab opens a Claude chat
+  with `scopeReviewPrompt(project)`. The chat puts what it finds under
+  Possible with the connector's `flag_possible_add_service` (rules in
+  `addReviewLead`: sources `scope`, `cost-estimate`, `email` only; never the
+  same title twice, never one a person dismissed; at most
+  `REVIEW_LEADS_OPEN_MAX` (15) open per project; signed-in caller with
+  `projects.edit`). Called with only a project it lists what is on record,
+  without fees. It never writes `changeOrders`. `record_construction_cost` and
+  `save_cost_estimate_review` answer with `possibleAddService` when the cost
+  check trips. The connector runs a byte-identical copy of `addServices.js`
+  (`addServicesDrift.test.mjs`): `cp addServices.js supabase/functions/pms-mcp/`
+  after every change.
 - Add services are a DESIGN matter (the user, 2026-12-28). The contractor's
   change orders are the Construction Changes tab, a different record. Do not
   raise a possible add service from an RFI or submittal review.
@@ -541,9 +564,8 @@ browser (PMS pages) or from the connector (app permissions).
   draft, never sent or approved) or "Not an add service" (kept on the record
   as dismissed so it is not raised twice). Nothing becomes an add service
   without that press. `co.declined {at, by, reason}` takes one out of the
-  pending list; approving clears it. `LEAD_SOURCES` already names
-  `cost-estimate`, `scope` and `rule` for the leads the cost estimate review,
-  a scope review and PMS checks will raise; only `manual` is written today.
+  pending list; approving clears it. `LEAD_SOURCES`: `manual` and `email` come from a
+  person, `cost-estimate` and `scope` from the checks below; `rule` is unused.
 - Follow-up reminders: a sent add service is due a follow-up `NUDGE_DAYS` (7)
   after it was sent or last followed up, and overdue past `FOLLOW_UP_DAYS`
   (14); a draft is due to be sent after `DRAFT_STALE_DAYS` (5); a possible one

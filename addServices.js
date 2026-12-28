@@ -19,11 +19,13 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-28d";
+export const ADD_SERVICES_VERSION = "2026-12-28e";
 
 // Where a lead came from. The key is stored; the label is what people see.
-// Only "manual" is written today; the others are for the design-side reviews
-// (cost estimate, scope) and the rules that will raise leads later. Add
+// "manual" and "email" are written by a person (the pages, the Outlook pane);
+// "cost-estimate" by the construction cost check (costGrowth) or a cost
+// estimate review in Claude; "scope" by a scope review in Claude
+// (flag_possible_add_service in the connector). Add
 // services are a DESIGN matter (the user, 2026-12-28): an RFI or submittal
 // review is not a source, so do not add one.
 export const LEAD_SOURCES = [
@@ -79,6 +81,7 @@ export function addLead(project, input, ctx) {
     source,
     ref: str(input.ref, 200),
     estFee: feeOf(input.estFee),
+    ...(feeOf(input.costAt) ? { costAt: Math.round(feeOf(input.costAt)) } : {}),
     status: "open",
     at: ctx.at || "",
     by: ctx.by || "",
@@ -104,6 +107,127 @@ export function reopenLead(project, leadId) {
       return { ...rest, status: "open" };
     }),
   };
+}
+
+// The same thing is not raised twice: a lead (open, started or dismissed)
+// whose title reads the same, ignoring case, spacing and punctuation.
+const titleKey = (s) => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+export function findLeadByTitle(project, title) {
+  const k = titleKey(title);
+  if (!k) return null;
+  return leadsOf(project).find((l) => titleKey(l.title) === k) || null;
+}
+
+// A lead from a review in a Claude chat (the connector's
+// flag_possible_add_service). Same rules as a person's flag, plus: never the
+// same title twice, and at most REVIEW_LEADS_OPEN_MAX open on one project, so
+// a review cannot bury the list. Returns { project, lead } or { error, existing }.
+export const REVIEW_LEADS_OPEN_MAX = 15;
+export const REVIEW_LEAD_SOURCES = ["scope", "cost-estimate", "email"];
+export function addReviewLead(project, input, ctx) {
+  const inp = input || {};
+  if (!REVIEW_LEAD_SOURCES.includes(inp.source)) return { error: "source must be one of: " + REVIEW_LEAD_SOURCES.join(", ") + "." };
+  const existing = findLeadByTitle(project, inp.title);
+  if (existing) {
+    const st = existing.status || "open";
+    return {
+      existing,
+      error: st === "dismissed"
+        ? "This was already raised and a person marked it not an add service" + (existing.closed && existing.closed.reason ? " (" + existing.closed.reason + ")" : "") + ". Do not raise it again."
+        : "This is already on the project's list (" + st + ").",
+    };
+  }
+  if (openLeads(project).length >= REVIEW_LEADS_OPEN_MAX) {
+    return { error: "This project already has " + REVIEW_LEADS_OPEN_MAX + " possible add services waiting for a decision. Tell the user to decide those first." };
+  }
+  return addLead(project, inp, ctx);
+}
+
+// ── Construction cost grown past the figure the fee was set on ──────────────
+// A lump-sum fee is priced on a construction cost. When the cost on record
+// (project.constructionCostLog, the newest entry) is COST_GROWTH_PCT or more
+// above that figure, the page asks whether it is an add service. It only asks:
+// a person flags it or says it is not one, and either answer is kept as a lead
+// carrying costAt, the cost it answered for, so the question comes back only
+// when the cost grows by the same share again.
+//   basis: the Fee Calculator's construction cost, else the first entry of the
+//   history (then at least two entries are needed), else the last answer.
+// Hourly and unit-price fees do not ride on the cost and are left out.
+export const COST_GROWTH_PCT = 10;
+const COST_GROWTH_FEE_TYPES = ["Lump Sum", "Hourly Not-to-Exceed"];
+const NOT_AWARDED = ["Proposal Due", "Proposal Submitted", "Lost", "Cancelled"];
+export function costGrowth(project) {
+  if (!project || project.archived || NOT_AWARDED.includes(project.status)) return null;
+  if (!COST_GROWTH_FEE_TYPES.includes(project.feeType || "Lump Sum")) return null;
+  const log = list(project.constructionCostLog)
+    .filter((e) => e && feeOf(e.value) && e.at)
+    .slice().sort((a, b) => (String(a.at) < String(b.at) ? -1 : String(a.at) > String(b.at) ? 1 : 0));
+  if (!log.length) return null;
+  const last = log[log.length - 1];
+  const latest = feeOf(last.value);
+  let basis = feeOf(project.manualConstructionCost), basisFrom = "fee-calculator";
+  if (!basis) {
+    if (log.length < 2) return null;
+    basis = feeOf(log[0].value); basisFrom = "first-estimate";
+  }
+  for (const l of leadsOf(project)) {
+    if (l.source === "cost-estimate" && feeOf(l.costAt) > basis) { basis = feeOf(l.costAt); basisFrom = "last-answer"; }
+  }
+  if (!(latest >= basis * (1 + COST_GROWTH_PCT / 100))) return null;
+  return {
+    basis, basisFrom, latest, at: String(last.at).slice(0, 10),
+    document: last.document || null,
+    pct: Math.round(((latest - basis) / basis) * 100),
+  };
+}
+const dollars = (n) => "$" + Math.round(n).toLocaleString("en-US");
+const BASIS_WORDS = {
+  "fee-calculator": "the construction cost in the Fee Calculator",
+  "first-estimate": "the first construction cost on record",
+  "last-answer": "the cost when this was last looked at",
+};
+export function costGrowthText(g) {
+  return "Construction cost is up " + g.pct + "%: " + dollars(g.latest) + " on " + g.at + ", against " + dollars(g.basis) + " (" + BASIS_WORDS[g.basisFrom] + ").";
+}
+// What the flag form starts from. null when there is nothing to ask.
+export function costGrowthLeadInput(project) {
+  const g = costGrowth(project);
+  if (!g) return null;
+  return {
+    title: "Construction cost up " + g.pct + "% since the fee was set",
+    note: costGrowthText(g) + (g.document ? " From: " + g.document + "." : "") + " Check whether the added cost is added scope for us.",
+    source: "cost-estimate",
+    ref: "cost " + g.at,
+    costAt: g.latest,
+  };
+}
+// "Not an add service" on the question: kept as a dismissed lead so it is not
+// asked again for this cost. ctx: { id, at, by }.
+export function dismissCostGrowth(project, reason, ctx) {
+  const inp = costGrowthLeadInput(project);
+  if (!inp) return project;
+  const r = addLead(project, inp, ctx);
+  return r.error ? project : dismissLead(r.project, r.lead.id, reason || "Cost growth is not added scope", ctx);
+}
+
+// ── Scope review, sent to Claude ─────────────────────────────────────────────
+// The request the Add Services tab opens in a Claude chat. The chat reads the
+// contract scope and what has been asked since, and puts what it finds on the
+// Possible list with flag_possible_add_service; a person decides each one.
+export function scopeReviewPrompt(project) {
+  const pn = (project && (project.projectNumber || project.name)) || "";
+  return [
+    "Run an add-service scope review on project " + pn + " with the Setty PMS connector.",
+    "",
+    "1. Read the project (get_project): scopeContent is our contracted scope, with its exclusions, phases and deliverables. Read the fee by phase if you can see it.",
+    "2. Call flag_possible_add_service with only the project number to see the add services and possible add services already on record. Do not raise any of those again, including the ones a person dismissed.",
+    "3. Read what has been asked of us in DESIGN since the last deliverable: filed emails (search_emails, summarize_project_emails), meeting minutes, review comments and our responses, and the project notes. Leave RFIs and submittals out: construction-phase work is not part of this review.",
+    "4. List each request or change that is outside the contracted scope: added areas or systems, extra design options or redesign after an approval, extra meetings or site visits beyond the number in the scope, added deliverables or submissions, owner-driven changes, schedule extensions that add effort, and work the scope excludes.",
+    "5. For each one that holds up, call flag_possible_add_service with source \"scope\": a short title, who asked and when, which scope clause it falls outside, and the email or document it came from. Give a rough fee only if the record supports one.",
+    "6. Tell me what you flagged, what you looked at and left out and why, and what you could not read.",
+    "",
+    "Flag only what the record supports. If you are unsure whether something is in scope, tell me and do not flag it. Do not draft or send an add service: a person decides each flag in the PMS.",
+  ].join("\n");
 }
 
 // The next "CO-n": one past the highest number in use, so deleting CO-2 of
@@ -287,6 +411,8 @@ export function quietDays(co, todayYmd) {
 //   decide     every possible add service, from the day it is flagged
 //   scope-check a deliverable was marked complete and nobody has answered
 //              whether anything was asked for outside the scope
+//   cost-growth the construction cost has grown past the figure the fee was
+//              set on and nobody has said whether that is an add service
 // One row per item; `days` is how long it has waited.
 export function dueActions(projects, todayYmd) {
   const b = pendingBoard(projects, todayYmd);
@@ -300,6 +426,8 @@ export function dueActions(projects, todayYmd) {
   for (const proj of list(projects)) {
     if (!proj || proj.archived) continue;
     for (const m of pendingScopeChecks(proj)) rows.push({ kind: "scope-check", proj, milestone: m, days: null, overdue: false });
+    const g = costGrowth(proj);
+    if (g) rows.push({ kind: "cost-growth", proj, growth: g, days: null, overdue: false });
   }
   return rows;
 }
@@ -311,9 +439,11 @@ export function dueActions(projects, todayYmd) {
 //   drafts    not sent yet, newest first
 //   declined  newest first
 export function pendingBoard(projects, todayYmd) {
-  const possible = [], sent = [], drafts = [], declined = [];
+  const possible = [], sent = [], drafts = [], declined = [], costGrowths = [];
   for (const proj of list(projects)) {
     if (!proj || proj.archived) continue;
+    const growth = costGrowth(proj);
+    if (growth) costGrowths.push({ proj, growth });
     for (const lead of openLeads(proj)) possible.push({ lead, proj });
     for (const co of list(proj.changeOrders)) {
       if (!co || !co.id) continue;
@@ -339,6 +469,9 @@ export function pendingBoard(projects, todayYmd) {
   const sum = (rows) => rows.reduce((a, r) => a + r.fee, 0);
   return {
     possible, sent, drafts, declined,
+    // Projects whose construction cost has grown past the figure the fee was
+    // set on, with nobody having answered yet (costGrowth). Biggest first.
+    costGrowth: costGrowths.sort((a, b) => b.growth.pct - a.growth.pct),
     totals: {
       possible: possible.length,
       possibleFee: possible.reduce((a, r) => a + feeOf(r.lead.estFee), 0),
