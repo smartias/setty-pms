@@ -776,8 +776,14 @@ async function markAssignEmailed(kind, ids){
   if(!EDIT||EDIT.isNew||!ids.length) return;
   const id=EDIT.id, arrKey=kind==="rfi"?"rfis":"submittals"; const stamp={at:new Date().toISOString(), by:getWho()||"(unknown)", to:ids};
   try{
-    await writeArray(arrKey, arr=>arr.map(r=>r.id===id?{...r, assignEmailed:stamp}:r), false, EDIT.projId);
-    const rec=findRec(kind,id); if(rec) rec.assignEmailed=stamp;
+    /* Emailing the reviewers puts a submittal that is still "Received" into "Under Review" (same rule as the PMS, caStatusAfterEmailed). Nothing else moves, and an RFI has no review status. */
+    const moved=r=>kind==="submittal"&&r.status==="Received";
+    const rec=findRec(kind,id); const didMove=!!rec&&moved(rec);
+    await writeArray(arrKey, arr=>arr.map(r=>r.id===id?{...r, assignEmailed:stamp, ...(moved(r)?{status:"Under Review"}:{})}:r), false, EDIT.projId);
+    if(rec){ rec.assignEmailed=stamp; if(didMove) rec.status="Under Review"; }
+    /* The open form follows, unless the person already picked another status there. */
+    const stEl=document.getElementById("f_status");
+    if(didMove&&EDIT&&EDIT.id===id&&stEl&&stEl.value==="Received"){ stEl.value="Under Review"; if(EDIT.base&&EDIT.base.status==="Received") EDIT.base.status="Under Review"; }
     renderProject();
   }catch(err){ toastErr(err); }
 }

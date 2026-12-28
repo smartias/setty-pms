@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v338-dashboard-send-to-claude";
+    window.__appVersion = "2026-12-28-pms-v339-emailed-under-review";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12476,6 +12476,10 @@ function caAiState(item) {
   if (reqAt > aiAt) { const m = mins(reqAt); return { state: m >= CA_AI_NOT_STARTED_MIN ? "notstarted" : "waiting", mins: m, by }; }
   return { state: ai ? "ready" : "none" };
 }
+// Emailing the reviewers puts a submittal that is still "Received" into
+// "Under Review". Nothing else moves: any other status was set by a person or
+// the intake, and an RFI has no review status (it stays Open).
+function caStatusAfterEmailed(item, isRFI) { return !isRFI && item && item.status === "Received" ? "Under Review" : (item && item.status); }
 function caAiWaiting(item) { const st = caAiState(item).state; return st !== "ready" && st !== "none"; }
 function caAiLead(st) {
   const ago = caAgoLabel(st.mins);
@@ -14394,7 +14398,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
       // Record it on the item at once (same as the review request), so the
       // list and this window show the reviewer has been emailed.
       const markEmailed = () => {
-        const next = { ...formRef.current, assignEmailed: { at: new Date().toISOString(), by: caWhoName() || "(unknown)", to: assignees.map(s => s.id) } };
+        const next = { ...formRef.current, status: caStatusAfterEmailed(formRef.current, isRFI), assignEmailed: { at: new Date().toISOString(), by: caWhoName() || "(unknown)", to: assignees.map(s => s.id) } };
         // Kept in this browser too until a save carrying it reaches the database.
         if (next.id) caPendingMarkWrite(project.id, caPendingMarkAdd(caPendingMarkRead(project.id), isRFI ? "rfi" : "submittal", next.id, next.assignEmailed));
         setForm(next); persist(next);
@@ -15059,7 +15063,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
                 const linkBtn = { background: "none", border: "none", padding: 0, font: "inherit", fontSize: 11, color: P.textDim, textDecoration: "underline", cursor: "pointer" };
                 return box(P.text, P.yellowDim, P.yellow, <>
                   <span>✉ <b>You made this assignment email on {caPendingMarkWhen(lost)}{lostNames ? " to " + lostNames : ""}, but the PMS did not save that.</b> The save failed at the time, so the item reads as not emailed.</span>
-                  <button type="button" onClick={() => { const next = { ...formRef.current, assignEmailed: { at: lost.at, by: lost.by || caWhoName() || "(unknown)", to: lost.to || [] } }; setForm(next); persist(next); }}
+                  <button type="button" onClick={() => { const next = { ...formRef.current, status: caStatusAfterEmailed(formRef.current, isRFI), assignEmailed: { at: lost.at, by: lost.by || caWhoName() || "(unknown)", to: lost.to || [] } }; setForm(next); persist(next); }}
                     style={{ padding: "3px 10px", borderRadius: 5, fontSize: 12, fontWeight: 600, fontFamily: "inherit", cursor: "pointer", color: P.text, background: P.card, border: "1px solid " + P.yellow }}>Mark as emailed</button>
                   <button type="button" title="Use this if the email was never sent" onClick={() => { caPendingMarkWrite(project.id, caPendingMarkDrop(caPendingMarkRead(project.id), markKind, form.id)); setForm({ ...formRef.current }); }}
                     style={linkBtn}>It was never sent</button>
