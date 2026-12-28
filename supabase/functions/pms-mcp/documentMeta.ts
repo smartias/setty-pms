@@ -217,17 +217,21 @@ export function parseRecordFolder(
     const underCa = i === 1 && /^(ca|construction administration)$/i.test(stripPrefix(parts[0]));
     if (i !== 0 && !underCa) return null;
     let discipline: string | undefined;
+    // "Misc" beside E / M / FA holds the items of no one discipline (916 item
+    // folders on 82 projects on 2026-12-28). It groups, it names no discipline.
+    let grouped = false;
     for (let j = i + 1; j < Math.min(parts.length, i + 4); j++) {
       const seg = parts[j];
       const token = /^(?:RFI|SUB(?:MITTAL)?)[-_\s#]*\d+(?:[.\-]\d+)*/i.exec(seg);
       if (token) return { kind, number: token[0].replace(/\s+/g, ""), ...(discipline ? { discipline } : {}) };
-      if (j === i + 1 || (discipline && j === i + 2)) {
+      if (j === i + 1 || ((discipline || grouped) && j === i + 2)) {
         const lead = /^#?\s*([A-Za-z]{0,3}[-\s]?\d+(?:[.\-]\d+)*)/.exec(seg);
         if (lead) return { kind, number: lead[1].replace(/\s+/g, ""), ...(discipline ? { discipline } : {}) };
         const code = j === i + 1 ? normaliseDiscipline(seg) : null;
         if (code && seg.length <= 2) { discipline = code; continue; }
+        if (j === i + 1 && /^mis(c(ellaneous)?)?\.?$/i.test(seg.trim())) { grouped = true; continue; }
       }
-      if (j > i + 1 && !discipline) break;
+      if (j > i + 1 && !discipline && !grouped) break;
     }
     return null;
   }
