@@ -1,0 +1,100 @@
+// termContractPursuit.js: a pipeline pursuit that is for a term contract.
+//
+//   node --test termContractPursuit.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const T = require("./termContractPursuit.js");
+const read = f => readFileSync(new URL("./" + f, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const pms = read("SettyPMS.html");
+
+const pursuit = (over = {}) => ({
+  id: "p1", name: "City MEP On-Call 2027", status: "Proposal Submitted", termContractPursuit: true,
+  team: "ny", clientName: "City Agency", prime: "Arch Partners", proposalDueDate: "2027-01-10", ...over,
+});
+
+test("stage reads the status: open, awarded, not won", () => {
+  assert.equal(T.stage(pursuit({ status: "Proposal Due" })), "pursuing");
+  assert.equal(T.stage(pursuit({ status: "Proposal Submitted" })), "pursuing");
+  assert.equal(T.stage(pursuit({ status: "Not Started" })), "awarded");
+  assert.equal(T.stage(pursuit({ status: "In Progress" })), "awarded");
+  assert.equal(T.stage(pursuit({ status: "Lost" })), "lost");
+  assert.equal(T.stage(pursuit({ status: "Cancelled" })), "lost");
+});
+
+test("an award is noticed only on a marked pursuit leaving the pipeline for a win", () => {
+  const before = pursuit();
+  assert.equal(T.awardJustHappened(before, pursuit({ status: "Not Started" })), true);
+  assert.equal(T.awardJustHappened(before, pursuit({ status: "Lost" })), false);
+  assert.equal(T.awardJustHappened(before, pursuit({ status: "Proposal Due" })), false);
+  assert.equal(T.awardJustHappened(before, pursuit({ status: "Not Started", termContractPursuit: false })), false);
+  // An edit to a record that was already awarded is not a new award.
+  assert.equal(T.awardJustHappened(pursuit({ status: "Not Started" }), pursuit({ status: "In Progress" })), false);
+  assert.equal(T.awardJustHappened(null, pursuit({ status: "Not Started" })), false);
+});
+
+test("the entry carries what the pursuit holds and points back at it", () => {
+  const e = T.entryFromPursuit(pursuit({
+    status: "Not Started", projectNumber: " SAPQ276901.00 ", contractNumber: "C-9", contractDate: "2027-02-01",
+    contractExpirationDate: "2032-01-31", contractFolderUrl: "https://example.org/f", contractStatus: "Fully Executed",
+  }), { id: "tc9", today: "2027-02-03" });
+  assert.equal(e.id, "tc9");
+  assert.equal(e.fromProjectId, "p1");
+  assert.equal(e.name, "City MEP On-Call 2027");
+  assert.equal(e.client, "City Agency");
+  assert.equal(e.region, "NY");
+  assert.equal(e.contractNumber, "C-9");
+  assert.equal(e.startDate, "2027-02-01");
+  assert.equal(e.expirationDate, "2032-01-31");
+  assert.equal(e.folderUrl, "https://example.org/f");
+  assert.equal(e.contractStatus, "Fully Executed");
+  assert.match(e.notes, /2027-02-03/);
+  assert.match(e.notes, /Setty number SAPQ276901\.00\./);
+});
+
+test("the entry falls back to the prime and to a waiting status", () => {
+  const e = T.entryFromPursuit(pursuit({ clientName: "", contractStatus: "" }), { id: "x" });
+  assert.equal(e.client, "Arch Partners");
+  assert.equal(e.contractStatus, "Waiting for NTP/Contract");
+  assert.doesNotMatch(e.notes, /Setty number/);
+});
+
+test("the list: marked pursuits with no entry, awarded first, lost last", () => {
+  const projects = [
+    pursuit({ id: "open-late", proposalDueDate: "2027-03-01" }),
+    pursuit({ id: "lost", status: "Lost", archived: true }),
+    pursuit({ id: "open-early", proposalDueDate: "2027-01-05" }),
+    pursuit({ id: "won", status: "Not Started" }),
+    pursuit({ id: "moved", status: "Not Started", archived: true }),
+    pursuit({ id: "has-entry", status: "Not Started" }),
+    pursuit({ id: "not-marked", termContractPursuit: false }),
+    pursuit({ id: "archived-open", archived: true }),
+  ];
+  const rows = T.rows(projects, [{ id: "tc1", fromProjectId: "has-entry" }, { id: "tc2", fromProjectId: "moved" }]);
+  assert.deepEqual(rows.map(r => r.project.id), ["won", "open-early", "open-late", "lost"]);
+  assert.deepEqual(rows.map(r => r.stage), ["awarded", "pursuing", "pursuing", "lost"]);
+});
+
+test("a pursuit is offered the move once: awarded, active, no entry yet", () => {
+  assert.equal(T.canMove(pursuit({ status: "Not Started" }), []), true);
+  assert.equal(T.canMove(pursuit(), []), false);
+  assert.equal(T.canMove(pursuit({ status: "Lost" }), []), false);
+  assert.equal(T.canMove(pursuit({ status: "Not Started", archived: true }), []), false);
+  assert.equal(T.canMove(pursuit({ status: "Not Started" }), [{ fromProjectId: "p1" }]), false);
+  assert.equal(T.canMove(pursuit({ status: "Not Started", termContractPursuit: false }), []), false);
+});
+
+test("the page loads the file under its own version and keeps no copy of the rules", () => {
+  assert.ok(pms.includes(`<script src="termContractPursuit.js?v=${T.VERSION}"></script>`),
+    "SettyPMS.html must load termContractPursuit.js with ?v= equal to TERM_CONTRACT_PURSUIT_VERSION");
+  assert.ok(!/function tcpEntryFromPursuit|function tcpRows/.test(pms), "the page must not keep its own copy");
+});
+
+test("nothing moves without a press: the page makes the entry in one place", () => {
+  const calls = pms.match(/\.entryFromPursuit\(/g) || [];
+  assert.equal(calls.length, 1, "entryFromPursuit is called only from moveToTermContracts");
+  assert.ok(/function moveToTermContracts\(/.test(pms));
+});

@@ -559,6 +559,31 @@ browser (PMS pages) or from the connector (app permissions).
   the Related Projects group; the line and that record are not linked yet, so
   its fee can be on both.
 
+## Term contracts (the list, and pursuits that are for one)
+
+- A term contract (IDIQ, on-call, master agreement) is one entry in
+  `pms_meta.data.termContracts`, not a project; the jobs under it are projects
+  with `isTaskOrder` and `taskOrderTermContractId`. On 2026-12-28 about 80
+  that had been logged as empty project records by the bulk drive import were
+  moved to the list (Setty number kept in the entry's notes). Do not create a
+  project record to stand for a contract.
+- The Term Contracts page has the project list's region selector. An entry's
+  region is its own `region`, else the regions (`project.team`) of its task
+  orders (`termContractRegions`). Edit and New open in the page's `Modal`.
+- While a term contract is being PURSUED it is an ordinary pipeline record,
+  marked `project.termContractPursuit` ("Term Contract" on the pipeline board,
+  a tick box on the Overview tab). Rules in `termContractPursuit.js`
+  (`window.TermContractPursuit`, `termContractPursuit.test.mjs`; bump
+  `TERM_CONTRACT_PURSUIT_VERSION` and the `?v=` in `SettyPMS.html` together).
+  The Term Contracts page lists marked pursuits under "Being pursued" with
+  their award status; that list is read from the projects and stores nothing.
+  On award a person is offered "Move to Term Contracts" (`moveToTermContracts`,
+  the only caller of `entryFromPursuit`): it makes the entry
+  (`fromProjectId`) and archives the pursuit record, which keeps its emails.
+  Nothing moves without that press (the user's choice, 2026-12-28).
+- `pms_meta` is saved whole with no version check: a PMS tab left open from
+  before a change to the list can overwrite it on its next save.
+
 ## Staff photos
 
 - A staff record holds only `photoPath`; the picture is a 256px JPEG in the
