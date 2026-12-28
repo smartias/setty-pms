@@ -164,7 +164,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-28a";
+  import * as AddServices from "./addServices.js?v=2026-12-28b";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -22733,6 +22733,71 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
   );
 }
 
+// My Projects: the add services waiting on the person, on the projects they
+// manage (Project Manager or Deputy on the Team tab). No fees: the card is on
+// a page everyone opens. Nothing here when there is nothing to do.
+function MyAddServicesCard({ projects, email, myName, onUpdateProject, onNavigateToProject }) {
+  const AS = window.AddServices;
+  const todayStr = localDateStr(new Date());
+  const rows = React.useMemo(() => {
+    if (!AS || (!email && !myName)) return [];
+    const managed = (projects || []).filter(p => !p.archived && (p.teamMembers || []).some(m =>
+      /project manager/i.test(m.role || "") &&
+      ((m.email && m.email.trim().toLowerCase() === email) || (myName && m.name && m.name.trim().toLowerCase() === myName))));
+    return AS.dueActions(managed, todayStr);
+  }, [projects, email, myName, todayStr]);
+  if (!rows.length) return null;
+  const overdue = rows.filter(r => r.overdue).length;
+  function followUp(proj, co) {
+    window.location.href = AS.followUpMailto(proj, co, greetingFirstName);
+    onUpdateProject(AS.markFollowUp(proj, co.id, todayStr));
+  }
+  const ago = d => d === null ? "" : d === 0 ? "today" : d + " day" + (d === 1 ? "" : "s");
+  return (
+    <div style={{ background: P.card, border: "1px solid " + (overdue ? P.red : P.yellow), borderRadius: 10, marginBottom: 22, overflow: "hidden" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 18px", borderBottom: "1px solid " + P.border }}>
+        <div style={{ fontWeight: 700, fontSize: 14, flex: 1 }}>Add services to act on</div>
+        {overdue > 0 && (
+          <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 10, background: P.redDim, color: P.red, border: "1px solid " + P.red }}>
+            {overdue} overdue
+          </span>
+        )}
+        <a href="#pendingcos" style={{ fontSize: 12, color: P.accentLight }}>All add services</a>
+      </div>
+      <table style={{ margin: 0 }}>
+        <tbody>
+          {rows.map(r => {
+            const item = r.co || r.lead;
+            const what = r.kind === "follow-up"
+              ? "Follow up with the client: no answer, and nothing from us for " + ago(r.days)
+              : r.kind === "send" ? "Send it: a draft for " + ago(r.days)
+              : "Decide: is this an add service?" + (r.days ? " Flagged " + ago(r.days) + " ago" : " Flagged today");
+            return (
+              <tr key={r.kind + item.id}>
+                <td style={{ width: "30%" }}>
+                  <button onClick={() => onNavigateToProject(r.proj.id)}
+                    style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
+                    {r.proj.projectNumber ? `[${r.proj.projectNumber}] ` : ""}{r.proj.name}
+                  </button>
+                </td>
+                <td>
+                  <div style={{ fontWeight: 500 }}>{r.co ? (r.co.name || r.co.number) : r.lead.title}</div>
+                  <div style={{ fontSize: 12, color: r.overdue ? P.red : P.textDim, marginTop: 2 }}>{what}</div>
+                </td>
+                <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                  {r.kind === "follow-up"
+                    ? <Btn small variant="ghost" onClick={() => followUp(r.proj, r.co)} title="Open a follow-up email to the client's project manager. The reminder comes back in a week if there is still no answer.">✉ Status</Btn>
+                    : <Btn small variant="ghost" onClick={() => onNavigateToProject(r.proj.id)}>Open project</Btn>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
   const AS = window.AddServices;
   const [flagging, setFlagging] = React.useState(false);
@@ -22792,7 +22857,7 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
         <KpiBox label="Possible" val={t.possible} color={t.possible > 0 ? P.accentLight : P.textDim} sub="to decide" />
         <KpiBox label="Draft" val={t.drafts} sub="not sent yet" />
         <KpiBox label="Sent to Client" val={t.sent} color={P.yellow} sub="awaiting approval" />
-        <KpiBox label="Overdue Follow-up" val={t.overdue} color={t.overdue > 0 ? P.red : P.textDim} sub={">" + AS.FOLLOW_UP_DAYS + " days since sent"} />
+        <KpiBox label="Overdue Follow-up" val={t.overdue} color={t.overdue > 0 ? P.red : P.textDim} sub={">" + AS.FOLLOW_UP_DAYS + " days with nothing from us"} />
         <KpiBox label="Pending Fee Value" val={fmt(t.pendingFee)} color={P.purple} sub="draft + sent, not approved" />
       </div>
 
@@ -22820,7 +22885,7 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
               </tr>
             </thead>
             <tbody>
-              {board.sent.map(({ co, proj, fee, daysSent, overdue }) => (
+              {board.sent.map(({ co, proj, fee, daysSent, overdue, followUpDue }) => (
                 <tr key={co.id} style={{ background: overdue ? "var(--c-1a0a00)" : "transparent" }}>
                   {projCell(proj)}
                   <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}</td>
@@ -22848,6 +22913,9 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
                     </div>
                     {co.statusCheckSentAt && (
                       <div style={{ fontSize: 11, color: P.green, marginTop: 5 }}>Status sent on {fmtShortDate(co.statusCheckSentAt)}</div>
+                    )}
+                    {followUpDue && (
+                      <div style={{ fontSize: 11, color: overdue ? P.red : P.yellow, marginTop: 3, fontWeight: 600 }}>Follow-up due</div>
                     )}
                   </td>
                 </tr>
@@ -40982,6 +41050,9 @@ function MyProjectsView({ projects, staff, onUpdateStaff, onUpdateProject, onNav
           </div>
         </Card>
       )}
+
+      {/* Add services waiting on this person (their PM / Deputy projects). */}
+      <MyAddServicesCard projects={projects} email={email} myName={myName} onUpdateProject={onUpdateProject} onNavigateToProject={onNavigateToProject} />
 
       {/* My deadlines & open items — same digest as the Staff tab, On Hold excluded */}
       <div style={{ background: P.card, border: "1px solid " + P.border, borderRadius: 10, marginBottom: 22, overflow: "hidden" }}>

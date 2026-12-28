@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-28a";
+export const ADD_SERVICES_VERSION = "2026-12-28b";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // Only "manual" is written today; the others are for the design-side reviews
@@ -38,6 +38,11 @@ const SOURCE_KEYS = LEAD_SOURCES.map((s) => s.key);
 // A sent add service with no answer after this many days is overdue for a
 // follow-up (the figure the Pending page has always used).
 export const FOLLOW_UP_DAYS = 14;
+// A sent add service is due a follow-up this many days after it was sent or
+// last followed up; a draft is due to be sent after DRAFT_STALE_DAYS. A
+// possible one is due a decision the day it is flagged.
+export const NUDGE_DAYS = 7;
+export const DRAFT_STALE_DAYS = 5;
 
 export const LEAD_TITLE_MAX = 160;
 export const LEAD_NOTE_MAX = 2000;
@@ -234,6 +239,29 @@ function daysBetween(fromYmd, toYmd) {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.floor((b - a) / 86400000) : null;
 }
 
+export function quietDays(co, todayYmd) {
+  const last = [co && co.dateSent, co && co.statusCheckSentAt].filter(Boolean).map((d) => String(d).slice(0, 10)).sort().pop();
+  return last ? daysBetween(last, todayYmd) : null;
+}
+
+// What is waiting on US, for the "to act on" card on My Projects: the page
+// hands in the projects the person manages.
+//   follow-up  sent, and NUDGE_DAYS with nothing from us (longest first)
+//   send       a draft older than DRAFT_STALE_DAYS
+//   decide     every possible add service, from the day it is flagged
+// One row per item; `days` is how long it has waited.
+export function dueActions(projects, todayYmd) {
+  const b = pendingBoard(projects, todayYmd);
+  const rows = [];
+  for (const r of b.sent) if (r.followUpDue) rows.push({ kind: "follow-up", proj: r.proj, co: r.co, days: r.quiet, overdue: r.overdue });
+  for (const r of b.drafts) {
+    const d = r.co.date ? daysBetween(r.co.date, todayYmd) : null;
+    if (d !== null && d >= DRAFT_STALE_DAYS) rows.push({ kind: "send", proj: r.proj, co: r.co, days: d, overdue: false });
+  }
+  for (const r of b.possible) rows.push({ kind: "decide", proj: r.proj, lead: r.lead, days: r.lead.at ? daysBetween(r.lead.at, todayYmd) : null, overdue: false });
+  return rows;
+}
+
 // Everything the Pending page shows, across the projects handed in (the page
 // passes the ones it can see). Archived projects are left out.
 //   possible  open leads, newest first
@@ -250,7 +278,14 @@ export function pendingBoard(projects, todayYmd) {
       const stage = stageOf(co);
       if (stage === "approved") continue;
       const daysSent = co.dateSent ? daysBetween(co.dateSent, todayYmd) : null;
-      const row = { co, proj, stage, fee: coFee(co), daysSent, overdue: stage === "sent" && daysSent !== null && daysSent > FOLLOW_UP_DAYS };
+      // Days with nothing from us: since it was sent or last followed up,
+      // whichever is later. A follow-up yesterday quiets the row.
+      const quiet = stage === "sent" ? quietDays(co, todayYmd) : null;
+      const row = {
+        co, proj, stage, fee: coFee(co), daysSent, quiet,
+        followUpDue: quiet !== null && quiet >= NUDGE_DAYS,
+        overdue: quiet !== null && quiet > FOLLOW_UP_DAYS,
+      };
       (stage === "declined" ? declined : stage === "sent" ? sent : drafts).push(row);
     }
   }
@@ -258,7 +293,7 @@ export function pendingBoard(projects, todayYmd) {
   possible.sort(newest((r) => r.lead.at));
   drafts.sort(newest((r) => r.co.date));
   declined.sort(newest((r) => r.co.declined && r.co.declined.at));
-  sent.sort((a, b) => (b.daysSent === null ? -1 : b.daysSent) - (a.daysSent === null ? -1 : a.daysSent));
+  sent.sort((a, b) => (b.quiet === null ? -1 : b.quiet) - (a.quiet === null ? -1 : a.quiet));
   const sum = (rows) => rows.reduce((a, r) => a + r.fee, 0);
   return {
     possible, sent, drafts, declined,

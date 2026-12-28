@@ -118,6 +118,26 @@ test("the board sorts each stage and counts fee once", () => {
   assert.equal(b.totals.possibleFee, 100);
 });
 
+test("a follow-up quiets the row, and the to-act list names what waits on us", () => {
+  const mk = (cos, leads) => [{ id: "p", name: "A", changeOrders: cos, addServiceLeads: leads || [] }];
+  // Sent 27 days ago, followed up 2 days ago: not due, not overdue.
+  let b = A.pendingBoard(mk([{ id: "c", sentToClient: true, dateSent: "2026-12-01", statusCheckSentAt: "2026-12-26" }]), "2026-12-28");
+  assert.equal(b.sent[0].quiet, 2);
+  assert.equal(b.sent[0].followUpDue, false);
+  assert.equal(b.totals.overdue, 0);
+  const rows = A.dueActions(mk([
+    { id: "s1", sentToClient: true, dateSent: "2026-12-21" },   // 7 days quiet: due
+    { id: "s2", sentToClient: true, dateSent: "2026-12-24" },   // 4 days: not yet
+    { id: "s3", sentToClient: true, dateSent: "2026-12-01" },   // 27 days: overdue
+    { id: "d1", date: "2026-12-23" },                           // draft 5 days old: due
+    { id: "d2", date: "2026-12-27" },                           // new draft
+    { id: "x", approved: true, sentToClient: true, dateSent: "2026-11-01" },
+  ], [{ id: "l1", title: "t", status: "open", at: "2026-12-28T10:00:00Z" }, { id: "l2", title: "u", status: "dismissed" }]), "2026-12-28");
+  assert.deepEqual(rows.map((r) => [r.kind, (r.co || r.lead).id, r.days, r.overdue]), [
+    ["follow-up", "s3", 27, true], ["follow-up", "s1", 7, false], ["send", "d1", 5, false], ["decide", "l1", 0, false],
+  ]);
+});
+
 test("the follow-up greets one person by first name and names the add service", () => {
   const first = (n) => String(n || "").split(" ")[0];
   const proj = { name: "Pier 9", projectNumber: "SAPX1.00", projectContacts: { pm: [{ name: "Dana Reyes", email: "dana@client.com" }] } };

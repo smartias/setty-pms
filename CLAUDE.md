@@ -531,6 +531,12 @@ browser (PMS pages) or from the connector (app permissions).
   pending list; approving clears it. `LEAD_SOURCES` already names
   `cost-estimate`, `scope` and `rule` for the leads the cost estimate review,
   a scope review and PMS checks will raise; only `manual` is written today.
+- Follow-up reminders: a sent add service is due a follow-up `NUDGE_DAYS` (7)
+  after it was sent or last followed up, and overdue past `FOLLOW_UP_DAYS`
+  (14); a draft is due to be sent after `DRAFT_STALE_DAYS` (5); a possible one
+  is due a decision at once (`dueActions`). My Projects shows them in "Add
+  services to act on" (`MyAddServicesCard`) to the project's PM and Deputy
+  only, with no fees because everyone opens that page. No email is sent.
 - The page's "Status" button opens a follow-up to the client's PM contacts
   (`followUpEmail`, mailto like the pipeline's check-in) and stamps
   `co.statusCheckSentAt`: it records that the email was opened, not sent.
