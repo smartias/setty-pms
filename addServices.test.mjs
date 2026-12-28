@@ -205,3 +205,72 @@ test("SettyPMS.html asks the scope question from the same place as the cost chec
   assert.ok(/function costCheckOnComplete[\s\S]{0,700}flagScopeCheck/.test(html));
   assert.ok(html.includes("<ScopeCheckNotice project={project} onChange={onChange} />"));
 });
+
+// ── Construction cost growth and review leads ───────────────────────────────
+test("costGrowth asks when the cost on record is 10% past the Fee Calculator's figure", () => {
+  const base = { status: "In Progress", manualConstructionCost: 1000000 };
+  const log = (v, at) => ({ value: v, at, source: "cost-estimate", document: "DD Estimate.pdf" });
+  assert.equal(A.costGrowth({ ...base, constructionCostLog: [log(1090000, "2026-12-01T10:00:00Z")] }), null, "9% is under the line");
+  const g = A.costGrowth({ ...base, constructionCostLog: [log(1350000, "2026-12-01T10:00:00Z")] });
+  assert.deepEqual({ pct: g.pct, basis: g.basis, latest: g.latest, from: g.basisFrom }, { pct: 35, basis: 1000000, latest: 1350000, from: "fee-calculator" });
+  assert.match(A.costGrowthText(g), /up 35%: \$1,350,000 on 2026-12-01, against \$1,000,000/);
+  // No Fee Calculator figure: the first entry is the basis, and one entry alone says nothing.
+  assert.equal(A.costGrowth({ status: "In Progress", constructionCostLog: [log(5e6, "2026-01-01T00:00:00Z")] }), null);
+  assert.equal(A.costGrowth({ status: "In Progress", constructionCostLog: [log(5e6, "2026-01-01T00:00:00Z"), log(6e6, "2026-06-01T00:00:00Z")] }).basisFrom, "first-estimate");
+  // Left out: pursuits, archived projects, hourly fees.
+  const grown = { ...base, constructionCostLog: [log(2e6, "2026-12-01T10:00:00Z")] };
+  assert.equal(A.costGrowth({ ...grown, status: "Proposal Submitted" }), null);
+  assert.equal(A.costGrowth({ ...grown, archived: true }), null);
+  assert.equal(A.costGrowth({ ...grown, feeType: "Hourly" }), null);
+});
+
+test("either answer to the cost question is kept, and it comes back only when the cost grows again", () => {
+  const ctx = { id: "l1", at: "2026-12-28T12:00:00Z", by: "pm@setty.com" };
+  const proj = { status: "In Progress", manualConstructionCost: 1000000, constructionCostLog: [{ value: 1350000, at: "2026-12-01T10:00:00Z" }] };
+  const no = A.dismissCostGrowth(proj, "Owner's finishes, not MEP", ctx);
+  assert.equal(no.addServiceLeads[0].status, "dismissed");
+  assert.equal(no.addServiceLeads[0].costAt, 1350000);
+  assert.equal(no.addServiceLeads[0].source, "cost-estimate");
+  assert.equal(A.costGrowth(no), null, "answered: not asked again");
+  assert.equal(A.openCount(no), 0);
+  const inp = A.costGrowthLeadInput(proj);
+  const yes = A.addLead(proj, inp, ctx).project;
+  assert.equal(A.costGrowth(yes), null);
+  assert.equal(A.openLeads(yes).length, 1);
+  const later = { ...no, constructionCostLog: [...no.constructionCostLog, { value: 1600000, at: "2027-02-01T10:00:00Z" }] };
+  assert.equal(A.costGrowth(later).basisFrom, "last-answer");
+  assert.equal(A.costGrowth(later).pct, 19);
+  // On the PM's card and the Add Services page until answered.
+  assert.equal(A.dueActions([proj], "2026-12-28").filter((r) => r.kind === "cost-growth").length, 1);
+  assert.equal(A.pendingBoard([proj, no], "2026-12-28").costGrowth.length, 1);
+});
+
+test("a review in Claude can add a possible add service once, never a dismissed one again", () => {
+  const ctx = (id) => ({ id, at: "2026-12-28T12:00:00Z", by: "pm@setty.com (Claude review)" });
+  let r = A.addReviewLead({}, { title: "Owner added a generator after DD", note: "Email 12/3", source: "scope" }, ctx("a"));
+  assert.equal(r.lead.source, "scope");
+  assert.equal(r.lead.status, "open");
+  const again = A.addReviewLead(r.project, { title: "owner added a generator, after DD.", source: "scope" }, ctx("b"));
+  assert.match(again.error, /already on the project's list/);
+  const dismissed = A.dismissLead(r.project, "a", "In the base scope", ctx("x"));
+  assert.match(A.addReviewLead(dismissed, { title: "Owner added a generator after DD", source: "email" }, ctx("c")).error, /not an add service \(In the base scope\)/);
+  // Design only: a review cannot name an RFI or submittal as the source.
+  assert.match(A.addReviewLead({}, { title: "x", source: "rfi" }, ctx("d")).error, /source must be one of/);
+  assert.match(A.addReviewLead({}, { title: "x", source: "manual" }, ctx("d")).error, /source must be one of/);
+  assert.ok(!A.LEAD_SOURCES.some((s) => /rfi|submittal/i.test(s.key)));
+  // A review cannot bury the list.
+  let p = {};
+  for (let i = 0; i < A.REVIEW_LEADS_OPEN_MAX; i++) p = A.addReviewLead(p, { title: "Item " + i, source: "scope" }, ctx("i" + i)).project;
+  assert.match(A.addReviewLead(p, { title: "One more", source: "scope" }, ctx("z")).error, /waiting for a decision/);
+});
+
+test("the scope review request names the project, the tool, and leaves construction out", () => {
+  const q = A.scopeReviewPrompt({ projectNumber: "SAPX196006.00", name: "Tabler" });
+  assert.match(q, /project SAPX196006\.00/);
+  assert.match(q, /flag_possible_add_service/);
+  assert.match(q, /Leave RFIs and submittals out/);
+  assert.match(q, /Do not draft or send an add service/);
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.ok(html.includes("AS.scopeReviewPrompt(project)"), "the Add Services tab opens it");
+  assert.ok(html.includes("<CostGrowthNotice project={project} onChange={onChange} />"));
+});

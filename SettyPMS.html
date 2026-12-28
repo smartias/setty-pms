@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v353-scope-question-fee-commas";
+    window.__appVersion = "2026-12-28-pms-v354-cost-growth-scope-review";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-28d";
+  import * as AddServices from "./addServices.js?v=2026-12-28e";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -9051,6 +9051,35 @@ function ScopeCheckNotice({ project, onChange }) {
   );
 }
 
+// The construction cost on record has grown past the figure the fee was set on
+// (AddServices.costGrowth). It only asks: either answer is kept on the project
+// as a possible add service (open, or dismissed) so it is not asked again for
+// the same cost.
+function CostGrowthNotice({ project, onChange }) {
+  const AS = window.AddServices;
+  const [flagging, setFlagging] = React.useState(false);
+  const g = AS && AS.costGrowth ? AS.costGrowth(project) : null;
+  if (!g) return null;
+  function notOne() {
+    const why = window.prompt("Not an add service: why? (optional)\n\nThis is kept on the project's record, and the question comes back only if the cost grows again.", "");
+    if (why === null) return;
+    onChange(AS.dismissCostGrowth(project, why, asCtx()));
+  }
+  return (
+    <div data-cost-growth={g.pct} style={{ border: `1px solid ${P.yellow}`, background: P.yellowDim, borderRadius: 6, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: P.text, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <div style={{ flex: "1 1 320px" }}>
+        <strong>{AS.costGrowthText(g)}</strong> Has our scope grown with it? If so, it may be an add service.
+      </div>
+      <Btn small variant="ghost" onClick={notOne}>Not an add service</Btn>
+      <Btn small onClick={() => setFlagging(true)}>🚩 Flag a possible add service</Btn>
+      {flagging && (
+        <FlagAddServiceDialog project={project} initial={AS.costGrowthLeadInput(project)} onClose={() => setFlagging(false)}
+          onSave={p => { onChange(p); setFlagging(false); }} />
+      )}
+    </div>
+  );
+}
+
 // The construction cost on record, the check that is due when a deliverable is
 // marked complete, and the history. project.constructionCostLog is separate
 // from the Fee Calculator's construction cost on purpose: a new estimate must
@@ -10075,6 +10104,7 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
 
       <CostCheckNotice project={project} />
       <ScopeCheckNotice project={project} onChange={onChange} />
+      <CostGrowthNotice project={project} onChange={onChange} />
 
       {/* Start date row + override entry point. Edits to startDate happen here
           (not in the Fee tab) once a project is awarded — this panel is the
@@ -17642,11 +17672,17 @@ Setty
           )}
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          {AS && AS.scopeReviewPrompt && (
+            <Btn small variant="ghost"
+              title="Opens a Claude chat that compares what the client has asked for in design against the contract scope and puts what it finds under Possible. Nothing becomes an add service until a person decides."
+              onClick={() => window.open("https://claude.ai/new?q=" + encodeURIComponent(AS.scopeReviewPrompt(project)), "_blank", "noopener")}>✨ Scope review: send to Claude</Btn>
+          )}
           {AS && <Btn small variant="ghost" onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>}
           <Btn small onClick={addCO}>+ Add Service</Btn>
         </div>
       </div>
       <ScopeCheckNotice project={project} onChange={onChange} />
+      <CostGrowthNotice project={project} onChange={onChange} />
       {AS && leadRows.length > 0 && (
         <div style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: P.accentLight, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>
@@ -22794,12 +22830,14 @@ function asWho(email) { return String(email || "").split("@")[0]; }
 // "Flag a possible add service": one line on what was noticed. It becomes a
 // lead, not an add service. `project` fixes the project (the project's own
 // tab); without it the person picks one.
-function FlagAddServiceDialog({ projects, project, onSave, onClose }) {
+// `initial` ({ title, note, source, ref, costAt }) starts the form from a
+// suggestion (the construction cost check); the person can still edit it.
+function FlagAddServiceDialog({ projects, project, initial, onSave, onClose }) {
   const AS = window.AddServices;
   const [projId, setProjId] = React.useState(project ? project.id : "");
   const [q, setQ] = React.useState("");
-  const [title, setTitle] = React.useState("");
-  const [note, setNote] = React.useState("");
+  const [title, setTitle] = React.useState((initial && initial.title) || "");
+  const [note, setNote] = React.useState((initial && initial.note) || "");
   const [fee, setFee] = React.useState("");
   const [err, setErr] = React.useState("");
   const matches = React.useMemo(() => {
@@ -22814,7 +22852,8 @@ function FlagAddServiceDialog({ projects, project, onSave, onClose }) {
   const chosen = project || (projects || []).find(p => p.id === projId) || null;
   function save() {
     if (!chosen) { setErr("Pick the project first."); return; }
-    const r = AS.addLead(chosen, { title, note, estFee: fee, source: "manual" }, asCtx());
+    const from = initial || {};
+    const r = AS.addLead(chosen, { title, note, estFee: fee, source: from.source || "manual", ref: from.ref, costAt: from.costAt }, asCtx());
     if (r.error) { setErr(r.error); return; }
     onSave(r.project);
   }
@@ -22955,14 +22994,15 @@ function MyAddServicesCard({ projects, email, myName, onUpdateProject, onNavigat
       <table style={{ margin: 0 }}>
         <tbody>
           {rows.map(r => {
-            const item = r.co || r.lead || r.milestone;
-            const what = r.kind === "scope-check" ? "Deliverable marked complete: did the client ask for anything outside our scope?"
+            const item = r.co || r.lead || r.milestone || { id: "cost" };
+            const what = r.kind === "cost-growth" ? AS.costGrowthText(r.growth) + " Has our scope grown with it?"
+              : r.kind === "scope-check" ? "Deliverable marked complete: did the client ask for anything outside our scope?"
               : r.kind === "follow-up"
               ? "Follow up with the client: no answer, and nothing from us for " + ago(r.days)
               : r.kind === "send" ? "Send it: a draft for " + ago(r.days)
               : "Decide: is this an add service?" + (r.days ? " Flagged " + ago(r.days) + " ago" : " Flagged today");
             return (
-              <tr key={r.kind + item.id}>
+              <tr key={r.kind + r.proj.id + item.id}>
                 <td style={{ width: "30%" }}>
                   <button onClick={() => onNavigateToProject(r.proj.id)}
                     style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
@@ -22970,7 +23010,7 @@ function MyAddServicesCard({ projects, email, myName, onUpdateProject, onNavigat
                   </button>
                 </td>
                 <td>
-                  <div style={{ fontWeight: 500 }}>{r.co ? (r.co.name || r.co.number) : r.lead ? r.lead.title : (r.milestone.name || "Deliverable")}</div>
+                  <div style={{ fontWeight: 500 }}>{r.co ? (r.co.name || r.co.number) : r.lead ? r.lead.title : r.growth ? "Construction cost up " + r.growth.pct + "%" : (r.milestone.name || "Deliverable")}</div>
                   <div style={{ fontSize: 12, color: r.overdue ? P.red : P.textDim, marginTop: 2 }}>{what}</div>
                 </td>
                 <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
@@ -23054,10 +23094,29 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
         <KpiBox label="Pending Fee Value" val={fmt(t.pendingFee)} color={P.purple} sub="draft + sent, not approved" />
       </div>
 
-      {nothing && (
+      {nothing && !(board.costGrowth || []).length && (
         <div style={{ color: P.green, fontSize: 14, textAlign: "center", padding: "30px 0 40px" }}>
           ✓ Nothing pending: no possible, draft or sent add services.
         </div>
+      )}
+
+      {(board.costGrowth || []).length > 0 && (
+        <>
+          {heading("Construction cost has grown: is it an add service?", P.yellowDim, P.yellow, board.costGrowth.length)}
+          <table style={{ marginBottom: 28 }} data-cost-growth-list>
+            <tbody>
+              {board.costGrowth.map(({ proj, growth }) => (
+                <tr key={proj.id}>
+                  {projCell(proj)}
+                  <td>{AS.costGrowthText(growth)}</td>
+                  <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                    <Btn small variant="ghost" onClick={() => onNavigateToProject(proj.id)} title="Answer on the project's Add Services tab: flag a possible add service, or say it is not one">Open project</Btn>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
 
       {t.possible > 0 && (

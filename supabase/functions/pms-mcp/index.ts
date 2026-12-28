@@ -131,6 +131,13 @@ import {
   planCostEstimateReview, costEstimateReviewsOf, markCostReviewStarted, ESTIMATE_DISCIPLINES, estimateDisciplineLabel,
   setReviewLines,
 } from "./constructionCost.js";
+// Add services (Setty's own design fee with the client): possible ones a
+// design-side review raises for a person to decide. A byte-identical copy of
+// the repo-root module the PMS loads (addServicesDrift.test.mjs).
+import {
+  addReviewLead, leadsOf, stageOf as addServiceStageOf, costGrowth, costGrowthText,
+  REVIEW_LEAD_SOURCES, LEAD_TITLE_MAX, LEAD_NOTE_MAX,
+} from "./addServices.js";
 // The QA checklist review routine (start_checklist_routine / propose_checklist_items). Pure; see its tests.
 import { planProposals, PROPOSAL_PHASES, PROPOSAL_AUTOMATION, MIN_PROJECTS, MIN_RFIS, MIN_LESSONS, MIN_LESSON_PROJECTS, MIN_FIRM_WIDE, MIN_PREFERENCES, MIN_AGENCIES, PROPOSALS_MAX } from "./qaRoutine.js";
 // check_schedule_arithmetic (QA item qa-638): whether a schedule row's numbers agree. Pure; see its tests.
@@ -4000,6 +4007,7 @@ const HOW_TO_USE_WORKFLOWS = [
   { name: "QA coordination review", ask: "Run QA on the 100% CD set for the Thrive Center", does: "Works the QA Deliverables Checklist against the set and open items; findings go to the ledger keyed to checklist items." },
   { name: "Review comment responses", ask: "Respond to the DrChecks comments on SIPX268014.00", does: "Drafts a disposition and response per open comment and builds the register that goes back to the reviewer." },
   { name: "Submittal and RFI review", ask: "Review the VAV submittal against the drawings", does: "Checks the marked selection against schedule and spec, suggests a stamp and response, flags cost or scope issues." },
+  { name: "Add-service scope review", ask: "Is anything the client asked for on Tabler outside our scope?", does: "Compares design-phase requests (emails, minutes, review comments) with the contracted scope and puts what it finds under Possible on the Add Services page for the PM to decide. Never drafts or sends one." },
   { name: "Project risk review", ask: "Risk review on Tabler", does: "Rates schedule, CA backlog, QA and client or scope risk Red, Yellow or Green with the records behind each rating. Read-only triage for the PM or director." },
   { name: "Meeting minutes", ask: "File minutes for the OAC meeting on Tabler. Here is my voice memo: ...", does: "Turns a voice memo transcript or rough notes into minutes in the firm's format. Filed only after you approve the draft: Setty action items become tracked, what others owe goes on your follow-up list. Nothing is emailed." },
 ];
@@ -15961,8 +15969,95 @@ mcp.tool("record_construction_cost", {
       deliverable: plan.entry.deliverable, document: plan.entry.document,
       previous: plan.previous.value, changePct: plan.changePct,
       ...(big ? { warning: `This is ${plan.changePct > 0 ? "up" : "down"} ${Math.abs(plan.changePct)}% from the figure on record. Tell the user and confirm it is the total construction cost for the same scope.` } : {}),
+      ...(costGrowthNote(plan.project) ? { possibleAddService: costGrowthNote(plan.project) } : {}),
       ...view(plan.project),
       note: "Added to the project's construction cost history (Construction Costs tab, under Overview). The Fee Calculator and every fee are unchanged. Tell the user the figure and where it came from. Anyone with this project open in the PMS should refresh the tab before editing.",
+    });
+  },
+});
+
+// ─── POSSIBLE ADD SERVICES: flag_possible_add_service ────────────────────────
+// A design-side review in a Claude chat (the PMS's "Scope review: send to
+// Claude", a cost estimate review, an email read) puts what it found on the
+// project's Possible list (project.addServiceLeads). It is a lead only: a
+// person presses "Start add service" or "Not an add service" in the PMS, and
+// nothing here drafts, sends or approves one. Add services are a DESIGN
+// matter: an RFI or submittal review must not call this.
+function costGrowthNote(proj: any): string | undefined {
+  const g = costGrowth(proj);
+  return g
+    ? costGrowthText(g) + " The PMS now asks the project manager whether that is an add service (Add Services tab). Tell the user; if the estimate shows work outside Setty's scope, flag it with flag_possible_add_service."
+    : undefined;
+}
+mcp.tool("flag_possible_add_service", {
+  description:
+    "Put a POSSIBLE ADD SERVICE on a project's list for a person to decide, or read what is already there. An add " +
+    "service is additional DESIGN fee Setty asks its client for, for work outside the contracted scope. Use it at " +
+    "the end of a scope review (the user asks whether anything requested is outside the scope), a cost estimate " +
+    "review (the estimate carries systems or areas the scope does not), or when a filed client email asks for " +
+    "design work the scope does not cover. NEVER call it from an RFI or submittal review, or for a contractor's " +
+    "change order: construction-phase items are not add services. Call with only projectNumber FIRST to read the " +
+    "add services and possible add services on record, including the ones a person dismissed; do not raise one of " +
+    "those again. To flag: a short title (what was asked), a note saying who asked, when, which part of the scope " +
+    "it falls outside and the email or document it came from, and the source. Flag only what the record supports; " +
+    "when unsure whether something is in scope, tell the user and do not flag. This only adds a line under " +
+    "Possible on the PMS Add Services page: it never creates, drafts, sends or approves an add service and never " +
+    "changes a fee. Needs a signed-in caller with the edit-project permission.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name."),
+    title: z.string().max(LEAD_TITLE_MAX).optional().describe("What was noticed, in a few words, e.g. 'Owner added a generator after DD'. Omit to read the list."),
+    note: z.string().max(LEAD_NOTE_MAX).optional().describe("Who asked, when, why it is outside the contracted scope (name the scope clause or exclusion), and what you read."),
+    source: z.enum(REVIEW_LEAD_SOURCES as [string, ...string[]]).optional().describe("scope = a scope review; cost-estimate = found in a cost estimate review; email = a filed client email. Required to flag."),
+    ref: z.string().max(200).optional().describe("Where it came from: the email's subject and date, or the document's file name."),
+    estFee: z.number().positive().optional().describe("Rough fee in dollars, ONLY when the record supports a figure. Omit otherwise; never guess."),
+  }),
+  handler: async ({ projectNumber, title, note, source, ref, estFee }) => {
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Possible add services need a signed-in Setty user behind them.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
+    }
+    const pid = await resolveProjectId(projectNumber);
+    const p = pid ? await getProjectById(pid) : null;
+    if (!pid || !p) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const pn = p.projectNumber || null;
+    const project = pn || p.name || projectNumber;
+    const caps = await resolveCaps();
+    const view = (proj: any) => ({
+      possible: leadsOf(proj).map((l: any) => ({
+        title: l.title, status: l.status || "open", source: l.source, flagged: String(l.at || "").slice(0, 10) || undefined,
+        note: l.note || undefined, ref: l.ref || undefined,
+        ...(l.closed ? { notAnAddService: { by: l.closed.by || undefined, reason: l.closed.reason || undefined } } : {}),
+      })),
+      addServices: (Array.isArray(proj.changeOrders) ? proj.changeOrders : []).filter((co: any) => co && co.id)
+        .map((co: any) => ({ number: co.number, name: co.name || undefined, stage: addServiceStageOf(co) })),
+    });
+    if (!title) {
+      return asText({
+        project, ...view(p),
+        note: "Fees are left out here. Do not raise again anything listed, including the ones marked notAnAddService.",
+      });
+    }
+    if (!capFor(caps, "projects.edit", pn)) {
+      return asText({ error: "Your PMS role cannot edit this project. Nothing was flagged.", nextStep: "Tell the user what you found so they can flag it in the PMS." });
+    }
+    let out: any = null;
+    try {
+      await updateProjectRecord(pid, (proj) => {
+        out = addReviewLead(proj, { title, note, source, ref, estFee }, {
+          id: crypto.randomUUID().slice(0, 8), at: new Date().toISOString(), by: (c.name || c.email!) + " (Claude review)",
+        });
+        // Returning the same reference tells updateProjectRecord to write nothing.
+        return out.error ? proj : out.project;
+      });
+    } catch (e) {
+      return asText({ error: `Could not flag the possible add service: ${String((e as any)?.message ?? e)}`, nextStep: "Nothing was written. Call the tool again with the same content." });
+    }
+    if (!out) return asText({ error: "Could not flag the possible add service: the project record could not be read." });
+    if (out.error) return asText({ project, flagged: false, error: out.error });
+    return asText({
+      project, flagged: true, title: out.lead.title, flaggedBy: c.email,
+      ...view(out.project),
+      note: "Added under Possible on the PMS Add Services page and the project's Add Services tab. It is NOT an add service yet: the project manager presses Start add service or Not an add service. Tell the user what you flagged and why. Anyone with this project open in the PMS should refresh the tab before editing.",
     });
   },
 });
@@ -16235,6 +16330,7 @@ mcp.tool("save_cost_estimate_review", {
       reviewId: plan.review.id,
       review: estimateReviewView(plan.review),
       nextStep: "Store the estimate's full line-by-line detail with save_cost_estimate_lines, passing this reviewId.",
+      ...(costGrowthNote(plan.project) ? { possibleAddService: costGrowthNote(plan.project) } : {}),
       comparedWith: plan.previous ? { document: plan.previous.document?.name, reviewedAt: plan.previous.at } : null,
       changesSincePrevious: plan.changes,
       ...(big.length ? { movesOfTenPercentOrMore: big.map((c: any) => `${c.label}: ${c.deltaPct > 0 ? "up" : "down"} ${Math.abs(c.deltaPct)}%`) } : {}),
