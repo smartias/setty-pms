@@ -14848,11 +14848,22 @@ function rootCauseRow(project: string, type: string, number: string, subject: st
   };
 }
 
+// A review's questions for the reviewer: one line each, blanks dropped, at
+// most 8 of at most 600 characters (the item window and the email list them).
+function cleanReviewerQuestions(list: unknown): string[] {
+  return (Array.isArray(list) ? list : [])
+    .map((q) => String(q ?? "").replace(/\s+/g, " ").trim())
+    .filter(Boolean).slice(0, 8).map((q) => q.slice(0, 600));
+}
+
 mcp.tool("save_ca_review", {
   description:
     "Write Claude's review of one submittal or RFI onto the CA record as its `aiReview` block — the suggested " +
     "response, suggested stamp (submittals), the confirmed MARKED SELECTION from the submitted cut sheet, " +
-    "internal notes to human-verify, and cost/scope RED FLAGS. This is " +
+    "internal notes to human-verify, QUESTIONS FOR THE REVIEWER, and cost/scope RED FLAGS. THE REVIEWER USUALLY NEVER " +
+    "SEES THE CHAT: the chat is typically the person who logged the item, and the reviewer reads only what this tool " +
+    "stores (the item window in the PMS and the assignment email). So anything the reviewer has to decide, confirm or " +
+    "find out goes in `reviewerQuestions` here, never only in the chat reply. This is " +
     "the persist step of the submittal-rfi-review skill. It NEVER overwrites the human's response/comments/stamp: " +
     "the block renders in the RFI/Submittal modal as a suggestion the reviewer accepts or dismisses. Red flags " +
     "whose severity is life-safety, agency, or cost are ALSO mirrored into the QA findings ledger (source " +
@@ -14871,6 +14882,7 @@ mcp.tool("save_ca_review", {
     suggestedResponse: z.string().describe("The suggested formal response (RFI) or return review comments (submittal). A draft for the reviewer, never sent automatically."),
     suggestedStamp: z.enum(["Approved", "Approved as Noted", "Revise and Resubmit", "Rejected"]).optional().describe("Submittals only: the suggested review stamp."),
     internalNotes: z.string().optional().describe("Internal notes for the reviewer — what to human-verify before returning, spec paragraphs to read, field conditions to confirm. Not sent externally."),
+    reviewerQuestions: z.array(z.string()).max(8).optional().describe("Questions the REVIEWING ENGINEER has to answer before this goes back: a judgment call you made for them (the stamp, an assumption about scope), something only they or another party can confirm, a choice between two readings of the documents. One question per entry, each able to stand alone: name the sheet, spec section, product or other item it is about, and say what you assumed so they can just confirm it. The reviewer reads these in the PMS item window and in the assignment email and usually never sees the chat, so every question you would otherwise end the chat with goes HERE. Omit when there is nothing to ask. Internal: never sent to the contractor."),
     markedSelection: z.object({
       confirmed: z.boolean().describe("true only if ONE selection was legibly identified on the submitted cut sheet. false when nothing is marked, several options are marked, or the page is a scan the render can't resolve — each of which is itself a flag."),
       product: z.string().optional().describe("What the item is, e.g. 'VAV terminal unit', 'centrifugal pump'."),
@@ -14905,7 +14917,7 @@ mcp.tool("save_ca_review", {
     rootCause: z.object(ROOT_CAUSE_SHAPE).optional().describe("RFIs: why this RFI was asked and which QA check would have caught it. Pass it on EVERY RFI review: it is how the RFI log feeds the next project's QA review. Internal; never shown to the contractor."),
     merge: z.boolean().optional().describe("MERGE into the item's existing aiReview instead of replacing it: fields you pass overwrite their counterparts; everything else (markedSelection, redFlags, docLinks, coverage, the ledger backlink) is PRESERVED, and the QA ledger is left untouched unless you also pass redFlags. Use for pull-reply capture and other partial updates — a full re-review omits this so stale flags get superseded."),
   }),
-  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
+  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, reviewerQuestions, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
     const who = qaLedgerCaller();
     if (!who.ok) return who.response;
     if (type === "rfi" && suggestedStamp) return asText({ error: "suggestedStamp applies to submittals only — RFIs have no stamp." });
@@ -14919,6 +14931,9 @@ mcp.tool("save_ca_review", {
     const { links, dropped: linksDropped } = await docLinksForProject(docLinks, await getProjectById(pid));
     const linksNotSaved = docLinksDroppedNote(linksDropped);
     const now = new Date().toISOString();
+    // What the reviewer must answer: shown in the item window and carried in
+    // the assignment email, because the reviewer does not read the chat.
+    const questions = cleanReviewerQuestions(reviewerQuestions);
     const fullBlock = {
       by: who.email, at: now,
       reviewedAgainstSet: reviewedAgainstSet ?? null,
@@ -14928,6 +14943,7 @@ mcp.tool("save_ca_review", {
       ...(type === "submittal" ? { suggestedStamp: suggestedStamp ?? null } : {}),
       ...(markedSelection ? { markedSelection } : {}),
       internalNotes: internalNotes ?? null,
+      ...(questions.length ? { reviewerQuestions: questions } : {}),
       redFlags: flags,
       ...(links.length ? { docLinks: links } : {}),
     };
@@ -14941,6 +14957,7 @@ mcp.tool("save_ca_review", {
     if (type === "submittal" && suggestedStamp !== undefined) providedOnly.suggestedStamp = suggestedStamp;
     if (markedSelection !== undefined) providedOnly.markedSelection = markedSelection;
     if (internalNotes !== undefined) providedOnly.internalNotes = internalNotes;
+    if (reviewerQuestions !== undefined) providedOnly.reviewerQuestions = questions;
     if (redFlags !== undefined) providedOnly.redFlags = flags;
     if (docLinks !== undefined) providedOnly.docLinks = links;
 

@@ -457,6 +457,18 @@ browser (PMS pages) or from the connector (app permissions).
   findings (`qaRisk` in `renderFinding`, colours from `CA_RISK_STYLE`); it
   does not sort or hide by it. Changing the rule means a new migration that
   drops and re-adds the column.
+- The reviewer does not read the Claude chat (the user, 2026-12-28): the chat
+  is usually the person who logged the item, and the reviewing engineer sees
+  only the saved review, in the item window, the Tracker panel and the
+  assignment email. A review's questions for the reviewer are therefore a
+  saved field, `aiReview.reviewerQuestions` (`save_ca_review`, at most 8;
+  `reviewerQuestions.test.mjs`), shown first in the review panel
+  (`CaReviewerQuestions`) and in the INTERNAL assignment emails only, never
+  in a forward to an outside firm. The tool description, the packet's
+  `nextSteps`, the skill and both "Send to Claude" requests
+  (`CA_REVIEWER_QUESTIONS_ASK`, same words in both pages) say so. A new thing
+  the reviewer must see goes in the saved block, not in the chat reply. The
+  Outlook pane does not show the questions yet.
 - `projectThread.openItemsLog` is the project's Open Items & Design
   Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
   WORKBOOK named like one, read with the same reader as `read_document`. On
