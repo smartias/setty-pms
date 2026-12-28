@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v345-resub-off-timesheet-helper";
+    window.__appVersion = "2026-12-28-pms-v346-dashboard-clear-region";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -30459,9 +30459,14 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
     color: STATUS_COLORS[s] || { bg: P.border, text: P.textMuted },
   })).filter(x => x.count > 0);
 
-  const dashFiltersOn = dashPMFilter !== "All" || dashStatusFilter !== "All" || dashTypeFilter !== "All" || dashDueFilter !== "All";
+  // Region is the app-wide choice (remembered per browser, shared with the
+  // project list and other pages). Clear resets it too, by the user's choice
+  // (2026-12-28), but only when the Region select is actually in the bar.
+  const dashRegionOn = !!(regionFilter && regionFilter.options.length > 2 && regionFilter.value !== "All");
+  const dashFiltersOn = dashRegionOn || dashPMFilter !== "All" || dashStatusFilter !== "All" || dashTypeFilter !== "All" || dashDueFilter !== "All";
   function clearDashFilters() {
     setDashPMFilter("All"); setDashStatusFilter("All"); setDashTypeFilter("All"); setDashDueFilter("All");
+    if (dashRegionOn) regionFilter.onChange("All");
   }
   const isCaRow = m => ["rfi","submittal"].includes(m.type);
   const shownMilestones = allMilestones.filter(m => {
