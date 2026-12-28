@@ -517,6 +517,11 @@ browser (PMS pages) or from the connector (app permissions).
   "Add Services" through `TAB_LABELS`; the top-bar page (view key `pendingcos`,
   `PendingCOsView`) is "Add Services" too. Relabel, never rename. The numbers
   stay `CO-n`, and the printed form still says CHANGE ORDER.
+- The project tab lists each add service as a card (name, stage, total, fee
+  lines, status, notes in full, scope and actions), not a table: a nine-column
+  table clipped the name and notes. A star on the Fee section and on the tab
+  says the project has open ones (`openCount`: possible, draft, or sent with
+  no answer).
 - Add services are a DESIGN matter (the user, 2026-12-28). The contractor's
   change orders are the Construction Changes tab, a different record. Do not
   raise a possible add service from an RFI or submittal review.

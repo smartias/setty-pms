@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v350-term-contract-edit-popup";
+    window.__appVersion = "2026-12-28-pms-v351-add-services-cards";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -164,7 +164,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-28b";
+  import * as AddServices from "./addServices.js?v=2026-12-28c";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -17571,16 +17571,17 @@ Setty
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontWeight: 700, fontSize: 15 }}>Add Services</div>
           {cos.length > 0 && (
             <div style={{ fontSize: 12, color: P.textDim, marginTop: 3 }}>
               Approved total: <span style={{ color: P.green, fontWeight: 600, fontFamily: "JetBrains Mono" }}>{fmt(approvedTotal)}</span>
+              {AS && AS.openCount(project) > 0 && <span style={{ marginLeft: 12 }}>Open: <span style={{ color: P.yellow, fontWeight: 600 }}>{AS.openCount(project)}</span></span>}
             </div>
           )}
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
           {AS && <Btn small variant="ghost" onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>}
           <Btn small onClick={addCO}>+ Add Service</Btn>
         </div>
@@ -17604,160 +17605,166 @@ Setty
       )}
       {cos.length > 0 && (
         <>
-          <table>
-            <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Scope</th><th scope="col">Milestones &amp; Fee</th><th scope="col">Sent?</th><th scope="col">Approved?</th><th scope="col">Date</th><th scope="col">Notes</th><th scope="col">Actions</th></tr></thead>
-            <tbody>
-              {cos.map(co => {
-                const em = emailMsgs[co.id];
-                return (
-                <React.Fragment key={co.id}>
-                <tr>
-                  <td style={{ fontFamily: "JetBrains Mono" }}>
-                    {co.number}
-                    {/* The number it is billed under when it has one (.01, .02): most add
-                        services are a line under the parent with no folders of their own. */}
-                    <div><input value={co.subNumber || ""} onChange={e => updateCO(co.id, { subNumber: e.target.value.slice(0, 24) })}
-                      placeholder=".01" title="The project number this add service is billed under, if it has its own (for example .01). Leave empty when it has none."
-                      aria-label="Billing number of this add service" style={{ width: 70, fontSize: 11, marginTop: 4 }} /></div>
-                  </td>
-                  <td><input value={co.name} onChange={e => updateCO(co.id, { name: e.target.value })} style={{ width: 130 }} /></td>
-                  <td>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <div
-                        style={{ maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12, color: co.scope ? P.text : P.textDim }}
-                        dangerouslySetInnerHTML={{ __html: co.scope
-                          ? (co.scope.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) + (co.scope.replace(/<[^>]+>/g,"").length > 60 ? "…" : ""))
-                          : "No scope" }}
-                      />
-                      <button
-                        onClick={() => setExpandedScope(expandedScope === co.id ? null : co.id)}
-                        style={{ background: expandedScope === co.id ? P.accent : "none", border: "1px solid " + P.border, borderRadius: 5, color: expandedScope === co.id ? "#fff" : P.accentLight, cursor: "pointer", fontSize: 11, padding: "2px 8px", whiteSpace: "nowrap", flexShrink: 0 }}>
-                        {expandedScope === co.id ? "Close" : "Edit"}
-                      </button>
-                    </div>
-                  </td>
-                  <td style={{ verticalAlign: "top", minWidth: 280 }}>
-                    {/* Multi-milestone list */}
-                    {(co.milestones || [{ id: "legacy", name: "", fee: co.fee || 0, dueDate: co.date }]).map((cm, mi) => {
-                      const cms = co.milestones || [{ id: "legacy", name: "", fee: co.fee || 0, dueDate: co.date }];
-                      return (
-                        <div key={cm.id} style={{ display: "flex", gap: 4, alignItems: "center", marginBottom: 4 }}>
-                          <input value={cm.name || ""} placeholder={`Milestone ${mi + 1}`}
-                            disabled={co.approved}
-                            onChange={e => {
-                              const next = cms.map((x, j) => j === mi ? { ...x, name: e.target.value } : x);
-                              updateCO(co.id, { milestones: next, fee: next.reduce((a, x) => a + (+x.fee || 0), 0) });
-                            }}
-                            style={{ width: 110, fontSize: 12, opacity: co.approved ? 0.7 : 1 }} />
-                          <input type="number" min="0" step="500" value={cm.fee || ""}
-                            placeholder="$"
-                            disabled={co.approved}
-                            onChange={e => {
-                              const next = cms.map((x, j) => j === mi ? { ...x, fee: +e.target.value } : x);
-                              updateCO(co.id, { milestones: next, fee: next.reduce((a, x) => a + (+x.fee || 0), 0) });
-                            }}
-                            style={{ width: 80, fontFamily: "JetBrains Mono", fontSize: 12, opacity: co.approved ? 0.7 : 1 }} />
-                          <input type="date" value={cm.dueDate || co.date || ""}
-                            disabled={co.approved}
-                            onChange={e => {
-                              const next = cms.map((x, j) => j === mi ? { ...x, dueDate: e.target.value } : x);
-                              updateCO(co.id, { milestones: next });
-                            }}
-                            style={{ width: 120, fontSize: 11, opacity: co.approved ? 0.7 : 1 }} />
-                          {!co.approved && cms.length > 1 && (
-                            <button onClick={() => {
-                              const next = cms.filter((_, j) => j !== mi);
-                              updateCO(co.id, { milestones: next, fee: next.reduce((a, x) => a + (+x.fee || 0), 0) });
-                            }} style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 13, padding: "0 2px" }}>✕</button>
-                          )}
-                        </div>
-                      );
-                    })}
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {cos.map(co => {
+              const em = emailMsgs[co.id];
+              const stage = AS ? AS.stageOf(co) : (co.approved ? "approved" : co.sentToClient ? "sent" : "draft");
+              const stageColor = { approved: P.green, sent: P.yellow, declined: P.red, draft: P.textDim }[stage] || P.textDim;
+              const stageLabel = { approved: "Approved", sent: "Sent, waiting on the client", declined: "Declined", draft: "Draft, not sent" }[stage] || stage;
+              const cms = co.milestones || [{ id: "legacy", name: "", fee: co.fee || 0, dueDate: co.date }];
+              const total = (co.milestones || []).reduce((a, m) => a + (+m.fee || 0), co.milestones ? 0 : (+co.fee || 0));
+              const scopeText = (co.scope || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+              const lbl = { fontSize: 10.5, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 5 };
+              const sumFees = next => next.reduce((a, x) => a + (+x.fee || 0), 0);
+              return (
+              <div key={co.id} data-co-card={co.number}
+                style={{ border: "1px solid " + P.border, borderLeft: "4px solid " + stageColor, borderRadius: 8, background: P.card, padding: "14px 16px" }}>
+                {/* Header: number, name, stage, total */}
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <span style={{ fontFamily: "JetBrains Mono", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap" }}>{co.number}</span>
+                  <input value={co.name || ""} onChange={e => updateCO(co.id, { name: e.target.value })}
+                    placeholder="What this add service is for" aria-label={"Name of " + co.number}
+                    style={{ flex: "1 1 260px", minWidth: 200, fontSize: 14, fontWeight: 600 }} />
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: stageColor, background: pAlpha(stageColor, 14), padding: "3px 10px", borderRadius: 10, whiteSpace: "nowrap" }}>{stageLabel}</span>
+                  <span title="Total fee of this add service" style={{ fontFamily: "JetBrains Mono", fontWeight: 700, fontSize: 16, whiteSpace: "nowrap", marginLeft: "auto" }}>{fmt(total)}</span>
+                </div>
+                {stage === "declined" && co.declined && co.declined.reason && (
+                  <div style={{ fontSize: 12, color: P.red, marginTop: 6 }}>Declined: {co.declined.reason}</div>
+                )}
+
+                <div style={{ display: "flex", gap: 28, flexWrap: "wrap", marginTop: 14 }}>
+                  {/* Fee lines */}
+                  <div style={{ flex: "1 1 420px", minWidth: 0 }}>
+                    <div style={lbl}>Fee{cms.length > 1 ? " lines" : ""}{co.approved ? " (locked while approved)" : ""}</div>
+                    {cms.map((cm, mi) => (
+                      <div key={cm.id} style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 5, flexWrap: "wrap" }}>
+                        <input value={cm.name || ""} placeholder={cms.length > 1 ? `Line ${mi + 1}` : "Description (optional)"}
+                          disabled={co.approved} aria-label="Fee line description"
+                          onChange={e => {
+                            const next = cms.map((x, j) => j === mi ? { ...x, name: e.target.value } : x);
+                            updateCO(co.id, { milestones: next, fee: sumFees(next) });
+                          }}
+                          style={{ flex: "1 1 200px", minWidth: 140, fontSize: 12.5, opacity: co.approved ? 0.7 : 1 }} />
+                        <span style={{ fontSize: 12, color: P.textDim }}>$</span>
+                        <input type="number" min="0" step="500" value={cm.fee || ""} placeholder="0"
+                          disabled={co.approved} aria-label="Fee"
+                          onChange={e => {
+                            const next = cms.map((x, j) => j === mi ? { ...x, fee: +e.target.value } : x);
+                            updateCO(co.id, { milestones: next, fee: sumFees(next) });
+                          }}
+                          style={{ width: 120, fontFamily: "JetBrains Mono", fontSize: 12.5, textAlign: "right", opacity: co.approved ? 0.7 : 1 }} />
+                        <input type="date" value={cm.dueDate || co.date || ""} title="When this line is due to be billed"
+                          disabled={co.approved} aria-label="Billing date"
+                          onChange={e => {
+                            const next = cms.map((x, j) => j === mi ? { ...x, dueDate: e.target.value } : x);
+                            updateCO(co.id, { milestones: next });
+                          }}
+                          style={{ width: 140, fontSize: 12, opacity: co.approved ? 0.7 : 1 }} />
+                        {!co.approved && cms.length > 1 && (
+                          <button aria-label="Remove this fee line" title="Remove this line" onClick={() => {
+                            const next = cms.filter((_, j) => j !== mi);
+                            updateCO(co.id, { milestones: next, fee: sumFees(next) });
+                          }} style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 13, padding: "0 4px" }}>✕</button>
+                        )}
+                      </div>
+                    ))}
                     {!co.approved && (
                       <button onClick={() => {
-                        const cms = co.milestones || [];
-                        const next = [...cms, { id: uid(), name: "", fee: 0, dueDate: co.date || new Date().toISOString().slice(0,10) }];
-                        updateCO(co.id, { milestones: next });
+                        const base = co.milestones || [{ id: uid(), name: "", fee: +co.fee || 0, dueDate: co.date || "" }];
+                        const next = [...base, { id: uid(), name: "", fee: 0, dueDate: co.date || new Date().toISOString().slice(0,10) }];
+                        updateCO(co.id, { milestones: next, fee: sumFees(next) });
                       }} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, fontWeight: 600, padding: "2px 0" }}>
-                        + milestone
+                        {cms.length > 1 ? "+ Add a line" : "+ Split the fee into lines"}
                       </button>
                     )}
-                    <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, fontFamily: "JetBrains Mono", fontWeight: 700 }}>
-                      Total: {fmt((co.milestones || []).reduce((a, m) => a + (+m.fee || 0), co.milestones ? 0 : (+co.fee || 0)))}
+                  </div>
+
+                  {/* Status */}
+                  <div style={{ flex: "0 1 300px", minWidth: 240 }}>
+                    <div style={lbl}>Status</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "7px 10px", alignItems: "center", fontSize: 12.5 }}>
+                      <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                        <input type="checkbox" checked={!!co.sentToClient} onChange={e => updateCO(co.id, { sentToClient: e.target.checked })} /> Sent to client
+                      </label>
+                      <input type="date" value={co.dateSent || ""} disabled={!co.sentToClient} aria-label="Date sent" title="The day it was sent. Follow-up reminders count from here."
+                        onChange={e => updateCO(co.id, { dateSent: e.target.value })} style={{ width: 140, fontSize: 12, opacity: co.sentToClient ? 1 : 0.5 }} />
+                      <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                        <input type="checkbox" checked={!!co.approved} onChange={e => updateCO(co.id, { approved: e.target.checked })} /> Approved
+                      </label>
+                      <span style={{ fontSize: 11.5, color: co.approved ? P.green : P.textDim }}>{co.approved ? "In the contract total" : "Adds the fee to the contract"}</span>
+                      <span>Dated</span>
+                      <input type="date" value={co.date || ""} aria-label="Date of the add service" onChange={e => updateCO(co.id, { date: e.target.value })} style={{ width: 140, fontSize: 12 }} />
+                      <span title="The project number this add service is billed under, if it has its own (for example .01). Leave empty when it has none.">Billed as</span>
+                      {/* Most add services are a line under the parent with no folders of their own. */}
+                      <input value={co.subNumber || ""} onChange={e => updateCO(co.id, { subNumber: e.target.value.slice(0, 24) })}
+                        placeholder=".01" aria-label="Billing number of this add service" style={{ width: 140, fontSize: 12, fontFamily: "JetBrains Mono" }} />
                     </div>
-                  </td>
-                  <td>
-                    <input type="checkbox" checked={!!co.sentToClient} onChange={e => updateCO(co.id, { sentToClient: e.target.checked })} />
-                    {co.sentToClient && <span style={{ color: P.yellow, fontSize: 11, marginLeft: 5 }}>Sent</span>}
-                  </td>
-                  <td>
-                    <input type="checkbox" checked={!!co.approved} onChange={e => updateCO(co.id, { approved: e.target.checked })} />
-                    {co.approved && <span style={{ color: P.green, fontSize: 11, marginLeft: 5 }}>✓ Approved</span>}
                     {AS && !co.approved && (co.declined
-                      ? <div style={{ fontSize: 11, color: P.red, marginTop: 4, maxWidth: 150 }}>
-                          Declined{co.declined.reason ? ": " + co.declined.reason : ""}
-                          <button onClick={() => onChange(AS.reopenCo(project, co.id))} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 11, padding: "0 0 0 6px" }}>Reopen</button>
-                        </div>
-                      : <div><button onClick={() => declineOne(co)} title="The client said no, or we are not going ahead. It leaves the pending list and never counts as fee."
-                          style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 11, padding: "4px 0 0" }}>Mark declined</button></div>)}
-                  </td>
-                  <td><input type="date" value={co.date} onChange={e => updateCO(co.id, { date: e.target.value })} /></td>
-                  <td><input value={co.notes || ""} onChange={e => updateCO(co.id, { notes: e.target.value })} style={{ width: 130 }} /></td>
-                  <td>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <Btn small variant="ghost" onClick={() => printChangeOrder(co, project, cos)}>🖨 PDF</Btn>
-                      <Btn small variant="ghost" disabled={emailingId === co.id} onClick={() => emailCO(co)}>
-                        {emailingId === co.id ? "⏳" : "✉ Send"}
-                      </Btn>
-                      <Btn small variant="ghost" onClick={() => copyASAEmail(co)}
-                        style={copiedCo === co.id ? { borderColor: P.green, color: P.green } : {}}>
-                        {copiedCo === co.id ? "✓ Copied" : "📋 ASA Email"}
-                      </Btn>
-                      <Btn small variant="danger" onClick={() => {
-                        const msg = co.approved
-                          ? "Delete Change Order \"" + (co.name || co.number || "CO") + "\" (" + fmt(co.fee) + ")?\n\n⚠ This CO is approved and included in your contract total. Deleting it will reduce the project fee.\n\nThis cannot be undone."
-                          : "Delete Change Order \"" + (co.name || co.number || "CO") + "\"?\n\nThis cannot be undone.";
-                        if (window.confirm(msg)) onChange({ ...project, changeOrders: cos.filter(c => c.id !== co.id) });
-                      }}>✕</Btn>
-                    </div>
-                  </td>
-                </tr>
+                      ? <button onClick={() => onChange(AS.reopenCo(project, co.id))} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, padding: "8px 0 0" }}>Reopen</button>
+                      : <button onClick={() => declineOne(co)} title="The client said no, or we are not going ahead. It leaves the pending list and never counts as fee."
+                          style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 12, padding: "8px 0 0", textDecoration: "underline" }}>Mark declined</button>)}
+                  </div>
+                </div>
+
+                {/* Notes: the whole text, not one clipped line */}
+                <div style={{ marginTop: 12 }}>
+                  <div style={lbl}>Notes</div>
+                  <textarea value={co.notes || ""} onChange={e => updateCO(co.id, { notes: e.target.value })} aria-label={"Notes on " + co.number}
+                    rows={Math.min(6, Math.max(1, Math.ceil((co.notes || "").length / 120)))}
+                    placeholder="Where it stands, who it went to, what the client said"
+                    style={{ width: "100%", boxSizing: "border-box", fontSize: 12.5, lineHeight: 1.45, resize: "vertical", fontFamily: "inherit" }} />
+                </div>
+
+                {/* Scope + actions */}
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 12, paddingTop: 10, borderTop: "1px solid " + P.border }}>
+                  <div style={{ flex: "1 1 260px", minWidth: 0, fontSize: 12, color: scopeText ? P.textMuted : P.textDim, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <span style={{ fontWeight: 600 }}>Scope: </span>{scopeText ? scopeText.slice(0, 140) : "not written yet"}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <Btn small variant="ghost" onClick={() => setExpandedScope(expandedScope === co.id ? null : co.id)}>
+                      {expandedScope === co.id ? "Close scope" : (scopeText ? "✎ Edit scope" : "✎ Write scope")}
+                    </Btn>
+                    <Btn small variant="ghost" onClick={() => printChangeOrder(co, project, cos)}>🖨 PDF</Btn>
+                    <Btn small variant="ghost" disabled={emailingId === co.id} onClick={() => emailCO(co)}>
+                      {emailingId === co.id ? "⏳" : "✉ Send"}
+                    </Btn>
+                    <Btn small variant="ghost" onClick={() => copyASAEmail(co)}
+                      style={copiedCo === co.id ? { borderColor: P.green, color: P.green } : {}}>
+                      {copiedCo === co.id ? "✓ Copied" : "📋 ASA Email"}
+                    </Btn>
+                    <Btn small variant="danger" title="Delete this add service" onClick={() => {
+                      const msg = co.approved
+                        ? "Delete Change Order \"" + (co.name || co.number || "CO") + "\" (" + fmt(co.fee) + ")?\n\n⚠ This CO is approved and included in your contract total. Deleting it will reduce the project fee.\n\nThis cannot be undone."
+                        : "Delete Change Order \"" + (co.name || co.number || "CO") + "\"?\n\nThis cannot be undone.";
+                      if (window.confirm(msg)) onChange({ ...project, changeOrders: cos.filter(c => c.id !== co.id) });
+                    }}>✕</Btn>
+                  </div>
+                </div>
                 {em && (
-                  <tr>
-                    <td colSpan={9} style={{ padding: "4px 12px" }}>
-                      <span role="status" style={{ fontSize: 11, color: em.status === "done" ? P.green : P.red, fontWeight: 500 }}>{em.msg}</span>
-                    </td>
-                  </tr>
+                  <div role="status" style={{ fontSize: 11.5, marginTop: 6, color: em.status === "done" ? P.green : P.red, fontWeight: 500 }}>{em.msg}</div>
                 )}
                 {expandedScope === co.id && (
-                  <tr>
-                    <td colSpan={9} style={{ padding: "0 8px 14px" }}>
-                      <div style={{ padding: "12px 0 0" }}>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: P.accentLight, marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                          Scope of Change — {co.number}{co.name ? ` · ${co.name}` : ""}
-                        </div>
-                        <MiniRichEditor
-                          value={co.scope || ""}
-                          onChange={html => updateCO(co.id, { scope: html })}
-                          placeholder="Describe the scope of this change order…"
-                        />
-                        <LinkManager
-                          links={co.links || []}
-                          onAdd={lk => updateCO(co.id, { links: [...(co.links || []), lk] })}
-                          onRemove={id => updateCO(co.id, { links: (co.links || []).filter(l => l.id !== id) })}
-                          project={project}
-                          selfType="co"
-                          selfId={co.id}
-                        />
-                      </div>
-                    </td>
-                  </tr>
+                  <div style={{ padding: "12px 0 0" }}>
+                    <div style={lbl}>Scope of the add service: {co.number}{co.name ? ` · ${co.name}` : ""}</div>
+                    <MiniRichEditor
+                      value={co.scope || ""}
+                      onChange={html => updateCO(co.id, { scope: html })}
+                      placeholder="Describe the scope of this add service…"
+                    />
+                    <LinkManager
+                      links={co.links || []}
+                      onAdd={lk => updateCO(co.id, { links: [...(co.links || []), lk] })}
+                      onRemove={id => updateCO(co.id, { links: (co.links || []).filter(l => l.id !== id) })}
+                      project={project}
+                      selfType="co"
+                      selfId={co.id}
+                    />
+                  </div>
                 )}
-                </React.Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+              </div>
+              );
+            })}
+          </div>
           <div style={{ marginTop: 12, fontSize: 12, color: P.textDim }}>
             An approved add service generates a Billable milestone in the Schedule tab. One marked declined never counts as fee.
           </div>
@@ -26985,6 +26992,9 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 
   const statusColor = STATUS_COLORS[project.status] || STATUS_COLORS["Not Started"];
   const openNoteActions = openActionItemCount(project);
+  // Open add services (possible, draft or sent): a star on the Fee section.
+  const openAddServices = window.AddServices ? window.AddServices.openCount(project) : 0;
+  const openAddServicesTip = openAddServices + " open add service" + (openAddServices !== 1 ? "s" : "") + " on this project (possible, draft, or sent and not yet answered)";
 
   return (
     <div style={{ padding: "24px 32px" }}>
@@ -27585,6 +27595,9 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	                    style={{ padding: "8px 16px", background: isActive && (pages > 1 || g.name === "Proposal") ? pAlpha(P.accentLight, 9) : "none", border: "none", borderRadius: "6px 6px 0 0", color: isActive ? P.accentLight : P.textMuted, borderBottom: isActive ? `2px solid ${P.accentLight}` : "2px solid transparent", fontWeight: isActive ? 600 : 400, fontSize: 13, cursor: "pointer", marginBottom: -1, whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: 6 }}>
 	                    <TabGroupIcon name={g.name} />
 	                    {g.name}
+	                    {openAddServices > 0 && g.visibleTabs.includes("Change Orders") && (
+	                      <span data-open-add-services={openAddServices} title={openAddServicesTip} aria-label={openAddServicesTip} style={{ color: P.yellow, fontSize: 14, lineHeight: 1 }}>★</span>
+	                    )}
 	                    {pages > 1 && (
 	                      <span aria-hidden="true" style={{ fontSize: 10.5, fontWeight: 600, lineHeight: 1, padding: "2px 6px", borderRadius: 9, background: isActive ? pAlpha(P.accentLight, 18) : pAlpha(P.textMuted, 14), color: isActive ? P.accentLight : P.textMuted }}>{pages}</span>
 	                    )}
@@ -27617,6 +27630,9 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
 	                      aria-current={isActive ? "page" : undefined}
 	                      style={{ padding: "6px 14px", background: isActive ? P.accent : "transparent", border: "1px solid transparent", borderRadius: 6, color: isActive ? "#fff" : P.text, fontWeight: isActive ? 600 : 500, fontSize: 13, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
 	                      {TAB_LABELS[t] || t}
+	                      {t === "Change Orders" && openAddServices > 0 && (
+	                        <span title={openAddServicesTip} style={{ fontSize: 12, color: isActive ? "#fff" : P.yellow }}>★ {openAddServices}</span>
+	                      )}
 	                      {isNotesTab && openNoteActions > 0 && (
 	                        <span title={`${openNoteActions} open action item${openNoteActions !== 1 ? "s" : ""}`} style={{ fontSize: 11 }}>🚩</span>
 	                      )}
