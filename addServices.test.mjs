@@ -178,3 +178,30 @@ test("openCount: possible, draft and sent count; approved and declined do not", 
   assert.equal(A.openCount({}), 0);
   assert.equal(A.openCount(null), 0);
 });
+
+test("scope check: asked once when a base-contract deliverable completes", () => {
+  const p = { milestones: [
+    { id: "a", type: "billable", name: "50% DD" },
+    { id: "b", type: "billable", phase: "__CO__", coId: "x" },
+    { id: "c", type: "billable", cancelled: true },
+    { id: "d", type: "internal" },
+  ] };
+  for (const id of ["b", "c", "d", "nope"]) assert.equal(A.flagScopeCheck(p, id), p);
+  const f = A.flagScopeCheck(p, "a");
+  assert.deepEqual(A.pendingScopeChecks(f).map(m => m.id), ["a"]);
+  assert.equal(A.flagScopeCheck(f, "a"), f, "already asked");
+  assert.equal(A.dueActions([f], "2026-12-28").filter(r => r.kind === "scope-check").length, 1);
+  assert.equal(A.dueActions([{ ...f, archived: true }], "2026-12-28").length, 0);
+  const done = A.answerScopeCheck(f, "a", "none", { at: "2026-12-28T10:00:00Z", by: "pm@setty.com" });
+  assert.equal(A.pendingScopeChecks(done).length, 0);
+  assert.deepEqual(done.milestones[0].scopeCheck, { at: "2026-12-28T10:00:00Z", by: "pm@setty.com", answer: "none" });
+  assert.equal(A.flagScopeCheck(done, "a"), done, "answered once, not asked again when the % is re-entered");
+  assert.equal(A.answerScopeCheck(done, "a", "none", {}), done);
+  assert.equal(A.answerScopeCheck(f, "a", "flagged", {}).milestones[0].scopeCheck.answer, "flagged");
+});
+
+test("SettyPMS.html asks the scope question from the same place as the cost check", () => {
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.ok(/function costCheckOnComplete[\s\S]{0,700}flagScopeCheck/.test(html));
+  assert.ok(html.includes("<ScopeCheckNotice project={project} onChange={onChange} />"));
+});

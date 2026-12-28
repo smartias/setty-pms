@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v352-term-contract-pursuit";
+    window.__appVersion = "2026-12-28-pms-v353-scope-question-fee-commas";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-28c";
+  import * as AddServices from "./addServices.js?v=2026-12-28d";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -9016,10 +9016,39 @@ function rowHighlightStyle(isRecentlyEdited) {
 // Schedule tab shows a one-line notice. Called from every place a
 // milestone's % is edited. Returns the project unchanged when the module did
 // not load.
+// The same moment asks the add-service question (addServices.js): did the
+// client ask for anything outside the scope since the last deliverable?
 function costCheckOnComplete(project, milestoneId, oldPct, newPct) {
-  const CC = window.ConstructionCost;
-  if (!CC || !((oldPct || 0) < 100 && +newPct >= 100)) return project;
-  return CC.flagCostCheck(project, milestoneId);
+  if (!((oldPct || 0) < 100 && +newPct >= 100)) return project;
+  const CC = window.ConstructionCost, AS = window.AddServices;
+  let next = CC ? CC.flagCostCheck(project, milestoneId) : project;
+  if (AS && AS.flagScopeCheck) next = AS.flagScopeCheck(next, milestoneId);
+  return next;
+}
+
+// Shown on the Schedule tab and the Add Services tab while a deliverable's
+// scope question is unanswered. "Nothing" records the answer on the milestone;
+// the other button opens the possible-add-service form. Nothing becomes an add
+// service here.
+function ScopeCheckNotice({ project, onChange }) {
+  const AS = window.AddServices;
+  const [flagging, setFlagging] = React.useState(false);
+  const pending = AS && AS.pendingScopeChecks ? AS.pendingScopeChecks(project)[0] || null : null;
+  if (!pending) return null;
+  const ctx = () => ({ at: new Date().toISOString(), by: ccWho() });
+  return (
+    <div data-scope-check={pending.id} style={{ border: `1px solid ${P.yellow}`, background: P.yellowDim, borderRadius: 6, padding: "10px 12px", marginBottom: 14, fontSize: 12.5, color: P.text, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <div style={{ flex: "1 1 320px" }}>
+        <strong>{pending.name || "A deliverable"}</strong> was marked complete. Since the last deliverable, did the client ask for anything that is outside our scope?
+      </div>
+      <Btn small variant="ghost" onClick={() => onChange(AS.answerScopeCheck(project, pending.id, "none", ctx()))}>Nothing outside the scope</Btn>
+      <Btn small onClick={() => setFlagging(true)}>🚩 Flag a possible add service</Btn>
+      {flagging && (
+        <FlagAddServiceDialog project={project} onClose={() => setFlagging(false)}
+          onSave={p => { onChange(AS.answerScopeCheck(p, pending.id, "flagged", ctx())); setFlagging(false); }} />
+      )}
+    </div>
+  );
 }
 
 // The construction cost on record, the check that is due when a deliverable is
@@ -10045,6 +10074,7 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
       </div>
 
       <CostCheckNotice project={project} />
+      <ScopeCheckNotice project={project} onChange={onChange} />
 
       {/* Start date row + override entry point. Edits to startDate happen here
           (not in the Fee tab) once a project is awarded — this panel is the
@@ -17359,6 +17389,32 @@ function SubmittalsView({ project, onChange, staff, clients }) {
 }
 
 
+// A fee box that reads with commas (347,000) when it is not being typed in.
+// While it has the cursor it shows what the person typed, so the commas never
+// move the caret. Anything but digits and one decimal point is ignored.
+function addServiceFeeText(n) {
+  const v = +n || 0;
+  return v ? v.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "";
+}
+function addServiceFeeParse(text) {
+  const clean = String(text || "").replace(/[^0-9.]/g, "");
+  const dot = clean.indexOf(".");
+  const one = dot < 0 ? clean : clean.slice(0, dot + 1) + clean.slice(dot + 1).replace(/\./g, "");
+  const v = parseFloat(one);
+  return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
+}
+function AddServiceFeeInput({ value, onChange, disabled, style }) {
+  const [typing, setTyping] = React.useState(null); // the text while focused
+  return (
+    <input type="text" inputMode="decimal" placeholder="0" aria-label="Fee" disabled={disabled}
+      value={typing !== null ? typing : addServiceFeeText(value)}
+      onFocus={() => setTyping(value ? String(value) : "")}
+      onChange={e => { setTyping(e.target.value); onChange(addServiceFeeParse(e.target.value)); }}
+      onBlur={() => setTyping(null)}
+      style={style} />
+  );
+}
+
 function ChangeOrdersView({ project, onChange }) {
   const cos = project.changeOrders || [];
   const [emailingId, setEmailingId] = React.useState(null);
@@ -17590,6 +17646,7 @@ Setty
           <Btn small onClick={addCO}>+ Add Service</Btn>
         </div>
       </div>
+      <ScopeCheckNotice project={project} onChange={onChange} />
       {AS && leadRows.length > 0 && (
         <div style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: P.accentLight, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>
@@ -17650,10 +17707,9 @@ Setty
                           }}
                           style={{ flex: "1 1 200px", minWidth: 140, fontSize: 12.5, opacity: co.approved ? 0.7 : 1 }} />
                         <span style={{ fontSize: 12, color: P.textDim }}>$</span>
-                        <input type="number" min="0" step="500" value={cm.fee || ""} placeholder="0"
-                          disabled={co.approved} aria-label="Fee"
-                          onChange={e => {
-                            const next = cms.map((x, j) => j === mi ? { ...x, fee: +e.target.value } : x);
+                        <AddServiceFeeInput value={cm.fee} disabled={co.approved}
+                          onChange={v => {
+                            const next = cms.map((x, j) => j === mi ? { ...x, fee: v } : x);
                             updateCO(co.id, { milestones: next, fee: sumFees(next) });
                           }}
                           style={{ width: 120, fontFamily: "JetBrains Mono", fontSize: 12.5, textAlign: "right", opacity: co.approved ? 0.7 : 1 }} />
@@ -22899,8 +22955,9 @@ function MyAddServicesCard({ projects, email, myName, onUpdateProject, onNavigat
       <table style={{ margin: 0 }}>
         <tbody>
           {rows.map(r => {
-            const item = r.co || r.lead;
-            const what = r.kind === "follow-up"
+            const item = r.co || r.lead || r.milestone;
+            const what = r.kind === "scope-check" ? "Deliverable marked complete: did the client ask for anything outside our scope?"
+              : r.kind === "follow-up"
               ? "Follow up with the client: no answer, and nothing from us for " + ago(r.days)
               : r.kind === "send" ? "Send it: a draft for " + ago(r.days)
               : "Decide: is this an add service?" + (r.days ? " Flagged " + ago(r.days) + " ago" : " Flagged today");
@@ -22913,10 +22970,14 @@ function MyAddServicesCard({ projects, email, myName, onUpdateProject, onNavigat
                   </button>
                 </td>
                 <td>
-                  <div style={{ fontWeight: 500 }}>{r.co ? (r.co.name || r.co.number) : r.lead.title}</div>
+                  <div style={{ fontWeight: 500 }}>{r.co ? (r.co.name || r.co.number) : r.lead ? r.lead.title : (r.milestone.name || "Deliverable")}</div>
                   <div style={{ fontSize: 12, color: r.overdue ? P.red : P.textDim, marginTop: 2 }}>{what}</div>
                 </td>
                 <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                  {r.kind === "scope-check" && (
+                    <Btn small variant="ghost" style={{ marginRight: 6 }} title="Record that nothing outside the scope was asked for. To flag something, open the project."
+                      onClick={() => onUpdateProject(AS.answerScopeCheck(r.proj, r.milestone.id, "none", { at: new Date().toISOString(), by: ccWho() }))}>Nothing</Btn>
+                  )}
                   {r.kind === "follow-up"
                     ? <Btn small variant="ghost" onClick={() => followUp(r.proj, r.co)} title="Open a follow-up email to the client's project manager. The reminder comes back in a week if there is still no answer.">✉ Status</Btn>
                     : <Btn small variant="ghost" onClick={() => onNavigateToProject(r.proj.id)}>Open project</Btn>}

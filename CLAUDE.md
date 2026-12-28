@@ -522,6 +522,14 @@ browser (PMS pages) or from the connector (app permissions).
   table clipped the name and notes. A star on the Fee section and on the tab
   says the project has open ones (`openCount`: possible, draft, or sent with
   no answer).
+- When a billable base-contract milestone reaches 100% the page asks once, in
+  the same place the construction cost check is raised
+  (`costCheckOnComplete`): did the client ask for anything outside the scope
+  since the last deliverable? (`ScopeCheckNotice` on the Schedule and Add
+  Services tabs, and a row on the PM's My Projects card.) "Nothing" is kept on
+  the milestone (`scopeCheck {at, by, answer}`); the other button opens the
+  possible-add-service form. It never creates an add service by itself and is
+  not asked again for an answered milestone.
 - Add services are a DESIGN matter (the user, 2026-12-28). The contractor's
   change orders are the Construction Changes tab, a different record. Do not
   raise a possible add service from an RFI or submittal review.

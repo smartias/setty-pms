@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-28c";
+export const ADD_SERVICES_VERSION = "2026-12-28d";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // Only "manual" is written today; the others are for the design-side reviews
@@ -242,6 +242,33 @@ export function approveCo(project, coId, makeId) {
   };
 }
 
+// ── The question at each deliverable ─────────────────────────────────────────
+// When a billable milestone of the base contract reaches 100% the page asks
+// once: did the client ask for anything outside the scope since the last
+// deliverable? "No" is recorded on the milestone; "yes" goes through the
+// possible-add-service form. An add service's own milestones and cancelled
+// ones never ask.
+export function isScopeCheckMilestone(m) {
+  return !!m && m.type === "billable" && !m.coId && m.phase !== "__CO__" && !m.cancelled;
+}
+export function flagScopeCheck(project, milestoneId) {
+  const ms = list(project && project.milestones);
+  const m = ms.find((x) => x && x.id === milestoneId);
+  if (!isScopeCheckMilestone(m) || m.scopeCheckPending || m.scopeCheck) return project;
+  return { ...project, milestones: ms.map((x) => (x === m ? { ...x, scopeCheckPending: true } : x)) };
+}
+export function pendingScopeChecks(project) {
+  return list(project && project.milestones).filter((m) => m && m.scopeCheckPending && isScopeCheckMilestone(m));
+}
+// answer: "none" (nothing outside the scope) or "flagged" (a possible add
+// service was put on the list). ctx: { at, by }.
+export function answerScopeCheck(project, milestoneId, answer, ctx) {
+  const ms = list(project && project.milestones);
+  if (!ms.some((m) => m && m.id === milestoneId && m.scopeCheckPending)) return project;
+  const mark = { at: (ctx && ctx.at) || null, by: (ctx && ctx.by) || null, answer: answer === "flagged" ? "flagged" : "none" };
+  return { ...project, milestones: ms.map((m) => (m && m.id === milestoneId ? { ...m, scopeCheckPending: null, scopeCheck: mark } : m)) };
+}
+
 function daysBetween(fromYmd, toYmd) {
   const a = Date.parse(String(fromYmd).slice(0, 10) + "T00:00:00Z");
   const b = Date.parse(String(toYmd).slice(0, 10) + "T00:00:00Z");
@@ -258,6 +285,8 @@ export function quietDays(co, todayYmd) {
 //   follow-up  sent, and NUDGE_DAYS with nothing from us (longest first)
 //   send       a draft older than DRAFT_STALE_DAYS
 //   decide     every possible add service, from the day it is flagged
+//   scope-check a deliverable was marked complete and nobody has answered
+//              whether anything was asked for outside the scope
 // One row per item; `days` is how long it has waited.
 export function dueActions(projects, todayYmd) {
   const b = pendingBoard(projects, todayYmd);
@@ -268,6 +297,10 @@ export function dueActions(projects, todayYmd) {
     if (d !== null && d >= DRAFT_STALE_DAYS) rows.push({ kind: "send", proj: r.proj, co: r.co, days: d, overdue: false });
   }
   for (const r of b.possible) rows.push({ kind: "decide", proj: r.proj, lead: r.lead, days: r.lead.at ? daysBetween(r.lead.at, todayYmd) : null, overdue: false });
+  for (const proj of list(projects)) {
+    if (!proj || proj.archived) continue;
+    for (const m of pendingScopeChecks(proj)) rows.push({ kind: "scope-check", proj, milestone: m, days: null, overdue: false });
+  }
   return rows;
 }
 
