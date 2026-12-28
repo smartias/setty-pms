@@ -1095,12 +1095,15 @@ function caProjRef(projNum, projName){
   if(num) return "project #"+num;
   return name||"the project";
 }
+/* The reviewer reads the saved review (editor panel, assignment email), not the Claude chat: the chat is usually the person who logged the item. Same sentence as the PMS (CA_REVIEWER_QUESTIONS_ASK). */
+const CA_REVIEWER_QUESTIONS_ASK=" The reviewing engineer will usually not read this chat, only what you save: put every question they have to answer in save_ca_review's reviewerQuestions (they show in the PMS item window and the assignment email), not only in your reply here.";
+function caReviewerQuestions(ai){ return (ai&&Array.isArray(ai.reviewerQuestions)?ai.reviewerQuestions:[]).map(q=>String(q||"").trim()).filter(Boolean); }
 function caReviewSeatUrl(kind, rec, projName, projNum){
   const isRFI=kind==="rfi"; const subject=isRFI?(rec.title||""):(rec.description||"");
   return caSeatUrl([
     "Review this "+(isRFI?"RFI":"submittal")+" for "+caProjRef(projNum, projName)+": "+(rec.number||"(unsaved — add it to the log first)")+(subject?' — "'+subject+'"':"")+".",
     "",
-    "Use the Setty PMS connector and the submittal-rfi-review skill: identify the project by its number, start with get_ca_review_packet for the item (one call: it marks the review as under way in the PMS and returns the item, its filed attachments with their text, the sheets it names and the governing spec section; if that tool is not available, call mark_ca_review_started first and then read_rfi_submittal), review it against the current issued drawing set and the governing spec section, then save the suggested "+(isRFI?"response":"response and stamp")+", internal notes, and cost/scope red flags with save_ca_review so they appear here in the PMS for my sign-off."+(rec.spFolderUrl?" The contractor's "+(isRFI?"attachments are":"cut sheet and attachments are")+" filed in the item's SharePoint folder: "+rec.spFolderUrl+" — open it with list_project_documents {projectNumber, folderUrl} (look under IN)":" The contractor's "+(isRFI?"attachments":"cut sheet and attachments")+" are filed in the item's SharePoint folder (read_rfi_submittal returns spFolderUrl; open it with list_project_documents {projectNumber, folderUrl}, look under IN)")+(isRFI?".":", read the cut sheet with read_document and render the marked page with view_drawing DIRECT mode to confirm the MARKED selection — what's circled/highlighted/checked — against the spec and schedule basis of design; the marking is what you're reviewing, not just the notification metadata. Ask me to attach the PDF only if the folder has no cut sheet.")+" If it isn't logged in the PMS yet, backfill it from the filed PDF or notification email first with backload_ca_item.",
+    "Use the Setty PMS connector and the submittal-rfi-review skill: identify the project by its number, start with get_ca_review_packet for the item (one call: it marks the review as under way in the PMS and returns the item, its filed attachments with their text, the sheets it names and the governing spec section; if that tool is not available, call mark_ca_review_started first and then read_rfi_submittal), review it against the current issued drawing set and the governing spec section, then save the suggested "+(isRFI?"response":"response and stamp")+", internal notes, and cost/scope red flags with save_ca_review so they appear here in the PMS for my sign-off."+(rec.spFolderUrl?" The contractor's "+(isRFI?"attachments are":"cut sheet and attachments are")+" filed in the item's SharePoint folder: "+rec.spFolderUrl+" — open it with list_project_documents {projectNumber, folderUrl} (look under IN)":" The contractor's "+(isRFI?"attachments":"cut sheet and attachments")+" are filed in the item's SharePoint folder (read_rfi_submittal returns spFolderUrl; open it with list_project_documents {projectNumber, folderUrl}, look under IN)")+(isRFI?".":", read the cut sheet with read_document and render the marked page with view_drawing DIRECT mode to confirm the MARKED selection — what's circled/highlighted/checked — against the spec and schedule basis of design; the marking is what you're reviewing, not just the notification metadata. Ask me to attach the PDF only if the folder has no cut sheet.")+" If it isn't logged in the PMS yet, backfill it from the filed PDF or notification email first with backload_ca_item."+CA_REVIEWER_QUESTIONS_ASK,
   ]);
 }
 function caPullReplySeatUrl(kind, rec, projName, projNum){
@@ -1160,6 +1163,8 @@ function caAiPanelHtml(rec, kind){
      `<button type="button" class="ghost" style="font-size:11px;padding:3px 8px" onclick="caDismissAi()">Dismiss</button></div>`;
   h+=`<div class="muted" style="font-size:11px;margin-bottom:10px">Suggestions for your sign-off — accepting copies text into the fields below; nothing was sent, stamped, or returned.</div>`;
   h+=caRiskBannerHtml(ai);
+  { const qs=caReviewerQuestions(ai); /* what the reviewer has to answer, first */
+    if(qs.length) h+=`<div style="border:1px solid var(--new);border-radius:6px;background:var(--card);padding:8px 11px;margin-bottom:10px"><div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Questions for the reviewer — answer before this goes back</div><ol style="margin:0;padding-left:20px;font-size:12.5px;line-height:1.5">${qs.map(q=>`<li style="margin-bottom:3px">${esc(q)}</li>`).join("")}</ol></div>`; }
   if(ai.markedSelection){ const m=ai.markedSelection;
     h+=`<div style="border:1px solid ${m.confirmed?"var(--line)":"var(--new)"};border-radius:6px;background:var(--card);padding:7px 10px;margin-bottom:10px">`+
        `<div class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px">Marked selection on the cut sheet${m.confirmed?"":" — needs your eyes"}</div>`;
@@ -1414,6 +1419,8 @@ function caAiEmailText(includeInternal){
   const links=Array.isArray(ai.docLinks)?ai.docLinks.filter(l=>l&&/^https:\/\//i.test(l.url)):[];
   let t="\n--- Claude's review (a suggestion to check, not an answer) ---\n";
   if(ai.reviewedAgainstSet) t+="Checked against: "+ai.reviewedAgainstSet+"\n";
+  const qs=includeInternal?caReviewerQuestions(ai):[]; /* internal emails only, like the notes */
+  if(qs.length) t+="\nQUESTIONS FOR YOU - please answer before this goes back:\n"+qs.map((q,n)=>"  "+(n+1)+". "+q).join("\n")+"\n";
   if(ai.suggestedResponse) t+="\nSuggested "+(EDIT.kind==="rfi"?"response":"review comments")+":\n"+ai.suggestedResponse+"\n";
   if(EDIT.kind!=="rfi"&&ai.suggestedStamp) t+="\nSuggested stamp: "+ai.suggestedStamp+"\n";
   if(includeInternal&&ai.internalNotes) t+="\nInternal notes - verify before returning:\n"+ai.internalNotes+"\n";

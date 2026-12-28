@@ -485,6 +485,19 @@ only), the `markedSelection` you confirmed from the cut sheet (submittals —
 and `redFlags` (each with a severity — **life-safety > agency > cost > rfi-bait >
 polish**).
 
+- **The reviewer does not read this chat. Pass `reviewerQuestions`.** The
+  person in the chat is usually whoever logged the item; the reviewing
+  engineer sees only what `save_ca_review` stores, in the item's window in
+  the PMS and in the assignment email. So every question the reviewer has to
+  answer goes in `reviewerQuestions`, one per entry: a judgment call you made
+  for them ("The firm's default for this section is Approved as Noted; I
+  suggested Revise and Resubmit because the raceway is not held out. Are you
+  comfortable with that?"), an assumption to confirm, something only they or
+  another party can find out. Each question must stand on its own: name the
+  sheet, spec section, product or other item it is about, because the reader
+  has not seen your reasoning. Never leave a question only in the chat reply:
+  it will not reach the person who can answer it. No questions, no field.
+
 - **Always pass `sheets` and `equipmentTags`** — every sheet the review
   relied on and every equipment tag the item covers or you checked. They are
   saved as structured links, which is what lets the next review of that sheet
@@ -575,8 +588,13 @@ polish**).
   draft: a reviewer who has to rewrite it teaches the loop only "replaced".
 
 Then present the review in the chat exactly as you saved it, lead with the red
-flags and the suggested stamp/response, and tell the engineer it is waiting in
-the item's modal for their sign-off. If they want it filed as a memo in the
+flags and the suggested stamp/response, and say it is waiting in the item's
+modal for the reviewer's sign-off. Write the chat reply for the person who
+logged the item, who is usually NOT the reviewer: do not end it with
+"Questions for you". List the questions you saved in `reviewerQuestions` as
+"Saved for the reviewer", so the person in the chat knows what the reviewer
+will be asked, and ask them only what they can answer themselves (a missing
+attachment, which project, whether to file a memo). If they want it filed as a memo in the
 project record, `file_qa_report` puts a markdown review memo under "Design
 Reports and Narratives" — the same filing path the coordination review uses.
 

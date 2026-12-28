@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v340-dashboard-ready-chip";
+    window.__appVersion = "2026-12-28-pms-v341-reviewer-questions";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12644,6 +12644,24 @@ function AiReviewMark({ item, noChip }) {
     </>
   );
 }
+// The reviewer reads the saved review (item window, assignment email), not the
+// Claude chat: the chat is usually the person who logged the item. So the
+// request asks for the reviewer's questions to be saved (aiReview.reviewerQuestions).
+const CA_REVIEWER_QUESTIONS_ASK = " The reviewing engineer will usually not read this chat, only what you save: put every question they have to answer in save_ca_review's reviewerQuestions (they show in the PMS item window and the assignment email), not only in your reply here.";
+function caReviewerQuestions(ai) { return (ai && Array.isArray(ai.reviewerQuestions) ? ai.reviewerQuestions : []).map(q => String(q || "").trim()).filter(Boolean); }
+// The questions, at the top of the review panel: they are what the reviewer has to answer.
+function CaReviewerQuestions({ ai }) {
+  const qs = caReviewerQuestions(ai);
+  if (!qs.length) return null;
+  return (
+    <div style={{ marginBottom: 12, padding: "9px 12px", borderRadius: 6, border: "1px solid " + P.yellow, background: P.yellowDim }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: P.text, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 4 }}>Questions for the reviewer — answer before this goes back</div>
+      <ol style={{ margin: 0, paddingLeft: 20, fontSize: 12.5, lineHeight: 1.5, color: P.text }}>
+        {qs.map((q, i) => <li key={i} style={{ marginBottom: 3 }}>{q}</li>)}
+      </ol>
+    </div>
+  );
+}
 // The "Send to Claude for review" request for one RFI or submittal: the item
 // window, and the Send to Claude button on the Dashboard rows, open the same text.
 function caReviewSeatUrl(project, item, isRFI) {
@@ -12652,7 +12670,7 @@ function caReviewSeatUrl(project, item, isRFI) {
   return "https://claude.ai/new?q=" + encodeURIComponent([
     "Review this " + (isRFI ? "RFI" : "submittal") + " for " + projLabel + ": " + (item.number || "(unsaved — save it first)") + (aiSubject ? " — \"" + aiSubject + "\"" : "") + ".",
     "",
-    "Use the Setty PMS connector and the submittal-rfi-review skill: start with get_ca_review_packet for it (one call: it marks the review as under way in the PMS and returns the item, its filed attachments with their text, the sheets it names and the governing spec section; if that tool is not available, call mark_ca_review_started first and then read_rfi_submittal), review it against the current issued drawing set and the governing spec section, then save the suggested " + (isRFI ? "response" : "response and stamp") + ", internal notes, and cost/scope red flags with save_ca_review so they appear here in the PMS for my sign-off." + (item.spFolderUrl ? " The contractor's " + (isRFI ? "attachments are" : "cut sheet and attachments are") + " filed in the item's SharePoint folder: " + item.spFolderUrl + " — open it with list_project_documents {projectNumber, folderUrl} (look under IN)" : " The contractor's " + (isRFI ? "attachments" : "cut sheet and attachments") + " are filed in the item's SharePoint folder (read_rfi_submittal returns spFolderUrl; open it with list_project_documents {projectNumber, folderUrl}, look under IN)") + (isRFI ? "." : ", read the cut sheet with read_document and render the marked page with view_drawing DIRECT mode to confirm the MARKED selection — what's circled/highlighted/checked — against the spec and schedule basis of design; the marking is what you're reviewing, not just the notification metadata. Ask me to attach the PDF only if the folder has no cut sheet.") + " If it isn't logged in the PMS yet, backfill it from the filed PDF or notification email first with backload_ca_item.",
+    "Use the Setty PMS connector and the submittal-rfi-review skill: start with get_ca_review_packet for it (one call: it marks the review as under way in the PMS and returns the item, its filed attachments with their text, the sheets it names and the governing spec section; if that tool is not available, call mark_ca_review_started first and then read_rfi_submittal), review it against the current issued drawing set and the governing spec section, then save the suggested " + (isRFI ? "response" : "response and stamp") + ", internal notes, and cost/scope red flags with save_ca_review so they appear here in the PMS for my sign-off." + (item.spFolderUrl ? " The contractor's " + (isRFI ? "attachments are" : "cut sheet and attachments are") + " filed in the item's SharePoint folder: " + item.spFolderUrl + " — open it with list_project_documents {projectNumber, folderUrl} (look under IN)" : " The contractor's " + (isRFI ? "attachments" : "cut sheet and attachments") + " are filed in the item's SharePoint folder (read_rfi_submittal returns spFolderUrl; open it with list_project_documents {projectNumber, folderUrl}, look under IN)") + (isRFI ? "." : ", read the cut sheet with read_document and render the marked page with view_drawing DIRECT mode to confirm the MARKED selection — what's circled/highlighted/checked — against the spec and schedule basis of design; the marking is what you're reviewing, not just the notification metadata. Ask me to attach the PDF only if the folder has no cut sheet.") + " If it isn't logged in the PMS yet, backfill it from the filed PDF or notification email first with backload_ca_item." + CA_REVIEWER_QUESTIONS_ASK,
   ].join("\n"));
 }
 // Dashboard row: "Send to Claude" while the item has never been sent; after
@@ -14244,6 +14262,11 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
     let h = "<div style='margin:18px 0;border:1px solid #E5E7EB;padding:14px 16px;font-size:13px;line-height:1.5;color:#111827'>"
       + caEmailLabel("Claude's review &middot; a suggestion to check, not an answer");
     if (ai.reviewedAgainstSet) h += "<div style='font-size:12px;color:#6B7280'>Checked against " + nl(ai.reviewedAgainstSet) + "</div>";
+    // Internal emails only, like the notes: the questions are for our reviewer.
+    const qs = includeInternalNotes ? caReviewerQuestions(ai) : [];
+    if (qs.length) h += "<div style='margin:12px 0;padding:10px 12px;background:#FEF9C3;border:1px solid #EAB308'>"
+      + "<div style='font-size:12px;font-weight:700;color:#111827;margin-bottom:4px'>Questions for you &middot; please answer before this goes back</div>"
+      + "<ol style='margin:0;padding-left:20px'>" + qs.map(q => "<li style='margin-bottom:3px'>" + nl(q) + "</li>").join("") + "</ol></div>";
     if (ai.suggestedResponse) h += sub("Suggested " + (isRFI ? "response" : "review comments")) + "<div>" + nl(ai.suggestedResponse) + "</div>";
     if (!isRFI && ai.suggestedStamp) h += sub("Suggested stamp") + "<div>" + nl(ai.suggestedStamp) + "</div>";
     if (includeInternalNotes && ai.internalNotes) h += sub("Internal notes &middot; verify before returning") + "<div>" + nl(ai.internalNotes) + "</div>";
@@ -15225,6 +15248,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               Suggestions for your sign-off — accepting copies text into the fields above; nothing was sent, stamped, or returned.
             </div>
             <CaRiskReasons ai={ai} />
+            <CaReviewerQuestions ai={ai} />
 
             {ai.markedSelection && (
               <div style={{ marginBottom: 12, border: "1px solid " + (ai.markedSelection.confirmed ? P.border : P.yellow), borderRadius: 6, background: P.card, padding: "8px 10px" }}>
