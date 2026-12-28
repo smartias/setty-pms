@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v337-qa-risk-levels";
+    window.__appVersion = "2026-12-28-pms-v338-dashboard-send-to-claude";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12623,7 +12623,7 @@ function CaRiskReasons({ ai }) {
   );
 }
 // Row marker: ⏳ while a review is awaited, 🤖 once one is on the item.
-function AiReviewMark({ item }) {
+function AiReviewMark({ item, noChip }) {
   const st = caAiState(item);
   if (st.state === "none") return null;
   const title = st.state === "ready" ? "Claude review waiting for sign-off — open to review"
@@ -12636,8 +12636,32 @@ function AiReviewMark({ item }) {
       <span title={title} role="img" aria-label={st.state === "ready" ? "Claude review pending" : "Waiting for Claude review"}
         style={{ marginLeft: 6, fontSize: 11, verticalAlign: "middle" }}>{st.state === "ready" ? "🤖" : "⏳"}</span>
       {/* A high-risk chip stays while the review is being re-run, so a tinted row always says why. */}
-      {(st.state === "ready" || (caRiskOf(item && item.aiReview) || {}).loud) && <CaRiskChip ai={item && item.aiReview} quiet />}
+      {!noChip && (st.state === "ready" || (caRiskOf(item && item.aiReview) || {}).loud) && <CaRiskChip ai={item && item.aiReview} quiet />}
     </>
+  );
+}
+// The "Send to Claude for review" request for one RFI or submittal: the item
+// window, and the Send to Claude button on the Dashboard rows, open the same text.
+function caReviewSeatUrl(project, item, isRFI) {
+  const projLabel = (project.name || "Project") + (project.projectNumber ? " (" + project.projectNumber + ")" : "");
+  const aiSubject = isRFI ? (item.title || "") : (item.description || "");
+  return "https://claude.ai/new?q=" + encodeURIComponent([
+    "Review this " + (isRFI ? "RFI" : "submittal") + " for " + projLabel + ": " + (item.number || "(unsaved — save it first)") + (aiSubject ? " — \"" + aiSubject + "\"" : "") + ".",
+    "",
+    "Use the Setty PMS connector and the submittal-rfi-review skill: start with get_ca_review_packet for it (one call: it marks the review as under way in the PMS and returns the item, its filed attachments with their text, the sheets it names and the governing spec section; if that tool is not available, call mark_ca_review_started first and then read_rfi_submittal), review it against the current issued drawing set and the governing spec section, then save the suggested " + (isRFI ? "response" : "response and stamp") + ", internal notes, and cost/scope red flags with save_ca_review so they appear here in the PMS for my sign-off." + (item.spFolderUrl ? " The contractor's " + (isRFI ? "attachments are" : "cut sheet and attachments are") + " filed in the item's SharePoint folder: " + item.spFolderUrl + " — open it with list_project_documents {projectNumber, folderUrl} (look under IN)" : " The contractor's " + (isRFI ? "attachments" : "cut sheet and attachments") + " are filed in the item's SharePoint folder (read_rfi_submittal returns spFolderUrl; open it with list_project_documents {projectNumber, folderUrl}, look under IN)") + (isRFI ? "." : ", read the cut sheet with read_document and render the marked page with view_drawing DIRECT mode to confirm the MARKED selection — what's circled/highlighted/checked — against the spec and schedule basis of design; the marking is what you're reviewing, not just the notification metadata. Ask me to attach the PDF only if the folder has no cut sheet.") + " If it isn't logged in the PMS yet, backfill it from the filed PDF or notification email first with backload_ca_item.",
+  ].join("\n"));
+}
+// Dashboard row: "Send to Claude" while the item has never been sent; after
+// the press (or once a review is on the item) the usual marker takes its place.
+// The link opens the Claude tab itself; onSent saves aiReviewRequested.
+function CaSendToClaude({ item, project, isRFI, onSent }) {
+  if (!item || !project) return null;
+  if (caAiState(item).state !== "none") return <AiReviewMark item={item} noChip />;
+  return (
+    <a href={caReviewSeatUrl(project, item, isRFI)} target="_blank" rel="noreferrer"
+      onClick={e => { e.stopPropagation(); onSent({ ...item, aiReviewRequested: { at: new Date().toISOString(), by: caWhoName() || "(unknown)" } }); }}
+      title="Opens your Claude seat with the review prefilled. It reviews this item against the current set and specs and saves a suggestion in the PMS for your sign-off. Nothing is sent or stamped."
+      style={{ marginLeft: 8, padding: "1px 7px", border: "1px solid " + P.border, borderRadius: 10, fontSize: 11, fontWeight: 600, color: P.accentLight, textDecoration: "none", whiteSpace: "nowrap" }}>🤖 Send to Claude</a>
   );
 }
 // Quiet notice toast (same element as the celebration toast, no confetti, not
@@ -13966,12 +13990,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   const ai = form.aiReview || null;
   const aiSt = caAiState(form);
   const projLabel = (project.name || "Project") + (project.projectNumber ? " (" + project.projectNumber + ")" : "");
-  const aiSubject = isRFI ? (form.title || "") : (form.description || "");
-  const reviewSeatUrl = "https://claude.ai/new?q=" + encodeURIComponent([
-    "Review this " + (isRFI ? "RFI" : "submittal") + " for " + projLabel + ": " + (form.number || "(unsaved — save it first)") + (aiSubject ? " — \"" + aiSubject + "\"" : "") + ".",
-    "",
-    "Use the Setty PMS connector and the submittal-rfi-review skill: start with get_ca_review_packet for it (one call: it marks the review as under way in the PMS and returns the item, its filed attachments with their text, the sheets it names and the governing spec section; if that tool is not available, call mark_ca_review_started first and then read_rfi_submittal), review it against the current issued drawing set and the governing spec section, then save the suggested " + (isRFI ? "response" : "response and stamp") + ", internal notes, and cost/scope red flags with save_ca_review so they appear here in the PMS for my sign-off." + (form.spFolderUrl ? " The contractor's " + (isRFI ? "attachments are" : "cut sheet and attachments are") + " filed in the item's SharePoint folder: " + form.spFolderUrl + " — open it with list_project_documents {projectNumber, folderUrl} (look under IN)" : " The contractor's " + (isRFI ? "attachments" : "cut sheet and attachments") + " are filed in the item's SharePoint folder (read_rfi_submittal returns spFolderUrl; open it with list_project_documents {projectNumber, folderUrl}, look under IN)") + (isRFI ? "." : ", read the cut sheet with read_document and render the marked page with view_drawing DIRECT mode to confirm the MARKED selection — what's circled/highlighted/checked — against the spec and schedule basis of design; the marking is what you're reviewing, not just the notification metadata. Ask me to attach the PDF only if the folder has no cut sheet.") + " If it isn't logged in the PMS yet, backfill it from the filed PDF or notification email first with backload_ca_item.",
-  ].join("\n"));
+  const reviewSeatUrl = caReviewSeatUrl(project, form, isRFI);
   // Accepting is idempotent: if the target field already contains the
   // suggested text, do nothing — so a double-click, or reopening the modal and
   // clicking again, can't append the same paragraph twice to the official
@@ -31169,6 +31188,11 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
                         {m.name}
                       </button>
                     ) : m.name}
+                    {dashCaItem && <CaSendToClaude item={dashCaItem} project={m._project} isRFI={m.type === "rfi"} onSent={updated => {
+                      const p = projects.find(x => x.id === m.projectId) || m._project;
+                      const key = m.type === "rfi" ? "rfis" : "submittals";
+                      onUpdateProject({ ...p, [key]: (p[key] || []).map(x => x.id === updated.id ? { ...x, aiReviewRequested: updated.aiReviewRequested } : x) });
+                    }} />}
                     {dashCaItem && <CaRiskChip ai={dashCaItem.aiReview} quiet />}
                   </td>
                   <td>

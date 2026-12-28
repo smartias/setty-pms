@@ -81,6 +81,8 @@
   th { color:var(--muted); font-weight:600; font-size:12px; }
   tbody tr.click { cursor:pointer; } tbody tr.click:hover { background:var(--hover); }
   td.title { max-width:340px; }
+  a.aisend { margin-left:4px; padding:1px 7px; border:1px solid var(--line); border-radius:10px; font-size:11px; font-weight:600; color:var(--accent); text-decoration:none; white-space:nowrap; }
+  a.aisend:hover { border-color:var(--accent); }
   .num { font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:700; color:var(--accent); white-space:nowrap; }
   .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; }
   .badge.new { background:var(--new-badge); color:#1c1917; } .badge.matched { background:var(--matched); color:var(--matched-txt); }
@@ -930,7 +932,9 @@ function renderSection(kind, title, logged, inbox){
         :aiSt.state==="reviewing"?` <span title="Claude is reviewing — started ${agoLabel(aiSt.mins)}" style="font-size:11px" role="img" aria-label="Claude is reviewing">⏳</span>`
         :aiSt.state==="waiting"?` <span title="Sent to Claude ${agoLabel(aiSt.mins)} — waiting for Claude to pick it up" style="font-size:11px" role="img" aria-label="Waiting for Claude review">⏳</span>`
         :aiSt.state==="notstarted"?` <span title="Sent to Claude ${agoLabel(aiSt.mins)} and Claude has not started it — open to re-send" style="font-size:11px" role="img" aria-label="Claude review not started">⏳</span>`
-        :aiSt.state==="stalled"?` <span title="Claude started this review ${agoLabel(aiSt.mins)} and has not finished — open to re-send" style="font-size:11px" role="img" aria-label="Claude review stalled">⏳</span>`:"";
+        :aiSt.state==="stalled"?` <span title="Claude started this review ${agoLabel(aiSt.mins)} and has not finished — open to re-send" style="font-size:11px" role="img" aria-label="Claude review stalled">⏳</span>`
+        /* Never sent, still open: the Send to Claude link. The press records the request, so the row redraws with the marker above in its place. */
+        :OPEN_STATUSES.includes(r.status||"")?` <a class="aisend" href="${esc(caReviewSeatUrl(kind, r, CURRENT.allMode?(r.__projName||""):(r.__projName||CURRENT.proj.name||""), r.__projNum||((CURRENT.proj&&CURRENT.proj.number)||"")))}" target="_blank" rel="noreferrer" title="Opens your Claude seat. It reviews this item against the current set and specs and saves a suggestion here for your sign-off. Nothing is sent or stamped." onclick='event.stopPropagation();markReviewRequested("${kind}",${esc(JSON.stringify(r.id))})'>🤖 Send to Claude</a>`:"";
       const ds=dueState(kind,r); const lateRow=ds&&ds.cls==="late"?" late":"";
       const riskRow=caRiskRowHigh(r)?" riskhigh":""; const riskChip=caRiskChipHtml(r.aiReview)?" "+caRiskChipHtml(r.aiReview):""; /* every colour shows; only an open critical one tints the row */
       const c = kind==="rfi"
