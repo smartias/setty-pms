@@ -443,6 +443,20 @@ browser (PMS pages) or from the connector (app permissions).
   stay quiet, so do not dress them up the same way. Reviews saved before that date have no level. Do
   not let a level hide or reorder items, and do not skip a person's review of
   a "low" item because of it: it says where to look hard, not what is safe.
+- A QA finding carries the same six levels: `pms_qa_findings.risk_level`, a
+  GENERATED column (migration 20261228110000), so the rule lives in one place
+  and nothing writes it. At QA every finding is in our own drawings, so the
+  level is what it would cost us if it went out uncaught (the user's choice,
+  2026-12-28): life-safety or a large cost = critical; a moderate cost or a
+  delay = high; a small cost or an agency rejection = elevated; rfi-bait =
+  medium; polish = caution. `record_qa_findings` takes `costSize` and
+  `scheduleImpact`. The 1,920 findings recorded before that date have no size
+  (the user chose not to have them sized by estimate), so their level comes
+  from the kind alone. A row mirrored from a CA review follows the review
+  rule (not ours = never above medium). The QA tab shows the level on open
+  findings (`qaRisk` in `renderFinding`, colours from `CA_RISK_STYLE`); it
+  does not sort or hide by it. Changing the rule means a new migration that
+  drops and re-adds the column.
 - `projectThread.openItemsLog` is the project's Open Items & Design
   Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
   WORKBOOK named like one, read with the same reader as `read_document`. On

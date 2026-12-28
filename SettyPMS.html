@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v336-risk-errors-first";
+    window.__appVersion = "2026-12-28-pms-v337-qa-risk-levels";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -20420,6 +20420,10 @@ function ProjectQAReviewsView({ project, onChange }) {
     const disc = qaFindingDiscipline(f);
     const sevColor = QA_SEV_COLOR[f.severity];
     const isOpen = f.status === "open" || f.status === "ready_to_backcheck";
+    // The six levels an RFI or submittal review uses (CA_RISK_STYLE). The
+    // database sets risk_level by rule (migration 20261228110000); the page
+    // only shows it, on open findings, and never sorts or hides by it.
+    const qaRisk = CA_RISK_STYLE[f.risk_level] || null;
     const ex = expanded[f.id];
     // Provenance instead of a person's name (per Sara): reviewer comments
     // name the comment log they were pulled from (the review row's
@@ -20444,7 +20448,8 @@ function ProjectQAReviewsView({ project, onChange }) {
       <div key={f.id} style={{ border: backchecked ? "2px solid var(--c-3fb950)" : awaitingBackcheck ? "1px dashed var(--c-d4a72c)" : "1px solid " + (external && isOpen ? "var(--c-8957e5)" : P.border), borderRadius: 8, padding: "10px 12px", marginBottom: 8, background: P.card }}>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 4 }}>
           {f.key_item && <QAChip text={"\u2605 key item" + (f.key_reason ? ": " + f.key_reason : "")} color="var(--c-d4a72c)" solid />}
-          {f.severity && <QAChip text={f.severity} color={sevColor} solid={f.severity === "life-safety"} />}
+          {qaRisk && isOpen && <span title={qaRisk.label + ": what it would cost us if it went out uncaught"}><QAChip text={(qaRisk.loud ? "\u26a0 " : "") + qaRisk.label} color={qaRisk.color} solid={!!qaRisk.loud} /></span>}
+          {f.severity && <QAChip text={f.severity} color={sevColor} />}
           <QAChip text={external ? (QA_EXTERNAL_SRC[f.source] + (f.external_ref ? " #" + f.external_ref : "")) : (f.source === "ripple" ? "ripple" : (QA_CA_SRC[f.source] ? QA_CA_SRC[f.source] + (f.external_ref ? " " + f.external_ref : "") : "internal QA"))} color={external ? "var(--c-8957e5)" : undefined} />
           {f.item_id && <QAChip text={f.item_id} />}
           <QAChip text={backchecked ? "\u2713 back-checked: picked up" : awaitingBackcheck ? "\u23f3 waiting for back-check" : String(f.status).replace(/_/g, " ")}
