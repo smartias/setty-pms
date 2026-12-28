@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v352-scope-question-at-deliverable";
+    window.__appVersion = "2026-12-28-pms-v352-scope-question-fee-commas";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17385,6 +17385,32 @@ function SubmittalsView({ project, onChange, staff, clients }) {
 }
 
 
+// A fee box that reads with commas (347,000) when it is not being typed in.
+// While it has the cursor it shows what the person typed, so the commas never
+// move the caret. Anything but digits and one decimal point is ignored.
+function addServiceFeeText(n) {
+  const v = +n || 0;
+  return v ? v.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "";
+}
+function addServiceFeeParse(text) {
+  const clean = String(text || "").replace(/[^0-9.]/g, "");
+  const dot = clean.indexOf(".");
+  const one = dot < 0 ? clean : clean.slice(0, dot + 1) + clean.slice(dot + 1).replace(/\./g, "");
+  const v = parseFloat(one);
+  return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
+}
+function AddServiceFeeInput({ value, onChange, disabled, style }) {
+  const [typing, setTyping] = React.useState(null); // the text while focused
+  return (
+    <input type="text" inputMode="decimal" placeholder="0" aria-label="Fee" disabled={disabled}
+      value={typing !== null ? typing : addServiceFeeText(value)}
+      onFocus={() => setTyping(value ? String(value) : "")}
+      onChange={e => { setTyping(e.target.value); onChange(addServiceFeeParse(e.target.value)); }}
+      onBlur={() => setTyping(null)}
+      style={style} />
+  );
+}
+
 function ChangeOrdersView({ project, onChange }) {
   const cos = project.changeOrders || [];
   const [emailingId, setEmailingId] = React.useState(null);
@@ -17677,10 +17703,9 @@ Setty
                           }}
                           style={{ flex: "1 1 200px", minWidth: 140, fontSize: 12.5, opacity: co.approved ? 0.7 : 1 }} />
                         <span style={{ fontSize: 12, color: P.textDim }}>$</span>
-                        <input type="number" min="0" step="500" value={cm.fee || ""} placeholder="0"
-                          disabled={co.approved} aria-label="Fee"
-                          onChange={e => {
-                            const next = cms.map((x, j) => j === mi ? { ...x, fee: +e.target.value } : x);
+                        <AddServiceFeeInput value={cm.fee} disabled={co.approved}
+                          onChange={v => {
+                            const next = cms.map((x, j) => j === mi ? { ...x, fee: v } : x);
                             updateCO(co.id, { milestones: next, fee: sumFees(next) });
                           }}
                           style={{ width: 120, fontFamily: "JetBrains Mono", fontSize: 12.5, textAlign: "right", opacity: co.approved ? 0.7 : 1 }} />
