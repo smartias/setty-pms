@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v349-term-contract-region";
+    window.__appVersion = "2026-12-28-pms-v350-term-contract-edit-in-place";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -22431,36 +22431,10 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
   };
   const shownCount = regionPick ? termContracts.filter(tc => contractInRegion(tc, linkedProjects(tc.id))).length : termContracts.length;
 
-  return (
-    <div style={{ padding: "24px 32px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
-        <div>
-          <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>Term Contracts</h2>
-          <div style={{ color: P.textMuted, fontSize: 13 }}>
-            Master agreements with associated task orders
-            {regionPick && <span> · showing {shownCount} of {termContracts.length}</span>}
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          {regionFilter && regionFilter.options.length > 2 && <RegionSelect filter={regionFilter} />}
-          <Btn small onClick={startNew}>+ New Term Contract</Btn>
-        </div>
-      </div>
-
-      {regionPick && shownCount === 0 && termContracts.length > 0 && !form && (
-        <div style={{ color: P.textDim, textAlign: "center", padding: 40 }}>
-          No term contracts in this region. <button onClick={() => regionFilter.onChange("All")} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Show all regions</button>
-        </div>
-      )}
-
-      {termContracts.length === 0 && !form && (
-        <div style={{ color: P.textDim, textAlign: "center", padding: 60 }}>
-          No term contracts yet. <button onClick={startNew} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Add one</button>
-        </div>
-      )}
-
-      {/* New / Edit form */}
-      {form && (
+  // The edit form. A new contract opens it at the top of the page; an existing
+  // one opens it in place of its own card, so with a long list it appears where
+  // Edit was pressed and not off screen at the top.
+  const formEl = form && (
         <div style={{ background: P.card, border: `1px solid ${P.accent}`, borderRadius: 12, padding: 24, marginBottom: 24 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
             <div style={{ fontWeight: 700, fontSize: 15, color: P.accentLight }}>
@@ -22523,26 +22497,55 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             <Btn variant="ghost" onClick={() => { setEditingId(null); setForm(null); }}>Cancel</Btn>
           </div>
         </div>
+  );
+
+  return (
+    <div style={{ padding: "24px 32px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+        <div>
+          <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>Term Contracts</h2>
+          <div style={{ color: P.textMuted, fontSize: 13 }}>
+            Master agreements with associated task orders
+            {regionPick && <span> · showing {shownCount} of {termContracts.length}</span>}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {regionFilter && regionFilter.options.length > 2 && <RegionSelect filter={regionFilter} />}
+          <Btn small onClick={startNew}>+ New Term Contract</Btn>
+        </div>
+      </div>
+
+      {regionPick && shownCount === 0 && termContracts.length > 0 && !form && (
+        <div style={{ color: P.textDim, textAlign: "center", padding: 40 }}>
+          No term contracts in this region. <button onClick={() => regionFilter.onChange("All")} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Show all regions</button>
+        </div>
       )}
+
+      {termContracts.length === 0 && !form && (
+        <div style={{ color: P.textDim, textAlign: "center", padding: 60 }}>
+          No term contracts yet. <button onClick={startNew} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Add one</button>
+        </div>
+      )}
+
+      {/* New contract form (an existing one is edited in place, below) */}
+      {editingId === "__new__" && formEl}
 
       {/* Term contract cards */}
       {termContracts.map(tc => {
         const linkedAll = linkedProjects(tc.id);
+        if (editingId === tc.id) return <div key={tc.id}>{formEl}</div>;
         if (!contractInRegion(tc, linkedAll)) return null;
         const linked = linkedAll.filter(taskOrderInRegion);
         const tcRegions = termContractRegions(tc, linkedAll);
         const feeOf = list => list.reduce((a, p) => a + (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0), 0);
         const allTOFee = feeOf(linkedAll);
         const isExpanded = expandedId === tc.id;
-        const isEditing = editingId === tc.id;
         const expDate = tc.expirationDate ? new Date(tc.expirationDate + "T00:00:00") : null;
         const daysToExp = expDate ? Math.ceil((expDate - today) / 86400000) : null;
         const isExpired = daysToExp !== null && daysToExp < 0;
         const isExpiringSoon = daysToExp !== null && daysToExp >= 0 && daysToExp <= 90;
         const totalTOFee = feeOf(linked);
         const statusColor = CONTRACT_COLORS[tc.contractStatus] || { bg: P.border, text: P.textMuted };
-
-        if (isEditing) return null; // shown in edit form above
 
         return (
           <div key={tc.id} style={{ background: P.card, border: `1px solid ${isExpired ? P.red : isExpiringSoon ? P.yellow : P.border}`, borderRadius: 12, marginBottom: 16, overflow: "hidden" }}>
