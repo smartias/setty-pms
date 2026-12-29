@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v384-fast-typing";
+    window.__appVersion = "2026-12-29-pms-v385-proposal-folder";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -4188,9 +4188,40 @@ async function createContractFolder(project) {
   return result.webUrl;
 }
 
-// Creates a folder in the Proposals library named "[Year] — [Project Name]".
-// Used only for pipeline projects before a project number is assigned.
-// The main project library is completely unaffected.
+// Folders in the Proposals library are named "2026 — <project name>", by name
+// because most are made before the job has a number.
+// The existing ones that carry this project's name (any year), newest first.
+function proposalFoldersNamed(folders, projectName) {
+  const key = x => String(x || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+  const want = key(projectName);
+  if (!want) return [];
+  return (folders || []).filter(f => f && f.folder && key(String(f.name || "").replace(/^\s*(19|20)\d\d\s*[\u2014\u2013-]\s*/, "")) === want)
+    .sort((x, y) => String(y.name).localeCompare(String(x.name)));
+}
+async function findProposalFolder(project) {
+  const all = [];
+  let path = `/drives/${SP_PROPOSALS_DRIVE_ID}/root/children?$select=id,name,folder,webUrl&$top=200`;
+  for (let i = 0; path && i < 25; i++) {
+    const page = await graphFetch("GET", path);
+    if (!page) throw new Error("Couldn't reach the Proposals library. Try again.");
+    all.push(...(page.value || []));
+    path = String(page["@odata.nextLink"] || "").replace("https://graph.microsoft.com/v1.0", "");
+  }
+  return proposalFoldersNamed(all, project.name)[0] || null;
+}
+// A pasted link -> the folder's own SharePoint address.
+async function resolveProposalFolderLink(link) {
+  const u = String(link || "").trim();
+  if (!/^https:\/\/[^/]*sharepoint\.com\//i.test(u)) throw new Error("Paste a SharePoint link. It starts with https:// and contains sharepoint.com.");
+  const b64 = btoa(unescape(encodeURIComponent(u))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+  // graphFetch returns null on 404: a link SharePoint cannot resolve.
+  const item = await graphFetch("GET", "/shares/u!" + b64 + "/driveItem?$select=id,name,webUrl,folder");
+  if (!item || !item.id) throw new Error("SharePoint could not find a folder at that link, or you do not have access to it. In SharePoint, use Copy link on the folder.");
+  if (!item.folder) throw new Error("That link is a file. Copy the link to the folder it is in.");
+  if (!item.webUrl) throw new Error("SharePoint did not return the folder's address.");
+  return { name: item.name || "", webUrl: item.webUrl };
+}
+
 async function createProposalFolder(project) {
   if (!project.name) throw new Error("Add a project name first.");
   const year = new Date().getFullYear();
@@ -28915,6 +28946,11 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Team" && <TeamView project={project} onChange={onUpdate} staff={staff} onAddStaff={onAddStaff} />}
         {tab === "Directory" && <ProjectDirectoryView project={project} onChange={onUpdate} clients={clients} />}
         {tab === "QA Reviews" && <ProjectQAReviewsView project={project} onChange={onUpdate} />}
+        {tab === "Scope" && !isPipeline(project) && (
+          <Field label="Proposal Folder: RFP and our proposal (SharePoint)" style={{ marginBottom: 18 }}>
+            <ProposalFolderField key={project.id} project={project} onUpdate={updateField} />
+          </Field>
+        )}
         {tab === "Scope" && scopeAsReference && <ScopeReference project={project} onEdit={() => setScopeEditing(true)} onGo={setTab} />}
         {tab === "Scope" && !scopeAsReference && scopeEditing && !isPipeline(project) && !!project.scopeLocked && (
           <button onClick={() => setScopeEditing(false)} style={{ background: "none", border: "none", color: P.accent, cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0, marginBottom: 12 }}>← Back to the scope as it stands</button>
@@ -39186,6 +39222,7 @@ function ExternalLinksField({ project, onChange }) {
 function ProposalFolderField({ project, onUpdate }) {
   const [status, setStatus] = React.useState("idle"); // idle | creating | done | error
   const [msg, setMsg]       = React.useState("");
+  const [link, setLink]     = React.useState("");
 
   const url       = project.proposalFolderUrl || "";
   const hasFolder = !!url;
@@ -39194,14 +39231,26 @@ function ProposalFolderField({ project, onUpdate }) {
     if (!project.name) { setMsg("Add a project name first."); setStatus("error"); return; }
     setStatus("creating"); setMsg("");
     try {
-      const folderUrl = await createProposalFolder(project);
+      // One of this name may be there already, from the pursuit: use it.
+      const found = await findProposalFolder(project);
+      const folderUrl = found ? found.webUrl : await createProposalFolder(project);
       onUpdate("proposalFolderUrl", folderUrl);
       setStatus("done");
-      setMsg("✓ Proposal folder created");
+      setMsg(found ? "✓ Linked the folder that was already there: " + found.name : "✓ Proposal folder created");
     } catch(e) {
       setStatus("error");
       setMsg("✗ " + e.message);
     }
+  }
+
+  async function useLink() {
+    setStatus("creating"); setMsg("");
+    try {
+      const f = await resolveProposalFolderLink(link);
+      onUpdate("proposalFolderUrl", f.webUrl);
+      setLink(""); setStatus("done");
+      setMsg("✓ Linked: " + f.name);
+    } catch (e) { setStatus("error"); setMsg("✗ " + e.message); }
   }
 
   return (
@@ -39225,22 +39274,32 @@ function ProposalFolderField({ project, onUpdate }) {
         ) : (
           <>
             <span style={{ fontSize: 12, color: P.textDim, flex: 1 }}>
-              No proposal folder yet — creates in the Proposals library as <em>{new Date().getFullYear()} — {project.name || "Project Name"}</em>
+              No proposal folder linked. Create links the one in the Proposals library with this project's name, or makes <em>{new Date().getFullYear()} — {project.name || "Project Name"}</em>
             </span>
             <button onClick={create} disabled={status === "creating"}
               style={{ background: "#8B4513", color: "#fff", border: "none", borderRadius: 6,
                 padding: "7px 16px", fontSize: 12, fontWeight: 700,
                 cursor: "pointer", whiteSpace: "nowrap" }}>
-              {status === "creating" ? "Creating…" : "📁 Create Proposal Folder"}
+              {status === "creating" ? "Working…" : "📁 Find or Create Folder"}
             </button>
           </>
         )}
       </div>
+      {!hasFolder && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input aria-label="Link to an existing proposal folder" value={link} onChange={e => setLink(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter" && link.trim() && status !== "creating") useLink(); }}
+            placeholder="Or paste the SharePoint link to an existing folder" style={{ flex: 1, fontSize: 12 }} />
+          <Btn small variant="ghost" onClick={useLink} disabled={!link.trim() || status === "creating"}>Use this folder</Btn>
+        </div>
+      )}
       {msg && (
         <div style={{ fontSize: 11, color: status === "error" ? P.red : "#375623" }}>{msg}</div>
       )}
       <div style={{ fontSize: 11, color: P.textDim, lineHeight: 1.5 }}>
-        Stored separately from the main project library. When awarded, create a project folder on the Overview tab — the proposal folder stays as a proposal archive.
+        {isPipeline(project)
+          ? "Stored separately from the main project library. When awarded, create a project folder on the Overview tab; the proposal folder stays as an archive."
+          : "Keep the RFP and our proposal here. Claude looks in this folder for them."}
       </div>
     </div>
   );

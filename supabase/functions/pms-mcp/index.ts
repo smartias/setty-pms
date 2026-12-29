@@ -74,6 +74,7 @@ import {
 // A project whose folder is already on another region's site keeps using that
 // site (the connector's half of spRegionDrive.js). Pure; see folderSite.test.mjs.
 import { teamOfFolderUrl, pickRecordedFolderUrl } from "./folderSite.ts";
+import { proposalFolderOut, proposalFolderPointer } from "./proposalFolder.ts";
 // A folder created under a different number than the project carries now is
 // found through the record's projectFolderUrl. Pure; see recordedFolder.test.mjs.
 import { pickRecordedFolderName, matchRecordedFolder } from "./recordedFolder.ts";
@@ -2894,6 +2895,28 @@ function slimProjectForDetail(p: any) {
   return out;
 }
 
+// The Proposal folder a project's record links (proposalFolder.ts): the RFP and
+// our proposal, in a library whose folders carry no project number. null = no
+// link. The link is typed by people, so the folder it resolves to passes the
+// same gate as any other SharePoint item before anything in it is listed.
+async function linkedProposalFolder(ref: string): Promise<Record<string, unknown> | null> {
+  const pid = await resolveProjectId(ref);
+  const p = pid ? await getProjectById(pid) : null;
+  const url = String(p?.proposalFolderUrl ?? "").trim();
+  if (!/^https:\/\//i.test(url)) return null;
+  try {
+    const f = await graphGet(`/shares/${encodeURIComponent(shareToken(url))}/driveItem?$select=id,name,webUrl,folder,parentReference`);
+    const driveId = f?.parentReference?.driveId;
+    if (!f?.id || !driveId || !f.folder || !(await sharePointItemVisible(driveId, f)).ok) {
+      return { url, error: "The Proposal folder link on the PMS record does not open as a folder the connector can read.", nextStep: "Have someone check the link on the project's Scope tab." };
+    }
+    const page = await listChildren(`/drives/${driveId}/items/${f.id}/children?$select=id,name,size,folder,file,lastModifiedDateTime&$top=200`);
+    return proposalFolderOut({ id: f.id, driveId, name: f.name, webUrl: f.webUrl }, page.value, page.truncated);
+  } catch (e) {
+    return { url, error: `Could not open the Proposal folder linked on the PMS record: ${String((e as any)?.message ?? e)}`, nextStep: "It may have been moved, renamed or deleted: have someone check the link on the project's Scope tab." };
+  }
+}
+
 mcp.tool("get_project", {
   description:
     "Structured PMS record for one project, looked up by exact project number, id, or name. " +
@@ -2908,6 +2931,7 @@ mcp.tool("get_project", {
     "AUTHORITATIVE HERE — do NOT infer these from documents: `scopeContent` is the project's SCOPE as " +
     "maintained in PMS, and `directory` / `projectContacts` / `clientContact` / `teamMembers` are the " +
     "PROJECT DIRECTORY. Prefer these over anything found in a contract, proposal, or other document. " +
+    "`proposalFolder` is where the RFP / RFQ and Setty's own proposal are filed: list_project_documents lists it. " +
     "If the project belongs to a Related Projects group, `relatedProjects` lists its sibling PMS " +
     "records (phases, sister buildings) — follow those for the full picture of the effort.",
   inputSchema: z.object({
@@ -2926,6 +2950,7 @@ mcp.tool("get_project", {
     if (related) out.relatedProjects = related;
     const addServiceOf = await addServiceOfRecord(p);
     Object.assign(out, addServiceOfOut(addServiceOf));
+    Object.assign(out, proposalFolderPointer(p));
     out._note = "Structured record only. For a 'what is going on' question this is background, not " +
       "the answer — call project_briefing to get the recent meeting minutes and review comments with it.";
     return asText(out);
@@ -6798,6 +6823,8 @@ mcp.tool("list_project_documents", {
     "browsed the same way; their ids look like 'az:TEAM.SHARE:path' (a region may have several drives) and open with " +
     "read_document. A SharePoint region with drive annexes reports them as `driveAnnex.folders` in the default result " +
     "(pass a folderId from there to browse legacy documents). " +
+    "FOR THE RFP / RFQ OR OUR PROPOSAL: call with projectNumber (or the project name) and read `proposalFolder` in the result, " +
+    "the Proposal folder linked on the PMS record; when it is absent, no folder is linked, so try folderMatch with library:'Proposals'. " +
     "List a project's SharePoint files/folders across ALL document libraries on the site. THREE modes: " +
     "(1) projectNumber (default) — finds the project's folder by NUMBER in each library (works for the main " +
     "Project Document Library + Documents: drawings and specs; the EMAIL folder holds attachments received " +
@@ -6827,6 +6854,13 @@ mcp.tool("list_project_documents", {
   }),
   handler: async ({ projectNumber, subfolder, library, folderMatch, folderId: folderIdIn, folderUrl }) => {
     let folderId = folderIdIn;
+    // The top-level listing of a project also carries its linked Proposal
+    // folder. A failure there never costs the caller the project's own files.
+    const proposalFolderFields = async (): Promise<Record<string, unknown>> => {
+      if (!String(projectNumber || "").trim() || String(subfolder || "").trim() || library) return {};
+      try { const f = await linkedProposalFolder(String(projectNumber).trim()); return f ? { proposalFolder: f } : {}; }
+      catch { return {}; }
+    };
     try {
       // Mode 4: a folder URL (an item's spFolderUrl) resolves to its composite
       // id and then lists like mode 3. The site lookup below still needs the
@@ -6876,7 +6910,7 @@ mcp.tool("list_project_documents", {
           const allFailed = problems.length && problems.length === labels.length;
           return asText({ project: projectNumber, storage: "azure_files", region: t, sharesSearched: labels,
             error: allFailed ? problems.join(" | ") : `No folder starting with "${projectNumber}" at the root of region ${t}'s drive share${labels.length === 1 ? "" : "s"} (${labels.join(", ")}).`,
-            ...(problems.length && !allFailed ? { problems } : {}),
+            ...(problems.length && !allFailed ? { problems } : {}), ...(await proposalFolderFields()),
             nextStep: allFailed ? "Fix the share credentials in Admin → Regions / Edge Function secrets." : "Confirm the number with search_projects; the project folder must sit at a registered share's root, named by number.",
             note: AZURE_LIMITED_NOTE, reminder: SHAREPOINT_NUDGE, ...siteFallbackFields(region) });
         }
@@ -6886,7 +6920,7 @@ mcp.tool("list_project_documents", {
             ...(await azureListing(first.ctx, await azureResolveSubfolder(first.ctx, first.folder, relIn))),
             reminder: SHAREPOINT_NUDGE,
             ...(others.length ? { alsoOn: others.map(azureFolderPointer), alsoOnNote: "This project also has a folder on the region's other drive(s); pass one of these folderIds to browse it." } : {}),
-            ...(problems.length ? { problems } : {}), ...siteFallbackFields(region) });
+            ...(problems.length ? { problems } : {}), ...(await proposalFolderFields()), ...siteFallbackFields(region) });
         } catch (e) { return asText({ error: String((e as any)?.message ?? e), storage: "azure_files", region: t, share: first.ctx.label }); }
       }
       let drives: Array<{ id: string; name: string }>;
@@ -6975,6 +7009,7 @@ mcp.tool("list_project_documents", {
         project: projectNumber, path: subfolder || "/",
         availableLibraries: drives.map((d) => d.name), librariesWithProject: found.map((f) => f.name),
         count: items.length, items,
+        ...(await proposalFolderFields()),
         ...(annex ? { driveAnnex: annex } : {}),
         ...(annex && (annex as any).available ? { reminder: SHAREPOINT_NUDGE } : {}),
         ...(annex && (annex as any).available && !items.length

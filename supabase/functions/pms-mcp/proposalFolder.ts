@@ -1,0 +1,43 @@
+// A project's Proposal folder, as the PMS record links it (2026-12-29).
+//
+// The Proposals library names folders by project NAME ("2026 — Fire Station 3"),
+// so nothing found by project number ever reaches the RFP, the fee request or
+// our own proposal. The record carries the link (project.proposalFolderUrl; the
+// Scope tab sets it on an awarded project). list_project_documents lists that
+// folder next to the project's own files. Pure; see proposalFolder.test.mjs.
+
+// The request we answered (RFP, RFQ, RFEI, solicitation, scope of work ...),
+// by file name. A hint for where to look first, never proof.
+const REQUEST_RE = /(^|[^a-z])(rfp|rfq|rfei|rfqp|rfs|mini[ -]?bid|solicitation|request for (proposals?|qualifications?|services?)|invitation to bid|scope of (work|services)|task order request|fee request)(?=$|[^a-z])/i;
+export function looksLikeRequest(name: string | null | undefined): boolean {
+  // "_" counts as a letter to people, not to this rule: "NYCDDC_RFP_Final.pdf".
+  return REQUEST_RE.test(String(name ?? "").replace(/_/g, " "));
+}
+
+export const PROPOSAL_FOLDER_MAX = 60;
+
+// What a listing carries for the folder. `children` are Graph driveItems.
+export function proposalFolderOut(folder: { id: string; driveId: string; name?: string; webUrl?: string }, children: any[], truncated = false) {
+  const all = (children || []).map((it: any) => ({
+    itemId: folder.driveId + "|" + it.id, name: it.name, type: it.folder ? "folder" : "file",
+    size: it.size, modified: it.lastModifiedDateTime,
+    ...(looksLikeRequest(it.name) ? { likelyRequest: true } : {}),
+  }));
+  // The request first, so a long folder never cuts it off.
+  const items = [...all.filter((i) => i.likelyRequest), ...all.filter((i) => !i.likelyRequest)].slice(0, PROPOSAL_FOLDER_MAX);
+  return {
+    folderId: folder.driveId + "|" + folder.id, name: folder.name ?? null, webUrl: folder.webUrl ?? null,
+    count: all.length, items,
+    ...(truncated || all.length > items.length ? { truncated: true } : {}),
+    note: "The project's Proposal folder, linked on its PMS record. Look HERE for the RFP / RFQ the job answers and for Setty's own proposal and fee letter. " +
+      "likelyRequest is a guess from the file name: open the file with read_document. A subfolder opens by passing its itemId as folderId." +
+      (all.length ? "" : " The folder is empty."),
+  };
+}
+
+// On get_project: say where the request is without a SharePoint call.
+export function proposalFolderPointer(p: any): Record<string, unknown> {
+  const url = String(p?.proposalFolderUrl ?? "").trim();
+  if (!/^https:\/\//i.test(url)) return {};
+  return { proposalFolder: { url, note: "The RFP / RFQ and Setty's proposal are filed here. list_project_documents with this project lists the files as proposalFolder; read_document opens them." } };
+}
