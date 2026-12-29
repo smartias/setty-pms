@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v357-add-service-flags-minutes-comments";
+    window.__appVersion = "2026-12-29-pms-v358-term-contract-contacts";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -22367,6 +22367,10 @@ function newTermContract() {
     notes: "",
     folderUrl: "",
     region: "",
+    // Points of contact at the client for the master agreement itself:
+    // [{ id, name, title, email, phone }], the same shape as a project's
+    // projectContacts lists. Contracts saved before v358 have no key.
+    contacts: [],
   };
 }
 
@@ -22379,7 +22383,7 @@ function termContractRegions(tc, taskOrders) {
   return [...new Set((taskOrders || []).map(p => String(p.team || "").toUpperCase().trim()).filter(Boolean))].sort();
 }
 
-function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, onMovePursuit, clients, onAddClient }) {
+function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, onMovePursuit, clients, onAddClient, onUpdateClient }) {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
@@ -22588,6 +22592,20 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
               </select>
             </Field>
           </div>
+          <Field label="Points of Contact" style={{ marginBottom: 16 }}>
+            <POCSection
+              pocList={form.contacts || []}
+              onChange={val => setF("contacts", val)}
+              clients={clients || []}
+              companyName={form.client || ""}
+              onUpdateClient={onUpdateClient}
+            />
+            <div style={{ fontSize: 11, color: P.textDim, marginTop: 4 }}>
+              {form.client
+                ? "Search picks from " + form.client + "'s contacts in the company directory; + Add POC also adds the person there."
+                : "Pick a Client / Agency above to search its directory contacts, or use + Add POC to type one in."}
+            </div>
+          </Field>
           <Field label="Contract Documents (SharePoint)" style={{ marginBottom: 16 }}>
             <TermContractFolderField termContract={form} onUpdate={setF} />
           </Field>
@@ -22722,6 +22740,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
                       title="The pipeline record this contract was pursued under (archived): its emails and proposal"
                       style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, padding: 0, marginRight: 16 }}>Pursuit record</button>
                   )}
+                  {(tc.contacts || []).length > 0 && <span style={{ marginRight: 16 }}>POC: {tc.contacts[0].name}{tc.contacts.length > 1 ? " +" + (tc.contacts.length - 1) : ""}</span>}
                   {tc.expirationDate && <span style={{ marginRight: 16 }}>Expires: {tc.expirationDate}</span>}
                   {tc.ceilingValue > 0 && <span style={{ marginRight: 16 }}>Ceiling: {fmt(tc.ceilingValue)}</span>}
                   <span style={{ color: P.accentLight }}>{linked.length}{linked.length !== linkedAll.length ? " of " + linkedAll.length : ""} task order{linkedAll.length !== 1 ? "s" : ""}</span>
@@ -22748,6 +22767,23 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
               <div style={{ borderTop: `1px solid ${P.border}`, padding: "16px 20px" }}>
                 {tc.description && (
                   <div style={{ color: P.textMuted, fontSize: 13, marginBottom: 12 }}>{tc.description}</div>
+                )}
+
+                {/* Points of contact (read-only here; Edit to change) */}
+                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: P.accentLight }}>Points of Contact ({(tc.contacts || []).length})</div>
+                {(tc.contacts || []).length === 0 ? (
+                  <div style={{ color: P.textDim, fontSize: 12, marginBottom: 16 }}>None yet. Press ✏ Edit to add one.</div>
+                ) : (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+                    {tc.contacts.map((c, i) => (
+                      <div key={c.id || i} style={{ background: P.bg, border: `1px solid ${P.border}`, borderRadius: 8, padding: "8px 12px", minWidth: 200 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{c.name}</div>
+                        {c.title && <div style={{ fontSize: 11, color: P.textDim }}>{c.title}</div>}
+                        {c.email && <div style={{ fontSize: 11.5 }}><a href={"mailto:" + c.email} style={{ color: P.accentLight }}>{c.email}</a></div>}
+                        {c.phone && <div style={{ fontSize: 11.5, color: P.textMuted }}>{c.phone}</div>}
+                      </div>
+                    ))}
+                  </div>
                 )}
 
                 {/* Task orders table */}
@@ -44206,7 +44242,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       {view === "clients" && <ClientDirectoryView clients={clients} onUpdateClients={setClients} projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onRenameCompany={renameCompanyAcrossProjects} />}
       {view === "teamwbs" && <TeamWBSView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
       {view === "cashflow" && <CashFlowView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
-      {view === "termcontracts" && <TermContractsView termContracts={termContracts} projects={projects} regionFilter={regionFilter} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} onMovePursuit={id => setTcAwardFor(id)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} />}
+      {view === "termcontracts" && <TermContractsView termContracts={termContracts} projects={projects} regionFilter={regionFilter} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} onMovePursuit={id => setTcAwardFor(id)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} onUpdateClient={c => setClients(prev => prev.map(x => x.id === c.id ? c : x))} />}
       {view === "pendingcos" && <PendingCOsView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} />}
 
       {view === "pipeline" && (
