@@ -410,3 +410,11 @@ test("parentAddServices finds the lines that name a record", () => {
   assert.deepEqual(A.parentAddServices(rec, all).map((x) => x.proj.id + "/" + x.co.id), ["p1/c1"]);
   assert.deepEqual(A.parentAddServices({}, all), []);
 });
+
+test("the Add Services page shows the own-record link in all three lists", () => {
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const a = html.indexOf("function PendingCOsView("), b = html.indexOf("\nfunction ", a + 10);
+  const view = html.slice(a, b);
+  assert.equal(view.split("{ownRecord(co)}").length - 1, 3);
+  assert.ok(/const ownRecord = co =>[\s\S]*AS\.linkedRecord\(co, projects\)/.test(view), "look the record up in all projects");
+});
