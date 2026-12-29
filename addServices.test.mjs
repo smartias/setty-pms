@@ -276,7 +276,11 @@ test("the scope review request names the project, the tool, and leaves construct
   const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.ok(html.includes("AS.scopeReviewPrompt(project)"), "the Add Services tab opens it");
   assert.ok(html.includes("claudeAddService(AS.scopeReviewPrompt(project))"), "opened through the helper that copies a long request");
-  assert.ok(html.includes("setReviewSent(true)") && html.includes("this page does not show it until it is refreshed"), "pressing it reminds the person to refresh");
+  assert.ok(html.includes('setReviewSent("review")') && html.includes("this page does not show it until it is refreshed"), "pressing it reminds the person to refresh");
+  // Every button that opens an add service chat raises the same reminder.
+  const opens = html.match(/claudeAddService\(AS\.[a-zA-Z]+\([^;]*\); set(ReviewSent|ChatSent)\(/g) || [];
+  assert.equal(opens.length, 4, "scope review, one possible, several possible, a draft's card");
+  assert.equal((html.match(/claudeAddService\(AS\./g) || []).length, 4);
   assert.ok(html.includes("<CostGrowthNotice project={project} onChange={onChange} />"));
 });
 
