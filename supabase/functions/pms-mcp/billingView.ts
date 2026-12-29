@@ -127,7 +127,30 @@ function possibleOut(l: any) {
   };
 }
 
-function serviceOut(c: any, today: string, scopeChars: number) {
+// An add service that has its own project record (co.linkedProjectId, "Own
+// record" on the PMS card). A pointer only: no fee moves with it. `own` is
+// what the caller may see of that record; a record that is gone or hidden
+// from the caller reads the same, so hiding never confirms it exists.
+export type OwnRecord = { projectNumber: string | null; name: string | null; status: string | null; archived: boolean; hasOwnFee: boolean };
+function ownRecordOut(c: any, state: string, own: Record<string, OwnRecord> | undefined) {
+  const id = str(c.linkedProjectId);
+  if (!id) return {};
+  const r = own && own[id];
+  if (!r) return { ownRecord: { found: false, note: "This add service points at its own project record, which no longer exists or is not visible to you." } };
+  const both = r.hasOwnFee && num(c.fee) > 0 && state !== "declined";
+  return {
+    ownRecord: {
+      found: true, projectNumber: r.projectNumber, name: r.name, status: r.status, ...(r.archived ? { archived: true } : {}),
+      // Keys end in Fee on purpose: a caller without fees.view gets neither.
+      recordCarriesFee: r.hasOwnFee, bothCarryFee: both,
+      note: both
+        ? "The fee is on this line AND on the record: it may be counted twice. A person decides which one keeps it."
+        : "A pointer only: the work is tracked on that record. Call get_project_billing on it for its own fee and invoices.",
+    },
+  };
+}
+
+function serviceOut(c: any, today: string, scopeChars: number, own?: Record<string, OwnRecord>) {
   const state = serviceState(c);
   return {
     number: str(c.number) || null, name: str(c.name) || null, state,
@@ -138,10 +161,16 @@ function serviceOut(c: any, today: string, scopeChars: number) {
     ...(strip(c.scope) ? { scope: clip(strip(c.scope), scopeChars) } : {}),
     ...(state === "declined" ? { declinedOn: day(c.declined.at), ...(str(c.declined.reason) ? { declinedReason: clip(str(c.declined.reason), 200) } : {}) } : {}),
     ...(str(c.notes) ? { notes: clip(strip(c.notes), 300) } : {}),
+    ...ownRecordOut(c, state, own),
   };
 }
 
-export type BillingOpts = { openOnly?: boolean; includeLineItems?: boolean; scopeChars?: number };
+// The ids of the project records this project's add services point at.
+export function ownRecordIds(p: any): string[] {
+  return [...new Set(list(p?.changeOrders).map((c) => str(c.linkedProjectId)).filter(Boolean))];
+}
+
+export type BillingOpts = { openOnly?: boolean; includeLineItems?: boolean; scopeChars?: number; ownRecords?: Record<string, OwnRecord> };
 
 export function billingView(p: any, opts: BillingOpts, today: string) {
   const allInvoices = list(p?.invoices);
@@ -174,7 +203,7 @@ export function billingView(p: any, opts: BillingOpts, today: string) {
     };
   });
 
-  const svc = services.map((c) => serviceOut(c, today, scopeChars));
+  const svc = services.map((c) => serviceOut(c, today, scopeChars, opts.ownRecords));
   const count = (s: string) => svc.filter((c) => c.state === s).length;
   const sum = (f: (c: any) => boolean) => round2(svc.filter(f).reduce((a, c) => a + c.fee, 0));
   const isOpen = (c: any) => c.state === "sent-not-approved" || c.state === "not-sent";

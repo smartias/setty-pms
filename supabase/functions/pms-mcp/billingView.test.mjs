@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { billingView, contractTermsOf, daysBetween, isHourly } from "./billingView.ts";
+import { billingView, contractTermsOf, daysBetween, isHourly, ownRecordIds } from "./billingView.ts";
 
 const TODAY = "2026-11-30";
 const P = {
@@ -230,4 +230,44 @@ test("the stage rule matches the PMS page's stageOf", async () => {
     const got = billingView({ changeOrders: [{ number: "CO-1", ...co }] }, {}, TODAY).additionalServices.items[0].state;
     assert.equal(got, map[AS.stageOf(co)], JSON.stringify(co));
   }
+});
+
+test("an add service with its own project record names it, as a pointer", () => {
+  const P = { changeOrders: [
+    { number: "CO-1", name: "Task 2", fee: 0, approved: true, linkedProjectId: "rec2" },
+    { number: "CO-2", name: "Trailer", fee: 5000, approved: true, linkedProjectId: "rec3" },
+    { number: "CO-3", name: "Old", fee: 900, declined: { at: "2026-12-01" }, linkedProjectId: "rec3" },
+    { number: "CO-4", name: "Hidden", fee: 100, linkedProjectId: "gone" },
+    { number: "CO-5", name: "Plain", fee: 100 },
+  ] };
+  assert.deepEqual(ownRecordIds(P), ["rec2", "rec3", "gone"]);
+  assert.deepEqual(ownRecordIds({}), []);
+  const own = {
+    rec2: { projectNumber: "X.01", name: "Task 2 record", status: "Active", archived: false, hasOwnFee: true },
+    rec3: { projectNumber: "X.03", name: "Trailer record", status: "Active", archived: true, hasOwnFee: true },
+  };
+  const v = billingView(P, { ownRecords: own }, TODAY).additionalServices;
+  const [a, b, c, d, e] = v.items;
+  assert.equal(a.ownRecord.projectNumber, "X.01");
+  assert.equal(a.ownRecord.bothCarryFee, false, "a $0 line cannot double count");
+  assert.equal(a.ownRecord.recordCarriesFee, true);
+  assert.equal(b.ownRecord.bothCarryFee, true);
+  assert.equal(b.ownRecord.archived, true);
+  assert.match(b.ownRecord.note, /counted twice/);
+  assert.equal(c.ownRecord.bothCarryFee, false, "a declined line is in no total");
+  assert.deepEqual(Object.keys(d.ownRecord), ["found", "note"], "a missing or hidden record gives nothing away");
+  assert.equal(d.ownRecord.found, false);
+  assert.equal(e.ownRecord, undefined);
+  // The link moves no money: totals are the same with and without it.
+  assert.equal(v.approvedFee, billingView(P, {}, TODAY).additionalServices.approvedFee);
+  // With no lookup at all a linked line still says it is linked.
+  assert.equal(billingView(P, {}, TODAY).additionalServices.items[0].ownRecord.found, false);
+});
+
+test("the own-record fee flags are removed for a caller without fees.view", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const pat = new RegExp(src.match(/const FEE_KEY_PATTERN = \/(.+)\/([a-z]*);/)[1], src.match(/const FEE_KEY_PATTERN = \/(.+)\/([a-z]*);/)[2]);
+  for (const k of ["recordCarriesFee", "bothCarryFee"]) assert.ok(pat.test(k), k);
+  assert.match(src, /ownRecordIds\(p\)\.slice\(0, 40\)/, "the lookup is by id and capped");
+  assert.match(src, /projectVisible\(caps, r\.project_number\)/, "a hidden record is not named");
 });
