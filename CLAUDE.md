@@ -603,8 +603,13 @@ browser (PMS pages) or from the connector (app permissions).
 - Most add services are a line under the parent project, billed under their
   own number with no folders (`co.subNumber`, for example `.01`). One that
   needs its own set-up is a separate project record tied to the parent with
-  the Related Projects group; the line and that record are not linked yet, so
-  its fee can be on both.
+  the Related Projects group. The line can name that record
+  (`co.linkedProjectId`, "Own record" on the card; `recordChoices`,
+  `setCoRecord`, `linkedRecord` in `addServices.js`): records in the same
+  related group or under the same base number are offered, and the record's
+  own Add Services tab says which line it is (`parentAddServices`). It is a
+  pointer only: no fee moves and no total changes. The card warns when both
+  carry a fee (`feeOnBoth`); a person decides which one keeps it.
 
 ## Term contracts (the list, and pursuits that are for one)
 
