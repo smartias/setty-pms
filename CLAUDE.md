@@ -568,6 +568,10 @@ browser (PMS pages) or from the connector (app permissions).
   by the page's stages (`stageOf`; `billingView.test.mjs` compares the two): a
   declined one is `declined`, in neither fee total and not in `openOnly`, and
   the open possible ones are listed under `additionalServices.possible`.
+  A line with `co.linkedProjectId` carries `ownRecord` (number, name, status of
+  that record, and whether both carry a fee): the handler reads those few
+  records by id and names only the ones the caller may see (`ownRecordIds`).
+  It is a pointer; no total changes.
 - Two more places raise a possible add service, both through
   `flag_possible_add_service` and both only a line under Possible (since
   2026-12-29): `file_meeting_minutes` answers with `possibleAddService`

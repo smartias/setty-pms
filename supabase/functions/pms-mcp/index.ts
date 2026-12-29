@@ -51,7 +51,7 @@ const findRfiDuplicates = findRfiDuplicatesJs as (rfis: any[]) => Record<string,
 const rfiLikelyDuplicates = rfiLikelyDuplicatesJs as (candidate: { number?: string; title?: string; description?: string }, rfis: any[]) => RfiTwin[];
 import { changeSummary, listChanges, readChange, isSettyPrime } from "./constructionChangesView.ts";
 import { closeoutSummary, listCloseout } from "./closeoutView.ts";
-import { billingView } from "./billingView.ts";
+import { billingView, ownRecordIds } from "./billingView.ts";
 import { replyStatus, unansweredBlock, addressesForName, addressesIn, involves, participantOrFilter, nameIlikePatterns, REPLIES_NOTE } from "./emailReplies.ts";
 // Raw-bytes path (1.19.0): signed single-file links behind download_document /
 // upload_document and the /file/<token> routes. Pure; see fileLinks.ts.
@@ -139,6 +139,7 @@ import {
   REVIEW_LEAD_SOURCES, LEAD_TITLE_MAX, LEAD_NOTE_MAX,
   MINUTES_ADD_SERVICE_ASK, COMMENTS_ADD_SERVICE_ASK,
   addDraftFromChat, coFee as addServiceFee, nextNumber as nextAddServiceNumber, DRAFT_FEE_LINES_MAX,
+  recordHasFee as addServiceRecordHasFee,
 } from "./addServices.js";
 // The QA checklist review routine (start_checklist_routine / propose_checklist_items). Pure; see its tests.
 import { planProposals, PROPOSAL_PHASES, PROPOSAL_AUTOMATION, MIN_PROJECTS, MIN_RFIS, MIN_LESSONS, MIN_LESSON_PROJECTS, MIN_FIRM_WIDE, MIN_PREFERENCES, MIN_AGENCIES, PROPOSALS_MAX } from "./qaRoutine.js";
@@ -5702,7 +5703,9 @@ mcp.tool("get_project_billing", {
     "terms captured by the contract review, each billable milestone with its fee, % complete and how much of it " +
     "the PMS invoices cover, the invoices (amount, paid, balance, days since the invoice date, hours billed), and " +
     "Setty's own ADDITIONAL SERVICES with the client (sent / approved / declined / not sent, days waiting, and the " +
-    "POSSIBLE ones flagged but not yet drafted, under additionalServices.possible). Use for 'what " +
+    "POSSIBLE ones flagged but not yet drafted, under additionalServices.possible; an add service tracked on its " +
+    "own project record names it under `ownRecord`, a pointer only, with that record's fee read by calling this " +
+    "tool on it). Use for 'what " +
     "invoices are open', 'is Add Service 3 approved', 'what does the contract say about invoicing', 'how much of " +
     "the CD fee is billed', and as the first call of a billing sheet. Much smaller than get_project. " +
     "THE PMS IS NOT THE ACCOUNTING RECORD: these fields are filled in on some projects and empty or out of date " +
@@ -5723,9 +5726,31 @@ mcp.tool("get_project_billing", {
     const p = await getProjectById(pid);
     if (!p) return asText({ error: `No project matching \"${projectNumber}\"`, nextStep: "search_projects finds projects by number or name." });
     const today = new Date().toISOString().slice(0, 10);
+    // Add services that have their own project record: read those few records
+    // by id (never the whole table) and keep only the ones this caller may see.
+    const ownRecords: Record<string, any> = {};
+    const linkIds = ownRecordIds(p).slice(0, 40);
+    if (linkIds.length) {
+      try {
+        const caps = await resolveCaps();
+        const rows = await sbGet("pms_projects?select=id,project_number,name:project->>name,status:project->>status," +
+          "archived:project->>archived,phases:project->phases,milestones:project->milestones&id=in.(" +
+          linkIds.map((id) => encodeURIComponent(`"${id.replace(/"/g, "")}"`)).join(",") + ")");
+        for (const r of rows ?? []) {
+          if (!caps.isAdmin && !projectVisible(caps, r.project_number)) continue;
+          ownRecords[r.id] = {
+            projectNumber: r.project_number || null, name: r.name || null, status: r.status || null,
+            archived: r.archived === "true", hasOwnFee: addServiceRecordHasFee({ phases: r.phases, milestones: r.milestones }),
+          };
+        }
+      } catch (e) {
+        // The billing answer still goes out; the links then read "not found".
+        console.warn("[billing] own-record lookup failed:", String((e as any)?.message ?? e));
+      }
+    }
     return asText({
       project: p.projectNumber || p.name || projectNumber, asOf: today,
-      ...billingView(p, { openOnly, includeLineItems, scopeChars }, today),
+      ...billingView(p, { openOnly, includeLineItems, scopeChars, ownRecords }, today),
     });
   },
 });
