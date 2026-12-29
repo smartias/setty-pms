@@ -276,6 +276,7 @@ test("the scope review request names the project, the tool, and leaves construct
   const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.ok(html.includes("AS.scopeReviewPrompt(project)"), "the Add Services tab opens it");
   assert.ok(html.includes("claudeAddService(AS.scopeReviewPrompt(project))"), "opened through the helper that copies a long request");
+  assert.ok(html.includes("setReviewSent(true)") && html.includes("this page does not show it until it is refreshed"), "pressing it reminds the person to refresh");
   assert.ok(html.includes("<CostGrowthNotice project={project} onChange={onChange} />"));
 });
 

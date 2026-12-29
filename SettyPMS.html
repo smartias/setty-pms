@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v368-term-contract-expired-status";
+    window.__appVersion = "2026-12-29-pms-v369-scope-review-refresh-reminder";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17471,6 +17471,8 @@ function ChangeOrdersView({ project, onChange, projects, onNavigateToProject }) 
   // Possible add services and the declined mark: addServices.js.
   const AS = window.AddServices;
   const [flagging, setFlagging] = React.useState(false);
+  // After "Scope review: send to Claude": a reminder that the chat's finds need a refresh to show here.
+  const [reviewSent, setReviewSent] = React.useState(false);
   const leadRows = AS ? AS.openLeads(project).map(lead => ({ lead, proj: project })) : [];
   function declineOne(co) {
     const why = window.prompt((co.sentToClient ? "Mark as declined by the client" : "Drop this draft") + ": why? (optional)\n\nIt leaves the pending list, is kept here and can be reopened.", "");
@@ -17694,12 +17696,21 @@ Setty
           {AS && AS.scopeReviewPrompt && (
             <Btn small variant="ghost"
               title="Opens a Claude chat that compares the job as it has gone (requests, redesign, schedule and durations, counts of meetings and submissions, size and cost growth) against what the fee was based on, and puts what it finds under Possible. Refresh this page when the chat is done. Nothing becomes an add service until a person decides."
-              onClick={() => claudeAddService(AS.scopeReviewPrompt(project))}>✨ Scope review: send to Claude</Btn>
+              onClick={() => { claudeAddService(AS.scopeReviewPrompt(project)); setReviewSent(true); }}>✨ Scope review: send to Claude</Btn>
           )}
           {AS && <Btn small variant="ghost" onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>}
           <Btn small onClick={addCO}>+ Add Service</Btn>
         </div>
       </div>
+      {reviewSent && (
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12.5, color: P.textMuted, background: P.surface, border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>
+          <span style={{ flex: 1, minWidth: 240 }}>
+            <strong style={{ color: P.text }}>Scope review opened in Claude.</strong> The chat saves what it finds straight to the project, and this page does not show it until it is refreshed. When the chat says it is done, refresh.
+          </span>
+          <Btn small onClick={() => window.location.reload()} title="Reload the PMS so the possible add services the chat saved show up here">↻ Refresh page</Btn>
+          <Btn small variant="ghost" onClick={() => setReviewSent(false)}>Hide</Btn>
+        </div>
+      )}
       {parentLines.map(({ proj, co }) => (
         <div key={proj.id + co.id} data-parent-add-service style={{ fontSize: 12.5, color: P.textMuted, background: P.surface, border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>
           This record is add service <strong>{co.number}{co.name ? " · " + co.name : ""}</strong> of{" "}
