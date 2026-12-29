@@ -624,6 +624,13 @@ browser (PMS pages) or from the connector (app permissions).
 - The Term Contracts page has the project list's region selector. An entry's
   region is its own `region`, else the regions (`project.team`) of its task
   orders (`termContractRegions`). Edit and New open in the page's `Modal`.
+- Who an entry is with (since 2026-12-29): `settyRole` is "prime" (direct with
+  the agency) or "sub" (under another prime). `client` is always the firm our
+  contract is with: the agency when we are prime, the prime when we are a sub,
+  and then `agency` holds the agency. Rules in `termContractPursuit.js`
+  (`parties`, `withRole`) and, for the connector, `termContractParties`. An
+  entry with no role was saved before this: show its client unlabelled, do not
+  guess.
 - While a term contract is being PURSUED it is an ordinary pipeline record,
   marked `project.termContractPursuit` (a tick box on the Overview tab; the
   user took the button off the pipeline board on 2026-12-29). Rules in `termContractPursuit.js`

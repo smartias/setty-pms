@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v362-add-services-page-own-record";
+    window.__appVersion = "2026-12-29-pms-v363-term-contract-prime-agency";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -76,7 +76,7 @@
   <!-- termContractPursuit.js: a pipeline pursuit that is for a term contract,
        its award status on the Term Contracts page and the move there on award.
        The ?v= must match TERM_CONTRACT_PURSUIT_VERSION in the file. -->
-  <script src="termContractPursuit.js?v=2026-12-29b"></script>
+  <script src="termContractPursuit.js?v=2026-12-29c"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -22398,7 +22398,12 @@ function newTermContract() {
     id: uid(),
     name: "",
     contractNumber: "",
+    // "prime" = Setty contracts with the agency directly (client = the agency).
+    // "sub" = Setty is under another prime (client = that prime, agency = the
+    // agency above it). "" = not set yet. Rules: termContractPursuit.js.
+    settyRole: "",
     client: "",
+    agency: "",
     contractStatus: "Waiting for NTP/Contract",
     startDate: "",
     expirationDate: "",
@@ -22598,16 +22603,36 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             <Field label="Contract Number">
               <input value={form.contractNumber} onChange={e => setF("contractNumber", e.target.value)} style={{ width: "100%" }} placeholder="e.g. TC-2024-001" />
             </Field>
-            <Field label="Client / Agency">
+            <Field label="Setty's Role">
+              <select value={form.settyRole || ""} onChange={e => { const role = e.target.value; setForm(f => window.TermContractPursuit.withRole(f, role)); }} style={{ width: "100%" }}>
+                <option value="">Not set</option>
+                <option value="prime">Prime (direct with the agency)</option>
+                <option value="sub">Sub (under another prime)</option>
+              </select>
+            </Field>
+            <Field label={form.settyRole === "sub" ? "Prime (who we are under)" : form.settyRole === "prime" ? "Agency" : "Client / Agency"}>
               <CompanyTypeahead
+                key={"client-" + (form.settyRole || "")}
                 value={form.client}
                 onChange={val => setF("client", val)}
                 clients={clients || []}
-                filter="client"
-                placeholder="Type to search clients / agencies…"
+                filter={form.settyRole === "sub" ? "all" : "client"}
+                placeholder={form.settyRole === "sub" ? "Type to search firms…" : "Type to search clients / agencies…"}
                 onAddClient={onAddClient}
               />
             </Field>
+            {form.settyRole === "sub" && (
+              <Field label="Agency (the prime's client)">
+                <CompanyTypeahead
+                  value={form.agency || ""}
+                  onChange={val => setF("agency", val)}
+                  clients={clients || []}
+                  filter="client"
+                  placeholder="Type to search agencies…"
+                  onAddClient={onAddClient}
+                />
+              </Field>
+            )}
             <Field label="Contract Status">
               <select value={form.contractStatus} onChange={e => setF("contractStatus", e.target.value)} style={{ width: "100%" }}>
                 {CONTRACT_STATUSES.map(s => <option key={s}>{s}</option>)}
@@ -22643,7 +22668,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             <div style={{ fontSize: 11, color: P.textDim, marginTop: 4 }}>
               {form.client
                 ? "Search picks from " + form.client + "'s contacts in the company directory; + Add POC also adds the person there."
-                : "Pick a Client / Agency above to search its directory contacts, or use + Add POC to type one in."}
+                : "Pick the " + (form.settyRole === "sub" ? "prime" : "agency") + " above to search its directory contacts, or use + Add POC to type one in."}
             </div>
           </Field>
           <Field label="Contract Documents (SharePoint)" style={{ marginBottom: 16 }}>
@@ -22774,7 +22799,9 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
                 </div>
                 <div style={{ fontSize: 12, color: P.textMuted, marginTop: 4 }}>
                   {tcRegions.length > 0 && <span style={{ marginRight: 16 }}>{tcRegions.join(", ")}</span>}
-                  {tc.client && <span style={{ marginRight: 16 }}>{tc.client}</span>}
+                  {window.TermContractPursuit.parties(tc).map(x => (
+                    <span key={x.label} style={{ marginRight: 16 }}>{x.label ? x.label + ": " : ""}{x.name}</span>
+                  ))}
                   {tc.fromProjectId && projects.some(p => p.id === tc.fromProjectId) && (
                     <button onClick={e => { e.stopPropagation(); onNavigateToProject(tc.fromProjectId); }}
                       title="The pipeline record this contract was pursued under (archived): its emails and proposal"
