@@ -293,6 +293,23 @@ own, with no log to answer: start here).
 The automated queue holds 50 suggestions per person: on a large back-fill,
 stop at that point and say how many groups remain.
 
+## Step 7: Possible add services
+
+`save_comment_responses` answers with `possibleAddService`. Where a response
+has Setty doing **design** work that may be outside the contracted scope (the
+reviewer or owner asks for a system, area, study or submission the contract
+does not include, or a change to work the owner already approved), call
+`flag_possible_add_service` with only the project first (do not raise one a
+person dismissed), then once per item with `source: "review-comments"`,
+`ref` = the comment log and comment number, and a note saying what was asked
+and which part of the scope it falls outside. Give a fee only if the record
+supports one.
+
+Do not flag the fix of an error or omission in Setty's own drawings, and do
+not flag a `not-in-scope` response that hands the comment to another firm.
+Name what you flagged in the report: the PM decides whether it is an add
+service.
+
 ## Report in the chat
 
 Lead with which logs you took in and which you skipped and why (a register

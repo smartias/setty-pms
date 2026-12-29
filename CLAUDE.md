@@ -544,7 +544,8 @@ browser (PMS pages) or from the connector (app permissions).
 - "✨ Scope review: send to Claude" on the Add Services tab opens a Claude chat
   with `scopeReviewPrompt(project)`. The chat puts what it finds under
   Possible with the connector's `flag_possible_add_service` (rules in
-  `addReviewLead`: sources `scope`, `cost-estimate`, `email` only; never the
+  `addReviewLead`: sources `scope`, `cost-estimate`, `email`, `minutes`,
+  `review-comments` only; never the
   same title twice, never one a person dismissed; at most
   `REVIEW_LEADS_OPEN_MAX` (15) open per project; signed-in caller with
   `projects.edit`). Called with only a project it lists what is on record,
@@ -563,6 +564,13 @@ browser (PMS pages) or from the connector (app permissions).
   lists what is on record. `get_add_service_template` tells the chat to call
   it (`afterDrafting`). `CO-n` is the PMS's own count; the number on the
   agreement lives in the title ("ASR 3 - ...").
+- Two more places raise a possible add service, both through
+  `flag_possible_add_service` and both only a line under Possible (since
+  2026-12-29): `file_meeting_minutes` answers with `possibleAddService`
+  (`MINUTES_ADD_SERVICE_ASK`, source `minutes`; not after a `site` meeting)
+  and `save_comment_responses` does too (`COMMENTS_ADD_SERVICE_ASK`, source
+  `review-comments`; never for a fix to Setty's own error). The words live in
+  `addServices.js`; the two skills repeat the steps.
 - Add services are a DESIGN matter (the user, 2026-12-28). The contractor's
   change orders are the Construction Changes tab, a different record. Do not
   raise a possible add service from an RFI or submittal review.

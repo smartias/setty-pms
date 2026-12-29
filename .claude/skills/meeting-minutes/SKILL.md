@@ -129,6 +129,27 @@ Read the response and tell the user plainly, in a few lines:
 - that nothing was emailed. Offer the minutes text ready to paste into an
   email to the attendees; sending it is theirs to do.
 
+## 6. Possible add services
+
+When the response carries `possibleAddService`, read the minutes once more
+for a request from the client, owner or architect for **design** work that may
+be outside Setty's contracted scope: an added area or system, a redesign of
+work already approved, meetings, site visits or submissions beyond the
+contract. If there is one:
+
+1. Call `flag_possible_add_service` with only the project, to see what is
+   already on the list (including what a person dismissed). Do not raise one
+   of those again.
+2. Call it once per request with `source: "minutes"`, `ref` = the meeting
+   title and date, and a note saying who asked and what for. If you have not
+   read the contracted scope, say in the note that it was not checked against
+   the scope. Give a fee only if the meeting stated one.
+3. Tell the user what you flagged and that it is a line under Possible on the
+   Add Services page for the PM to decide. It is not an add service yet.
+
+Flag nothing from a contractor's request, an RFI, a submittal or a
+construction change, and nothing when the minutes record no such request.
+
 If the tool returns an error, give the user the error and its `nextStep`.
 Do not try another tool to get around it, and do not tell them it is filed.
 

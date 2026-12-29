@@ -341,3 +341,24 @@ test("the Add Services page filters by project manager", () => {
   const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.ok(html.includes('id="as-pm-filter"'));
 });
+
+test("minutes and design review comments can raise a possible add service; RFIs and submittals still cannot", () => {
+  assert.deepEqual(A.REVIEW_LEAD_SOURCES, ["scope", "cost-estimate", "email", "minutes", "review-comments"]);
+  for (const k of A.REVIEW_LEAD_SOURCES) assert.ok(A.LEAD_SOURCES.some((s) => s.key === k), k + " has a label");
+  let n = 0;
+  const ctx = () => ({ id: "l" + ++n, at: "2026-12-29T15:00:00Z", by: "Dana PM" });
+  const a = A.addReviewLead({}, { title: "Owner asked for a second generator", source: "minutes", ref: "Design meeting 4, 2026-12-28" }, ctx());
+  assert.equal(a.lead.source, "minutes");
+  const b = A.addReviewLead(a.project, { title: "DASNY asks for an energy model", source: "review-comments", ref: "60% DD log, comment 14" }, ctx());
+  assert.equal(b.project.addServiceLeads.length, 2);
+  assert.match(A.addReviewLead({}, { title: "x", source: "rfi" }, ctx()).error, /source must be one of/);
+  assert.match(A.addReviewLead({}, { title: "x", source: "submittal" }, ctx()).error, /source must be one of/);
+  for (const ask of [A.MINUTES_ADD_SERVICE_ASK, A.COMMENTS_ADD_SERVICE_ASK]) {
+    assert.match(ask, /flag_possible_add_service with only the project first/);
+    assert.match(ask, /DESIGN work/);
+  }
+  assert.match(A.MINUTES_ADD_SERVICE_ASK, /source 'minutes'/);
+  assert.match(A.MINUTES_ADD_SERVICE_ASK, /Flag nothing from a contractor's request, an RFI, a submittal or a construction change/);
+  assert.match(A.COMMENTS_ADD_SERVICE_ASK, /source 'review-comments'/);
+  assert.match(A.COMMENTS_ADD_SERVICE_ASK, /error or omission in Setty's own drawings is never an add service/);
+});
