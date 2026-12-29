@@ -569,7 +569,7 @@ browser (PMS pages) or from the connector (app permissions).
   declined one is `declined`, in neither fee total and not in `openOnly`, and
   the open possible ones are listed under `additionalServices.possible`.
   A line with `co.linkedProjectId` carries `ownRecord` (number, name, status of
-  that record, and whether both carry a fee): the handler reads those few
+  that record, and whether its fee is counted nowhere): the handler reads those few
   records by id and names only the ones the caller may see (`ownRecordIds`).
   It is a pointer; no total changes.
 - Two more places raise a possible add service, both through
@@ -612,8 +612,15 @@ browser (PMS pages) or from the connector (app permissions).
   `setCoRecord`, `linkedRecord` in `addServices.js`): records in the same
   related group or under the same base number are offered, and the record's
   own Add Services tab says which line it is (`parentAddServices`). It is a
-  pointer only: no fee moves and no total changes. The card warns when both
-  carry a fee (`feeOnBoth`); a person decides which one keeps it.
+  pointer: no fee moves. Since 2026-12-29 a line with its own record is NOT
+  added to the parent's contract total (`countsInContract`: approved and not
+  linked; the user's choice), because the record carries the fee. Every
+  contract total asks that one rule: `coCountsInContract` in `SettyPMS.html`
+  (the test counts the call sites), `approvedFee` in the connector's billing
+  view (linked ones are summed apart as `approvedOnOwnRecordFee`) and the
+  SETTYfy feed. A new total must use it too. The rule never reads the other
+  record, so a linked line whose record carries NO fee is counted nowhere:
+  the card and the page say so (`linkedFeeNote`, kind `nowhere`).
   The Add Services page shows the same link and warning under the number
   (`ownRecord` in `PendingCOsView`).
 

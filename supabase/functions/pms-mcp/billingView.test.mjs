@@ -232,7 +232,7 @@ test("the stage rule matches the PMS page's stageOf", async () => {
   }
 });
 
-test("an add service with its own project record names it, as a pointer", () => {
+test("an add service with its own project record names it, as a pointer", async () => {
   const P = { changeOrders: [
     { number: "CO-1", name: "Task 2", fee: 0, approved: true, linkedProjectId: "rec2" },
     { number: "CO-2", name: "Trailer", fee: 5000, approved: true, linkedProjectId: "rec3" },
@@ -249,17 +249,24 @@ test("an add service with its own project record names it, as a pointer", () => 
   const v = billingView(P, { ownRecords: own }, TODAY).additionalServices;
   const [a, b, c, d, e] = v.items;
   assert.equal(a.ownRecord.projectNumber, "X.01");
-  assert.equal(a.ownRecord.bothCarryFee, false, "a $0 line cannot double count");
+  assert.equal(a.ownRecord.uncountedLineFee, false, "a $0 line has nothing to lose");
   assert.equal(a.ownRecord.recordCarriesFee, true);
-  assert.equal(b.ownRecord.bothCarryFee, true);
+  assert.equal(b.ownRecord.uncountedLineFee, false, "the record carries the fee");
   assert.equal(b.ownRecord.archived, true);
-  assert.match(b.ownRecord.note, /counted twice/);
-  assert.equal(c.ownRecord.bothCarryFee, false, "a declined line is in no total");
+  assert.match(b.ownRecord.note, /not added to this project's contract total/);
+  assert.equal(c.ownRecord.uncountedLineFee, false, "a declined line is in no total");
   assert.deepEqual(Object.keys(d.ownRecord), ["found", "note"], "a missing or hidden record gives nothing away");
   assert.equal(d.ownRecord.found, false);
   assert.equal(e.ownRecord, undefined);
-  // The link moves no money: totals are the same with and without it.
-  assert.equal(v.approvedFee, billingView(P, {}, TODAY).additionalServices.approvedFee);
+  // A line with its own record is not in this project's approved total.
+  assert.equal(v.approvedFee, 0);
+  assert.equal(v.approvedOnOwnRecordFee, 5000);
+  const none = { rec3: { projectNumber: "X.03", name: "r", status: "Active", archived: false, hasOwnFee: false } };
+  const n = billingView(P, { ownRecords: none }, TODAY).additionalServices.items[1].ownRecord;
+  assert.equal(n.uncountedLineFee, true);
+  assert.match(n.note, /counted NOWHERE/);
+  const AS = await import("./addServices.js");
+  for (const co of P.changeOrders) assert.equal(AS.countsInContract(co), co.approved === true && !co.linkedProjectId);
   // With no lookup at all a linked line still says it is linked.
   assert.equal(billingView(P, {}, TODAY).additionalServices.items[0].ownRecord.found, false);
 });
@@ -267,7 +274,7 @@ test("an add service with its own project record names it, as a pointer", () => 
 test("the own-record fee flags are removed for a caller without fees.view", () => {
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   const pat = new RegExp(src.match(/const FEE_KEY_PATTERN = \/(.+)\/([a-z]*);/)[1], src.match(/const FEE_KEY_PATTERN = \/(.+)\/([a-z]*);/)[2]);
-  for (const k of ["recordCarriesFee", "bothCarryFee"]) assert.ok(pat.test(k), k);
+  for (const k of ["recordCarriesFee", "uncountedLineFee", "approvedOnOwnRecordFee"]) assert.ok(pat.test(k), k);
   assert.match(src, /ownRecordIds\(p\)\.slice\(0, 40\)/, "the lookup is by id and capped");
   assert.match(src, /projectVisible\(caps, r\.project_number\)/, "a hidden record is not named");
 });

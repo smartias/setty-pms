@@ -418,3 +418,29 @@ test("the Add Services page shows the own-record link in all three lists", () =>
   assert.equal(view.split("{ownRecord(co)}").length - 1, 3);
   assert.ok(/const ownRecord = co =>[\s\S]*AS\.linkedRecord\(co, projects\)/.test(view), "look the record up in all projects");
 });
+
+test("an add service with its own record is not in the parent's contract total", () => {
+  assert.equal(A.countsInContract({ approved: true }), true);
+  assert.equal(A.countsInContract({ approved: true, linkedProjectId: "r1" }), false);
+  assert.equal(A.countsInContract({ approved: true, linkedProjectId: "  " }), true);
+  assert.equal(A.countsInContract({ sentToClient: true }), false);
+  assert.equal(A.countsInContract(null), false);
+  const withFee = { id: "r1", found: true, hasOwnFee: true }, noFee = { id: "r1", found: true, hasOwnFee: false };
+  assert.equal(A.linkedFeeNote({ fee: 500 }, withFee), null, "not linked");
+  assert.equal(A.linkedFeeNote({ fee: 0, linkedProjectId: "r1" }, noFee), null, "no fee");
+  assert.equal(A.linkedFeeNote({ fee: 500, linkedProjectId: "r1", declined: { at: "x" } }, noFee), null);
+  assert.equal(A.linkedFeeNote({ fee: 500, linkedProjectId: "r1" }, withFee).kind, "record");
+  assert.equal(A.linkedFeeNote({ fee: 500, linkedProjectId: "r1" }, noFee).kind, "nowhere");
+  assert.equal(A.linkedFeeNote({ fee: 500, linkedProjectId: "r1" }, { id: "r1", found: false }).kind, "nowhere");
+  assert.equal(A.linkedFeeNote({ fee: 500, linkedProjectId: "r1" }, null).kind, "nowhere");
+});
+
+test("every contract total on the page asks coCountsInContract", () => {
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.equal((html.match(/\.filter\(coCountsInContract\)/g) || []).length, 11);
+  // No total left on the old rule (the Add Services tab's own count of linked lines is the one other use).
+  assert.equal(/changeOrders( \|\| \[\])?\)?\.filter\((c => c\.approved|function\(c\)\{ return c\.approved; \})\)/.test(html), false);
+  assert.match(html, /AS\.countsInContract \? AS\.countsInContract\(c\)/);
+  const feed = readFileSync(new URL("./supabase/functions/pms-billing-feed/index.ts", import.meta.url), "utf8");
+  assert.match(feed, /linkedProjectId/);
+});
