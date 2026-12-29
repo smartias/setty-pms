@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v380-card-add-services";
+    window.__appVersion = "2026-12-29-pms-v382-fee-calculator-cost";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -9399,7 +9399,12 @@ function ConstructionCostPanel({ project, onChange }) {
   const btn = { padding: "4px 10px", borderRadius: 4, fontSize: 11, cursor: "pointer", background: "transparent", border: `1px solid ${P.border}`, color: P.textMuted };
   const meta = latest.basis === "log"
     ? CC.costSourceLabel(latest.source) + (latest.deliverable ? ", " + latest.deliverable : "") + ", " + fmtDate(String(latest.at).slice(0, 10))
-    : latest.basis === "fee-calculator" ? "from the Fee Calculator, not yet checked at a deliverable" : "";
+    : latest.basis === "fee-calculator" ? "from the Fee Calculator, not yet checked at a deliverable"
+    : latest.basis === "fee-calculator-sf" ? "from the Fee Calculator, square footage × cost per SF, not yet checked at a deliverable" : "";
+  // The figure the fee was priced on is the history's first line. It is read
+  // from the Fee Calculator, not stored, so it follows a change made there.
+  const priced = CC.feeCalculatorCost ? CC.feeCalculatorCost(project) : null;
+  const historyCount = log.length + (priced ? 1 : 0);
   return (
     <div style={{ border: `1px solid ${due ? P.yellow : P.border}`, background: due ? P.yellowDim : "transparent", borderRadius: 6, padding: "10px 12px", marginBottom: 14 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -9408,7 +9413,7 @@ function ConstructionCostPanel({ project, onChange }) {
           {meta ? <span> ({meta})</span> : null}
         </div>
         {!due && !open && <button style={btn} onClick={() => { setOpen(true); setErr(""); }}>Record a figure</button>}
-        {log.length > 0 && <button style={btn} onClick={() => setShowHistory(v => !v)}>{showHistory ? "Hide history" : "History (" + log.length + ")"}</button>}
+        {historyCount > 0 && <button style={btn} onClick={() => setShowHistory(v => !v)}>{showHistory ? "Hide history" : "History (" + historyCount + ")"}</button>}
         {docFlags.length === 0 && !open && reviewLinks("")}
       </div>
       {(rstate.state === "waiting" || rstate.state === "reviewing") && (
@@ -9570,7 +9575,7 @@ function ConstructionCostPanel({ project, onChange }) {
           )}
         </div>
       )}
-      {showHistory && log.length > 0 && (
+      {showHistory && historyCount > 0 && (
         <table style={{ marginTop: 8, fontSize: 12, width: "100%" }}>
           <thead><tr><th style={{ textAlign: "left" }}>Date</th><th style={{ textAlign: "left" }}>Construction cost</th><th style={{ textAlign: "left" }}>Source</th><th style={{ textAlign: "left" }}>Deliverable</th><th style={{ textAlign: "left" }}>Recorded by</th></tr></thead>
           <tbody>
@@ -9583,6 +9588,15 @@ function ConstructionCostPanel({ project, onChange }) {
                 <td>{e.by || ""}{e.via === "connector" ? " (via Claude)" : ""}</td>
               </tr>
             ))}
+            {priced && (
+              <tr key="fee-calculator" data-fee-calculator-cost>
+                <td>At proposal</td>
+                <td>{fmt(priced.value)}</td>
+                <td>Fee Calculator{priced.basis === "fee-calculator-sf" ? ": " + priced.squareFootage.toLocaleString() + " SF × $" + priced.costPerSF.toLocaleString() + "/SF" : ""}</td>
+                <td></td>
+                <td></td>
+              </tr>
+            )}
           </tbody>
         </table>
       )}
@@ -9590,12 +9604,14 @@ function ConstructionCostPanel({ project, onChange }) {
   );
 }
 
-// The construction cost the fee was priced on: the Fee Calculator's manual
-// figure, which proposal drafting fills from the proposal's budget. Shown for
+// The construction cost the fee was priced on: the Fee Calculator's figure
+// (typed, or square footage x a typed cost per SF), which proposal drafting fills from the proposal's budget. Shown for
 // reference and never edited here; it stays after newer figures are recorded.
 function ProposalCostReference({ project }) {
-  const v = +(project && project.manualConstructionCost);
-  if (!Number.isFinite(v) || v <= 0) return null;
+  const CC = window.ConstructionCost;
+  const priced = CC && CC.feeCalculatorCost ? CC.feeCalculatorCost(project) : null;
+  if (!priced) return null;
+  const v = priced.value;
   return (
     <div style={{ fontSize: 12, color: P.textDim, border: "1px dashed " + P.border, borderRadius: 6, padding: "8px 12px", marginBottom: 10 }}>
       Construction cost in the proposal: <strong style={{ color: P.text }}>{fmt(v)}</strong>
@@ -31278,7 +31294,7 @@ function ProjectCard({ project, onClick }) {
   const totalFee = (project.phases || []).filter(p => p.billable && p.fee > 0).reduce((a, p) => a + p.fee, 0);
   const openActions = openActionItemCount(project);
   // Construction cost, only when one is on record (the history's newest figure,
-  // else the one typed in the Fee Calculator). Never the SF rule of thumb.
+  // else the one entered in the Fee Calculator). Never a built-in average.
   const cardCost = window.ConstructionCost ? window.ConstructionCost.latestConstructionCost(project).value : null;
   const cardAS = cardAddServices(project);
 
