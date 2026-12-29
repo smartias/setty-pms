@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { looksLikeRequest, proposalFolderOut, proposalFolderPointer, PROPOSAL_FOLDER_MAX } from "./proposalFolder.ts";
+import { looksLikeProposal, looksLikeRequest, proposalFolderOut, proposalFolderPointer, PROPOSAL_FOLDER_MAX } from "./proposalFolder.ts";
 
 test("a request is recognised by its file name, a proposal is not", () => {
   for (const n of ["RFP 26-50 Historic Assessment Fire House 3.pdf", "NYCDDC_RFP_Final.pdf", "Request for Proposals.docx", "Mini-Bid 12.pdf", "Scope of Work.pdf"]) assert.ok(looksLikeRequest(n), n);
@@ -36,4 +36,15 @@ test("site photos never push a document off the list", () => {
   const o = proposalFolderOut({ id: "x", driveId: "d" }, kids);
   assert.deepEqual(o.items.slice(0, 2).map((i) => i.itemId), ["d|z", "d|s"]);
   assert.deepEqual([o.items.length, o.photoCount, o.count, o.truncated], [7, 200, 202, true]);
+});
+
+test("our proposal is listed in a folder of many documents, and the rest is announced", () => {
+  const kids = Array.from({ length: 98 }, (_, i) => ({ id: "d" + i, name: "P-0997_" + i + ".pdf", file: {} }));
+  kids.push({ id: "f", name: "Zoning", folder: {} }, { id: "s", name: "UAlbany_Proposal_2026.docx", file: {} }, { id: "r", name: "RFP.pdf", file: {} });
+  const o = proposalFolderOut({ id: "x", driveId: "d" }, kids);
+  assert.deepEqual(o.items.slice(0, 4).map((i) => i.itemId), ["d|r", "d|s", "d|f", "d|d0"]);
+  assert.equal(o.documentsNotListed, 101 - PROPOSAL_FOLDER_MAX);
+  assert.match(o.note, /41 more document\(s\)[^]*folderId/);
+  assert.equal(proposalFolderOut({ id: "x", driveId: "d" }, kids.slice(0, 5)).documentsNotListed, undefined);
+  assert.ok(looksLikeProposal("Fee Letter.pdf") && !looksLikeProposal("Coffee Bar.pdf"));
 });
