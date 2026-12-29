@@ -24,6 +24,19 @@ test("the amount on the line under the title", () => {
   assert.deepEqual(f.tables[0].rates.map(r => r.rate), [225, 180]);
 });
 
+test("rates printed in two columns are one row each", () => {
+  const f = C.findRates(["Rates: hourly basis, as follows:\nPrincipal: $210.00/hr. Project Manager: $191.00/hr.\nSr. Plumbing/FP Engineer:  $180.00/hr. Plumbing/FP Engineer: $155.00/hr.\nCommissioning Agent $ 162.00 Administrative/Clerical $ 93.00"]);
+  assert.deepEqual(f.tables[0].rates.map(r => [r.role, r.rate]), [["Principal", 210], ["Project Manager", 191],
+    ["Sr. Plumbing/FP Engineer", 180], ["Plumbing/FP Engineer", 155], ["Commissioning Agent", 162], ["Administrative/Clerical", 93]]);
+  assert.deepEqual(f.tables[0].unclear, []);
+});
+
+test("a title with an amount left inside it is never offered as a rate", () => {
+  const f = C.findRates(["Hourly Rates\nPrincipal $200.00\nEngineer $150.00\nDesigner $90.00 Zone B $95.00"]);
+  assert.deepEqual(f.tables[0].rates.map(r => r.role), ["Principal", "Engineer"]);
+  assert.match(f.tables[0].unclear[0], /^Designer \$90\.00 Zone B/);
+});
+
 test("two amounts on a line are left for a person", () => {
   const f = C.findRates(["Rate Schedule\nYear 1 Year 2\nPrincipal $200.00 $206.00\nEngineer $150.00 $154.50"]);
   assert.equal(f.tables[0].rates.length, 0);
