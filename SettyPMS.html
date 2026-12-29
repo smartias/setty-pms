@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-28-pms-v354-cost-growth-scope-review";
+    window.__appVersion = "2026-12-29-pms-v355-add-services-pm-filter";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-28e";
+  import * as AddServices from "./addServices.js?v=2026-12-29b";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -23037,7 +23037,13 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
   const todayStr = localDateStr(new Date());
   if (!AS) return <div style={{ padding: "24px 32px", color: P.red, fontSize: 13 }}>The add-services module (addServices.js) did not load. Reload the page.</div>;
 
-  const board = AS.pendingBoard(projects, todayStr);
+  // Filter by project manager, remembered in this browser. A PM who no longer
+  // has anything on the page falls back to everyone.
+  const [pmPick, setPmPick] = React.useState(() => { try { return localStorage.getItem("pmsAddServicesPM") || ""; } catch (e) { return ""; } });
+  const pmList = AS.pmChoices ? AS.pmChoices(projects, todayStr) : [];
+  const pm = pmList.some(c => c.name === pmPick) ? pmPick : "";
+  function pickPm(v) { setPmPick(v); try { v ? localStorage.setItem("pmsAddServicesPM", v) : localStorage.removeItem("pmsAddServicesPM"); } catch (e) {} }
+  const board = AS.pendingBoard(pm && AS.projectsOfPM ? AS.projectsOfPM(projects, pm) : projects, todayStr);
   const t = board.totals;
 
   function markSent(proj, coId) {
@@ -23082,9 +23088,19 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
         <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>Add Services</h2>
         <Btn small onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>
       </div>
-      <div style={{ color: P.textMuted, fontSize: 13, marginBottom: 24 }}>
+      <div style={{ color: P.textMuted, fontSize: 13, marginBottom: 14 }}>
         Additional design services across all active projects, from first noticed to approved: possible, draft, sent, then approved or declined.
       </div>
+      {pmList.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 20, fontSize: 13 }}>
+          <label htmlFor="as-pm-filter" style={{ color: P.textMuted, fontWeight: 600 }}>Project manager</label>
+          <select id="as-pm-filter" value={pm} onChange={e => pickPm(e.target.value)} style={{ minWidth: 220 }}>
+            <option value="">All project managers</option>
+            {pmList.map(c => <option key={c.name} value={c.name}>{c.name} ({c.count} project{c.count === 1 ? "" : "s"})</option>)}
+          </select>
+          {pm && <Btn small variant="ghost" onClick={() => pickPm("")}>Show all</Btn>}
+        </div>
+      )}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 12, marginBottom: 28 }}>
         <KpiBox label="Possible" val={t.possible} color={t.possible > 0 ? P.accentLight : P.textDim} sub="to decide" />

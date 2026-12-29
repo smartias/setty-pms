@@ -553,6 +553,16 @@ browser (PMS pages) or from the connector (app permissions).
   check trips. The connector runs a byte-identical copy of `addServices.js`
   (`addServicesDrift.test.mjs`): `cp addServices.js supabase/functions/pms-mcp/`
   after every change.
+- A Claude chat that drafts an add service logs it with the connector's
+  `log_add_service_draft` (rule `addDraftFromChat`): a DRAFT entry in
+  `changeOrders` with `loggedBy.via = "connector"`, never sent or approved, so
+  no contract total or billing milestone moves. It needs `fees.view` and
+  `projects.edit`, refuses a title already on the project (a declined one may
+  be drafted again), takes the fee only from the caller, and marks the possible
+  add service named in `fromPossible` started. Called with only a project it
+  lists what is on record. `get_add_service_template` tells the chat to call
+  it (`afterDrafting`). `CO-n` is the PMS's own count; the number on the
+  agreement lives in the title ("ASR 3 - ...").
 - Add services are a DESIGN matter (the user, 2026-12-28). The contractor's
   change orders are the Construction Changes tab, a different record. Do not
   raise a possible add service from an RFI or submittal review.
@@ -572,6 +582,9 @@ browser (PMS pages) or from the connector (app permissions).
   is due a decision at once (`dueActions`). My Projects shows them in "Add
   services to act on" (`MyAddServicesCard`) to the project's PM and Deputy
   only, with no fees because everyone opens that page. No email is sent.
+- The Add Services page filters by project manager (`pmChoices`, `pmOf`,
+  `projectsOfPM`): only PMs with something on the page are offered, the pick is
+  kept in the browser (`pmsAddServicesPM`), and the totals follow the filter.
 - The page's "Status" button opens a follow-up to the client's PM contacts
   (`followUpEmail`, mailto like the pipeline's check-in) and stamps
   `co.statusCheckSentAt`: it records that the email was opened, not sent.

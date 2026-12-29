@@ -274,3 +274,70 @@ test("the scope review request names the project, the tool, and leaves construct
   assert.ok(html.includes("AS.scopeReviewPrompt(project)"), "the Add Services tab opens it");
   assert.ok(html.includes("<CostGrowthNotice project={project} onChange={onChange} />"));
 });
+
+// ── A draft logged by the chat that wrote the agreement ─────────────────────
+test("a Claude chat logs a drafted add service as a draft, never sent or approved", () => {
+  let n = 0;
+  const ctx = () => ({ id: "co" + ++n, newId: () => "m" + ++n, today: "2026-12-29", at: "2026-12-29T15:00:00Z", by: "Dana PM" });
+  const base = {
+    changeOrders: [{ id: "a", number: "CO-1", name: "ASR 1 - Early work", fee: 5000, approved: true }],
+    addServiceLeads: [{ id: "l1", title: "Owner added a generator", status: "open" }],
+  };
+  const r = A.addDraftFromChat(base, {
+    name: "ASR 2 - Generator relocation", scope: "Relocate the generator.\nRevise <one-line> & riser.",
+    feeLines: [{ name: "Design", fee: 9000, dueDate: "2027-02-01" }, { name: "CA", fee: 3000, dueDate: "soon" }],
+    subNumber: ".02", notes: "Agreement: ASR 2.docx", fromPossible: "owner added a generator",
+  }, ctx());
+  assert.equal(r.co.number, "CO-2");
+  assert.equal(A.stageOf(r.co), "draft");
+  assert.equal(r.co.sentToClient, false);
+  assert.equal(r.co.approved, false);
+  assert.equal(A.coFee(r.co), 12000);
+  assert.deepEqual(r.co.milestones.map((m) => m.dueDate), ["2027-02-01", ""], "a date that is not a date is dropped");
+  assert.equal(r.co.scope, "<p>Relocate the generator.</p><p>Revise &lt;one-line&gt; &amp; riser.</p>");
+  assert.equal(r.co.subNumber, ".02");
+  assert.equal(r.co.loggedBy.via, "connector");
+  assert.match(r.co.notes, /^Draft logged from a Claude chat by Dana PM on 2026-12-29\. Not sent.*Agreement: ASR 2\.docx$/);
+  // The possible add service it answers is marked started, as "Start add service" does.
+  assert.equal(r.project.addServiceLeads[0].status, "started");
+  assert.equal(r.project.addServiceLeads[0].coId, r.co.id);
+  assert.equal(r.co.leadId, "l1");
+  // No billing milestone, no change to the approved one.
+  assert.equal(r.project.milestones, undefined);
+  assert.deepEqual(r.project.changeOrders[0], base.changeOrders[0]);
+  // The PM is reminded once it has sat unsent.
+  assert.equal(A.dueActions([r.project], "2027-01-05").filter((x) => x.kind === "send").length, 1);
+
+  // Never the same title twice, unless the earlier one was declined.
+  assert.match(A.addDraftFromChat(r.project, { name: "asr 2: generator relocation", fee: 100 }, ctx()).error, /already on the project as CO-2 \(draft\)/);
+  const declined = { changeOrders: [{ ...r.co, declined: { at: "2027-01-01" } }] };
+  assert.ok(A.addDraftFromChat(declined, { name: "ASR 2 - Generator relocation", fee: 100 }, ctx()).co);
+  // A fee is required and comes from the caller: nothing is estimated here.
+  assert.match(A.addDraftFromChat({}, { name: "ASR 1" }, ctx()).error, /Give the fee/);
+  assert.match(A.addDraftFromChat({}, { name: "ASR 1", feeLines: [{ name: "x", fee: 0 }] }, ctx()).error, /fee above zero/);
+  assert.match(A.addDraftFromChat({}, { fee: 100 }, ctx()).error, /name/);
+  assert.equal(A.addDraftFromChat({}, { name: "ASR 1", fee: 2500, subNumber: "01" }, ctx()).co.subNumber, undefined);
+});
+
+test("the Add Services page filters by project manager", () => {
+  const team = (name, role) => ({ teamMembers: [{ name: "Deputy Dan", role: "Deputy Project Manager" }, ...(name ? [{ name, role: role || "Project Manager" }] : [])] });
+  const lead = { id: "l", title: "x", status: "open", at: "2026-12-01T00:00:00Z" };
+  const ps = [
+    { id: "1", ...team("Zoe Park"), addServiceLeads: [lead] },
+    { id: "2", ...team("Al Reyes"), changeOrders: [{ id: "c", number: "CO-1", fee: 100, sentToClient: true, dateSent: "2026-12-01" }] },
+    { id: "3", ...team("Al Reyes"), addServiceLeads: [lead] },
+    { id: "4", teamMembers: [], addServiceLeads: [lead] },
+    { id: "5", ...team("Quiet Quinn") },
+    { id: "6", ...team("Gone Gail"), archived: true, addServiceLeads: [lead] },
+  ];
+  assert.equal(A.pmOf(ps[0]), "Zoe Park", "the PM, not the deputy listed first");
+  assert.equal(A.pmOf({ teamMembers: [{ name: "Deputy Dan", role: "Deputy Project Manager" }] }), "Deputy Dan", "a deputy when there is no PM");
+  assert.deepEqual(A.pmChoices(ps, "2026-12-29"), [{ name: "Al Reyes", count: 2 }, { name: "Zoe Park", count: 1 }, { name: A.NO_PM, count: 1 }],
+    "only PMs with something on the page; archived projects left out");
+  const al = A.pendingBoard(A.projectsOfPM(ps, "Al Reyes"), "2026-12-29");
+  assert.deepEqual([al.totals.possible, al.totals.sent], [1, 1]);
+  assert.equal(A.pendingBoard(A.projectsOfPM(ps, A.NO_PM), "2026-12-29").totals.possible, 1);
+  assert.equal(A.projectsOfPM(ps, "").length, ps.length);
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.ok(html.includes('id="as-pm-filter"'));
+});
