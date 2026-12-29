@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-29e";
+export const ADD_SERVICES_VERSION = "2026-12-29f";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -253,6 +253,37 @@ export function scopeReviewPrompt(project) {
   ].join("\n");
 }
 
+// "Create add service in Claude": the request a Claude chat starts from. Pass
+// { lead } for a possible add service still on the list, or { co } for a draft
+// already on the project. The chat writes the agreement and saves the title,
+// scope summary and fee back with log_add_service_draft; the fee comes from
+// the person, never from the chat.
+export function draftPrompt(project, what) {
+  const pn = (project && (project.projectNumber || project.name)) || "";
+  const lead = what && what.lead;
+  const co = what && what.co;
+  const title = (lead && lead.title) || (co && co.name) || "";
+  const save = co
+    ? "log_add_service_draft with pmsNumber \"" + co.number + "\" (that draft is already on the project: fill it in, do not add a second one)"
+    : "log_add_service_draft with fromPossible set to the title above, exactly as written";
+  return [
+    "Draft an additional services agreement for project " + pn + " with the Setty PMS connector.",
+    "",
+    (co ? "The draft is already in the PMS as " + co.number + ": " : "It is on the project's list of possible add services as: ") + "\"" + title + "\"",
+    "",
+    "1. Call log_add_service_draft with only the project number to read the add services and possible add services on record. " +
+      (co ? "Then call get_project_billing with scopeChars 4000 to read what is written under " + co.number + "." : "The note on that possible add service says who asked, when, and which scope clause it falls outside."),
+    "2. Call get_add_service_template with the project number for Setty's agreement template and the project's details. Read the contract or proposal it refers to and the emails behind the request, so the scope and exclusions are right.",
+    "3. Work out the add-service number for the title (ASR 2, Add Service 3 ...) from the titles on record and the project's emails. The PMS's CO number is only its own count.",
+    "4. Ask me for the fee and how it breaks down, and for anything else the record does not answer. Do not estimate a fee.",
+    "5. Write the agreement and show it to me. Change it until I accept it.",
+    "6. When I accept it, call " + save + ": the title as on the agreement, a short plain-text scope summary, and the fee or fee lines from the agreement.",
+    "7. Tell me what you saved and what I still have to do: send it to the client and mark it sent in the PMS.",
+    "",
+    "This saves a DRAFT only. Do not mark anything sent or approved.",
+  ].join("\n");
+}
+
 // The next "CO-n": one past the highest number in use, so deleting CO-2 of
 // three does not hand out a second CO-3.
 export function nextNumber(cos) {
@@ -312,8 +343,12 @@ export function startFromLead(project, leadId, ctx) {
 //     fromPossible  the title of an open possible add service this draft is
 //                   for; that lead is then marked started
 //   ctx   { id, newId(), today, at, by }
+//     pmsNumber     "CO-n" of a DRAFT already on the project (a person pressed
+//                   "Start add service", or an earlier chat logged it): that
+//                   draft is filled in place, keeping its id and number. A
+//                   sent, approved or declined one is refused.
 // The same name is not logged twice (a declined one may be drafted again).
-// Returns { project, co } or { error, existing }.
+// Returns { project, co, updated? } or { error, existing }.
 export const DRAFT_FEE_LINES_MAX = 12;
 export function addDraftFromChat(project, input, ctx) {
   const inp = input || {};
@@ -321,8 +356,21 @@ export function addDraftFromChat(project, input, ctx) {
   if (!name) return { error: "Give the add service a name, as it is titled in the agreement." };
   if (!ctx || !ctx.id || typeof ctx.newId !== "function") return { error: "No id for the new add service." };
   const cos = list(project && project.changeOrders);
-  const same = cos.find((c) => c && titleKey(c.name) === titleKey(name) && stageOf(c) !== "declined");
-  if (same) return { existing: same, error: "This add service is already on the project as " + same.number + " (" + stageOf(same) + "). Tell the user; edit it in the PMS if the draft changed." };
+  const pmsNumber = str(inp.pmsNumber, 20);
+  let target = null;
+  if (pmsNumber) {
+    target = cos.find((c) => c && String(c.number || "").toLowerCase() === pmsNumber.toLowerCase()) || null;
+    if (!target) return { error: "No add service numbered " + pmsNumber + " is on this project. Read the list first." };
+    if (stageOf(target) !== "draft") return { existing: target, error: target.number + " is " + stageOf(target) + ", not a draft, so it was left as it is. Tell the user to edit it in the PMS." };
+  }
+  const same = cos.find((c) => c && c !== target && titleKey(c.name) === titleKey(name) && stageOf(c) !== "declined");
+  if (same) {
+    return {
+      existing: same,
+      error: "This add service is already on the project as " + same.number + " (" + stageOf(same) + "). " +
+        (stageOf(same) === "draft" ? "To fill in that draft, call again with pmsNumber \"" + same.number + "\"." : "Tell the user; edit it in the PMS if the draft changed."),
+    };
+  }
   const rawLines = list(inp.feeLines);
   if (rawLines.length > DRAFT_FEE_LINES_MAX) return { error: "At most " + DRAFT_FEE_LINES_MAX + " fee lines. Combine the smaller ones." };
   for (const l of rawLines) if (!l || !feeOf(l.fee)) return { error: "Each fee line needs a fee above zero." };
@@ -334,6 +382,23 @@ export function addDraftFromChat(project, input, ctx) {
   if (!fee) return { error: "Give the fee, or the fee lines. An add service with no fee is logged in the PMS by a person." };
   const lead = inp.fromPossible ? openLeads(project).find((l) => titleKey(l.title) === titleKey(inp.fromPossible)) || null : null;
   const scope = str(inp.scope, 6000);
+  if (target) {
+    // Fill the draft in place: same id and number, so its lead and any link
+    // stay attached. Fee lines keep their ids by position.
+    const old = list(target.milestones);
+    const stamp = "Filled in from a Claude chat" + (ctx.by ? " by " + ctx.by : "") + (ctx.today ? " on " + ctx.today : "") + ". Not sent: mark it sent here when it goes to the client.";
+    const co = {
+      ...target,
+      name,
+      ...(scope ? { scope: "<p>" + esc(scope).replace(/\n+/g, "</p><p>") + "</p>" } : {}),
+      fee,
+      milestones: milestones.map((m, i) => (old[i] && old[i].id ? { ...m, id: old[i].id } : m)),
+      notes: [str(target.notes, 4000), stamp, str(inp.notes, 1500)].filter(Boolean).join(" "),
+      ...(/^\.\d{2}$/.test(String(inp.subNumber || "")) ? { subNumber: inp.subNumber } : {}),
+      loggedBy: { at: ctx.at || "", by: ctx.by || "", via: "connector" },
+    };
+    return { co, updated: true, project: { ...project, changeOrders: cos.map((c) => (c === target ? co : c)) } };
+  }
   const co = {
     id: ctx.id,
     number: nextNumber(cos),
