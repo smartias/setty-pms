@@ -625,7 +625,9 @@ browser (PMS pages) or from the connector (app permissions).
   (`fromProjectId`) and archives the pursuit record, which keeps its emails.
   The entry's Points of Contact (`contacts`, edited in the entry's form with
   `POCSection`) start as the pursuit's `projectContacts`, each person once
-  (`contactsFromPursuit`).
+  (`contactsFromPursuit`). The connector's `list_term_contracts` returns them
+  and matches its `query` on a contact's name or email
+  (`termContractShape.ts`, `termContractShape.test.mjs`).
   Nothing moves without that press (the user's choice, 2026-12-28).
 - `pms_meta` is saved whole with no version check: a PMS tab left open from
   before a change to the list can overwrite it on its next save.

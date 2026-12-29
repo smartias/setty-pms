@@ -196,6 +196,7 @@ import {
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
+import { termContractContacts, termContractSearchText } from "./termContractShape.ts";
 import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
@@ -2540,9 +2541,11 @@ mcp.tool("list_term_contracts", {
     "running under the Perkins Eastman master agreement\", \"which term contracts do we have with " +
     "the SCA\", \"which masters have nothing running\", or when someone mentions an on-call or " +
     "task-order job and you need the parent contract. Each entry gives the contract number, client, " +
-    "status, dates, ceiling value where recorded, and the task-order projects linked to it.",
+    "status, dates, ceiling value where recorded, the contract's points of contact (name, title, " +
+    "email, phone as recorded on the Term Contracts page; an empty list means none were entered), " +
+    "and the task-order projects linked to it.",
   inputSchema: z.object({
-    query: z.string().optional().describe("Free text on contract name, client or contract number, e.g. 'Perkins Eastman' or 'EDC'"),
+    query: z.string().optional().describe("Free text on contract name, client, contract number or a contact's name or email, e.g. 'Perkins Eastman' or 'EDC'"),
     includeExpired: z.boolean().optional().describe("Include contracts whose expiration date has passed (default true; they still carry history)"),
   }),
   handler: async ({ query, includeExpired }) => {
@@ -2568,8 +2571,7 @@ mcp.tool("list_term_contracts", {
     const q = String(query || "").toLowerCase().trim();
     const rows = contracts.filter((t: any) => {
       if (q) {
-        const hay = [t?.name, t?.client, t?.contractNumber, t?.description].filter(Boolean).join(" ").toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!termContractSearchText(t).includes(q)) return false;
       }
       if (includeExpired === false) {
         const exp = String(t?.expirationDate || "").slice(0, 10);
@@ -2600,6 +2602,7 @@ mcp.tool("list_term_contracts", {
         ...(exp && exp < today ? { expired: true } : {}),
         ceilingValue: t?.ceilingValue ?? null,
         ...(t?.folderUrl ? { folderUrl: t.folderUrl } : {}),
+        contacts: termContractContacts(t),
         taskOrderCount: kids.length,
         taskOrders: kids.map((k: any) => ({
           name: k.name, projectNumber: k.projectNumber || null, status: k.status,
