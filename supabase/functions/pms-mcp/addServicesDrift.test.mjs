@@ -69,3 +69,11 @@ test("the connector reads an add service's own record in both directions", () =>
   assert.equal((helper.match(/await getProjects\(\)/g) || []).length, 2);
   assert.equal(/getProjectsUnfiltered/.test(helper), false);
 });
+
+test("a declined parent line is not described as an add service in force", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.match(src, /addServiceStageOf\(co\) === "declined" \? \{ note: ADD_SERVICE_OF_DECLINED_NOTE \}/);
+  // Both callers go through the one function that decides whether the top note applies.
+  assert.equal((src.match(/addServiceOfOut\(addServiceOf\)/g) || []).length, 2);
+  assert.equal((src.match(/addServiceOfNote: ADD_SERVICE_OF_NOTE/g) || []).length, 1);
+});
