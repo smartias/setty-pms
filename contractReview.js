@@ -19,7 +19,7 @@
 //                             reading in `review`. Rows made before 2026-12-29
 //                             have only `url`, the OneNote page of that time.
 // Tests: contractReview.test.mjs.
-var CONTRACT_REVIEW_VERSION = "2026-12-29a";
+var CONTRACT_REVIEW_VERSION = "2026-12-29b";
 
 // Words that make a line a job title rather than any other priced line.
 var CR_ROLE = /\b(principal|partner|manager|engineer|designer|draft\w*|cad|bim|revit|agent|authority|reviewer|commissioning|admin\w*|clerical|secretary|director|architect|technician|inspector|specialist|associate|lead|superintendent|estimator|scheduler|planner|intern|coordinator|consultant|analyst|surveyor|expert|executive|officer|operator|supervisor)\b/i;
@@ -45,13 +45,21 @@ function crRow(line) {
   return { role: role, amounts: amounts, marked: /\$|h(ou)?r\b|\.\d\d\b/i.test(m[2]) };
 }
 
+// Rates printed in columns, "Principal: $210.00/hr. Project Manager: $191.00/hr."
+// on one line -> one line each. Only when every part is a job title with its
+// own amount; anything else is left whole.
+function crSplit(line) {
+  var parts = line.replace(/(\$\d[\d,]*(?:\.\d{1,2})?(?:\s*(?:\/|per)\s*h(?:ou)?r\.?)?)\s+(?=[A-Za-z][^$]*\$\d)/gi, "$1\n").split("\n");
+  return parts.length > 1 && parts.every(function (p) { var r = crRow(p); return r && CR_ROLE.test(r.role); }) ? parts : [line];
+}
+
 // A title on one line and its amount alone on the next is one row.
 function crLines(page) {
   var raw = String(page || "").split(/\r?\n/).map(crTidy).filter(Boolean), out = [];
   for (var i = 0; i < raw.length; i++) {
     if (raw[i + 1] && CR_ONLY_AMOUNT.test(raw[i + 1]) && raw[i].length <= 70 && CR_ROLE.test(raw[i]) && !/\d$/.test(raw[i])) {
       out.push(raw[i] + " " + raw[i + 1]); i++;
-    } else out.push(raw[i]);
+    } else out = out.concat(crSplit(raw[i]));
   }
   return out;
 }
@@ -72,7 +80,8 @@ function crPageTables(page, pageNumber) {
           var a = crDistinct(r.amounts);
           // Two different amounts on a line (two years, or pay and billed):
           // which one applies is for a person to say.
-          if (a.length === 1) rates.push({ role: r.role, rate: a[0] });
+          // So is a title with an amount still inside it (columns not split).
+          if (a.length === 1 && !/\$\d/.test(r.role)) rates.push({ role: r.role, rate: a[0] });
           else unclear.push(r.role + ": " + a.map(function (n) { return "$" + n.toFixed(2); }).join(" / "));
         });
         tables.push({ page: pageNumber, pages: [pageNumber], rates: rates, unclear: unclear,

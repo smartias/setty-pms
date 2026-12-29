@@ -737,7 +737,8 @@ browser (PMS pages) or from the connector (app permissions).
   checks them and presses the button (a new unsaved rate list on a term
   contract; `hourlyRates`, plus `contractRateSchedule` once awarded, on a
   project). Never apply them by themselves: a contract often prints pay rates
-  that need its multiplier.
+  that need its multiplier. Rates printed in two columns are split into one row
+  each (`crSplit`); a title with an amount still inside it is never offered.
   People named in the files (`findContacts`: an email address with a name that
   fits it, "Attn:", the signature block; never Setty staff) are offered ticked.
   On a press they go to the project's Directory (or the term contract's
