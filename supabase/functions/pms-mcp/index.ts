@@ -483,12 +483,23 @@ async function addServiceOfRecord(p: any): Promise<any[] | null> {
   const rows = parentAddServices(p, await getProjects()).map(({ proj, co }: any) => ({
     projectNumber: proj.projectNumber || null, name: proj.name || null,
     addService: co.number || null, title: co.name || null, stage: addServiceStageOf(co),
+    // A declined line still points here, but it is not live work on this record.
+    ...(addServiceStageOf(co) === "declined" ? { note: ADD_SERVICE_OF_DECLINED_NOTE } : {}),
   }));
   return rows.length ? rows : null;
 }
 const ADD_SERVICE_OF_NOTE =
   "This record is the add service named here, on that parent project. Its fee belongs on THIS record: the parent's " +
   "line is not added to the parent's contract total.";
+const ADD_SERVICE_OF_DECLINED_NOTE =
+  "Declined on that project, so it is not an add service in force. The line still points at this record; do not " +
+  "read it as fee or scope on this record without checking the line's notes on that project.";
+// The top note speaks only for lines that are not declined; with none, it is left out.
+function addServiceOfOut(rows: any[] | null): Record<string, unknown> {
+  if (!rows) return {};
+  const live = rows.some((r: any) => r.stage !== "declined");
+  return { addServiceOf: rows, ...(live ? { addServiceOfNote: ADD_SERVICE_OF_NOTE + (rows.length > 1 && rows.some((r: any) => r.stage === "declined") ? " This does not cover a row marked declined, which carries its own note." : "") } : {}) };
+}
 async function ownRecordLabels(): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const q of await getProjects()) if (q?.id) out[q.id] = q.projectNumber || q.name || "";
@@ -2912,7 +2923,7 @@ mcp.tool("get_project", {
     const related = await relatedProjectsOf(p);
     if (related) out.relatedProjects = related;
     const addServiceOf = await addServiceOfRecord(p);
-    if (addServiceOf) { out.addServiceOf = addServiceOf; out.addServiceOfNote = ADD_SERVICE_OF_NOTE; }
+    Object.assign(out, addServiceOfOut(addServiceOf));
     out._note = "Structured record only. For a 'what is going on' question this is background, not " +
       "the answer — call project_briefing to get the recent meeting minutes and review comments with it.";
     return asText(out);
@@ -5782,7 +5793,7 @@ mcp.tool("get_project_billing", {
     const addServiceOf = await addServiceOfRecord(p).catch(() => null);
     return asText({
       project: p.projectNumber || p.name || projectNumber, asOf: today,
-      ...(addServiceOf ? { addServiceOf, addServiceOfNote: ADD_SERVICE_OF_NOTE } : {}),
+      ...addServiceOfOut(addServiceOf),
       ...billingView(p, { openOnly, includeLineItems, scopeChars, ownRecords }, today),
     });
   },
