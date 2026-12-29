@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v374-region-contract-folders";
+    window.__appVersion = "2026-12-29-pms-v375-readiness-check";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -85,6 +85,9 @@
        the hourly rates it finds. The ?v= must match CONTRACT_REVIEW_VERSION in
        the file (and ContractExtractor.html). -->
   <script src="contractReview.js?v=2026-12-29a"></script>
+  <!-- readinessCheck.js: the request behind "Run a Readiness check" on the
+       Schedule tab. The ?v= must match READINESS_CHECK_VERSION in the file. -->
+  <script src="readinessCheck.js?v=2026-12-29a"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -10472,6 +10475,13 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
   onCommit={v => { if (v !== m.name) updateMilestone(m.id, "name", v, false, { debounceTeams: true, teamsDelay: 2000 }); }}
   inputProps={{ style: { width: 190, ...(m.type === "billable" ? { color: P.accentLight, fontWeight: 700 } : {}) } }}
 />}
+                  {window.ReadinessCheck && window.ReadinessCheck.offered(m) && (
+                    <div style={{ marginTop: 4 }}>
+                      <Btn small variant="ghost"
+                        title="Opens a Claude chat that compares our design task lists with what is on file for this deliverable and names the few gaps that matter. It only reads: nothing in the PMS changes."
+                        onClick={() => claudeAddService(window.ReadinessCheck.prompt(project, m))}>✨ Run a Readiness check</Btn>
+                    </div>
+                  )}
                 </td>
                 <td>
                   {isComplete ? (
