@@ -9,7 +9,7 @@ test("a request is recognised by its file name, a proposal is not", () => {
 });
 
 test("the listing puts the request first and never cuts it off", () => {
-  const kids = Array.from({ length: PROPOSAL_FOLDER_MAX + 5 }, (_, i) => ({ id: "f" + i, name: "Photo " + i + ".jpg", file: {} }));
+  const kids = Array.from({ length: PROPOSAL_FOLDER_MAX + 5 }, (_, i) => ({ id: "f" + i, name: "Calc " + i + ".pdf", file: {} }));
   kids.push({ id: "r", name: "RFP.pdf", file: {} });
   const o = proposalFolderOut({ id: "x", driveId: "d", name: "2026 — A" }, kids);
   assert.equal(o.folderId, "d|x");
@@ -28,4 +28,12 @@ test("the linked folder passes the same visibility gate as any SharePoint item",
   assert.ok(fn.indexOf("sharePointItemVisible(") > 0 && fn.indexOf("sharePointItemVisible(") < fn.indexOf("listChildren("));
   assert.ok(fn.includes("getProjectById("));
   assert.equal(src.split("...(await proposalFolderFields())").length - 1, 3);
+});
+
+test("site photos never push a document off the list", () => {
+  const kids = Array.from({ length: 200 }, (_, i) => ({ id: "p" + i, name: i + "_iOS.JPG", file: {} }));
+  kids.push({ id: "z", name: "Our Proposal.docx", file: {} }, { id: "s", name: "Photos.jpg", folder: {} });
+  const o = proposalFolderOut({ id: "x", driveId: "d" }, kids);
+  assert.deepEqual(o.items.slice(0, 2).map((i) => i.itemId), ["d|z", "d|s"]);
+  assert.deepEqual([o.items.length, o.photoCount, o.count, o.truncated], [7, 200, 202, true]);
 });
