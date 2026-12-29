@@ -137,6 +137,7 @@ import {
 import {
   addReviewLead, leadsOf, stageOf as addServiceStageOf, costGrowth, costGrowthText,
   REVIEW_LEAD_SOURCES, LEAD_TITLE_MAX, LEAD_NOTE_MAX,
+  MINUTES_ADD_SERVICE_ASK, COMMENTS_ADD_SERVICE_ASK,
   addDraftFromChat, coFee as addServiceFee, nextNumber as nextAddServiceNumber, DRAFT_FEE_LINES_MAX,
 } from "./addServices.js";
 // The QA checklist review routine (start_checklist_routine / propose_checklist_items). Pure; see its tests.
@@ -14598,6 +14599,8 @@ mcp.tool("file_meeting_minutes", {
       ...(followupErrors.length ? { followupErrors } : {}),
       ...(why ? { heldForReview: why, reviewWhere: "Intelligence console, Meeting Items tab." } : {}),
       ...(unownedActions ? { unowned: `${unownedActions} action item(s) have no owner, so nothing tracks them. Ask the user who owns each.` } : {}),
+      // A site visit's items are the contractor's; add services are a design matter.
+      ...(meetingType !== "site" ? { possibleAddService: MINUTES_ADD_SERVICE_ASK } : {}),
       note: "The full minutes are a project note (search_notes / read_note). Nothing was emailed: sending the minutes to attendees is the user's step. " +
         "Open PMS tabs on this project should be refreshed before the next save there.",
     });
@@ -14757,6 +14760,7 @@ mcp.tool("save_comment_responses", {
       project, savedBy: who.email, respondingSet: respondingSet ?? null, saved: drafts.length, drafts,
       ...(failed.length ? { failed } : {}),
       ...(linksDropped.length ? { linksNotSaved: docLinksDroppedNote(linksDropped) } : {}),
+      ...(drafts.length ? { possibleAddService: COMMENTS_ADD_SERVICE_ASK } : {}),
       note: "Drafts only: each row's ai_response shows in the QA Reviews tab as a suggestion the engineer accepts or edits (that click writes the human response with their name). Nothing was returned to the reviewer and no status moved. A row marked humanResponseExists already carries a person's response; the draft sits beside it and does not replace it. For 'comply' rows whose fix is on the newest revision, update_qa_finding to ready_to_backcheck with the evidence.",
     });
   },
@@ -15995,8 +15999,10 @@ mcp.tool("flag_possible_add_service", {
     "Put a POSSIBLE ADD SERVICE on a project's list for a person to decide, or read what is already there. An add " +
     "service is additional DESIGN fee Setty asks its client for, for work outside the contracted scope. Use it at " +
     "the end of a scope review (the user asks whether anything requested is outside the scope), a cost estimate " +
-    "review (the estimate carries systems or areas the scope does not), or when a filed client email asks for " +
-    "design work the scope does not cover. NEVER call it from an RFI or submittal review, or for a contractor's " +
+    "review (the estimate carries systems or areas the scope does not), when a filed client email asks for " +
+    "design work the scope does not cover, after filing meeting minutes in which the client asked for added design " +
+    "work (source 'minutes'), or after drafting responses to design review comments that ask for work beyond the " +
+    "scope (source 'review-comments'). NEVER call it from an RFI or submittal review, or for a contractor's " +
     "change order: construction-phase items are not add services. Call with only projectNumber FIRST to read the " +
     "add services and possible add services on record, including the ones a person dismissed; do not raise one of " +
     "those again. To flag: a short title (what was asked), a note saying who asked, when, which part of the scope " +
@@ -16008,7 +16014,7 @@ mcp.tool("flag_possible_add_service", {
     projectNumber: z.string().describe("Project number OR project name."),
     title: z.string().max(LEAD_TITLE_MAX).optional().describe("What was noticed, in a few words, e.g. 'Owner added a generator after DD'. Omit to read the list."),
     note: z.string().max(LEAD_NOTE_MAX).optional().describe("Who asked, when, why it is outside the contracted scope (name the scope clause or exclusion), and what you read."),
-    source: z.enum(REVIEW_LEAD_SOURCES as [string, ...string[]]).optional().describe("scope = a scope review; cost-estimate = found in a cost estimate review; email = a filed client email. Required to flag."),
+    source: z.enum(REVIEW_LEAD_SOURCES as [string, ...string[]]).optional().describe("scope = a scope review; cost-estimate = found in a cost estimate review; email = a filed client email; minutes = asked for in a meeting whose minutes you filed; review-comments = asked for in a design review comment you answered. Required to flag."),
     ref: z.string().max(200).optional().describe("Where it came from: the email's subject and date, or the document's file name."),
     estFee: z.number().positive().optional().describe("Rough fee in dollars, ONLY when the record supports a figure. Omit otherwise; never guess."),
   }),

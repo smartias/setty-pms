@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-29b";
+export const ADD_SERVICES_VERSION = "2026-12-29c";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -33,6 +33,8 @@ export const LEAD_SOURCES = [
   { key: "email", label: "Email" },
   { key: "cost-estimate", label: "Cost estimate" },
   { key: "scope", label: "Scope review" },
+  { key: "minutes", label: "Meeting minutes" },
+  { key: "review-comments", label: "Review comments" },
   { key: "rule", label: "PMS check" },
 ];
 const SOURCE_KEYS = LEAD_SOURCES.map((s) => s.key);
@@ -123,7 +125,28 @@ export function findLeadByTitle(project, title) {
 // same title twice, and at most REVIEW_LEADS_OPEN_MAX open on one project, so
 // a review cannot bury the list. Returns { project, lead } or { error, existing }.
 export const REVIEW_LEADS_OPEN_MAX = 15;
-export const REVIEW_LEAD_SOURCES = ["scope", "cost-estimate", "email"];
+export const REVIEW_LEAD_SOURCES = ["scope", "cost-estimate", "email", "minutes", "review-comments"];
+// What the connector tells a chat after it files meeting minutes or saves
+// responses to design review comments: where a request for more DESIGN work
+// is first written down. Both end in flag_possible_add_service; neither
+// creates an add service.
+export const MINUTES_ADD_SERVICE_ASK =
+  "Add service check: if these minutes record the client, owner or architect asking Setty for DESIGN work that may be " +
+  "outside the contracted scope (an added area or system, a redesign of work already approved, extra meetings, site " +
+  "visits or submissions beyond the contract), call flag_possible_add_service with only the project first, then once " +
+  "per request with source 'minutes', ref = the meeting title and date, and a note saying who asked and what for. If " +
+  "you have not read the contracted scope (get_project: scopeContent), say in the note that it was not checked " +
+  "against the scope. Tell the user what you flagged: it is a line under Possible for the PM to decide, nothing more. " +
+  "Flag nothing from a contractor's request, an RFI, a submittal or a construction change, and nothing when the " +
+  "minutes record no such request.";
+export const COMMENTS_ADD_SERVICE_ASK =
+  "Add service check: where answering a comment has Setty doing DESIGN work that may be outside the contracted scope " +
+  "(the reviewer or owner asks for a system, area, study or submission the contract does not include, or a change to " +
+  "work the owner already approved), call flag_possible_add_service with only the project first, then once per item " +
+  "with source 'review-comments', ref = the comment log and comment number, and a note saying what was asked and " +
+  "which part of the scope it falls outside. Fixing an error or omission in Setty's own drawings is never an add " +
+  "service: do not flag those. A 'not-in-scope' response that hands the comment to another firm is not one either. " +
+  "Tell the user what you flagged; the PM decides.";
 export function addReviewLead(project, input, ctx) {
   const inp = input || {};
   if (!REVIEW_LEAD_SOURCES.includes(inp.source)) return { error: "source must be one of: " + REVIEW_LEAD_SOURCES.join(", ") + "." };
