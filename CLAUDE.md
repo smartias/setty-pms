@@ -150,6 +150,12 @@ browser (PMS pages) or from the connector (app permissions).
   not the editor: `scopeAsReference` in `ProjectDetail`. "Edit scope /
   proposal tools" opens `ScopeView` until the person leaves the project. It
   must stay read-only. The Fee Calculator already has its own locked view.
+- The Proposal folder (`project.proposalFolderUrl`: the RFP and our proposal) is
+  on the Overview tab while a job is in the pipeline and at the top of the Scope
+  tab after award (`ProposalFolderField`: find or create, or paste a link). The
+  Proposals library names folders by project NAME, so the connector reaches one
+  only through this link: `list_project_documents` returns it as
+  `proposalFolder` (`proposalFolder.ts`), and `get_project` points at it.
 - A project's main agency is `project.owner` (one name). Others on the same job
   go in `project.otherAgencies`, a list of directory names (since 2026-12-29;
   SPARC Hunter College is NYC EDC with CUNY and the DOE). Read it through
