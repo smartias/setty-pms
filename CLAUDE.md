@@ -118,7 +118,7 @@ browser (PMS pages) or from the connector (app permissions).
   three NY libraries plus every enabled region's own libraries.
   Update 2026-12-29: contract folders follow the region too
   (`sp_contracts_drive_id` / `sp_contracts_library_url`, migration
-  20261229100000; `contractSpDrive`). DC and Baltimore have a "Contracts"
+  20261229130000; `contractSpDrive`). DC and Baltimore have a "Contracts"
   library, NY its "Contract Library"; the Admin console finds it by either name
   on every region save, and a region without one uses NY. A term contract's
   region is `termContractRegions`; several or none = NY. Proposals stay on NY.
