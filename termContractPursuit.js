@@ -25,7 +25,7 @@
 // A plain <script src> (not a module): SettyPMS.html loads it. Bump
 // TERM_CONTRACT_PURSUIT_VERSION and the ?v= together.
 // Tests: termContractPursuit.test.mjs.
-var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29c";
+var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29d";
 
 var TCP_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
 var TCP_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];
@@ -131,13 +131,14 @@ function tcpParties(tc) {
 
 // The entry after its role is changed in the form. A name already typed is
 // kept, in the field it now belongs to. A name whose kind was never set stays
-// in `client`; the form's label says what that field now means.
+// in `client`; the form's label says what that field now means. "Not set"
+// moves nothing, so a sub entry keeps both its prime and its agency.
 function tcpWithRole(tc, role) {
   var out = Object.assign({}, tc, { settyRole: role });
   var from = tc.settyRole || "";
   var client = tcpText(tc.client), agency = tcpText(tc.agency);
   if (from === "prime" && role === "sub") { out.client = ""; out.agency = client; }
-  if (from === "sub" && role !== "sub" && agency) { out.client = agency; out.agency = ""; }
+  if (role === "prime" && agency) { out.client = agency; out.agency = ""; }
   return out;
 }
 

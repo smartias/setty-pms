@@ -99,6 +99,10 @@ test("changing the role keeps a typed name in the field it belongs to", () => {
   assert.deepEqual(pick(T.withRole({ settyRole: "prime", client: "City" }, "sub")), ["sub", "", "City"]);
   assert.deepEqual(pick(T.withRole({ settyRole: "sub", client: "Arch", agency: "City" }, "prime")), ["prime", "City", ""]);
   assert.deepEqual(pick(T.withRole({ settyRole: "sub", client: "Arch" }, "prime")), ["prime", "Arch", ""]);
+  const unset = T.withRole({ settyRole: "sub", client: "Arch", agency: "City" }, "");
+  assert.deepEqual(pick(unset), ["", "Arch", "City"]);
+  assert.deepEqual(pick(T.withRole(unset, "sub")), ["sub", "Arch", "City"]);
+  assert.deepEqual(pick(T.withRole(unset, "prime")), ["prime", "City", ""]);
 });
 
 test("the entry falls back to the prime and to a waiting status", () => {
