@@ -270,8 +270,12 @@ test("the scope review request names the project, the tool, and leaves construct
   assert.match(q, /flag_possible_add_service/);
   assert.match(q, /Leave RFIs and submittals out/);
   assert.match(q, /Do not draft or send an add service/);
+  // It looks past added scope items: schedule, counts, size and standards.
+  for (const w of [/THE BASELINE/, /Schedule and duration/, /construction period longer than the scope assumed/, /more submissions, resubmissions, review rounds, meetings, site visits/, /building area, program or construction cost/, /code edition/, /only where the scope or proposal states the figure/, /Never flag the cost of fixing our own error/]) assert.match(q, w);
+  assert.ok(encodeURIComponent(q).length < 14000, "short enough to travel in the link");
   const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
   assert.ok(html.includes("AS.scopeReviewPrompt(project)"), "the Add Services tab opens it");
+  assert.ok(html.includes("claudeAddService(AS.scopeReviewPrompt(project))"), "opened through the helper that copies a long request");
   assert.ok(html.includes("<CostGrowthNotice project={project} onChange={onChange} />"));
 });
 
@@ -526,5 +530,58 @@ test("the Create-in-Claude request names the right save for a possible one and f
     assert.ok(s.length < 3000);
   }
   const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
-  assert.equal((page.match(/AS\.draftPrompt\(/g) || []).length, 2);
+  // One possible one, a draft's card, and several possible ones combined.
+  assert.equal((page.match(/AS\.draftPrompt\(/g) || []).length, 3);
+});
+
+test("several possible add services combine into one draft, by hand or from a chat", () => {
+  const leads = [
+    { id: "a", title: "Sprinkler narrative", note: "Asked 12/10.\nExclusion 4.", estFee: 1000, status: "open" },
+    { id: "b", title: "A2L refrigerant work", note: "", estFee: 2500, status: "open" },
+    { id: "c", title: "Extra meetings", status: "open" },
+    { id: "d", title: "Old one", status: "dismissed" },
+  ];
+  const base = { projectNumber: "P1", changeOrders: [], addServiceLeads: leads };
+  const hctx = { id: "co1", milestoneId: "m1", today: "2026-12-29", at: "2026-12-29T10:00:00Z", by: "pm@x.com" };
+  const r = A.startFromLeads(base, ["a", "b"], hctx);
+  assert.equal(r.error, undefined);
+  assert.equal(r.project.changeOrders.length, 1);
+  assert.equal(r.co.name, "Sprinkler narrative");
+  assert.equal(r.co.fee, 3500);
+  assert.deepEqual(r.co.leadIds, ["a", "b"]);
+  assert.equal(r.co.scope, "<p><strong>Sprinkler narrative</strong></p><p>Asked 12/10.</p><p>Exclusion 4.</p><p><strong>A2L refrigerant work</strong></p>");
+  assert.equal(A.stageOf(r.co), "draft");
+  assert.deepEqual(r.project.addServiceLeads.map((l) => l.status + ":" + (l.coId || "")), ["started:co1", "started:co1", "open:", "dismissed:"]);
+  assert.equal(A.openLeads(r.project).length, 1);
+  assert.equal(A.startFromLeads(base, ["a", "b"], { ...hctx, name: "Combined FP and HVAC" }).co.name, "Combined FP and HVAC");
+  assert.match(A.startFromLeads(base, ["a"], hctx).error, /at least two/);
+  assert.match(A.startFromLeads(base, ["a", "a"], hctx).error, /at least two/);
+  assert.match(A.startFromLeads(base, ["a", "d"], hctx).error, /already handled/);
+  assert.match(A.startFromLeads(base, ["a", "zz"], hctx).error, /no longer on the project/);
+
+  // From a chat: one draft, every named possible one marked started.
+  const cctx = () => { let n = 0; return { id: "co2", newId: () => "m" + (++n), today: "2026-12-29", at: "t", by: "Pat" }; };
+  const c = A.addDraftFromChat(base, { name: "ASR 1 - FP and HVAC revisions", fee: 9000, fromPossible: "Sprinkler narrative", alsoFromPossible: ["a2l refrigerant work", "Sprinkler narrative", "Not on the list"] }, cctx());
+  assert.equal(c.error, undefined);
+  assert.equal(c.project.changeOrders.length, 1);
+  assert.deepEqual(c.co.leadIds, ["a", "b"]);
+  assert.equal(c.co.leadId, "a");
+  assert.deepEqual(c.unmatched, ["Not on the list"]);
+  assert.deepEqual(c.project.addServiceLeads.map((l) => l.status), ["started", "started", "open", "dismissed"]);
+  // One possible one only: as before, no leadIds list.
+  const one = A.addDraftFromChat(base, { name: "ASR 1", fee: 10, fromPossible: "Extra meetings" }, cctx());
+  assert.equal(one.co.leadId, "c");
+  assert.equal(one.co.leadIds, undefined);
+  // Filling an existing draft can take more possible ones in.
+  const f = A.addDraftFromChat(r.project, { pmsNumber: "CO-1", name: "Sprinkler narrative", fee: 5000, alsoFromPossible: ["Extra meetings"] }, cctx());
+  assert.deepEqual(f.co.leadIds, ["a", "b", "c"]);
+  assert.equal(A.openLeads(f.project).length, 0);
+
+  const p = A.draftPrompt({ projectNumber: "P1" }, { leads: leads.slice(0, 3) });
+  assert.match(p, /Draft ONE additional services agreement for project P1/);
+  assert.match(p, /1\. "Sprinkler narrative"\n2\. "A2L refrigerant work"\n3\. "Extra meetings"/);
+  assert.match(p, /alsoFromPossible set to the other 2/);
+  assert.match(p, /Do not estimate one/);
+  assert.match(p, /Do not log each item separately/);
+  assert.match(A.draftPrompt({ projectNumber: "P1" }, { leads: [leads[0]] }), /fromPossible set to the title above/);
 });

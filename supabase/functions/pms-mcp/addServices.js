@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-29f";
+export const ADD_SERVICES_VERSION = "2026-12-29h";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -240,16 +240,23 @@ export function dismissCostGrowth(project, reason, ctx) {
 export function scopeReviewPrompt(project) {
   const pn = (project && (project.projectNumber || project.name)) || "";
   return [
-    "Run an add-service scope review on project " + pn + " with the Setty PMS connector.",
+    "Run an add-service scope review on project " + pn + " with the Setty PMS connector. Look at everything that could justify an added fee, not only added scope items.",
     "",
-    "1. Read the project (get_project): scopeContent is our contracted scope, with its exclusions, phases and deliverables. Read the fee by phase if you can see it.",
-    "2. Call flag_possible_add_service with only the project number to see the add services and possible add services already on record. Do not raise any of those again, including the ones a person dismissed.",
-    "3. Read what has been asked of us in DESIGN since the last deliverable: filed emails (search_emails, summarize_project_emails), meeting minutes, review comments and our responses, and the project notes. Leave RFIs and submittals out: construction-phase work is not part of this review.",
-    "4. List each request or change that is outside the contracted scope: added areas or systems, extra design options or redesign after an approval, extra meetings or site visits beyond the number in the scope, added deliverables or submissions, owner-driven changes, schedule extensions that add effort, and work the scope excludes.",
-    "5. For each one that holds up, call flag_possible_add_service with source \"scope\": a short title, who asked and when, which scope clause it falls outside, and the email or document it came from. Give a rough fee only if the record supports one.",
-    "6. Tell me what you flagged, what you looked at and left out and why, and what you could not read.",
+    "1. THE BASELINE. Read the project (get_project): scopeContent is our contracted scope. Read the proposal or agreement it came from if it is filed (find_document, read_document), and the request read under rfpIntake if there is one. Write down what the fee was based on: the areas, systems and disciplines; the phases and deliverables; the number of submissions, review rounds, meetings and site visits; the design schedule and construction duration it assumed; the construction cost or building area the fee was set on; the exclusions and assumptions. Read the fee by phase if you can see it (get_project_billing).",
+    "2. WHAT IS ON RECORD. Call flag_possible_add_service with only the project number to see the add services and possible add services already on record. Do not raise any of those again, including the ones a person dismissed.",
+    "3. WHAT HAPPENED. Read the filed emails (search_emails, summarize_project_emails), meeting minutes, review comments and our responses (search_review_feedback), project notes, the schedule and milestones (list_milestones), the construction cost history and estimates (get_cost_estimates), and the transmittals or drawing sets issued (find_latest_drawing_sets).",
+    "4. COMPARE, one by one:",
+    "   - Scope: added areas, floors, rooms, systems or disciplines; work the scope excludes; added filings, agencies or permits; added studies, calculations, narratives or cost estimates.",
+    "   - Redesign: changes after an approved deliverable; owner or architect changes of direction; value engineering and redrawing accepted VE items; more design options than the scope gives.",
+    "   - Schedule and duration: a design phase running longer than the schedule the fee assumed; holds, pauses and restarts; a phase split into more packages or bid sets; a construction period longer than the scope assumed; a start pushed far enough that rates have changed. Give the planned and actual dates and the difference in months.",
+    "   - Quantity: more submissions, resubmissions, review rounds, meetings, site visits or presentations than the number in the scope. Count them and say where each count comes from.",
+    "   - Size: growth in building area, program or construction cost since the fee was set. Give both figures and the percentage.",
+    "   - Delivery and standards: a change of delivery method, phasing or early packages; a code edition, agency standard or owner standard that changed after the fee was set; added BIM, coordination or documentation requirements; a consultant we now carry or coordinate that the scope did not include.",
+    "5. For each one that holds up, call flag_possible_add_service with source \"scope\": a short title, who asked and when, the numbers (planned against actual), which scope clause or assumption it falls outside, and the email or document it came from. Give a rough fee only if the record supports one.",
+    "6. Tell me what you flagged, what you looked at and left out and why, what is close to a limit but not past it yet, and what you could not read.",
     "",
-    "Flag only what the record supports. If you are unsure whether something is in scope, tell me and do not flag it. Do not draft or send an add service: a person decides each flag in the PMS.",
+    "Leave RFIs and submittals out as items: an individual RFI or submittal is construction-phase work under the contract, and the contractor's changes are not our add services. A construction period or a number of site visits beyond what our scope assumed is different: that is our fee with our client, so check it.",
+    "Flag only what the record supports. A longer schedule or a higher count is a flag only where the scope or proposal states the figure it was based on; where it states none, tell me and do not flag it. If you are unsure whether something is in scope, tell me and do not flag it. Never flag the cost of fixing our own error. Do not draft or send an add service: a person decides each flag in the PMS.",
   ].join("\n");
 }
 
@@ -260,8 +267,27 @@ export function scopeReviewPrompt(project) {
 // the person, never from the chat.
 export function draftPrompt(project, what) {
   const pn = (project && (project.projectNumber || project.name)) || "";
-  const lead = what && what.lead;
+  const leads = list(what && what.leads);
+  const lead = (what && what.lead) || (leads.length === 1 ? leads[0] : null);
   const co = what && what.co;
+  if (!co && leads.length > 1) {
+    // Several possible add services combined into ONE agreement.
+    return [
+      "Draft ONE additional services agreement for project " + pn + " with the Setty PMS connector. It combines these " + leads.length + " items from the project's list of possible add services:",
+      "",
+      ...leads.map((l, i) => (i + 1) + ". \"" + l.title + "\""),
+      "",
+      "1. Call log_add_service_draft with only the project number to read the add services and possible add services on record. The note on each possible one says who asked, when, and which scope clause it falls outside.",
+      "2. Call get_add_service_template with the project number for Setty's agreement template and the project's details. Read the contract or proposal it refers to and the emails behind each request, so the scope and exclusions are right.",
+      "3. Work out the add-service number for the title (ASR 2, Add Service 3 ...) from the titles on record and the project's emails. The PMS's CO number is only its own count.",
+      "4. Propose one title for the combined agreement. Keep each item as its own scope item, and ask me whether the fee is one figure or a line per item. Ask me for the fee. Do not estimate one.",
+      "5. Write the agreement and show it to me. Change it until I accept it.",
+      "6. When I accept it, call log_add_service_draft ONCE: fromPossible set to the first title above and alsoFromPossible set to the other " + (leads.length - 1) + ", each exactly as written; the title as on the agreement, a short plain-text scope summary, and the fee or fee lines from the agreement.",
+      "7. Tell me what you saved and what I still have to do: send it to the client and mark it sent in the PMS.",
+      "",
+      "This saves ONE draft. Do not log each item separately, and do not mark anything sent or approved.",
+    ].join("\n");
+  }
   const title = (lead && lead.title) || (co && co.name) || "";
   const save = co
     ? "log_add_service_draft with pmsNumber \"" + co.number + "\" (that draft is already on the project: fill it in, do not add a second one)"
@@ -333,6 +359,48 @@ export function startFromLead(project, leadId, ctx) {
   };
 }
 
+// "Start one add service" from SEVERAL possible ones a person ticked: one
+// DRAFT whose scope lists each item (title, then its note) and whose fee is
+// the sum of their rough fees. Every one of them is marked started and points
+// at the draft. ctx as startFromLead, plus optional ctx.name for the title.
+export const COMBINE_LEADS_MAX = 10;
+export function startFromLeads(project, leadIds, ctx) {
+  const ids = [...new Set(list(leadIds))];
+  if (ids.length < 2) return { error: "Tick at least two to combine." };
+  if (ids.length > COMBINE_LEADS_MAX) return { error: "At most " + COMBINE_LEADS_MAX + " in one add service." };
+  const all = leadsOf(project);
+  const picked = ids.map((id) => all.find((l) => l.id === id));
+  if (picked.some((l) => !l)) return { error: "One of those entries is no longer on the project." };
+  if (picked.some((l) => (l.status || "open") !== "open")) return { error: "One of those entries was already handled." };
+  if (!ctx || !ctx.id || !ctx.milestoneId) return { error: "No id for the new add service." };
+  const cos = list(project.changeOrders);
+  const fee = picked.reduce((a, l) => a + feeOf(l.estFee), 0);
+  const co = {
+    id: ctx.id,
+    number: nextNumber(cos),
+    name: str(ctx.name, LEAD_TITLE_MAX) || picked[0].title,
+    scope: picked.map((l) => "<p><strong>" + esc(l.title) + "</strong></p>" + (l.note ? "<p>" + esc(l.note).replace(/\n+/g, "</p><p>") + "</p>" : "")).join(""),
+    fee,
+    milestones: [{ id: ctx.milestoneId, name: "", fee, dueDate: ctx.today || "" }],
+    sentToClient: false,
+    approved: false,
+    date: ctx.today || "",
+    notes: "Combines " + picked.length + " possible add services: " + picked.map((l) => l.title).join("; ") + ".",
+    links: [],
+    leadId: picked[0].id,
+    leadIds: picked.map((l) => l.id),
+  };
+  return {
+    co,
+    project: {
+      ...project,
+      changeOrders: [...cos, co],
+      addServiceLeads: all.map((l) =>
+        ids.includes(l.id) ? { ...l, status: "started", coId: co.id, closed: { at: ctx.at || "", by: ctx.by || "", reason: "" } } : l),
+    },
+  };
+}
+
 // ── A draft logged by the Claude chat that wrote the add service ────────────
 // The connector's log_add_service_draft: when a chat drafts an add service
 // agreement it records it here as a DRAFT, so the Add Services page hears
@@ -343,6 +411,10 @@ export function startFromLead(project, leadId, ctx) {
 //     fromPossible  the title of an open possible add service this draft is
 //                   for; that lead is then marked started
 //   ctx   { id, newId(), today, at, by }
+//     alsoFromPossible  titles of MORE open possible add services the same
+//                   draft covers (several combined into one agreement); each
+//                   is marked started too. A title that matches none is
+//                   returned in `unmatched`, and nothing else is refused.
 //     pmsNumber     "CO-n" of a DRAFT already on the project (a person pressed
 //                   "Start add service", or an earlier chat logged it): that
 //                   draft is filled in place, keeping its id and number. A
@@ -381,6 +453,19 @@ export function addDraftFromChat(project, input, ctx) {
   const fee = milestones.reduce((a, m) => a + m.fee, 0);
   if (!fee) return { error: "Give the fee, or the fee lines. An add service with no fee is logged in the PMS by a person." };
   const lead = inp.fromPossible ? openLeads(project).find((l) => titleKey(l.title) === titleKey(inp.fromPossible)) || null : null;
+  const also = list(inp.alsoFromPossible).slice(0, COMBINE_LEADS_MAX);
+  const covered = lead ? [lead] : [];
+  const unmatched = [];
+  for (const title of also) {
+    const l = openLeads(project).find((x) => titleKey(x.title) === titleKey(title));
+    if (!l) unmatched.push(String(title));
+    else if (!covered.includes(l)) covered.push(l);
+  }
+  // Every possible add service this draft covers is marked started and points at it.
+  const markLeads = (coId) => (covered.length ? {
+    addServiceLeads: leadsOf(project).map((l) =>
+      covered.includes(l) ? { ...l, status: "started", coId, closed: { at: ctx.at || "", by: ctx.by || "", reason: "" } } : l),
+  } : {});
   const scope = str(inp.scope, 6000);
   if (target) {
     // Fill the draft in place: same id and number, so its lead and any link
@@ -397,7 +482,8 @@ export function addDraftFromChat(project, input, ctx) {
       ...(/^\.\d{2}$/.test(String(inp.subNumber || "")) ? { subNumber: inp.subNumber } : {}),
       loggedBy: { at: ctx.at || "", by: ctx.by || "", via: "connector" },
     };
-    return { co, updated: true, project: { ...project, changeOrders: cos.map((c) => (c === target ? co : c)) } };
+    if (covered.length) co.leadIds = [...new Set([...list(target.leadIds), ...(target.leadId ? [target.leadId] : []), ...covered.map((l) => l.id)])];
+    return { co, updated: true, unmatched, project: { ...project, changeOrders: cos.map((c) => (c === target ? co : c)), ...markLeads(co.id) } };
   }
   const co = {
     id: ctx.id,
@@ -412,20 +498,11 @@ export function addDraftFromChat(project, input, ctx) {
     notes: ("Draft logged from a Claude chat" + (ctx.by ? " by " + ctx.by : "") + (ctx.today ? " on " + ctx.today : "") + ". Not sent: mark it sent here when it goes to the client. " + str(inp.notes, 1500)).trim(),
     links: [],
     ...(/^\.\d{2}$/.test(String(inp.subNumber || "")) ? { subNumber: inp.subNumber } : {}),
-    ...(lead ? { leadId: lead.id } : {}),
+    ...(covered.length ? { leadId: covered[0].id } : {}),
+    ...(covered.length > 1 ? { leadIds: covered.map((l) => l.id) } : {}),
     loggedBy: { at: ctx.at || "", by: ctx.by || "", via: "connector" },
   };
-  return {
-    co,
-    project: {
-      ...project,
-      changeOrders: [...cos, co],
-      ...(lead ? {
-        addServiceLeads: leadsOf(project).map((l) =>
-          l.id === lead.id ? { ...l, status: "started", coId: co.id, closed: { at: ctx.at || "", by: ctx.by || "", reason: "" } } : l),
-      } : {}),
-    },
-  };
+  return { co, unmatched, project: { ...project, changeOrders: [...cos, co], ...markLeads(co.id) } };
 }
 
 // What an add service is worth: its milestones when it has them, else its fee.

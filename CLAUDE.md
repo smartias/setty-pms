@@ -542,7 +542,15 @@ browser (PMS pages) or from the connector (app permissions).
   not-to-exceed fees on awarded projects only. The user confirmed the
   10% on 2026-12-29: do not change it without asking.
 - "✨ Scope review: send to Claude" on the Add Services tab opens a Claude chat
-  with `scopeReviewPrompt(project)`. The chat puts what it finds under
+  with `scopeReviewPrompt(project)`. Since 2026-12-29 the request covers
+  more than added scope items (the user: "as much as possible including
+  durations, schedule, other factors that would warrant an add fee"): it
+  first writes down what the fee was based on, then compares scope,
+  redesign, schedule and duration, counts (submissions, meetings, site
+  visits), size and cost growth, and delivery or standards changes. A longer
+  schedule or a higher count is flagged only where the scope states the
+  figure it was based on. A single RFI or submittal is still never an item;
+  a construction period or site-visit count beyond the scope's is. The chat puts what it finds under
   Possible with the connector's `flag_possible_add_service` (rules in
   `addReviewLead`: sources `scope`, `cost-estimate`, `email`, `minutes`,
   `review-comments` only; never the
@@ -569,7 +577,14 @@ browser (PMS pages) or from the connector (app permissions).
   Claude" on a draft's card open the chat with `draftPrompt` (lead: saves
   with `fromPossible`; draft: saves with `pmsNumber`). The chat asks the
   person for the fee and never estimates one. The page shows what was saved
-  after a refresh. `CO-n` is the PMS's own count; the number on the
+  after a refresh.
+- Several possible add services become ONE (since 2026-12-29): a person ticks
+  two or more on the SAME project (`AddServiceLeadRows`, none ticked to
+  start; at most `COMBINE_LEADS_MAX`, 10) and presses "✨ Create one add
+  service in Claude" (`draftPrompt` with `leads`; the chat saves once with
+  `fromPossible` + `alsoFromPossible`) or "Start one add service"
+  (`startFromLeads`). Every ticked one is marked started and points at the
+  one draft, which carries `leadIds`. Nothing combines without the ticks. `CO-n` is the PMS's own count; the number on the
   agreement lives in the title ("ASR 3 - ...").
 - The connector's `get_project_billing` (`billingView.ts`) reports add services
   by the page's stages (`stageOf`; `billingView.test.mjs` compares the two): a

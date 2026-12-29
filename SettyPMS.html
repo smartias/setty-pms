@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v366-create-add-service-in-claude";
+    window.__appVersion = "2026-12-29-pms-v367-combine-possible-add-services";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-29f";
+  import * as AddServices from "./addServices.js?v=2026-12-29h";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -17689,8 +17689,8 @@ Setty
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
           {AS && AS.scopeReviewPrompt && (
             <Btn small variant="ghost"
-              title="Opens a Claude chat that compares what the client has asked for in design against the contract scope and puts what it finds under Possible. Nothing becomes an add service until a person decides."
-              onClick={() => window.open("https://claude.ai/new?q=" + encodeURIComponent(AS.scopeReviewPrompt(project)), "_blank", "noopener")}>✨ Scope review: send to Claude</Btn>
+              title="Opens a Claude chat that compares the job as it has gone (requests, redesign, schedule and durations, counts of meetings and submissions, size and cost growth) against what the fee was based on, and puts what it finds under Possible. Refresh this page when the chat is done. Nothing becomes an add service until a person decides."
+              onClick={() => claudeAddService(AS.scopeReviewPrompt(project))}>✨ Scope review: send to Claude</Btn>
           )}
           {AS && <Btn small variant="ghost" onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>}
           <Btn small onClick={addCO}>+ Add Service</Btn>
@@ -23159,10 +23159,50 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
     if (why === null) return;
     onUpdateProject(AS.dismissLead(proj, lead.id, why, asCtx()));
   }
+  // Combining: tick two or more possible ones ON THE SAME PROJECT to make one
+  // add service of them. Ticking a row on another project starts over there.
+  const [pick, setPick] = React.useState({ projId: "", ids: [] });
+  const perProject = {};
+  rows.forEach(({ proj }) => { perProject[proj.id] = (perProject[proj.id] || 0) + 1; });
+  const canCombine = !!AS.startFromLeads && rows.some(({ proj }) => perProject[proj.id] > 1);
+  const picked = rows.filter(({ lead, proj }) => proj.id === pick.projId && pick.ids.includes(lead.id));
+  function toggle(proj, lead) {
+    setPick(prev => {
+      if (prev.projId !== proj.id) return { projId: proj.id, ids: [lead.id] };
+      const ids = prev.ids.includes(lead.id) ? prev.ids.filter(x => x !== lead.id) : [...prev.ids, lead.id];
+      return { projId: proj.id, ids };
+    });
+  }
+  function combineByHand() {
+    const proj = picked[0].proj;
+    const name = window.prompt("One draft add service will be made from these " + picked.length + ":\n\n" + picked.map(r => "• " + r.lead.title).join("\n") + "\n\nTitle for the combined add service:", picked[0].lead.title);
+    if (name === null) return;
+    const r = AS.startFromLeads(proj, picked.map(x => x.lead.id), { ...asCtx(), name });
+    if (r.error) { window.alert(r.error); return; }
+    setPick({ projId: "", ids: [] });
+    onUpdateProject(r.project);
+  }
   return (
+    <React.Fragment>
+    {canCombine && (
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, color: P.textMuted, marginBottom: 8 }}>
+        {picked.length < 2 ? (
+          <span>To make ONE add service from several of these, tick them{showProject ? " (same project)" : ""}.{picked.length === 1 ? " 1 ticked: tick at least one more." : ""}</span>
+        ) : (
+          <React.Fragment>
+            <span style={{ color: P.text, fontWeight: 600 }}>{picked.length} ticked{showProject ? " on " + (picked[0].proj.projectNumber || picked[0].proj.name) : ""}:</span>
+            <Btn small onClick={() => claudeAddService(AS.draftPrompt(picked[0].proj, { leads: picked.map(x => x.lead) }))}
+              title="Opens a Claude chat that writes ONE agreement covering the ticked items, then saves it here as one draft. Nothing is sent.">✨ Create one add service in Claude</Btn>
+            <Btn small variant="ghost" onClick={combineByHand} title="Make one draft add service from the ticked items, to fill in by hand. Nothing is sent.">Start one add service</Btn>
+            <Btn small variant="ghost" onClick={() => setPick({ projId: "", ids: [] })}>Clear</Btn>
+          </React.Fragment>
+        )}
+      </div>
+    )}
     <table style={{ marginBottom: 28 }}>
       <thead>
         <tr>
+          {canCombine && <th scope="col" style={{ width: 28 }}><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Combine</span></th>}
           {showProject && <th scope="col">Project</th>}
           <th scope="col">What was noticed</th><th scope="col">From</th><th scope="col">Rough fee</th><th scope="col">Flagged</th>
           <th scope="col"><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Actions</span></th>
@@ -23171,6 +23211,14 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
       <tbody>
         {rows.map(({ lead, proj }) => (
           <tr key={lead.id}>
+            {canCombine && (
+              <td>
+                {perProject[proj.id] > 1 && (
+                  <input type="checkbox" aria-label={"Combine: " + lead.title}
+                    checked={pick.projId === proj.id && pick.ids.includes(lead.id)} onChange={() => toggle(proj, lead)} />
+                )}
+              </td>
+            )}
             {showProject && (
               <td>
                 <button onClick={() => onNavigateToProject(proj.id)}
@@ -23200,6 +23248,7 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
         ))}
       </tbody>
     </table>
+    </React.Fragment>
   );
 }
 

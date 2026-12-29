@@ -16166,7 +16166,8 @@ mcp.tool("log_add_service_draft", {
     "To LOG: after the user has accepted the draft, pass the title exactly as on the agreement (e.g. 'ASR 3 - " +
     "Generator relocation'), a short plain-text scope summary, and the fee as one figure or as fee lines that add " +
     "up to the agreement's total. Use only figures from the agreement you drafted; never estimate one here. If " +
-    "the draft answers a possible add service already on the list, give its title in fromPossible. If the list " +
+    "the draft answers a possible add service already on the list, give its title in fromPossible. If " +
+    "ONE agreement covers several possible add services, log it ONCE and give the others in alsoFromPossible. If the list " +
     "already holds this add service as a DRAFT (a person started it in the PMS), pass its pmsNumber and that " +
     "draft is filled in place; one that is sent, approved or declined is never changed here. This logs a " +
     "DRAFT only: it is never marked sent or approved, changes no contract total and creates no billing " +
@@ -16186,9 +16187,10 @@ mcp.tool("log_add_service_draft", {
     subNumber: z.string().regex(/^\.\d{2}$/).optional().describe("Billing suffix when the user gives one, e.g. '.03'. Omit otherwise."),
     notes: z.string().max(1500).optional().describe("Who asked for it, the file name of the drafted agreement, anything the PM needs."),
     fromPossible: z.string().max(LEAD_TITLE_MAX).optional().describe("Title of the open possible add service this draft is for, exactly as listed. It is then marked started."),
+    alsoFromPossible: z.array(z.string().max(LEAD_TITLE_MAX)).max(10).optional().describe("Titles of MORE open possible add services this one draft covers, when several are combined into one agreement. Each is marked started."),
     pmsNumber: z.string().regex(/^CO-\d+$/i).optional().describe("pmsNumber of a DRAFT already on the list (e.g. 'CO-2') to fill in place. Omit to add a new draft."),
   }),
-  handler: async ({ projectNumber, name, scope, fee, feeLines, subNumber, notes, fromPossible, pmsNumber }) => {
+  handler: async ({ projectNumber, name, scope, fee, feeLines, subNumber, notes, fromPossible, alsoFromPossible, pmsNumber }) => {
     const c = currentCaller();
     if (c.kind !== "user" || !c.email) {
       return asText({ error: "Add services need a signed-in Setty user behind them.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
@@ -16228,7 +16230,7 @@ mcp.tool("log_add_service_draft", {
     try {
       await updateProjectRecord(pid, (proj) => {
         const now = new Date();
-        out = addDraftFromChat(proj, { name, scope, fee, feeLines, subNumber, notes, fromPossible, pmsNumber }, {
+        out = addDraftFromChat(proj, { name, scope, fee, feeLines, subNumber, notes, fromPossible, alsoFromPossible, pmsNumber }, {
           id: crypto.randomUUID().slice(0, 8), newId: () => crypto.randomUUID().slice(0, 8),
           today: now.toISOString().slice(0, 10), at: now.toISOString(), by: c.name || c.email!,
         });
@@ -16244,6 +16246,7 @@ mcp.tool("log_add_service_draft", {
       project, logged: true, ...(out.updated ? { filledInExistingDraft: true } : {}),
       pmsNumber: out.co.number, title: out.co.name, fee: addServiceFee(out.co), stage: "draft", loggedBy: c.email,
       ...(fromPossible && !out.co.leadId ? { warning: `No open possible add service is titled "${fromPossible}", so none was marked started.` } : {}),
+      ...(out.unmatched?.length ? { notMarkedStarted: out.unmatched, notMarkedStartedNote: "No open possible add service has these titles, so they were not marked started. Tell the user." } : {}),
       ...view(out.project),
       note: "Logged as a DRAFT on the project's Add Services tab and the Add Services page. It is not sent and not approved, and no contract total changed. Tell the user: when the agreement goes to the client, mark it sent in the PMS; the PM is reminded if a draft sits unsent for 5 days. Anyone with this project open in the PMS should refresh the tab before editing.",
     });
