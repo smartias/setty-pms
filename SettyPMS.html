@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v383-scope-fix-locked-cost";
+    window.__appVersion = "2026-12-29-pms-v384-fast-typing";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -1572,56 +1572,33 @@ const LOCAL_SNAPSHOT_KEY = "setty_pms_local_snapshot_v1";
 // the _savedAt of the dismissed snapshot so the same orphan never nags twice.
 const SNAPSHOT_RECOVERY_DISMISSED_KEY = "setty_pms_snapshot_recovery_dismissed_v1";
 
-// Snapshot is stored pako-compressed (same library as email bodies — JSON
-// deflates ~8-12x) because the raw JSON outgrew the ~5MB localStorage quota.
-// "PZ1|" prefixes the compressed format; loadLocalSnapshot still reads old
-// plain-JSON snapshots for backward compatibility.
-//
-// opts.pending (default true): whether this snapshot may contain edits that
-// have NOT yet reached a successful cloud save. The post-load hydration write
-// passes { pending: false } — that snapshot mirrors the cloud, so the
-// recovery banner must never fire on it. Every edit-time write (and the
-// beforeunload belt-and-braces write) defaults to pending: true.
-function saveLocalSnapshot(state, opts) {
+// What the browser keeps is ONLY the records with edits the cloud does not
+// have yet, for the recovery banner's download. It used to be every project;
+// by 2026-12-29 that was over 20 MB, never fit the ~5 MB localStorage allows,
+// and froze the page for seconds on every change while it failed.
+// Stored pako-compressed ("PZ1|" prefix; loadLocalSnapshot still reads older
+// full copies). _changedOnly marks a copy that is not the whole portfolio, so
+// it is never shown as if it were.
+function unsavedSnapshotState(state, last) {
+  const l = last || {};
+  const proj = l.projects || new Map(), cl = l.clients || new Map();
+  const json = p => {
+    let j = _projectJsonCache.get(p);
+    if (j === undefined) { j = JSON.stringify(p); _projectJsonCache.set(p, j); }
+    return j;
+  };
+  return {
+    projects: (state.projects || []).filter(p => p && p.id && proj.get(p.id) !== json(p)),
+    clients: (state.clients || []).filter(c => c && c.id && cl.get(c.id) !== JSON.stringify(c)),
+    staff: state.staff || [],
+    termContracts: state.termContracts || [],
+  };
+}
+function saveLocalSnapshot(unsaved) {
   try {
-    const payload = {
-      projects: state.projects || [],
-      termContracts: state.termContracts || [],
-      staff: state.staff || [],
-      clients: state.clients || [],
-      _savedAt: new Date().toISOString(),
-      _pendingSave: !opts || opts.pending !== false,
-    };
-    const json = JSON.stringify(payload);
+    const json = JSON.stringify({ ...unsaved, _changedOnly: true, _pendingSave: true, _savedAt: new Date().toISOString() });
     const compressed = compressHtml(json); // generic string deflate, despite the name
-    if (compressed) {
-      try {
-        localStorage.setItem(LOCAL_SNAPSHOT_KEY, "PZ1|" + compressed);
-        return;
-      } catch (quotaErr) {
-        // Still over quota — retry without filed-email bodies, the heaviest
-        // field. Cloud data in Supabase keeps the full copies; the local
-        // snapshot is only a fallback.
-        const slim = {
-          ...payload,
-          projects: payload.projects.map(p =>
-            (p && p.emails && p.emails.length)
-              ? { ...p, emails: p.emails.map(em => ({ ...em, bodyHtmlCompressed: undefined, bodyText: undefined })) }
-              : p
-          ),
-          _slim: true,
-        };
-        const slimCompressed = compressHtml(JSON.stringify(slim));
-        if (slimCompressed) {
-          localStorage.setItem(LOCAL_SNAPSHOT_KEY, "PZ1|" + slimCompressed);
-          console.warn("Local snapshot saved without email bodies (quota) — full data remains in Supabase.");
-          return;
-        }
-        throw quotaErr;
-      }
-    }
-    // pako unavailable — fall back to plain JSON (original behavior).
-    localStorage.setItem(LOCAL_SNAPSHOT_KEY, json);
+    localStorage.setItem(LOCAL_SNAPSHOT_KEY, compressed ? "PZ1|" + compressed : json);
   } catch (e) {
     console.warn("Local snapshot save failed:", e.message);
   }
@@ -7750,10 +7727,13 @@ function printFeeProposal(project) {
 // Babel's _objectWithoutProperties/_excluded helper, which collides across this
 // file's two <script type=text/babel> blocks. Plain destructuring (below) does
 // not. See [[babel-multiblock-excluded-trap]].
-function CommitInput({ value, onCommit, inputProps }) {
+// onlyIfChanged: leaving the box without a change commits nothing.
+function CommitInput({ value, onCommit, inputProps, onlyIfChanged }) {
   const canonical = value == null ? "" : String(value);
   const [draft, setDraft] = useState(canonical);
   const [editing, setEditing] = useState(false);
+  // Escape blurs the box, and the blur must not commit what was typed.
+  const revertRef = React.useRef(false);
   // Re-sync to the committed value when it changes from the outside (reset
   // buttons, lock/unlock, recalcs) — but never yank text out from under a typer.
   useEffect(() => { if (!editing) setDraft(canonical); }, [canonical, editing]);
@@ -7763,10 +7743,10 @@ function CommitInput({ value, onCommit, inputProps }) {
       value={draft}
       onFocus={() => setEditing(true)}
       onChange={e => setDraft(e.target.value)}
-      onBlur={() => { setEditing(false); onCommit(draft); }}
+      onBlur={() => { setEditing(false); if (revertRef.current) { revertRef.current = false; return; } if (!onlyIfChanged || draft !== canonical) onCommit(draft); }}
       onKeyDown={e => {
         if (e.key === "Enter") { e.target.blur(); }
-        else if (e.key === "Escape") { setDraft(canonical); setEditing(false); e.target.blur(); }
+        else if (e.key === "Escape") { revertRef.current = true; setDraft(canonical); setEditing(false); e.target.blur(); }
       }}
     />
   );
@@ -18678,8 +18658,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
           </select>
         </Field>
         <Field label="Contract Number">
-          <input value={project.contractNumber || ""} onChange={e => setField("contractNumber", e.target.value)}
-            placeholder="e.g. C-2024-0042" style={{ width: "100%" }} />
+          <CommitInput onlyIfChanged value={project.contractNumber || ""} onCommit={v => setField("contractNumber", v)} inputProps={{ placeholder: "e.g. C-2024-0042", style: { width: "100%" } }} />
         </Field>
         <Field label="Contract Date">
           <input type="date" value={project.contractDate || ""} onChange={e => setField("contractDate", e.target.value)} style={{ width: "100%" }} />
@@ -18703,8 +18682,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
           )}
         </Field>
         <Field label="Prime's Project Number">
-          <input value={project.primeProjectNumber || ""} onChange={e => setField("primeProjectNumber", e.target.value)}
-            placeholder="Prime's internal project #" style={{ width: "100%" }} />
+          <CommitInput onlyIfChanged value={project.primeProjectNumber || ""} onCommit={v => setField("primeProjectNumber", v)} inputProps={{ placeholder: "Prime's internal project #", style: { width: "100%" } }} />
         </Field>
         <Field label="Contract Documents (SharePoint)" style={{ gridColumn: "1 / -1" }}>
           <SharePointContractFolderField project={project} onUpdate={setField} onEagerSave={onEagerSave} />
@@ -18733,7 +18711,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
             )}
           </Field>
           <Field label="Task Order Number">
-            <input value={project.taskOrderNumber || ""} onChange={e => setField("taskOrderNumber", e.target.value)} style={{ width: "100%" }} placeholder="e.g. TO-001" />
+            <CommitInput onlyIfChanged value={project.taskOrderNumber || ""} onCommit={v => setField("taskOrderNumber", v)} inputProps={{ style: { width: "100%" }, placeholder: "e.g. TO-001" }} />
           </Field>
         </>)}
       </div>
@@ -18852,9 +18830,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
 
       <SectionTitle>Contract Notes / History</SectionTitle>
       <Field label="">
-        <textarea value={project.contractNotes || ""} onChange={e => setField("contractNotes", e.target.value)}
-          rows={6} style={{ width: "100%", resize: "vertical" }}
-          placeholder="Add notes about contract status, revisions, key dates…" />
+        <CommitTextarea value={project.contractNotes || ""} onCommit={v => { if (v !== (project.contractNotes || "")) setField("contractNotes", v); }} textareaProps={{ rows: 6, style: { width: "100%", resize: "vertical" }, placeholder: "Add notes about contract status, revisions, key dates…" }} />
       </Field>
     </div>
   );
@@ -28723,10 +28699,10 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
               {numberMsg && <div style={{ fontSize: 11, marginTop: 4, color: P.yellow }}>{numberMsg}</div>}
             </Field>
             <Field label="Project Address">
-              <input value={project.projectAddress || ""} onChange={e => updateField("projectAddress", e.target.value)} style={{ width: "100%" }} placeholder="Street address" />
+              <CommitInput onlyIfChanged value={project.projectAddress || ""} onCommit={v => updateField("projectAddress", v)} inputProps={{ style: { width: "100%" }, placeholder: "Street address" }} />
             </Field>
-            <Field label="City"><input value={project.projectCity || ""} onChange={e => updateField("projectCity", e.target.value)} style={{ width: "100%" }} /></Field>
-            <Field label="State"><input value={project.projectState || ""} onChange={e => updateField("projectState", e.target.value)} style={{ width: "100%" }} placeholder="e.g. VA" /></Field>
+            <Field label="City"><CommitInput onlyIfChanged value={project.projectCity || ""} onCommit={v => updateField("projectCity", v)} inputProps={{ style: { width: "100%" } }} /></Field>
+            <Field label="State"><CommitInput onlyIfChanged value={project.projectState || ""} onCommit={v => updateField("projectState", v)} inputProps={{ style: { width: "100%" }, placeholder: "e.g. VA" }} /></Field>
 
             <OverviewSection title="Contracting chain" hint={isPipeline(project) ? "Owner → Prime → Client → Setty. The Client is whoever hires Setty; usually the Prime." : "Owner → Prime → (possible intermediate sub) → Setty"} />
             <Field label="Owner / Agency">
@@ -28750,7 +28726,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 onAddClient={onAddClient}
               />
             </Field>
-            <Field label="Prime's Project Number"><input value={project.primeProjectNumber || ""} onChange={e => updateField("primeProjectNumber", e.target.value)} style={{ width: "100%" }} placeholder="Prime's internal project #" /></Field>
+            <Field label="Prime's Project Number"><CommitInput onlyIfChanged value={project.primeProjectNumber || ""} onCommit={v => updateField("primeProjectNumber", v)} inputProps={{ style: { width: "100%" }, placeholder: "Prime's internal project #" }} /></Field>
             {isPipeline(project) && (
             <Field label="Client (who hires Setty)">
               <CompanyTypeahead
@@ -28804,7 +28780,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             )}
 
             <OverviewSection title={isPipeline(project) ? "Proposal & fee" : "Contract & fee"} />
-            <Field label="RFP / RFQ"><input value={project.rfpReference || ""} onChange={e => updateField("rfpReference", e.target.value)} style={{ width: "100%" }} placeholder="Name and number of the request this proposal answers" /></Field>
+            <Field label="RFP / RFQ"><CommitInput onlyIfChanged value={project.rfpReference || ""} onCommit={v => updateField("rfpReference", v)} inputProps={{ style: { width: "100%" }, placeholder: "Name and number of the request this proposal answers" }} /></Field>
             <Field label="RFP / RFQ Date"><input type="date" value={project.rfpDate || ""} onChange={e => updateField("rfpDate", e.target.value)} style={{ width: "100%" }} /></Field>
             <div style={{ gridColumn: "1 / -1", display: "grid", gridTemplateColumns: isPipeline(project) ? "1fr 1fr" : "1fr 1fr 1fr", columnGap: 16, rowGap: 4 }}>
             {isPipeline(project) ? (<>
@@ -44136,7 +44112,7 @@ function App() {
         // or just-completed migration with empty data).
         const hasRemoteData = !!(s.projects?.length || s.termContracts?.length || s.staff?.length || s.clients?.length);
         const localSnap = loadLocalSnapshot();
-        const shouldUseLocal = !hasRemoteData && localSnap && (localSnap.projects?.length || localSnap.termContracts?.length || localSnap.staff?.length || localSnap.clients?.length);
+        const shouldUseLocal = !hasRemoteData && localSnap && !localSnap._changedOnly && (localSnap.projects?.length || localSnap.termContracts?.length || localSnap.staff?.length || localSnap.clients?.length);
         const source = shouldUseLocal ? localSnap : s;
 
         // UX wave 2 — snapshot recovery: if the local snapshot (a) was written
@@ -44186,7 +44162,7 @@ function App() {
           setMigrationState({ phase: "error", message: e.message });
         } catch (e2) {
           const localSnap = loadLocalSnapshot();
-          if (localSnap) {
+          if (localSnap && !localSnap._changedOnly) {
             setProjects(localSnap.projects || []);
             setTermContracts(localSnap.termContracts || []);
             setStaff(localSnap.staff || []);
@@ -44250,6 +44226,26 @@ function App() {
   }, [appStatus]);
 
 
+  // ── Browser copy of unsaved edits (saveLocalSnapshot) ──
+  // Written only when it can matter: a cloud save failed, or the page is being
+  // hidden or closed with edits the cloud does not have. Never on a change.
+  const snapshotSeqRef = React.useRef(-1);
+  function writeSnapshot(force) {
+    if (!isLoaded.current || v2LoadFailedRef.current || !currentStateRef.current) return;
+    if (changeSeqRef.current <= savedSeqRef.current) return; // nothing unsaved
+    if (!force && snapshotSeqRef.current === changeSeqRef.current) return;
+    snapshotSeqRef.current = changeSeqRef.current;
+    saveLocalSnapshot(unsavedSnapshotState(currentStateRef.current, lastSavedRef.current));
+  }
+  useEffect(() => {
+    // writeSnapshot reads refs only, so the first render's copy stays right.
+    const onHide = () => { if (document.visibilityState === "hidden") writeSnapshot(); };
+    const onPageHide = () => writeSnapshot();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
+    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onPageHide); };
+  }, []);
+
   // ── Debounced auto-save (V2) — fires 2s after last change ──
   // Only writes rows that actually changed since the last successful save,
   // determined by performSaveV2 via JSON.stringify diff against lastSavedRef.
@@ -44267,7 +44263,10 @@ function App() {
     const isHydration = !hydratedRef.current;
     hydratedRef.current = true;
     if (!isHydration) changeSeqRef.current += 1;
-    saveLocalSnapshot({ projects, termContracts, staff, clients }, { pending: !isHydration });
+    // No browser copy here: this runs on every change, so on every letter
+    // typed into a field that updates the project. See writeSnapshot. The copy
+    // left by an earlier visit was read at load (orphanSnapshotRef): clear it.
+    if (isHydration) { try { localStorage.removeItem(LOCAL_SNAPSHOT_KEY); } catch (lsErr) {} }
     if (pendingSave.current) clearTimeout(pendingSave.current); // bug 3 fix: use ref
     // Phase 5 slice 5 belt-and-braces: inline mutations that bypass
     // updateProject (setClients / setStaff / setTermContracts handlers) still
@@ -44293,7 +44292,7 @@ function App() {
       // Belt-and-braces: synchronously snapshot the freshest state so the
       // recovery banner can offer these edits on next load if the user
       // closes anyway. saveLocalSnapshot is synchronous localStorage work.
-      try { saveLocalSnapshot(currentStateRef.current); } catch (snapErr) {}
+      try { writeSnapshot(); } catch (snapErr) {}
       e.preventDefault();
       e.returnValue = ""; // required by Chromium to show the native prompt
     };
@@ -44402,6 +44401,8 @@ function App() {
       setTimeout(() => setAppStatus(s => s === "saved" ? "idle" : s), 3000);
     } catch(e) {
       console.error("Save failed:", e);
+      // These edits are only in this tab now: keep a copy in the browser.
+      try { writeSnapshot(true); } catch (snapErr) {}
       // Phase 5: distinguish network errors from logic errors. Network errors
       // get silent retry; logic errors surface immediately.
       //
@@ -44813,7 +44814,6 @@ async function updateProjectAndFlush(updated) {
   // Update React state so UI reflects the change immediately
   const merged = projects.map(p => p.id === updated.id ? updated : p);
   setProjects(merged);
-  saveLocalSnapshot({ projects: merged, termContracts, staff, clients });
   // Single-row write (no diff sweep) — fastest path
   await eagerSaveProjectV2(updated, versionsRef.current, lastSavedRef);
 }

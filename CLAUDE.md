@@ -48,6 +48,16 @@ browser (PMS pages) or from the connector (app permissions).
    things on every PR, plus a CRLF/LF check
    (`.github/scripts/check-source.mjs`); a red run means do not merge.
 
+## Typing speed in `SettyPMS.html`
+
+- Any change to a project runs the auto-save effect and re-renders the page, so
+  nothing heavy may run there. Until 2026-12-29 it packed every project (over
+  20 MB) into localStorage on each change: about 4 s per letter typed, and the
+  copy never fit. `writeSnapshot` now keeps only UNSAVED records, when a save
+  fails or the page is hidden or closed (`localSnapshot.test.mjs`).
+- A text box on a record uses `CommitInput` / `CommitTextarea` (commits when the
+  box is left), never `onChange` straight into `updateField` / `setField`.
+
 ## Email greetings (all pages)
 
 - Build every "Hi …," from `greetingFirstName(name)` in `greetingName.js`
