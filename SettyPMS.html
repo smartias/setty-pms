@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v374-readiness-check";
+    window.__appVersion = "2026-12-29-pms-v375-readiness-check";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -105,7 +105,7 @@
   <!-- projectSpDrive(project, regions, fallback): which SharePoint library a
        project's folder lives in (its region's own site, or NY). See
        resolveSpIdsFor below and spRegionDrive.test.mjs. -->
-  <script src="spRegionDrive.js"></script>
+  <script src="spRegionDrive.js?v=2026-12-29a"></script>
   <!-- qaBackgroundGaps(results, coverage): which other disciplines' drawings
        (architectural, structural, life safety...) a QA review could not check
        against, read from its checklist notes. The QA Reviews tab shows them
@@ -3905,14 +3905,15 @@ async function resolveSpIds() {
 //   3. else NY.
 // Everything that works inside a PROJECT folder asks resolveSpIdsFor(project).
 // resolveSpIds() above stays the NY library for what is shared firm-wide:
-// Proposals, Contracts, templates, OneNote.
+// Proposals, templates, OneNote. Contract folders: resolveContractLibrary().
+const SP_NY_CONTRACTS_URL = "https://setty.sharepoint.com/sites/NYCProjects/Contract%20Library";
 const SP_NY_LIBRARY_URL = "https://setty.sharepoint.com/sites/NYCProjects/Project%20Document%20Library";
 const SP_REGIONS_TTL_MS = 5 * 60 * 1000;
 let _spRegionsCache = null; // { at, promise }
 function loadSpRegions() {
   const c = _spRegionsCache;
   if (c && Date.now() - c.at < SP_REGIONS_TTL_MS) return c.promise;
-  const promise = sbFetchV2("GET", "/rest/v1/pms_regions?select=team,enabled,sp_drive_id,sp_library_url")
+  const promise = sbFetchV2("GET", "/rest/v1/pms_regions?select=*") // *: a column added by a migration is simply missing until it has run
     .then(rows => {
       // Signed out, the table reads as EMPTY rather than failing (RLS). The NY
       // row always exists, so an empty list means "not readable": treat it as a
@@ -3924,6 +3925,33 @@ function loadSpRegions() {
   // A failed read is not cached: the next call tries again.
   promise.catch(() => { if (_spRegionsCache && _spRegionsCache.promise === promise) _spRegionsCache = null; });
   return promise;
+}
+// { driveId, libraryUrl, team } for a new contract folder (contractSpDrive).
+async function resolveContractLibrary(team) {
+  let regions = null;
+  try { regions = await loadSpRegions(); }
+  catch (e) { console.warn("[sp-region] region settings not read:", e?.message || e); }
+  return contractSpDrive(team, regions, { driveId: SP_CONTRACTS_DRIVE_ID, libraryUrl: SP_NY_CONTRACTS_URL });
+}
+// "Contracts on the BaltimoreProjects SharePoint site", from a library address.
+function spLibraryLabel(url) {
+  const m = String(url || "").match(/\/sites\/([^/]+)\/([^/?#]+)/);
+  return m ? { library: decodeURIComponent(m[2]), site: decodeURIComponent(m[1]) } : null;
+}
+// The line under an empty Contract Folder box: where the button will put it.
+function ContractFolderHint({ team, folderName }) {
+  const [at, setAt] = React.useState(null);
+  React.useEffect(() => {
+    let live = true;
+    setAt(null);
+    resolveContractLibrary(team).then(l => { if (live) setAt(spLibraryLabel(l.libraryUrl)); }, () => {});
+    return () => { live = false; };
+  }, [team]);
+  return (
+    <div style={{ fontSize: 11, color: P.textDim, marginTop: 3 }}>
+      Creates a folder {at && <>in the <em>{at.library}</em> library on the {at.site} SharePoint site </>}named <strong>{folderName}</strong>
+    </div>
+  );
 }
 // { siteId, driveId, libraryUrl, team, reason } for one project. siteId is set
 // only for the NY library (the one site whose id the page knows); no project
@@ -4112,14 +4140,12 @@ async function fetchTransmittalStatusMap(daysBack = 365) {
   }
 }
 
-// Creates a folder in the Contract Library for a Term Contract, named
+// Creates a folder in the contract library of its region (`team`; NY when the
+// region has none or none is known) for a Term Contract, named
 // "<Client>_<ContractName>". Falls back to just the name if no client set.
 // Lives in the same library as project contracts so all signed contracts
 // (term + project-level) are findable in one place.
-async function createTermContractFolderInSp(termContract) {
-  if (!SP_CONTRACTS_DRIVE_ID) {
-    throw new Error("Contract Library drive ID is not configured. Open SettyPMS.html and set SP_CONTRACTS_DRIVE_ID — see the comment above the constant for instructions.");
-  }
+async function createTermContractFolderInSp(termContract, team) {
   const client = (termContract.client || "").trim();
   const name   = (termContract.name || "").trim();
   if (!name) throw new Error("Add a contract name first.");
@@ -4127,7 +4153,8 @@ async function createTermContractFolderInSp(termContract) {
   if (client) parts.push(client);
   parts.push(name);
   const folderName = parts.join("_").replace(/[\\/:*?"<>|]/g, "-").trim();
-  const result = await graphFetch("POST", `/drives/${SP_CONTRACTS_DRIVE_ID}/root/children`, {
+  const { driveId } = await resolveContractLibrary(team);
+  const result = await graphFetch("POST", `/drives/${driveId}/root/children`, {
     name: folderName,
     folder: {},
     "@microsoft.graph.conflictBehavior": "rename",
@@ -4136,15 +4163,12 @@ async function createTermContractFolderInSp(termContract) {
   return result.webUrl;
 }
 
-// Creates a folder in the Contract Library named "Prime_Client_ProjectName".
+// Creates a folder in the project's region's contract library (NY when it has
+// none) named "Prime_Client_ProjectName".
 // Used to file signed contracts and contract documentation. Independent of
 // the Project Document Library so contract docs stay separate from working
-// design files. Requires SP_CONTRACTS_DRIVE_ID to be populated; see the
-// constant above for one-time setup instructions.
+// design files.
 async function createContractFolder(project) {
-  if (!SP_CONTRACTS_DRIVE_ID) {
-    throw new Error("Contract Library drive ID is not configured. Open SettyPMS.html and set SP_CONTRACTS_DRIVE_ID — see the comment above the constant for instructions.");
-  }
   const prime  = (project.prime || "").trim();
   const client = (project.clientName || "").trim();
   const name   = (project.name || "").trim();
@@ -4161,7 +4185,8 @@ async function createContractFolder(project) {
   // Conflict-behavior: rename. If a folder with the same name exists, SharePoint
   // appends a numeric suffix rather than failing — same pattern as the project
   // library. Caller can detect duplicates by comparing returned webUrl.
-  const result = await graphFetch("POST", `/drives/${SP_CONTRACTS_DRIVE_ID}/root/children`, {
+  const { driveId } = await resolveContractLibrary(project.team);
+  const result = await graphFetch("POST", `/drives/${driveId}/root/children`, {
     name: folderName,
     folder: {},
     "@microsoft.graph.conflictBehavior": "rename",
@@ -23183,7 +23208,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             </Field>
           )}
           <Field label="Contract Documents (SharePoint)" style={{ marginBottom: 16 }}>
-            <TermContractFolderField termContract={form} onUpdate={setF} />
+            <TermContractFolderField termContract={form} team={(rs => rs.length === 1 ? rs[0] : "")(termContractRegions(form, projects.filter(p => p.isTaskOrder && p.taskOrderTermContractId === form.id && !p.archived)))} onUpdate={setF} />
           </Field>
           <Field label="Contract Notes / History">
             <textarea value={form.notes} onChange={e => setF("notes", e.target.value)} rows={4} style={{ width: "100%", resize: "vertical" }} placeholder="Key dates, amendments, notes…" />
@@ -39217,10 +39242,7 @@ function SharePointContractFolderField({ project, onUpdate, onEagerSave }) {
         </div>
       )}
       {!hasFolder && (
-        <div style={{ fontSize: 11, color: P.textDim, marginTop: 3 }}>
-          Creates a folder in <em>Contract Library</em> on the NYC Projects SharePoint site
-          named <strong>{previewName}</strong>
-        </div>
+        <ContractFolderHint team={project.team} folderName={previewName} />
       )}
     </div>
   );
@@ -39229,7 +39251,8 @@ function SharePointContractFolderField({ project, onUpdate, onEagerSave }) {
 // Term-contract version — same UX shape as the project contract folder field
 // but writes folderUrl into the local form state via setF (the parent commits
 // on Save Term Contract). Note the orphan-folder caveat in the helper text.
-function TermContractFolderField({ termContract, onUpdate }) {
+// team = its region; a contract with several regions, or none, uses NY.
+function TermContractFolderField({ termContract, team, onUpdate }) {
   const [status, setStatus] = React.useState("idle");
   const [msg, setMsg] = React.useState("");
   const url = termContract.folderUrl || "";
@@ -39244,7 +39267,7 @@ function TermContractFolderField({ termContract, onUpdate }) {
     setStatus("creating");
     setMsg("");
     try {
-      const folderUrl = await createTermContractFolderInSp(termContract);
+      const folderUrl = await createTermContractFolderInSp(termContract, team);
       onUpdate("folderUrl", folderUrl);
       setStatus("done");
       setMsg("✓ Folder created. Click Save Term Contract to keep the link.");
@@ -39295,10 +39318,7 @@ function TermContractFolderField({ termContract, onUpdate }) {
         </div>
       )}
       {!hasFolder && (
-        <div style={{ fontSize: 11, color: P.textDim, marginTop: 3 }}>
-          Creates a folder in <em>Contract Library</em> on the NYC Projects SharePoint site
-          named <strong>{previewName}</strong>
-        </div>
+        <ContractFolderHint team={team} folderName={previewName} />
       )}
     </div>
   );
