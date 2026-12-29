@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v359-term-contract-move-contacts";
+    window.__appVersion = "2026-12-29-pms-v360-add-contact-directory-note";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -39939,6 +39939,16 @@ function AddContactModal({ companyName, clients, onUpdateClient, onSelect, onClo
   const [phone, setPhone] = React.useState("");
   const company = findCompanyByName(clients, companyName);
   const contacts = company ? (company.contacts || []) : [];
+  // The person goes into the company directory only when the firm named here
+  // is in it. Say which will happen, so nobody takes a contact saved on this
+  // record alone for one that every project can find.
+  const toDirectory = !!(company && onUpdateClient);
+  const cName = String(companyName || "").trim();
+  const directoryNote = toDirectory
+    ? "Also saved to the company directory under " + company.name + "."
+    : cName
+      ? "\u26A0 \u201C" + cName + "\u201D is not in the company directory, so this person is saved on this record only. Add the company to the directory first to keep them there too."
+      : "\u26A0 No company is chosen, so this person is saved on this record only, not in the company directory. Pick the company first to keep them there too.";
   function save() {
     if (!name.trim()) return;
     const ct = newContact({ name: name.trim(), title: title.trim(), email: email.trim(), phone: phone.trim() });
@@ -39971,6 +39981,12 @@ function AddContactModal({ companyName, clients, onUpdateClient, onSelect, onClo
           <Field label="Phone">
             <input value={phone} onChange={e => setPhone(e.target.value)} placeholder="(212) 555-0100" style={{ width: "100%" }} />
           </Field>
+        </div>
+        <div data-contact-directory-note={toDirectory ? "saved" : "record-only"} role={toDirectory ? undefined : "note"}
+          style={toDirectory
+            ? { fontSize: 11, color: P.textDim, marginTop: 4 }
+            : { fontSize: 12, color: P.yellow, border: "1px solid " + P.yellow, borderRadius: 8, padding: "8px 10px", marginTop: 4 }}>
+          {directoryNote}
         </div>
         <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
           <Btn onClick={save} disabled={!name.trim()}>Add &amp; Select</Btn>
