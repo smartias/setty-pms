@@ -497,6 +497,11 @@ browser (PMS pages) or from the connector (app permissions).
   2026-12-29). Do not add a status or a tick box: the user expects nobody to
   keep a checklist. A chat compares the tasks with what is on file and names
   the few gaps, as "nothing found on file", never "not done".
+  "Run a Readiness check" on the Schedule tab (each open milestone row) opens
+  that chat: the request is `readinessCheck.js` (`readinessCheck.test.mjs`;
+  bump `READINESS_CHECK_VERSION` and the `?v=` in `SettyPMS.html` together).
+  It stores nothing. The phase is read from the milestone's NAME, never its
+  phase code: PMs rename phases and keep the code ("100% CD" sits on DD).
 - `projectThread.openItemsLog` is the project's Open Items & Design
   Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
   WORKBOOK named like one, read with the same reader as `read_document`. On
