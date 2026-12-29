@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v370-term-contracts-by-agency";
+    window.__appVersion = "2026-12-29-pms-v371-term-contract-rates";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -77,6 +77,10 @@
        its award status on the Term Contracts page and the move there on award.
        The ?v= must match TERM_CONTRACT_PURSUIT_VERSION in the file. -->
   <script src="termContractPursuit.js?v=2026-12-29f"></script>
+  <!-- termContractRates.js: a term contract's hourly rates by start date, and
+       which of them its task orders are on. The ?v= must match
+       TERM_CONTRACT_RATES_VERSION in the file. -->
+  <script src="termContractRates.js?v=2026-12-29a"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -7437,7 +7441,7 @@ function classicFeeSectionHtml(project, withSignatures) {
 }
 
 function classicRatesSectionHtml(project) {
-  const rates = (project.hourlyRates && project.hourlyRates.length) ? project.hourlyRates : HOURLY_RATES_DEFAULT;
+  const rates = projectRates(project, true);
   const half = Math.ceil(rates.length / 2);
   let rows = "";
   for (let i = 0; i < half; i++) {
@@ -18467,9 +18471,38 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
           </table>
         );
 
+        // A task order is on its term contract's rates in force today, awarded
+        // or not (termContractRates.js). The award snapshot stays as history.
+        const TCR = window.TermContractRates, todayRates = localDateStr(new Date());
+        const onContract = TCR.forProject(project, termContracts, todayRates);
+        if (onContract) {
+          const { tc, list, next } = onContract;
+          return (
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ fontSize: 12, color: P.textDim, marginBottom: 10 }}>
+                From the term contract <strong>{tc.name}</strong>{list.from ? ", in force from " + fmtDate(list.from) : ""}. {next ? "New rates start " + fmtDate(next.from) + "; this task order moves to them that day. " : "When the contract's rates change, this task order moves to them. "}Fees already set do not change.{" "}
+                <button type="button" onClick={() => onChange({ ...project, ratesOwn: true })} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, padding: 0 }}>Use this project's own rates instead</button>
+              </div>
+              {renderRateTable(onContract.rates)}
+              {hasSnapshot && (
+                <details style={{ marginTop: 10 }}>
+                  <summary style={{ cursor: "pointer", fontSize: 12, color: P.textMuted }}>Rates recorded at award{project.contractRateScheduleLockedAt ? " (" + fmtDate(project.contractRateScheduleLockedAt) + ")" : ""}</summary>
+                  {renderRateTable(project.contractRateSchedule)}
+                </details>
+              )}
+            </div>
+          );
+        }
+        const backToContract = project.ratesOwn && TCR.forProject({ ...project, ratesOwn: false }, termContracts, todayRates) && (
+          <div style={{ fontSize: 12, color: P.textDim, marginBottom: 10 }}>
+            This task order keeps its own rates.{" "}
+            <button type="button" onClick={() => onChange({ ...project, ratesOwn: false })} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, padding: 0 }}>Use the term contract's rates</button>
+          </div>
+        );
         if (hasSnapshot) {
           return (
             <div style={{ marginBottom: 24 }}>
+              {backToContract}
               <div style={{ fontSize: 12, color: P.textDim, marginBottom: 10 }}>
                 Snapshot taken when this project moved to an awarded status{project.contractRateScheduleLockedAt ? " on " + fmtDate(project.contractRateScheduleLockedAt) : ""}. Read-only by design — represents the rates contracted at award time, regardless of any later changes to the firm-standard schedule.
               </div>
@@ -18479,17 +18512,18 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
         }
 
         if (isPipelineProj) {
-          return (
+          return (<>
+            {backToContract}
             <div style={{ marginBottom: 24, padding: "14px 16px", background: P.yellowDim, border: `1px solid ${P.yellow}`, borderRadius: 6, fontSize: 12, color: P.text, lineHeight: 1.5 }}>
               The hourly rate schedule will be locked here automatically when this project transitions from a pipeline status to an awarded status. Edit rates per project on the <strong>Scope of Services</strong> tab while still in pipeline.
             </div>
-          );
+          </>);
         }
 
         // Awarded but no snapshot — common for projects that were awarded
         // before the snapshot feature shipped. Show the current rates as
         // reference and let the user lock them with one click.
-        const currentRates = (project.hourlyRates && project.hourlyRates.length) ? project.hourlyRates : HOURLY_RATES_DEFAULT;
+        const currentRates = projectRates(project);
         const lockCurrentRates = () => {
           const today = new Date().toISOString().slice(0, 10);
           onChange({
@@ -18500,6 +18534,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
         };
         return (
           <div style={{ marginBottom: 24 }}>
+            {backToContract}
             <div style={{ padding: "12px 14px", background: P.yellowDim, border: `1px solid ${P.yellow}`, borderRadius: 6, fontSize: 12, color: P.text, lineHeight: 1.5, marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
                 <strong>No contracted rate snapshot on file.</strong> The rates below are the project's current schedule (or firm default). Lock them as the contracted rates to make this read-only.
@@ -22512,6 +22547,165 @@ function TermContractsDashCard({ termContracts, projects, regionFilter, onOpen }
   );
 }
 
+// ─── TERM CONTRACT RATES (termContractRates.js) ──────────────────────────────
+// The hourly rates a project is on: its term contract's list in force today
+// when it is a task order, else its own, else Setty's standard rates.
+// `proposal` = for the proposal documents, which keep a finalized schedule.
+function projectRates(project, proposal) {
+  return window.TermContractRates.ratesOf(project, window.__pmsTermContracts, localDateStr(new Date()), proposal) || HOURLY_RATES_DEFAULT;
+}
+
+function RateListTable({ rates }) {
+  return (
+    <table style={{ width: "auto", minWidth: 320, borderCollapse: "collapse", fontSize: 13 }}>
+      <tbody>
+        {rates.map((r, i) => (
+          <tr key={i} style={{ borderBottom: `1px solid ${P.border}` }}>
+            <td style={{ padding: "5px 24px 5px 0" }}>{r.role}</td>
+            <td style={{ padding: "5px 0", textAlign: "right", fontFamily: "JetBrains Mono" }}>${Number(r.rate).toFixed(2)}/hr</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// Read-only, on the open contract card: the rates in force, what comes next,
+// and the earlier lists folded away.
+function TermContractRatesView({ tc, today }) {
+  const R = window.TermContractRates;
+  const lists = R.lists(tc), now = R.listOn(tc, today), due = R.escalationDue(tc, today);
+  const label = l => l.from ? "from " + fmtDate(l.from) : "no start date";
+  const source = l => (l.note || /^https:\/\//i.test(l.sheetUrl || "")) && (
+    <div style={{ fontSize: 12, color: P.textMuted, margin: "4px 0" }}>
+      {l.note}{l.note && l.sheetUrl ? " · " : ""}
+      {/^https:\/\//i.test(l.sheetUrl || "") && <a href={l.sheetUrl} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>Signed rate sheet</a>}
+    </div>
+  );
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8, color: P.accentLight }}>
+        Hourly Rates{now ? " (in force " + label(now) + ")" : ""}
+      </div>
+      {!lists.length && <div style={{ color: P.textDim, fontSize: 12 }}>None yet. Press ✏ Edit to add them. Until then its task orders use their own or Setty's standard rates.</div>}
+      {due && due.due && <div style={{ color: P.yellow, fontSize: 12, marginBottom: 6 }}>Yearly escalation is due {fmtDate(due.date)}. Press ✏ Edit, then Add escalation, once the new rates are agreed.</div>}
+      {now && <>{source(now)}<RateListTable rates={R.rows(now)} /></>}
+      {lists.filter(l => l !== now).map(l => (
+        <details key={l.id} style={{ marginTop: 6, fontSize: 12 }}>
+          <summary style={{ cursor: "pointer", color: P.textMuted }}>{String(l.from || "") > today ? "Starts later: " : "Earlier: "}{label(l)}</summary>
+          {source(l)}<RateListTable rates={R.rows(l)} />
+        </details>
+      ))}
+    </div>
+  );
+}
+
+// In the Term Contract form. Edits the form's copy: nothing is saved until
+// "Save Term Contract".
+function TermContractRatesField({ tc, onUpdate, onMerge }) {
+  const R = window.TermContractRates;
+  const lists = tc.rateLists || [];
+  const [pick, setPick] = useState(() => { const l = R.lists(tc); return l.length ? l[l.length - 1].id : null; });
+  const [paste, setPaste] = useState("");
+  const [msg, setMsg] = useState("");
+  const [load, setLoad] = useState({ oh: "", profit: "" });
+  const [esc, setEsc] = useState(null);  // { pct, from } while the escalation box is open
+  const list = lists.find(l => l.id === pick) || lists[lists.length - 1] || null;
+  const setList = changes => onUpdate("rateLists", lists.map(l => l.id === list.id ? { ...l, ...changes } : l));
+  const setRow = (i, changes) => setList({ rates: list.rates.map((r, j) => j === i ? { ...r, ...changes } : r) });
+  const addList = l => { onUpdate("rateLists", [...lists, l]); setPick(l.id); };
+  const problem = R.problem(tc);
+  const small = { fontSize: 12, color: P.textMuted };
+  function addPasted() {
+    const got = R.parse(paste);
+    if (got.rates.length) setList({ rates: [...R.rows(list), ...got.rates] });
+    setMsg(got.rates.length + " rate" + (got.rates.length === 1 ? "" : "s") + " added." + (got.skipped.length ? " Not read, add by hand if needed: " + got.skipped.slice(0, 6).join("; ") + (got.skipped.length > 6 ? "; and " + (got.skipped.length - 6) + " more" : "") : ""));
+    setPaste(got.skipped.join("\n"));
+  }
+  function applyLoad() {
+    setList({
+      rates: R.load(list.rates, load.oh, load.profit),
+      note: [list.note, "Billed rates = base pay + " + (Number(load.oh) || 0) + "% overhead + " + (Number(load.profit) || 0) + "% profit"].filter(Boolean).join(". "),
+    });
+    setLoad({ oh: "", profit: "" });
+    setMsg("Converted to billed rates. Check them against the rate sheet.");
+  }
+  function applyEscalation() {
+    addList(R.escalate(list, esc.pct, esc.from, uid()));
+    onMerge({ rateEscalationPct: Number(esc.pct) || 0 });
+    setEsc(null);
+    setMsg("New list added. Check each rate, then save. The earlier list is kept.");
+  }
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        {lists.map(l => (
+          <button key={l.id} type="button" aria-pressed={!!list && l.id === list.id} onClick={() => { setPick(l.id); setMsg(""); setEsc(null); }}
+            style={{ background: list && l.id === list.id ? P.accent : P.bg, color: list && l.id === list.id ? "#fff" : P.text, border: `1px solid ${P.border}`, borderRadius: 6, padding: "4px 10px", fontSize: 12, cursor: "pointer" }}>
+            {l.from ? "From " + fmtDate(l.from) : "No start date"}
+          </button>
+        ))}
+        <Btn small variant="ghost" onClick={() => { addList({ id: uid(), from: lists.length ? "" : (tc.startDate || ""), note: "", sheetUrl: "", rates: [{ role: "", rate: "" }] }); setMsg(""); }}>+ {lists.length ? "Blank rate list" : "Add rates"}</Btn>
+        {list && R.rows(list).length > 0 && !esc && (
+          <Btn small variant="ghost" onClick={() => setEsc({ pct: tc.rateEscalationPct || "", from: list.from ? R.addYear(list.from) : "" })}>+ Add escalation</Btn>
+        )}
+      </div>
+      {esc && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", background: P.bg, border: `1px solid ${P.border}`, borderRadius: 8, padding: "10px 12px", marginBottom: 10, fontSize: 13 }}>
+          <label>Raise by <input type="number" step="0.1" value={esc.pct} onChange={e => setEsc({ ...esc, pct: e.target.value })} aria-label="Escalation percent" style={{ width: 70 }} /> %</label>
+          <label>starting <input type="date" value={esc.from} onChange={e => setEsc({ ...esc, from: e.target.value })} aria-label="Escalation start date" /></label>
+          <Btn small disabled={!(Number(esc.pct) > 0) || !esc.from} onClick={applyEscalation}>Make the new list</Btn>
+          <Btn small variant="ghost" onClick={() => setEsc(null)}>Cancel</Btn>
+        </div>
+      )}
+      {list && (
+        <div style={{ border: `1px solid ${P.border}`, borderRadius: 8, padding: "12px 14px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "170px 1fr 1fr", gap: 10, marginBottom: 10 }}>
+            <label style={small}>In force from<input type="date" value={list.from || ""} onChange={e => setList({ from: e.target.value })} style={{ width: "100%" }} /></label>
+            <label style={small}>Note<input value={list.note || ""} onChange={e => setList({ note: e.target.value })} placeholder="e.g. Exhibit C, option year 2" style={{ width: "100%" }} /></label>
+            <label style={small}>Link to the signed rate sheet<input value={list.sheetUrl || ""} onChange={e => setList({ sheetUrl: e.target.value })} placeholder="https://…" style={{ width: "100%" }} /></label>
+          </div>
+          {(list.rates || []).map((r, i) => (
+            <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 130px 28px", gap: 8, padding: "3px 0" }}>
+              <input value={r.role} onChange={e => setRow(i, { role: e.target.value })} placeholder="Role" aria-label={"Role " + (i + 1)} />
+              <input value={r.rate} onChange={e => setRow(i, { rate: e.target.value })} placeholder="$/hr" inputMode="decimal" aria-label={"Rate " + (i + 1)} style={{ textAlign: "right" }} />
+              <button type="button" onClick={() => setList({ rates: list.rates.filter((_, j) => j !== i) })} aria-label={"Remove " + (r.role || "row " + (i + 1))} style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 16 }}>×</button>
+            </div>
+          ))}
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <Btn small variant="ghost" onClick={() => setList({ rates: [...(list.rates || []), { role: "", rate: "" }] })}>+ Add role</Btn>
+            <Btn small variant="ghost" onClick={() => { if (window.confirm("Remove this rate list?")) { onUpdate("rateLists", lists.filter(l => l.id !== list.id)); setPick(null); } }}>Remove this list</Btn>
+          </div>
+          <details style={{ marginTop: 10 }}>
+            <summary style={{ cursor: "pointer", fontSize: 12, color: P.accentLight }}>Paste from Excel</summary>
+            <textarea value={paste} onChange={e => setPaste(e.target.value)} rows={5} aria-label="Rates copied from Excel" placeholder={"Copy the role and rate columns and paste them here"} style={{ width: "100%", marginTop: 6 }} />
+            <Btn small disabled={!paste.trim()} onClick={addPasted}>Add these rates</Btn>
+          </details>
+          <details style={{ marginTop: 6 }}>
+            <summary style={{ cursor: "pointer", fontSize: 12, color: P.accentLight }}>These are base pay rates (add overhead and profit)</summary>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 6, fontSize: 13 }}>
+              <label>Overhead <input type="number" step="0.01" value={load.oh} onChange={e => setLoad({ ...load, oh: e.target.value })} aria-label="Overhead percent" style={{ width: 80 }} /> %</label>
+              <label>Profit <input type="number" step="0.01" value={load.profit} onChange={e => setLoad({ ...load, profit: e.target.value })} aria-label="Profit percent" style={{ width: 80 }} /> %</label>
+              <Btn small disabled={!(Number(load.oh) > 0 || Number(load.profit) > 0) || !R.rows(list).length} onClick={applyLoad}>Convert to billed rates</Btn>
+              <span style={small}>Only the billed rates are kept, not the pay rates.</span>
+            </div>
+          </details>
+        </div>
+      )}
+      {msg && <div role="status" style={{ fontSize: 12, color: P.textMuted, marginTop: 6 }}>{msg}</div>}
+      {problem && <div role="alert" style={{ fontSize: 12, color: P.red, marginTop: 6 }}>{problem}</div>}
+      <label style={{ display: "block", fontSize: 13, marginTop: 10 }}>Escalation:{" "}
+        <select value={tc.rateEscalation || ""} onChange={e => onUpdate("rateEscalation", e.target.value)}>
+          <option value="">Not known</option>
+          <option value="yearly">Yearly (remind us, starting 30 days before)</option>
+          <option value="none">Rates are fixed for the contract</option>
+        </select>
+      </label>
+      <div style={{ fontSize: 11, color: P.textDim, marginTop: 6 }}>Every task order under this contract, awarded ones included, uses the list in force today, and moves to a new list on its start date. Fees already set do not change.</div>
+    </div>
+  );
+}
+
 function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, onMovePursuit, clients, onAddClient, onUpdateClient, focusId, onFocusDone }) {
   // Search and expiry filter. The filter is remembered in this browser; the
   // search is not.
@@ -22532,6 +22726,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
     setGroupPickState(v);
     try { localStorage.setItem("pmsTermContractGroup", v); } catch (e) { /* private window: not remembered */ }
   };
+  const [ratePick, setRatePick] = useState("all");  // all / missing / due
   const [openGroups, setOpenGroups] = useState({});  // group key -> true (open) / false (shut)
   // The company directory as the grouping rule reads it, each name looked up once.
   const agencyLookup = React.useMemo(() => {
@@ -22571,10 +22766,13 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
   }
 
   function saveForm() {
+    const rateProblem = window.TermContractRates.problem(form);
+    if (rateProblem) { alert(rateProblem); return; }
+    const saved = window.TermContractRates.clean(form);
     if (editingId === "__new__") {
-      onUpdateTermContracts(prev => [...prev, form]);
+      onUpdateTermContracts(prev => [...prev, saved]);
     } else {
-      onUpdateTermContracts(prev => prev.map(t => t.id === editingId ? form : t));
+      onUpdateTermContracts(prev => prev.map(t => t.id === editingId ? saved : t));
     }
     setEditingId(null);
     setForm(null);
@@ -22709,15 +22907,18 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
   };
   const todayStr = localDateStr(today);
   const TCX = window.TermContractPursuit;
+  // Hourly rates follow the fee permission, and so does their filter.
+  const TCR = window.TermContractRates;
+  const canRates = pmsCan("fees.view");
   // Region and search first; the expiry filter's counts are of what is left.
   const searched = termContracts.filter(tc => {
     const orders = linkedProjects(tc.id);
     return contractInRegion(tc, orders) && TCX.matches(tc, query, orders);
   });
   const expiryCount = f => searched.filter(tc => TCX.inExpiryFilter(tc, f, todayStr)).length;
-  const shownIds = new Set(searched.filter(tc => TCX.inExpiryFilter(tc, expiryPick, todayStr)).map(tc => tc.id));
+  const shownIds = new Set(searched.filter(tc => TCX.inExpiryFilter(tc, expiryPick, todayStr) && TCR.inFilter(tc, ratePick, todayStr)).map(tc => tc.id));
   const shownCount = shownIds.size;
-  const filtering = !!query.trim() || expiryPick !== "all";
+  const filtering = !!query.trim() || expiryPick !== "all" || ratePick !== "all";
   // Agencies start shut so the page reads as a list of agencies; a search or an
   // expiry filter opens the ones it found, and so does a contract opened from
   // the dashboard. A press on the heading always wins.
@@ -22813,6 +23014,11 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
                 : "Pick the " + (form.settyRole === "sub" ? "prime" : "agency") + " above to search its directory contacts, or use + Add POC to type one in."}
             </div>
           </Field>
+          {canRates && (
+            <Field label="Hourly Rates" style={{ marginBottom: 16 }}>
+              <TermContractRatesField key={form.id} tc={form} onUpdate={setF} onMerge={changes => setForm(f => ({ ...f, ...changes }))} />
+            </Field>
+          )}
           <Field label="Contract Documents (SharePoint)" style={{ marginBottom: 16 }}>
             <TermContractFolderField termContract={form} onUpdate={setF} />
           </Field>
@@ -22853,7 +23059,14 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             <option value="expired">Expired only ({expiryCount("expired")})</option>
             <option value="none">No end date ({expiryCount("none")})</option>
           </select>
-          {filtering && <Btn small variant="ghost" onClick={() => { setQuery(""); setExpiryPick("all"); }}>Clear</Btn>}
+          {canRates && (
+            <select value={ratePick} onChange={e => setRatePick(e.target.value)} aria-label="Filter by hourly rates" style={{ fontSize: 13 }}>
+              <option value="all">Rates: any</option>
+              <option value="missing">No rates yet ({searched.filter(tc => TCR.inFilter(tc, "missing", todayStr)).length})</option>
+              <option value="due">Escalation due ({searched.filter(tc => TCR.inFilter(tc, "due", todayStr)).length})</option>
+            </select>
+          )}
+          {filtering && <Btn small variant="ghost" onClick={() => { setQuery(""); setExpiryPick("all"); setRatePick("all"); }}>Clear</Btn>}
           <select value={groupPick} onChange={e => setGroupPick(e.target.value)} aria-label="Group term contracts" style={{ fontSize: 13, marginLeft: "auto" }}>
             <option value="agency">Grouped by agency</option>
             <option value="none">Not grouped</option>
@@ -22965,6 +23178,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
                   <Badge color={statusColor} text={tc.contractStatus} />
                   {isExpired && <span style={{ background: "var(--c-3a0000)", color: P.red, fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 6 }}>EXPIRED</span>}
                   {isExpiringSoon && !isExpired && <span style={{ background: "var(--c-2a1a00)", color: P.yellow, fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 6 }}>EXP IN {daysToExp}d</span>}
+                  {canRates && TCR.inFilter(tc, "due", todayStr) && <span style={{ background: "var(--c-2a1a00)", color: P.yellow, fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 6 }}>RATE ESCALATION DUE</span>}
                 </div>
                 <div style={{ fontSize: 12, color: P.textMuted, marginTop: 4 }}>
                   {tcRegions.length > 0 && <span style={{ marginRight: 16 }}>{tcRegions.join(", ")}</span>}
@@ -23021,6 +23235,8 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
                     ))}
                   </div>
                 )}
+
+                {canRates && <TermContractRatesView tc={tc} today={todayStr} />}
 
                 {/* Task orders table */}
                 <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: P.accentLight }}>Task Orders ({linked.length}{linked.length !== linkedAll.length ? " of " + linkedAll.length + ", " + regionPick + " only" : ""})</div>
@@ -27506,7 +27722,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
       // snapshotted (defensive: if the project somehow re-flips Pipeline →
       // Awarded, we don't want to overwrite the original contracted rates).
       if (!next.contractRateSchedule || !next.contractRateSchedule.length) {
-        const sourceRates = (next.hourlyRates && next.hourlyRates.length) ? next.hourlyRates : HOURLY_RATES_DEFAULT;
+        const sourceRates = projectRates(next);
         next = {
           ...next,
           contractRateSchedule: sourceRates.map(r => ({ ...r })),
@@ -32291,7 +32507,7 @@ function printProposalBundle(project) {
   // ===== Other content sources =====
   const scopeHtml = project.scopeContent || "<p><em>No scope content entered.</em></p>";
   const termsHtml = project.termsContent || termsDefaultHtml();
-  const rates = (project.hourlyRates && project.hourlyRates.length) ? project.hourlyRates : HOURLY_RATES_DEFAULT;
+  const rates = projectRates(project, true);
 
   // ===== Reusable header builder =====
   const headerBlock = (title, subLine1, subLine2) => `
@@ -32797,7 +33013,7 @@ async function assembleProposalDocx(project, { source, omit = [], honorific = ""
     termsHtml,
     // The body's hourly-rate list: the project's schedule (client schedule if
     // loaded, else firm standard), same source as Attachment B.
-    rates: (project.hourlyRates && project.hourlyRates.length) ? project.hourlyRates : HOURLY_RATES_DEFAULT,
+    rates: projectRates(project, true),
     fees,
     // Small Setty logo for the page header (next to the project name).
     // Missing logo bytes degrade to a name-only header, never a failure.
@@ -33853,7 +34069,7 @@ const HOURLY_RATES_DEFAULT = [
 
 function printHourlyRates(project) {
   if (proposalThemeIsClassic(project)) return printHourlyRatesClassic(project);
-  const rates = (project.hourlyRates && project.hourlyRates.length) ? project.hourlyRates : HOURLY_RATES_DEFAULT;
+  const rates = projectRates(project, true);
   // Two-column layout for the printed table — pairs roles side-by-side so the
   // schedule fits on a single page even with 12+ entries.
   const half = Math.ceil(rates.length / 2);
@@ -34989,18 +35205,21 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
   // Hourly rates — defaults to firm-standard, persists per-project edits.
   // All edit paths gate on scopeLocked so the rate schedule locks alongside
   // the scope and terms when the proposal is finalized.
-  const rates = (project.hourlyRates && project.hourlyRates.length) ? project.hourlyRates : HOURLY_RATES_DEFAULT;
+  const rates = projectRates(project, true);
+  // A task order's rates come from its term contract: shown here, edited there.
+  const contractRates = window.TermContractRates.forProject(project, window.__pmsTermContracts, localDateStr(new Date()));
+  const ratesLocked = scopeLocked || !!contractRates;
   function updateRate(idx, field, val) {
-    if (scopeLocked) return;
+    if (ratesLocked) return;
     const next = rates.map((r, i) => i === idx ? { ...r, [field]: field === "rate" ? Number(val) || 0 : val } : r);
     onChange({ ...project, hourlyRates: next });
   }
   function addRate() {
-    if (scopeLocked) return;
+    if (ratesLocked) return;
     onChange({ ...project, hourlyRates: [...rates, { role: "", rate: 0 }] });
   }
   function removeRate(idx) {
-    if (scopeLocked) return;
+    if (ratesLocked) return;
     onChange({ ...project, hourlyRates: rates.filter((_, i) => i !== idx) });
   }
   // Named, separately priced alternates (schema v1 `alternates`, or added by
@@ -35021,7 +35240,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
   }
 
   function resetRatesToDefault() {
-    if (scopeLocked) return;
+    if (ratesLocked) return;
     if (!window.confirm("Reset hourly rates to the firm-standard defaults?\n\nAny project-specific rate edits will be discarded.")) return;
     onChange({ ...project, hourlyRates: HOURLY_RATES_DEFAULT.map(r => ({ ...r })) });
   }
@@ -35044,7 +35263,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
     return matches.find(cl => Array.isArray(cl.types) && cl.types.includes("Agency")) || matches[0] || null;
   }
   function loadClientRates() {
-    if (scopeLocked) return;
+    if (ratesLocked) return;
     const cl = findClientWithRates();
     if (!cl) {
       window.alert("No stored rate schedule found for “" + (project.owner || contactCompanyName(project) || "this project") + "”.\n\nRate schedules are usually agency-specific: they are stored on the agency's company record in the Admin Console (Proposal Library) and matched against this project's Owner/Agency, Client, and Prime. Until one is stored there, this project uses the firm-standard rates.");
@@ -37272,8 +37491,8 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
             </div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            {showRates && <Btn variant="ghost" small onClick={loadClientRates} disabled={scopeLocked} title="Load the stored rate schedule for this project's agency (or client/prime as fallback). Schedules live on the company record, managed in the Admin Console.">⇩ Agency Schedule</Btn>}
-            {showRates && <Btn variant="ghost" small onClick={resetRatesToDefault} disabled={scopeLocked}>↻ Reset to Default</Btn>}
+            {showRates && <Btn variant="ghost" small onClick={loadClientRates} disabled={ratesLocked} title="Load the stored rate schedule for this project's agency (or client/prime as fallback). Schedules live on the company record, managed in the Admin Console.">⇩ Agency Schedule</Btn>}
+            {showRates && <Btn variant="ghost" small onClick={resetRatesToDefault} disabled={ratesLocked}>↻ Reset to Default</Btn>}
             <Btn onClick={() => printHourlyRates(project)}>🖨 Print Rates</Btn>
           </div>
         </div>
@@ -37291,7 +37510,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                   value={r.role || ""}
                   onChange={e => updateRate(i, "role", e.target.value)}
                   placeholder="e.g. Project Manager"
-                  disabled={scopeLocked}
+                  disabled={ratesLocked}
                   style={{ width: "100%", fontSize: 13, padding: "5px 8px" }}
                 />
                 <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -37300,7 +37519,7 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                     type="number"
                     value={r.rate || 0}
                     onChange={e => updateRate(i, "rate", e.target.value)}
-                    disabled={scopeLocked}
+                    disabled={ratesLocked}
                     style={{ width: "100%", fontSize: 13, padding: "5px 8px", textAlign: "right" }}
                     min="0"
                     step="1"
@@ -37308,18 +37527,18 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
                 </div>
                 <button
                   onClick={() => removeRate(i)}
-                  disabled={scopeLocked}
-                  title={scopeLocked ? "Locked with the scope" : "Remove this role"}
-                  style={{ background: "none", border: "none", color: P.textDim, cursor: scopeLocked ? "not-allowed" : "pointer", fontSize: 16, padding: 0, lineHeight: 1, opacity: scopeLocked ? 0.4 : 1 }}>
+                  disabled={ratesLocked}
+                  title={ratesLocked ? "Locked" : "Remove this role"}
+                  style={{ background: "none", border: "none", color: P.textDim, cursor: ratesLocked ? "not-allowed" : "pointer", fontSize: 16, padding: 0, lineHeight: 1, opacity: ratesLocked ? 0.4 : 1 }}>
                   ×
                 </button>
               </div>
             ))}
             <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px dashed ${P.border}` }}>
-              <Btn variant="ghost" small onClick={addRate} disabled={scopeLocked}>+ Add Role</Btn>
+              <Btn variant="ghost" small onClick={addRate} disabled={ratesLocked}>+ Add Role</Btn>
             </div>
             <div style={{ marginTop: 10, fontSize: 11, color: P.textDim }}>
-              💡 {scopeLocked ? "Locked alongside the scope — unlock the scope to edit." : "Edit role names and rates inline. Saves automatically. Print produces a clean two-column Attachment B PDF."}
+              💡 {contractRates && !scopeLocked ? "From the term contract " + contractRates.tc.name + ". Change them on the Term Contracts page, or switch to this project's own rates on the Contract tab." : scopeLocked ? "Locked alongside the scope — unlock the scope to edit." : "Edit role names and rates inline. Saves automatically. Print produces a clean two-column Attachment B PDF."}
             </div>
           </div>
         )}
@@ -43355,6 +43574,8 @@ function pmsStashTabLink(link) {
 function App() {
   const [projects, setProjects] = useState([]);
   const [termContracts, setTermContracts] = useState([]);
+  // For projectRates(), which the proposal printing functions call outside React.
+  window.__pmsTermContracts = termContracts;
   const [staff, setStaff] = useState([]);
   // Avatars anywhere in the app resolve a person's photo through this.
   React.useMemo(() => setStaffPhotoDirectory(staff), [staff]);
