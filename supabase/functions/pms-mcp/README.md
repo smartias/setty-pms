@@ -579,6 +579,16 @@ automation contract.
 node supabase/functions/pms-mcp/qaChecklist.test.mjs
 ```
 
+## `get_design_tasks`, the design task lists
+
+What each discipline does in SD, DD, CD and CA, and what a PM does to start a job: 169 tasks from the
+firm's five `Project_Tasks` exports, in `pms_design_tasks` (migration `20261229120000`; read for all
+signed-in users, write for admins). It is the work that leads to a set; `get_qa_checklist` checks the
+finished set. There is no status column on purpose: nobody would keep it up to date. The result's note
+(`DESIGN_TASKS_NOTE`, `designTasks.ts`) tells the chat to look for evidence of each task on the project,
+name only the few gaps that matter, and say "nothing found on file", never "not done". Gaps in the
+source: no telecom list, no CA tasks for fire protection, and project management covers start-up only.
+
 ## The QA findings ledger (`record_qa_findings` / `list_qa_findings` / `update_qa_finding`)
 
 One shared record (migration `20260907140000_qa_findings_ledger.sql`: `pms_qa_reviews` +

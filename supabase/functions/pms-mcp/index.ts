@@ -181,6 +181,8 @@ import {
   type WalkCursor, type WalkRoot, type WalkNode, type WalkListing,
   newWalkCursor, parseWalkCursor, runWalkSegment, advanceWalkCursor, walkVerdict, walkAfterFailure,
 } from "./docsWalkCursor.ts";
+// get_design_tasks: the firm's design task lists by discipline and phase. Pure; see its tests.
+import { shapeDesignTasks } from "./designTasks.ts";
 // The newest drawing set per discipline (file index + a live read of the check-set folders). Pure; see its tests.
 import { type SetCandidate, pickLatestSets, newestDatedFolders, SET_DISCIPLINES } from "./latestDrawingSets.ts";
 // find_document's read side of pms_documents (query building, freshness, row shaping). Pure; see its tests.
@@ -4024,6 +4026,7 @@ const HOW_TO_USE_TOPICS: Record<string, { title: string; summary: string; prompt
   ]},
   knowledge: { title: "Firm knowledge and standards", summary: "Reviewed knowledge, agency preferences and engineering standards.", prompts: [
     { ask: "What is our standard for chilled water pipe insulation?", note: "Design-basis positions with their code or spec source." },
+    { ask: "We submit 100% DD on SAPX239010.00 in two weeks. What electrical work have we missed?", note: "Compares the firm's design task list for the phase with what is on file and names the few gaps. It can only see what was filed." },
     { ask: "How does CUNY want submittals handled?", note: "Verified process rules per agency." },
     { ask: "Save that: DASNY rejected the VFD substitution on this project because of harmonics", note: "\"Save that\" writes a durable finding others can find." },
   ]},
@@ -13239,6 +13242,35 @@ mcp.tool("get_qa_checklist", {
         "review never marks items complete itself. Combine with list_action_items (open items) and " +
         "search_knowledge (lessons learned) for the project-specific layer.",
     });
+  },
+});
+
+// ── get_design_tasks: what the firm does in each phase, as CONTENT ───────────
+// pms_design_tasks (migration 20261229120000), seeded from the firm's five
+// Project_Tasks lists. No status is kept: a chat compares them with the record.
+mcp.tool("get_design_tasks", {
+  description:
+    "The firm's DESIGN TASK LISTS: what Setty does in each phase, per discipline (Mechanical, Electrical, Plumbing, " +
+    "Fire Protection: SD, DD, CD, CA) and what a project manager does to start a job (Project Management: Start-up), " +
+    "each with who is responsible. Use it when someone asks what should be done in a phase or before a submission, " +
+    "whether a project is READY for its next submission or what has been missed or forgotten in design, what a PM " +
+    "must set up on a new job, what to do first on a project they just took over, or how a phase's work is normally " +
+    "done at Setty. For a project question, compare the tasks with what is on file (the result's note says how) and " +
+    "answer with the few gaps that matter, never the whole list. Not the QA checklist: get_qa_checklist checks a " +
+    "finished drawing set; this is the work that leads to it. General firm lists, read-only, no project data, no status.",
+  inputSchema: z.object({
+    discipline: z.string().optional().describe("Mechanical, Electrical, Plumbing, Fire Protection or Project Management (HVAC, E, FP, PM also work). Omit for all."),
+    phase: z.string().optional().describe("Start-up, SD, DD, CD or CA, or a set name such as '50% DD'. For readiness, the phase being submitted. Omit for all."),
+    query: z.string().optional().describe("Only tasks containing every word, e.g. 'load letter', 'flow test'."),
+  }),
+  handler: async ({ discipline, phase, query }) => {
+    let rows: any[];
+    try {
+      rows = await sbGetAll("pms_design_tasks?select=task_id,discipline,phase,code,title,task,responsibility&enabled=eq.true&order=discipline,sort,task_id");
+    } catch (e) {
+      return asText({ error: `Could not read the design task lists: ${String((e as any)?.message ?? e)}` });
+    }
+    return asText(shapeDesignTasks(rows, { discipline, phase, query }));
   },
 });
 
