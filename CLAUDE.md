@@ -678,6 +678,11 @@ browser (PMS pages) or from the connector (app permissions).
   (`parties`, `withRole`) and, for the connector, `termContractParties`. An
   entry with no role was saved before this: show its client unlabelled, do not
   guess.
+- The page groups contracts by agency (`agencyGroups`; the pick is kept in the
+  browser, `pmsTermContractGroup`). The agency is `agency` for a sub, `client`
+  for a prime; with no role set, `client` counts only if the company directory
+  types it "Agency". Anything else goes under "Agency not set", never guessed
+  from the title. Two spellings meet through the directory's other names.
 - While a term contract is being PURSUED it is an ordinary pipeline record,
   marked `project.termContractPursuit` (a tick box on the Overview tab; the
   user took the button off the pipeline board on 2026-12-29). Rules in `termContractPursuit.js`
