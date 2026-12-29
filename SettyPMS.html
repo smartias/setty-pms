@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v371-term-contract-rates";
+    window.__appVersion = "2026-12-29-pms-v372-contract-review-popup";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -81,6 +81,10 @@
        which of them its task orders are on. The ?v= must match
        TERM_CONTRACT_RATES_VERSION in the file. -->
   <script src="termContractRates.js?v=2026-12-29a"></script>
+  <!-- contractReview.js: where the contract extractor's reviews are kept, and
+       the hourly rates it finds. The ?v= must match CONTRACT_REVIEW_VERSION in
+       the file (and ContractExtractor.html). -->
+  <script src="contractReview.js?v=2026-12-29a"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -3311,6 +3315,9 @@ function Modal({ title, onClose, children, wide }) {
     // Escape closes (same path as the ✕, so guarded modals keep their guards).
     // Tab is trapped inside the dialog: cycle first ↔ last focusable.
     const onKey = e => {
+      // A dialog opened inside this one (a contract review over the term
+      // contract form) has the keys: Escape must close only the top one.
+      if (boxRef.current && boxRef.current.querySelector('[role="dialog"]')) return;
       if (e.key === "Escape" && onClose) { onClose(); return; }
       if (e.key === "Tab" && boxRef.current) {
         const focusables = Array.from(boxRef.current.querySelectorAll(
@@ -4289,38 +4296,6 @@ async function getOrCreateTeamsOneNoteNotebook(project) {
   return { id: result.id, webUrl };
 }
 
-// Single shared notebook for Term Contract analyses — they're master agreements
-// that don't belong to any one project, so they get their own notebook at the
-// team level. Cached after first lookup to avoid repeated Graph calls.
-let _termContractsNotebookCache = null;
-async function getOrCreateTermContractsNotebook() {
-  if (_termContractsNotebookCache) {
-    console.log("[term-contracts-notebook] using cached:", _termContractsNotebookCache);
-    return _termContractsNotebookCache;
-  }
-  const name = "Setty Term Contracts";
-  console.log("[term-contracts-notebook] listing existing team notebooks…");
-  const existing = await graphFetch("GET", `/groups/${TEAMS_TEAM_ID}/onenote/notebooks`);
-  const found = (existing?.value || []).find(n => n.displayName === name);
-  if (found) {
-    console.log("[term-contracts-notebook] found existing:", { id: found.id });
-    _termContractsNotebookCache = {
-      id: found.id,
-      webUrl: found.links?.oneNoteWebUrl?.href || found.links?.oneNoteClientUrl?.href || "",
-    };
-    return _termContractsNotebookCache;
-  }
-  console.log(`[term-contracts-notebook] not found — creating new "${name}" notebook…`);
-  const result = await graphFetch("POST", `/groups/${TEAMS_TEAM_ID}/onenote/notebooks`, { displayName: name });
-  if (!result?.id) throw new Error("Teams OneNote API did not return a notebook ID for Term Contracts notebook");
-  console.log("[term-contracts-notebook] created:", { id: result.id });
-  _termContractsNotebookCache = {
-    id: result.id,
-    webUrl: result.links?.oneNoteWebUrl?.href || result.links?.oneNoteClientUrl?.href || "",
-  };
-  return _termContractsNotebookCache;
-}
-
 // ── PMS Metadata Schema ────────────────────────────────────────────────────────
 // One metadata object, written at save-time to SharePoint, OneNote, and Outlook.
 // This is the connective tissue that makes the corpus searchable across all stores.
@@ -4463,7 +4438,7 @@ function escapeOneNoteText(s) {
     .replace(/'/g, "&#39;");
 }
 
-// Builds the rich-HTML body for a Contract Analysis OneNote page from a
+// Builds the HTML of a contract review (shown by ContractReviewModal) from a
 // ContractExtractor payload. Uses Calibri 11pt + navy headings to match
 // the rest of the auto-created pages (Meetings, Site Visits, etc.).
 // Severity-coded callouts make override flags scannable at a glance —
@@ -4591,7 +4566,7 @@ function buildContractAnalysisHtml(extraction, record = null, recordType = null)
   // SharePoint folder link moved to the prominent callout at the top of
   // the page (see topFolderUrl logic above). Kept inline 'PDF source:' here
   // because it points to the FILE, not the folder — different intent.
-  html += `<strong>Extracted on:</strong> ${e(new Date().toISOString().slice(0, 10))}`;
+  html += `<strong>Extracted on:</strong> ${e(String(extraction.savedAt || new Date().toISOString()).slice(0, 10))}`;
   html += `</p>`;
 
   // Contents — a TOC of the source PDF so reviewers can jump back to a
@@ -17970,16 +17945,14 @@ function useContractExtractor(onReceive) {
       if (!originOK) return;
       if (!d || d.source !== "ContractExtractor" || d.type !== "contractData") return;
       console.log("[ContractExtractor→PMS] payload accepted, auto-applying");
-      // Run the receiver (awaitable — handleExtractionReceived is async and
-      // writes the OneNote page) and then post an ACK back to the extractor
-      // window so it can close. Without this ACK, the extractor used to
-      // close on a 1.5s timer with no idea whether the OneNote write
-      // succeeded — the user was left staring at a vanished popup while
-      // PMS was still talking to Microsoft Graph.
+      // Run the receiver, then post an ACK back to the extractor window so it
+      // can close (or say that the review was not saved).
       let success = false;
       let errMsg  = "";
       try {
-        if (onReceive) await onReceive(d.payload);
+        // The PDF is taken only from a page with a real address: a window with
+        // origin "null" could be anything, and the file goes to SharePoint.
+        if (onReceive) await onReceive(d.payload, e.origin !== "null" && d.file instanceof Blob ? d.file : null);
         success = true;
       } catch (err) {
         console.error("[ContractExtractor→PMS] onReceive handler threw:", err);
@@ -18165,76 +18138,108 @@ function ContractExtractionModal({ extraction, onClose, onApply, applyFields = [
   );
 }
 
-// Returns the array of contract analyses for a record (project or term
-// contract). Reads from the new contractAnalysisHistory array if present;
-// otherwise synthesizes a 1-entry history from the legacy single-URL field
-// so older records (extracted before multi-analysis was added) still show
-// up in the dropdown.
-function getAnalysisHistory(record) {
-  if (record?.contractAnalysisHistory && record.contractAnalysisHistory.length) {
-    return record.contractAnalysisHistory;
-  }
-  const legacyUrl = record?.contractAnalysisUrl || record?.contractExtraction?.contractAnalysisUrl || "";
-  if (legacyUrl) {
-    return [{
-      url: legacyUrl,
-      savedAt: record?.contractExtraction?.savedAt || "",
-      fileName: record?.contractExtraction?.fileName || "Contract Analysis",
-      contractDate: record?.contractExtraction?.contractDate || "",
-    }];
-  }
-  return [];
+// ─── CONTRACT REVIEW (contractReview.js) ─────────────────────────────────────
+// What the contract extractor read, in a pop-up on the project's Contract tab
+// and on a term contract. Until 2026-12-29 it was written to a OneNote page;
+// reviews from then still open in OneNote.
+
+// The review as a page of its own. Its policy lets nothing run and nothing
+// load: the text comes out of someone else's PDF.
+function contractReviewDoc(extraction, record, recordType) {
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
+    + '<base target="_blank"><title>' + escapeOneNoteText("Contract review: " + (extraction.fileName || record?.name || "")) + '</title>'
+    + '<style>:root{--c-dc2626:#DC2626;--c-2563eb:#2563EB}body{margin:0;padding:18px 22px;background:#fff;color:#0F172A}</style></head><body>'
+    + buildContractAnalysisHtml(extraction, record, recordType) + '</body></html>';
 }
 
-// Dropdown showing all extractions associated with a record. Renders as a
-// single button when there's just one analysis (no dropdown needed), or a
-// "📋 View Analysis (N) ▾" button with an expandable list when there are
-// multiple — common for contracts with amendments where each addendum has
-// its own extraction page.
-function ViewAnalysisDropdown({ history }) {
-  const [open, setOpen] = useState(false);
-  if (!history || !history.length) return null;
-  if (history.length === 1) {
-    return (
-      <Btn small variant="ghost" onClick={() => window.open(history[0].url, "_blank")}
-           title="Open the Contract Analysis page in OneNote">
-        📋 View Analysis
-      </Btn>
-    );
+// Saves the PDF a review was read from in the record's Contract Folder.
+// -> { state: "saved" | "there" | "none" | "failed", name, url, error }.
+// A file already there is never replaced: the same name and size is taken as
+// the same file, and a different one is saved next to it as "name (2).pdf".
+async function saveContractFile(folderUrl, file) {
+  const name = String(file.name || "Contract.pdf").replace(/[\\/:*?"<>|#%]/g, "_").trim() || "Contract.pdf";
+  const link = String(folderUrl || "").trim();
+  if (!link) return { state: "none" };
+  try {
+    const b64 = btoa(unescape(encodeURIComponent(link))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+    // graphFetch returns null on 404: a link SharePoint cannot resolve.
+    const dir = await graphFetch("GET", "/shares/u!" + b64 + "/driveItem?$select=id,webUrl,folder,parentReference");
+    if (!dir || !dir.id || !dir.folder || !(dir.parentReference && dir.parentReference.driveId)) throw new Error("the Contract Folder link did not open as a SharePoint folder");
+    const at = "/drives/" + dir.parentReference.driveId + "/items/" + dir.id + ":/";
+    const dot = name.lastIndexOf("."), base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
+    let bytes = null;
+    for (let n = 1; n <= 9; n++) {
+      const as = n === 1 ? name : base + " (" + n + ")" + ext;
+      const there = await graphFetch("GET", at + encodeURIComponent(as) + "?$select=id,name,size,webUrl");
+      if (there && there.id) {
+        if (there.size === file.size) return { state: "there", name: as, url: there.webUrl || dir.webUrl };
+        continue;
+      }
+      bytes = bytes || new Uint8Array(await file.arrayBuffer());
+      try {
+        const saved = await graphFetch("PUT", at + encodeURIComponent(as) + ":/content?@microsoft.graph.conflictBehavior=fail", bytes);
+        if (!saved || !saved.id) throw new Error("SharePoint did not confirm the file");
+        return { state: "saved", name: saved.name || as, url: saved.webUrl || dir.webUrl };
+      } catch (e) {
+        if (!/409|conflict|nameAlreadyExists/i.test(String((e && e.message) || ""))) throw e;
+      }
+    }
+    throw new Error("nine different files with that name are already in the folder");
+  } catch (e) {
+    window.settyReportError?.(e, "saving a contract PDF to its folder");
+    return { state: "failed", name, error: (e && e.message) || "unknown error" };
   }
-  // Newest first — that's the addendum/amendment, usually what the user wants
-  const sorted = [...history].sort((a, b) => (b.savedAt || "").localeCompare(a.savedAt || ""));
+}
+
+// Runs the save while the pop-up is open and reports in it. A failure also
+// gets an alert, in case the pop-up is closed by then.
+async function fileContractPdf(folderUrl, file, reviewId, setReview) {
+  if (!file) return;
+  const tell = result => setReview(v => v && v.id === reviewId ? { ...v, file: result } : v);
+  if (String(folderUrl || "").trim()) tell({ state: "saving" });
+  const result = await saveContractFile(folderUrl, file);
+  tell(result);
+  if (result.state === "failed") setTimeout(() => alert("The contract review is kept, but the PDF was not saved in the Contract Folder: " + result.error + ". Save it there by hand."), 50);
+}
+
+function ContractFileNote({ file }) {
+  if (!file) return null;
+  const link = file.url && /^https:\/\//i.test(file.url) ? <a href={file.url} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{file.name}</a> : file.name;
   return (
-    <div style={{ position: "relative" }}>
-      <Btn small variant="ghost" onClick={() => setOpen(o => !o)}
-           title={`${history.length} analyses linked to this record. Newest at top.`}>
-        📋 View Analysis ({history.length}) {open ? "▴" : "▾"}
-      </Btn>
+    <div style={{ marginTop: 4, color: file.state === "failed" ? P.red : undefined }}>
+      {file.state === "saving" && "Saving the PDF in the Contract Folder…"}
+      {file.state === "saved" && <>PDF saved in the Contract Folder: {link}</>}
+      {file.state === "there" && <>The PDF was already in the Contract Folder: {link}</>}
+      {file.state === "none" && "The PDF was not saved to SharePoint: no Contract Folder is set on this record."}
+      {file.state === "failed" && "The PDF was not saved in the Contract Folder: " + file.error}
+    </div>
+  );
+}
+
+// One review: opens at once. Several (the contract and its amendments): a list,
+// newest first. onOpen(id) shows the pop-up.
+function ContractReviewButton({ record, onOpen }) {
+  const [open, setOpen] = useState(false);
+  const list = window.ContractReview.list(record);
+  if (!list.length) return null;
+  const show = r => { setOpen(false); if (r.extraction) onOpen(r.id); else if (/^https:\/\//i.test(r.url)) window.open(r.url, "_blank", "noopener"); };
+  const inOneNote = r => r.extraction ? "" : "in OneNote";
+  if (list.length === 1) {
+    return <Btn small variant="ghost" onClick={() => show(list[0])}>📋 Contract review{list[0].extraction ? "" : " (OneNote)"}</Btn>;
+  }
+  return (
+    <div style={{ position: "relative" }} onMouseLeave={() => setOpen(false)}>
+      <Btn small variant="ghost" aria-expanded={open} onClick={() => setOpen(o => !o)}>📋 Contract reviews ({list.length}) {open ? "▴" : "▾"}</Btn>
       {open && (
-        <div style={{
-          position: "absolute", top: "calc(100% + 4px)", right: 0,
-          background: P.card, border: `1px solid ${P.border}`, borderRadius: 6,
-          padding: 4, minWidth: 320, maxWidth: 420, zIndex: 1000,
-          boxShadow: "0 6px 20px rgba(0,0,0,0.4)",
-        }} onMouseLeave={() => setOpen(false)}>
-          {sorted.map((entry, i) => (
-            <div key={i}
-                 onClick={() => { window.open(entry.url, "_blank"); setOpen(false); }}
-                 style={{
-                   padding: "8px 12px", cursor: "pointer", borderRadius: 4,
-                   fontSize: 12, color: P.text,
-                 }}
-                 onMouseOver={e => e.currentTarget.style.background = P.bg}
-                 onMouseOut={e => e.currentTarget.style.background = "transparent"}>
-              <div style={{ fontWeight: 600, color: P.accentLight, marginBottom: 2 }}>
-                {entry.fileName || "Contract Analysis"}
-              </div>
-              <div style={{ fontSize: 10, color: P.textMuted }}>
-                {entry.contractDate ? `Contract: ${entry.contractDate}` : ""}
-                {entry.contractDate && entry.savedAt ? "  ·  " : ""}
-                {entry.savedAt ? `Saved ${entry.savedAt.slice(0, 10)}` : ""}
-              </div>
-            </div>
+        <div style={{ position: "absolute", top: "100%", right: 0, background: P.card, border: `1px solid ${P.border}`, borderRadius: 6, padding: 4, minWidth: 320, maxWidth: 420, zIndex: 1000, boxShadow: "0 6px 20px rgba(0,0,0,0.4)" }}>
+          {list.map(r => (
+            <button key={r.id} type="button" onClick={() => show(r)} style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", padding: "8px 12px", cursor: "pointer", color: P.text }}>
+              <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: P.accentLight }}>{r.fileName || "Contract review"}</span>
+              <span style={{ fontSize: 11, color: P.textMuted }}>
+                {[r.contractDate && "Contract " + r.contractDate, r.savedAt && "read " + r.savedAt.slice(0, 10), inOneNote(r)].filter(Boolean).join(" · ")}
+              </span>
+            </button>
           ))}
         </div>
       )}
@@ -18242,120 +18247,169 @@ function ViewAnalysisDropdown({ history }) {
   );
 }
 
+// The hourly rates found in the PDF. A person checks and corrects them here;
+// nothing is kept until they press the button (onUse(rates, note)).
+function ContractReviewRates({ found, fileName, onUse, useLabel, useNote }) {
+  const CR = window.ContractReview;
+  const [pick, setPick] = useState(0);
+  const [edits, setEdits] = useState({});   // table index -> rows as corrected here
+  const [times, setTimes] = useState("");
+  const [timed, setTimed] = useState({});   // table index -> multiplier applied to it
+  const table = found.tables[pick];
+  const rows = !table ? [] : edits[pick] || [...table.rates, ...table.unclear.map(u => ({ role: u.slice(0, u.lastIndexOf(":")), rate: "", hint: u.slice(u.lastIndexOf(":") + 1).trim() }))];
+  const setRows = next => setEdits({ ...edits, [pick]: next });
+  const good = window.TermContractRates.rows({ rates: rows });
+  const small = { fontSize: 12, color: P.textMuted };
+  const FIG = { multiplier: v => "a multiplier of " + v, overhead: v => v + "% overhead", profit: v => v + "% profit" };
+  return (
+    <div style={{ border: `1px solid ${P.border}`, borderRadius: 8, padding: "12px 14px", marginBottom: 14 }}>
+      <div style={{ fontWeight: 600, fontSize: 13, color: P.accentLight, marginBottom: 6 }}>Hourly rates in this contract</div>
+      {!table && (
+        <div style={small}>
+          {found.look.length
+            ? "Rates are mentioned on p. " + found.look.join(", ") + ", but no table could be read there. Open the PDF and type them in."
+            : "No rate table was found. A scanned page the extractor did not read, or a separate rate sheet, would not show here."}
+        </div>
+      )}
+      {found.tables.length > 1 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+          {found.tables.map((t, i) => (
+            <Btn key={i} small variant={i === pick ? "primary" : "ghost"} aria-pressed={i === pick} onClick={() => setPick(i)}>p. {t.pages.join(", ")} ({t.rates.length + t.unclear.length} roles)</Btn>
+          ))}
+        </div>
+      )}
+      {table && <>
+        <div style={{ ...small, marginBottom: 8 }}>
+          Read from p. {table.pages.join(", ")}. Compare with the PDF before you use them; correct any row here.
+          {table.maximum && " The contract calls these maximum rates."}
+          {table.proposal && " This page is in Setty's own proposal attached to the contract, so these are the rates we offered."}
+        </div>
+        {rows.map((r, i) => (
+          <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 110px 28px", gap: 8, padding: "3px 0", alignItems: "center" }}>
+            <input value={r.role} onChange={e => setRows(rows.map((x, j) => j === i ? { ...x, role: e.target.value } : x))} aria-label={"Role " + (i + 1)} />
+            <input value={r.rate} onChange={e => setRows(rows.map((x, j) => j === i ? { ...x, rate: e.target.value } : x))} placeholder="$/hr" inputMode="decimal" aria-label={"Rate " + (i + 1)} style={{ textAlign: "right" }} />
+            <button type="button" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={"Leave out " + (r.role || "row " + (i + 1))} style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer" }}>✕</button>
+            {r.hint && <div style={{ gridColumn: "1 / -1", fontSize: 12, color: P.yellow }}>The line above shows more than one amount ({r.hint}). Type the one that applies.</div>}
+          </div>
+        ))}
+        {timed[pick] ? (
+          <div style={{ ...small, margin: "10px 0" }}>Multiplied by {timed[pick]}. Put back any row that was already at its billed or maximum rate (often Principal).</div>
+        ) : (
+          <div style={{ ...small, margin: "10px 0" }}>
+            Are these pay rates that Setty bills a multiple of? Multiply them by <input type="number" step="0.01" min="0" value={times} onChange={e => setTimes(e.target.value)} aria-label="Multiplier" style={{ width: 80 }} />{" "}
+            <Btn small variant="ghost" disabled={!(Number(times) > 0)} onClick={() => { setRows(CR.times(rows, times)); setTimed({ ...timed, [pick]: Number(times) }); setTimes(""); }}>Multiply</Btn>
+          </div>
+        )}
+      </>}
+      {found.figures.length > 0 && (
+        <div style={{ ...small, marginBottom: 8 }}>The contract also states {found.figures.map(f => FIG[f.kind](f.value) + " (p. " + f.page + ")").join(", ")}. Read those pages to see what each applies to.</div>
+      )}
+      {table && (onUse ? (
+        <div>
+          {useNote && <div style={{ ...small, marginBottom: 8 }}>{useNote}</div>}
+          <Btn small disabled={!good.length} onClick={() => { onUse(good.map(g => ({ role: g.role, rate: Number(g.rate) })), CR.note(table, timed[pick], fileName)); }}>{useLabel} ({good.length})</Btn>
+          {good.length < rows.length && <span style={{ ...small, marginLeft: 10 }}>{rows.length - good.length} without a role or rate will be left out.</span>}
+        </div>
+      ) : useNote && <div style={small}>{useNote}</div>)}
+    </div>
+  );
+}
+
+// review = { id, applied?: ["Start Date: 2026-06-09 (was empty)"], note? };
+// `applied` is there only right after an extraction.
+function ContractReviewModal({ record, recordType, review, onClose, onUseRates, useLabel, useNote }) {
+  const entry = window.ContractReview.list(record).find(r => r.id === review.id);
+  const ext = entry && entry.extraction;
+  const doc = React.useMemo(() => ext ? contractReviewDoc(ext, record, recordType) : "", [ext]);
+  if (!ext) return null;
+  const ownWindow = () => {
+    const url = URL.createObjectURL(new Blob([doc], { type: "text/html" }));
+    if (!window.open(url, "_blank")) alert("Pop-up blocked. Allow pop-ups from this site to open the review in its own window.");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  return (
+    <Modal title={"Contract review: " + (ext.fileName || record.name || "contract")} onClose={onClose} wide>
+      {review.applied && (
+        <div role="status" style={{ background: P.bg, border: `1px solid ${P.border}`, borderRadius: 8, padding: "10px 14px", marginBottom: 14, fontSize: 13 }}>
+          <strong>{review.applied.length ? "Filled in from the contract" : "No dates or numbers were found to fill in"}</strong>
+          {review.applied.map(l => <div key={l}>{l}</div>)}
+          {review.note && <div style={{ color: P.yellow, marginTop: 4 }}>{review.note}</div>}
+          <ContractFileNote file={review.file} />
+        </div>
+      )}
+      {ext.rates && pmsCan("fees.view") && (
+        <ContractReviewRates found={ext.rates} fileName={ext.fileName} onUse={onUseRates} useLabel={useLabel} useNote={useNote} />
+      )}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8, fontSize: 12, color: P.textMuted }}>
+        <span>Found by pattern matching, not by a lawyer: check anything that matters in the PDF.</span>
+        <Btn small variant="ghost" onClick={ownWindow}>Open in its own window (to print)</Btn>
+      </div>
+      <iframe title="Contract review" srcDoc={doc} sandbox="allow-popups allow-popups-to-escape-sandbox" style={{ width: "100%", height: "62vh", border: `1px solid ${P.border}`, borderRadius: 8, background: "#fff" }} />
+    </Modal>
+  );
+}
+
+// What an extraction puts on a record: { updates, applied }. fields =
+// [[key in the review, field on the record, label]].
+function contractReviewUpdates(record, payload, fields) {
+  const updates = window.ContractReview.add(record, payload, uid(), new Date().toISOString());
+  const applied = [];
+  for (const [from, to, label] of fields) {
+    const value = payload[from];
+    if (!value) continue;
+    updates[to] = value;
+    if (value !== record[to]) applied.push(label + ": " + value + (record[to] ? " (was " + record[to] + ")" : ""));
+  }
+  return { updates, applied };
+}
+
 function ContractView({ project, onChange, onEagerSave, contractExpSyncState, contractExpSyncMsg, onSyncContractExp, termContracts, clients, onUpdateClient }) {
   function setField(field, val) { onChange({ ...project, [field]: val }); }
 
-  // ContractExtractor integration — auto-apply on receipt (no modal).
-  // Was previously modal-based but the modal wouldn't render reliably in this
-  // app's React tree. Now applies all extracted PMS-mappable fields directly
-  // and shows a single result alert summarizing what happened.
-  // The `useCallback` keeps the listener registration stable across renders
-  // unless project/onChange changes — preventing repeated attach/detach.
-  const handleExtractionReceived = React.useCallback(async (payload) => {
-    const updates = { contractExtraction: { ...payload, savedAt: new Date().toISOString() } };
-    const appliedLabels = [];
-    if (payload.contractDate)       { updates.contractDate           = payload.contractDate;       appliedLabels.push(`Contract Date → ${payload.contractDate}`); }
-    if (payload.contractExpiration) { updates.contractExpirationDate = payload.contractExpiration; appliedLabels.push(`Contract Expiration → ${payload.contractExpiration}`); }
-    if (payload.contractNumber)     { updates.contractNumber         = payload.contractNumber;     appliedLabels.push(`Contract Number → ${payload.contractNumber}`); }
-    if (payload.primeProjectNumber) { updates.primeProjectNumber     = payload.primeProjectNumber; appliedLabels.push(`Prime's Project Number → ${payload.primeProjectNumber}`); }
-
-    const notebookId = project.teamsOneNoteNotebookId || project.oneNoteNotebookId || "";
-    const useTeamsNB = !!project.teamsOneNoteNotebookId;
-    let onenoteStatus = "skipped-no-notebook";
-
-    if (notebookId) {
-      try {
-        const title = `Contract Analysis – ${payload.fileName || project.name || "Untitled"}`;
-        const html = buildContractAnalysisHtml(payload, { ...project, ...updates }, "project");
-        // OneNote page date = the contract's own date if known, so the page
-        // sorts chronologically by contract date in the notebook (not by
-        // extraction date). Falls back to today if no contract date parsed.
-        const pageDate = payload.contractDate || new Date().toISOString().slice(0, 10);
-        const meta = buildPmsMetadata(project, PMS_DOC_TYPES.CONTRACT, { date: pageDate, source: "contract-extractor" });
-        console.log("[project-extract] creating OneNote page…", { title, pageDate, useTeamsNB });
-        const page = useTeamsNB
-          ? await createTeamsOneNotePage(notebookId, "Contract Analysis", title, html, pageDate, meta)
-          : await createOneNotePage(notebookId, "Contract Analysis", title, html, pageDate, meta);
-        console.log("[project-extract] page result:", page);
-        if (page?.webUrl) {
-          updates.contractAnalysisUrl = page.webUrl;  // latest (back-compat)
-          // Append to the analysis history — preserves links to prior
-          // extractions (e.g., original contract + each amendment). Newest
-          // entries are appended; the dropdown sorts newest-first.
-          const existingHistory = getAnalysisHistory(project);
-          updates.contractAnalysisHistory = [
-            ...existingHistory,
-            {
-              url: page.webUrl,
-              savedAt: new Date().toISOString(),
-              fileName: payload.fileName || "Contract.pdf",
-              contractDate: payload.contractDate || "",
-            },
-          ];
-          // Also stash inside the contractExtraction blob so the URL is durable
-          // even if a parent persistence layer strips unknown top-level fields.
-          updates.contractExtraction = { ...updates.contractExtraction, contractAnalysisUrl: page.webUrl, oneNotePageId: page.id };
-          onenoteStatus = "success";
-        } else if (page?.id) {
-          // Page exists in OneNote but Graph didn't return a webUrl link. Still
-          // store the page id so we can reconstruct/fetch the URL later.
-          updates.contractExtraction = { ...updates.contractExtraction, oneNotePageId: page.id };
-          onenoteStatus = "failed:OneNote returned page id but no webUrl — page exists in OneNote, visit notebook directly";
-        } else {
-          onenoteStatus = "failed:OneNote API returned no page URL";
-        }
-      } catch (e) {
-        console.warn("[project-extract] Contract Analysis OneNote page failed:", e);
-        onenoteStatus = "failed:" + (e?.message || "unknown error");
-      }
-    } else {
-      console.log("[project-extract] no OneNote notebook configured on this project — skipping OneNote write");
-    }
-
+  // ContractExtractor: the dates and numbers go straight onto the project, then
+  // the review opens. The hourly rates wait for a person (useRates).
+  const [review, setReview] = useState(null);
+  const handleExtractionReceived = React.useCallback((payload, file) => {
+    const { updates, applied } = contractReviewUpdates(project, payload, [
+      ["contractDate", "contractDate", "Contract Date"],
+      ["contractExpiration", "contractExpirationDate", "Contract Expiration"],
+      ["contractNumber", "contractNumber", "Contract Number"],
+      ["primeProjectNumber", "primeProjectNumber", "Prime's Project Number"],
+    ]);
     onChange({ ...project, ...updates });
-
-    // Single summary alert. Uses setTimeout so React commits the onChange
-    // update before the alert blocks the main thread.
-    setTimeout(() => {
-      const lines = [];
-      lines.push(`✓ Contract extraction applied to ${project.name || "this project"}.`);
-      if (appliedLabels.length) {
-        lines.push("");
-        lines.push("Fields updated:");
-        for (const l of appliedLabels) lines.push("  • " + l);
-      } else {
-        lines.push("(No PMS-mappable fields were extracted.)");
-      }
-      lines.push("");
-      if (onenoteStatus === "success") {
-        lines.push("📋 OneNote 'Contract Analysis' page created.");
-      } else if (onenoteStatus === "skipped-no-notebook") {
-        lines.push("⚠ OneNote page NOT created — this project has no Teams/OneNote notebook configured.");
-        lines.push("Enable Teams/OneNote on the Overview tab, then re-extract.");
-      } else if (onenoteStatus.startsWith("failed:")) {
-        lines.push("⚠ OneNote page failed: " + onenoteStatus.slice(7));
-      }
-      alert(lines.join("\n"));
-    }, 0);
+    const id = updates.contractExtraction.reviewId;
+    setReview({ id, applied });
+    fileContractPdf(project.contractFolderUrl, file, id, setReview);
   }, [project, onChange]);
-
   const { openExtractor } = useContractExtractor(handleExtractionReceived);
+
+  const ratesContract = project.isTaskOrder && (termContracts || []).find(t => t.id === project.taskOrderTermContractId);
+  const ratesBlocked = isPipeline(project) && project.scopeLocked;
+  function useRates(rates, note) {
+    const awarded = !isPipeline(project);
+    if (!window.confirm("Use these " + rates.length + " rates on this project?\n\nThey replace its current hourly rates" + (awarded ? " and the contracted rate schedule on this tab" : "") + ". Fees already set do not change.")) return;
+    onChange({
+      ...project, hourlyRates: rates,
+      ...(ratesContract ? { ratesOwn: true } : {}),
+      ...(awarded ? { contractRateSchedule: rates, contractRateScheduleLockedAt: localDateStr(new Date()), contractRateScheduleNote: note } : {}),
+    });
+    setReview(null);
+  }
 
   return (
     <div>
-      <SectionTitle action={(() => {
-        // ViewAnalysisDropdown handles the legacy single-URL case (renders a
-        // simple button) AND the multi-analysis case (dropdown listing all
-        // extractions: original + amendments + addenda). getAnalysisHistory
-        // synthesizes a history from the legacy fields when no array exists.
-        const history = getAnalysisHistory(project);
-        return (
-          <div style={{ display: "flex", gap: 8 }}>
-            <ViewAnalysisDropdown history={history} />
-            <Btn small variant="ghost" onClick={openExtractor}><span aria-hidden="true">📄</span> Extract from PDF…</Btn>
-          </div>
-        );
-      })()}>Contract Details</SectionTitle>
+      <SectionTitle action={(
+        <div style={{ display: "flex", gap: 8 }}>
+          <ContractReviewButton record={project} onOpen={id => setReview({ id })} />
+          <Btn small variant="ghost" onClick={openExtractor}><span aria-hidden="true">📄</span> Extract from PDF…</Btn>
+        </div>
+      )}>Contract Details</SectionTitle>
+      {review && (
+        <ContractReviewModal record={project} recordType="project" review={review} onClose={() => setReview(null)}
+          onUseRates={ratesBlocked ? null : useRates} useLabel="Use as this project's rates"
+          useNote={ratesBlocked ? "This proposal is finalized. Unlock it on the Scope tab to change its rates."
+            : ratesContract ? "This job is a task order under " + ratesContract.name + ", which is where its rates normally come from. Use these only if this job has rates of its own." : ""} />
+      )}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>
         <Field label="Contract Status">
           <select value={project.contractStatus} onChange={e => setField("contractStatus", e.target.value)} style={{ width: "100%" }}>
@@ -18504,7 +18558,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
             <div style={{ marginBottom: 24 }}>
               {backToContract}
               <div style={{ fontSize: 12, color: P.textDim, marginBottom: 10 }}>
-                Snapshot taken when this project moved to an awarded status{project.contractRateScheduleLockedAt ? " on " + fmtDate(project.contractRateScheduleLockedAt) : ""}. Read-only by design — represents the rates contracted at award time, regardless of any later changes to the firm-standard schedule.
+                {project.contractRateScheduleNote ? project.contractRateScheduleNote + ". Added" : "Snapshot taken when this project moved to an awarded status"}{project.contractRateScheduleLockedAt ? " on " + fmtDate(project.contractRateScheduleLockedAt) : ""}. Read-only by design — represents the rates contracted at award time, regardless of any later changes to the firm-standard schedule.
               </div>
               {renderRateTable(project.contractRateSchedule)}
             </div>
@@ -22774,8 +22828,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
     } else {
       onUpdateTermContracts(prev => prev.map(t => t.id === editingId ? saved : t));
     }
-    setEditingId(null);
-    setForm(null);
+    closeForm();
   }
 
   function deleteTC(id) {
@@ -22786,106 +22839,38 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
     setForm(f => ({ ...f, [field]: val }));
   }
 
-  // ContractExtractor integration — auto-apply on receipt (no modal).
-  // For EXISTING term contracts we persist the extraction immediately via
-  // onUpdateTermContracts (so the OneNote URL doesn't get lost if the user
-  // closes the form without clicking Save). For NEW term contracts (not
-  // yet in the array), we only update form state — user still needs to
-  // click Save to commit the new term contract record.
-  const handleExtractionReceived = React.useCallback(async (payload) => {
+  // ContractExtractor: fills in the form, keeps the review and opens it. On a
+  // contract already on the list the review is saved at once, so closing the
+  // form does not lose it; a new contract waits for Save Term Contract.
+  // review = { id, tcId?, applied?, note? }; tcId = opened from a card.
+  const [review, setReview] = useState(null);
+  const handleExtractionReceived = React.useCallback((payload, file) => {
     if (!form) {
       alert("Extraction received, but no Term Contract is being edited. Open the Term Contracts view, click + New Term Contract or Edit an existing one, then re-extract.");
       return;
     }
-    console.log("[term-contract-extract] starting for form:", { id: form.id, name: form.name, editingId });
-    const updates = { contractExtraction: { ...payload, savedAt: new Date().toISOString() } };
-    const appliedLabels = [];
-    if (payload.contractDate)       { updates.startDate      = payload.contractDate;       appliedLabels.push(`Start Date → ${payload.contractDate}`); }
-    if (payload.contractExpiration) { updates.expirationDate = payload.contractExpiration; appliedLabels.push(`Expiration Date → ${payload.contractExpiration}`); }
-    if (payload.contractNumber)     { updates.contractNumber = payload.contractNumber;     appliedLabels.push(`Contract Number → ${payload.contractNumber}`); }
-
-    let onenoteStatus = "skipped";
-    try {
-      console.log("[term-contract-extract] resolving notebook…");
-      const { id: notebookId, webUrl: nbWebUrl } = await getOrCreateTermContractsNotebook();
-      console.log("[term-contract-extract] notebook ready:", { notebookId, nbWebUrl });
-      const title = `${form.name || "Untitled Term Contract"} – ${payload.fileName || "Contract"}`;
-      const html = buildContractAnalysisHtml(payload, { ...form, ...updates }, "termContract");
-      // OneNote page date = contract date if known (so the page sorts by
-      // contract effective date in the Term Contracts notebook).
-      const pageDate = payload.contractDate || new Date().toISOString().slice(0, 10);
-      const meta = buildPmsMetadata(
-        { projectNumber: form.contractNumber || "", name: form.name || "", prime: form.client || "", clientName: form.client || "" },
-        PMS_DOC_TYPES.CONTRACT,
-        { date: pageDate, source: "contract-extractor", termContractId: form.id }
-      );
-      console.log("[term-contract-extract] creating OneNote page…", { title, pageDate });
-      const page = await createTeamsOneNotePage(notebookId, "Contracts", title, html, pageDate, meta);
-      console.log("[term-contract-extract] page result:", page);
-      if (page?.webUrl) {
-        updates.contractAnalysisUrl = page.webUrl;  // latest (back-compat)
-        // Append to the term contract's analysis history. Each amendment /
-        // re-execution gets its own page, all listed in the dropdown.
-        const existingHistory = getAnalysisHistory(form);
-        updates.contractAnalysisHistory = [
-          ...existingHistory,
-          {
-            url: page.webUrl,
-            savedAt: new Date().toISOString(),
-            fileName: payload.fileName || "Contract.pdf",
-            contractDate: payload.contractDate || "",
-          },
-        ];
-        // Dual-store: also inside the contractExtraction blob so the URL
-        // survives if a persistence layer strips unknown top-level fields.
-        updates.contractExtraction = { ...updates.contractExtraction, contractAnalysisUrl: page.webUrl, oneNotePageId: page.id };
-        onenoteStatus = "success";
-      } else if (page?.id) {
-        updates.contractExtraction = { ...updates.contractExtraction, oneNotePageId: page.id };
-        onenoteStatus = "failed:OneNote returned page id but no webUrl — page exists in notebook, visit directly";
-      } else {
-        onenoteStatus = "failed:OneNote API returned no page URL";
-      }
-    } catch (e) {
-      console.warn("[term-contract-extract] OneNote page failed:", e);
-      onenoteStatus = "failed:" + (e?.message || "unknown error");
-    }
-
-    // Update form state (for the current edit session UI)
+    const { updates, applied } = contractReviewUpdates(form, payload, [
+      ["contractDate", "startDate", "Start Date"],
+      ["contractExpiration", "expirationDate", "Expiration Date"],
+      ["contractNumber", "contractNumber", "Contract Number"],
+    ]);
     setForm(f => ({ ...f, ...updates }));
-
-    // ALSO persist immediately to the term contracts array IF this term
-    // contract already exists. This guarantees the contractAnalysisUrl
-    // doesn't get lost if the user closes the form without clicking Save.
-    // For brand-new term contracts (editingId === "__new__"), the record
-    // isn't in the array yet — user still needs to click Save Term Contract.
-    const isExisting = editingId !== "__new__" && form.id;
-    if (isExisting) {
-      console.log("[term-contract-extract] persisting to term contracts array (existing)");
-      onUpdateTermContracts(prev => prev.map(t => t.id === form.id ? { ...t, ...updates } : t));
-    }
-
-    setTimeout(() => {
-      const lines = [];
-      lines.push(`✓ Contract extraction applied to "${form.name || "Term Contract"}".`);
-      if (isExisting) {
-        lines.push("Changes have been saved automatically.");
-      } else {
-        lines.push("⚠ This is a NEW Term Contract — click Save Term Contract to persist.");
-      }
-      if (appliedLabels.length) {
-        lines.push("");
-        lines.push("Fields updated:");
-        for (const l of appliedLabels) lines.push("  • " + l);
-      }
-      lines.push("");
-      if (onenoteStatus === "success")              lines.push("📋 OneNote page created in 'Setty Term Contracts' notebook.");
-      else if (onenoteStatus.startsWith("failed:")) lines.push("⚠ OneNote page failed: " + onenoteStatus.slice(7));
-      alert(lines.join("\n"));
-    }, 0);
+    const isNew = editingId === "__new__";
+    if (!isNew) onUpdateTermContracts(prev => prev.map(t => t.id === form.id ? { ...t, ...updates } : t));
+    const id = updates.contractExtraction.reviewId;
+    setReview({ id, applied, note: isNew ? "This is a new term contract: press Save Term Contract to keep it." : "" });
+    fileContractPdf(form.folderUrl, file, id, setReview);
   }, [form, editingId, onUpdateTermContracts]);
-
   const { openExtractor } = useContractExtractor(handleExtractionReceived);
+
+  // Rates from the review become a new list on the form, saved with it.
+  function useRates(rates, note) {
+    const id = uid();
+    setForm(f => ({ ...f, rateLists: [...(f.rateLists || []), { id, from: f.startDate || "", note, sheetUrl: "", rates }] }));
+    setRatesAdded(id);
+    setReview(null);
+  }
+  const [ratesAdded, setRatesAdded] = useState("");
 
   // For each term contract, find linked projects
   function linkedProjects(tcId) {
@@ -22929,13 +22914,17 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
   // The edit form, in a pop-up. It used to be drawn at the top of the page,
   // which with a long list is off screen: pressing Edit looked like nothing
   // had opened.
-  const closeForm = () => { setEditingId(null); setForm(null); };
+  const closeForm = () => { setEditingId(null); setForm(null); setReview(null); setRatesAdded(""); };
   const formEl = form && (
       <Modal title={editingId === "__new__" ? "New Term Contract" : "Edit Term Contract"} onClose={closeForm} wide>
         <div>
+          {review && !review.tcId && (
+            <ContractReviewModal record={form} recordType="termContract" review={review} onClose={() => setReview(null)} onUseRates={useRates} useLabel="Add as a rate list"
+              useNote="They are added to the form for you to check. Nothing is saved until you press Save Term Contract." />
+          )}
           <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: 16 }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <ViewAnalysisDropdown history={getAnalysisHistory(form)} />
+              <ContractReviewButton record={form} onOpen={id => setReview({ id })} />
               <Btn small variant="ghost" onClick={openExtractor}><span aria-hidden="true">📄</span> Extract from PDF…</Btn>
             </div>
           </div>
@@ -23016,7 +23005,8 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
           </Field>
           {canRates && (
             <Field label="Hourly Rates" style={{ marginBottom: 16 }}>
-              <TermContractRatesField key={form.id} tc={form} onUpdate={setF} onMerge={changes => setForm(f => ({ ...f, ...changes }))} />
+              {ratesAdded && <div role="status" style={{ color: P.yellow, fontSize: 12, marginBottom: 8 }}>The contract's rates are added below, not saved yet. Check the start date and each rate, then press Save Term Contract.</div>}
+              <TermContractRatesField key={form.id + ratesAdded} tc={form} onUpdate={setF} onMerge={changes => setForm(f => ({ ...f, ...changes }))} />
             </Field>
           )}
           <Field label="Contract Documents (SharePoint)" style={{ marginBottom: 16 }}>
@@ -23096,6 +23086,10 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
       )}
 
       {formEl}
+      {!form && review && review.tcId && termContracts.some(t => t.id === review.tcId) && (
+        <ContractReviewModal record={termContracts.find(t => t.id === review.tcId)} recordType="termContract" review={review} onClose={() => setReview(null)}
+          useNote="To put these rates on the contract, press ✏ Edit and open the review from there." />
+      )}
 
       {/* Being pursued (termContractPursuit.js): pipeline pursuits marked
           "Term Contract", with their award status. Read from the projects;
@@ -23237,6 +23231,9 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
                 )}
 
                 {canRates && <TermContractRatesView tc={tc} today={todayStr} />}
+                {window.ContractReview.list(tc).length > 0 && (
+                  <div style={{ display: "flex", marginBottom: 16 }}><ContractReviewButton record={tc} onOpen={id => setReview({ id, tcId: tc.id })} /></div>
+                )}
 
                 {/* Task orders table */}
                 <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: P.accentLight }}>Task Orders ({linked.length}{linked.length !== linkedAll.length ? " of " + linkedAll.length + ", " + regionPick + " only" : ""})</div>

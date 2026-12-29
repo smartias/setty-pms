@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="https://smartias.github.io/setty-pms/errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-14-extractor-v44-error-reporting";
+    window.__appVersion = "2026-12-29-extractor-v45-hourly-rates";
   </script>
 
   <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js" integrity="sha384-tMH8h3BGESGckSAVGZ82T9n90ztNXxvdwvdM6UoR56cYcf+0iGXBliJ29D+wZ/x8"></script>
@@ -41,6 +41,9 @@
        from disk (file://) sign-in can't cross origins, so PMS context stays
        unavailable there — extraction itself never needed it. -->
   <script src="https://smartias.github.io/setty-pms/setty-auth.js"></script>
+  <!-- contractReview.js: finds the hourly rate tables. The ?v= must match
+       CONTRACT_REVIEW_VERSION in the file (and SettyPMS.html). -->
+  <script src="https://smartias.github.io/setty-pms/contractReview.js?v=2026-12-29a"></script>
 
   <style>
     * { box-sizing: border-box; }
@@ -323,34 +326,17 @@
     const INVESTIGATIVE_EMOJI = ["🔍","🕵️","🧐","🔎","📋","⚖️","🚩","🧾","💼","🎯","🔬","📐","🗝️","📡","🚨","🪪","📜","🧮"];
 
     // ════════════════════════════════════════════════════════════════════
-    // Writing quotes — rotated while OneNote write is in flight after the
-    // user clicks Apply and Save. Same tone as INVESTIGATIVE_QUOTES (dry,
-    // observational, Setty-flavored) but written for the "we're talking to
-    // Microsoft Graph right now" beat. Typical OneNote write takes 3-15s
-    // depending on token cache and Graph API mood.
+    // Writing quotes: shown for the moment between "Apply and Save" and the
+    // PMS answering that it has the review.
     // ════════════════════════════════════════════════════════════════════
     const WRITING_QUOTES = [
-      "Convincing Microsoft Graph that this contract exists…",
       "Filing your override flags under 'consequential'…",
-      "OneNote is thinking about it.",
       "Reticulating contract splines…",
-      "Negotiating with SharePoint's API rate limits…",
       "Pushing the boulder of bureaucracy uphill.",
-      "Cross-referencing Article 11 with Microsoft's SLA…",
       "Encoding your override findings for posterity…",
-      "Persuading the auth token to actually return…",
-      "Setting your contract analysis in OneNote stone.",
       "Filing this where future you will actually find it…",
-      "Writing to OneNote with all the urgency of a Tuesday.",
-      "Crafting a OneNote page worth bookmarking…",
-      "The Microsoft auth token has feelings about this.",
-      "Conjuring a OneNote page from the ether…",
-      "Translating regex hits into Microsoft Graph requests…",
-      "Asking the cloud nicely to acknowledge your contract.",
       "Documenting today's pay-when-paid clause for tomorrow's PM.",
-      "Routing through Microsoft's preferred number of redirects…",
     ];
-
     const WRITING_EMOJI = ["📝","💾","📤","☁️","📨","🗂️","🪶","📨","📡","✏️","📋","📎"];
 
     // ========================================================================
@@ -369,7 +355,8 @@
       window.location.origin,                  // same-origin fallback
     ])];
 
-    function sendToPMS(payload) {
+    // file: the PDF itself, for the PMS to save in the Contract Folder.
+    function sendToPMS(payload, file) {
       if (!window.opener) {
         alert("Open this tool from the SettyPMS Contracts tab to enable 'Apply and Save'.");
         return false;
@@ -380,7 +367,7 @@
       console.log("[ContractExtractor] sending to PMS:", { payload, allowedOrigins: PMS_ORIGINS });
       let attempts = 0;
       for (const origin of PMS_ORIGINS) {
-        try { window.opener.postMessage({ source: "ContractExtractor", type: "contractData", payload }, origin); attempts++; }
+        try { window.opener.postMessage({ source: "ContractExtractor", type: "contractData", payload, file: file || null }, origin); attempts++; }
         catch (_) {}
       }
       console.log(`[ContractExtractor] posted to ${attempts}/${PMS_ORIGINS.length} candidate origins`);
@@ -2426,8 +2413,20 @@
         ocrSkipped:   false,
       };
 
+      // Hourly rates (contractReview.js). Offered to a person in the PMS,
+      // never applied. Every page is read: a rate table inside Setty's own
+      // attached proposal is kept but labelled as ours.
+      const rates = window.ContractReview ? window.ContractReview.findRates(pages, settyProposalPage) : null;
+      if (rates && (rates.tables.length || rates.look.length)) {
+        log.push({ type: "tier", msg: "Hourly rates…" });
+        rates.tables.forEach(t => log.push({ type: "info", msg:
+          `Rate table on p. ${t.pages.join(", ")}: ${t.rates.length + t.unclear.length} roles${t.proposal ? " (Setty's own proposal)" : ""}` }));
+        if (rates.look.length) log.push({ type: "info", msg: `Rates are mentioned but no table could be read on p. ${rates.look.join(", ")}` });
+      }
+
       return {
         log,
+        rates,
         docType,
         flags,
         // rawFlags is the UNFILTERED flag list — used by computeInsurance-
@@ -3110,7 +3109,7 @@
       }, [partialScan]);
 
       // Listen for the "contractDataApplied" ACK from SettyPMS. We hold the
-      // extractor open during the OneNote write (3-15s typical) and close on
+      // extractor open until the PMS has the review and close on
       // confirmation — so the user knows whether their save actually worked
       // before this window disappears.
       useEffect(() => {
@@ -3248,6 +3247,7 @@
           // rawFlags (not flags) so the Key Numbers comparison still sees
           // insurance limits even when their flag was suppressed for being
           // within Setty's standing coverage.
+          rates: result.rates || null,
           insuranceComparison: computeInsuranceComparison(result.rawFlags || result.flags, SETTY_STANDARDS, result.sourceText || ""),
           settyStandardMultiplier: SETTY_STANDARDS.multiplier,
           // Counterparty signers — name + title pulled from signature block.
@@ -3267,9 +3267,8 @@
           // of Subrogation — renders as part of Key Numbers.
           presenceChecks: result.presenceChecks || null,
         };
-        if (sendToPMS(payload)) {
-          // Transition to "writing" state — the OneNote write on the PMS side
-          // can take 3-15s (Microsoft Graph latency + token cache state).
+        if (sendToPMS(payload, file)) {
+          // Transition to "writing" state until the PMS answers.
           // We used to close immediately, but the user had no idea whether
           // anything was happening between the extractor closing and the PMS
           // confirmation modal appearing. Now we hold the popup open with a
@@ -3287,7 +3286,7 @@
             setWritingQuote({ emoji: pickWritingEmoji(), line: WRITING_QUOTES[qIdx] });
           }, 1700);
           // Safety timeout — if PMS never responds (window closed by user,
-          // Graph token failure mid-write, etc.), don't leave the user
+          // an error there, etc.), don't leave the user
           // staring at a forever-spinning popup. After 60s, flip to a
           // "timeout" state with a manual close button.
           if (ackTimeoutRef.current) clearTimeout(ackTimeoutRef.current);
@@ -3319,7 +3318,7 @@
                 // Visual states:
                 //   disabled  — gray, not clickable
                 //   idle      — white bg, navy text, primary action
-                //   writing   — amber bg, pulsing, "Writing to OneNote…"
+                //   writing   — amber bg, pulsing, "Sending to PMS…"
                 //   done      — green bg, "✓ Saved" then auto-close
                 //   failed    — red bg, "⚠ Failed" + brief error in title
                 //   timeout   — orange bg, "Still working? Check PMS"
@@ -3333,18 +3332,18 @@
                          : isDisabled ? "rgba(255,255,255,0.55)" : "#1F3864";
                 const label =
                   isDone    ? "✓ Saved — closing…" :
-                  isWriting ? "✏️ Writing to OneNote…" :
+                  isWriting ? "✏️ Sending to PMS…" :
                   isFailed  ? "⚠ Failed — check PMS" :
                   isTimeout ? "⏳ Still working? Check PMS" :
                   "Apply and Save →";
                 const titleText =
-                  isDone     ? "OneNote write completed. Closing this window."
-                  : isWriting ? "Sending data to PMS and writing the OneNote analysis page. Hang tight."
-                  : isFailed  ? ("Write failed: " + (sendError || "see PMS window."))
+                  isDone     ? "The PMS has the review. Closing this window."
+                  : isWriting ? "Sending the review to the PMS."
+                  : isFailed  ? ("Not saved: " + (sendError || "see PMS window."))
                   : isTimeout ? "No response from PMS in 60 seconds. Check the PMS window for status."
                   : !pmsConnected ? "Open this tool from the SettyPMS Contracts tab to enable Apply and Save."
                   : !result       ? "Drop a contract PDF first."
-                  : "Send the extracted data to PMS — confirm there to apply fields and write to OneNote.";
+                  : "Send the review to the PMS. It fills in the dates and numbers, saves the PDF in the Contract Folder if one is set, and opens the review there.";
                 const buttonDisabled = isDisabled || isWriting || isDone || isFailed;
                 const onClick = isTimeout
                   ? (() => { try { window.close(); } catch (_) {} })
@@ -3405,7 +3404,7 @@
                   {(file.size / 1024 / 1024).toFixed(2)} MB
                   {dragSourceUrl && (
                     <div style={{ marginTop: 6, fontSize: 10, color: "#60A5FA", wordBreak: "break-all" }}
-                         title="Captured from the drag-and-drop source. Will be included in the OneNote analysis page.">
+                         title="Captured from the drag-and-drop source. Will be linked in the contract review.">
                       <span aria-hidden="true">📎 </span>source:<br/>
                       <a href={dragSourceUrl} target="_blank" rel="noreferrer"
                          style={{ color: "#60A5FA", textDecoration: "none" }}>
@@ -3598,7 +3597,7 @@
                           onClick={() => {
                             setPartialScan(null);
                             // Mark the current extraction's ocrStatus as
-                            // intentionally-skipped so OneNote can report
+                            // intentionally-skipped so the review can report
                             // "user chose not to OCR these pages" instead of
                             // "OCR not attempted".
                             setResult((prev) => prev ? {
@@ -3627,7 +3626,7 @@
                 <div className="investigating" role="status" aria-live="polite" style={{ background: "linear-gradient(135deg, #78350FCC 0%, #B45309CC 60%, #D97706CC 100%)", borderColor: "#F59E0B" }}>
                   <span className="investigating-emoji" key={writingQuote.emoji}>{writingQuote.emoji}</span>
                   <span className="investigating-text" key={writingQuote.line}>
-                    <strong style={{ display: "block", fontSize: 13, fontStyle: "normal", marginBottom: 2 }}>Writing OneNote analysis page…</strong>
+                    <strong style={{ display: "block", fontSize: 13, fontStyle: "normal", marginBottom: 2 }}>Sending the review to the PMS…</strong>
                     {writingQuote.line}
                   </span>
                 </div>
@@ -3636,8 +3635,8 @@
                 <div className="investigating" role="status" aria-live="polite" style={{ background: "linear-gradient(135deg, #064E3BCC 0%, #047857CC 60%, #10B981CC 100%)", borderColor: "#34D399" }}>
                   <span className="investigating-emoji">✅</span>
                   <span className="investigating-text" style={{ fontStyle: "normal" }}>
-                    <strong style={{ display: "block", fontSize: 13, marginBottom: 2 }}>Saved to OneNote.</strong>
-                    Closing in a moment — switch to the PMS tab to see the page.
+                    <strong style={{ display: "block", fontSize: 13, marginBottom: 2 }}>Saved in the PMS.</strong>
+                    Closing in a moment — switch to the PMS tab to read the review.
                   </span>
                 </div>
               )}
@@ -3645,7 +3644,7 @@
                 <div className="investigating" role="alert" style={{ background: "linear-gradient(135deg, #7F1D1DCC 0%, #B91C1CCC 60%, #DC2626CC 100%)", borderColor: "#F87171" }}>
                   <span className="investigating-emoji">⚠</span>
                   <span className="investigating-text" style={{ fontStyle: "normal" }}>
-                    <strong style={{ display: "block", fontSize: 13, marginBottom: 2 }}>OneNote write failed.</strong>
+                    <strong style={{ display: "block", fontSize: 13, marginBottom: 2 }}>The PMS could not save it.</strong>
                     {sendError || "See the PMS window for the error message."} Closing in 5s.
                   </span>
                 </div>
@@ -3655,7 +3654,7 @@
                   <span className="investigating-emoji">⏳</span>
                   <span className="investigating-text" style={{ fontStyle: "normal" }}>
                     <strong style={{ display: "block", fontSize: 13, marginBottom: 2 }}>No response from PMS yet.</strong>
-                    The OneNote write might still be running — check the PMS window. Click the orange button above to close this window.
+                    Check the PMS window. Click the orange button above to close this window.
                   </span>
                 </div>
               )}
