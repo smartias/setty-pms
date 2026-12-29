@@ -621,6 +621,12 @@ browser (PMS pages) or from the connector (app permissions).
   that had been logged as empty project records by the bulk drive import were
   moved to the list (Setty number kept in the entry's notes). Do not create a
   project record to stand for a contract.
+- Search, the expiry filter and "expiring soon" (90 days, `SOON_DAYS`) are
+  rules in `termContractPursuit.js` (`matches`, `expiry`, `inExpiryFilter`,
+  `expiringSoon`), used by the Term Contracts page and the dashboard's card
+  (`TermContractsDashCard`). An entry with no `expirationDate` is "no end
+  date": "Hide expired" keeps it, and nothing guesses a date for it (96 of 112
+  had none on 2026-12-29).
 - The Term Contracts page has the project list's region selector. An entry's
   region is its own `region`, else the regions (`project.team`) of its task
   orders (`termContractRegions`). Edit and New open in the page's `Modal`.
