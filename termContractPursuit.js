@@ -14,7 +14,8 @@
 //     stored for it.
 //   - On award a person is offered "Move to Term Contracts": that makes the
 //     Term Contracts entry (`fromProjectId` = the pursuit's id) and archives
-//     the pursuit record, which keeps its filed emails. Nothing moves without
+//     the pursuit record, which keeps its filed emails. The entry's Points of
+//     Contact start as the pursuit's own contacts. Nothing moves without
 //     that press, and a pursuit that already has an entry is never moved twice.
 //
 // On 2026-12-28 about 80 term contracts that had been logged as project
@@ -24,7 +25,7 @@
 // A plain <script src> (not a module): SettyPMS.html loads it. Bump
 // TERM_CONTRACT_PURSUIT_VERSION and the ?v= together.
 // Tests: termContractPursuit.test.mjs.
-var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29a";
+var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29b";
 
 var TCP_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
 var TCP_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];
@@ -77,6 +78,35 @@ function tcpRows(projects, termContracts) {
   return rows;
 }
 
+// The pursuit's contacts, for the entry's Points of Contact: the people on its
+// Contract, PM, Proposal and Accounting contact lists (project.projectContacts),
+// in that order, each person once (same email, else same name, without case).
+// A row with neither a name nor an email is left out. Copies, so a later edit
+// on the Term Contracts page does not touch the archived pursuit.
+var TCP_CONTACT_ROLES = ["contract", "pm", "proposal", "accounting"];
+function tcpContactsFromPursuit(p) {
+  var lists = (p && p.projectContacts) || {};
+  var seen = {}, out = [];
+  TCP_CONTACT_ROLES.forEach(function (role) {
+    (Array.isArray(lists[role]) ? lists[role] : []).forEach(function (c) {
+      if (!c) return;
+      var name = String(c.name || "").trim();
+      var email = String(c.email || "").trim();
+      if (!name && !email) return;
+      var keys = [];
+      if (email) keys.push("e:" + email.toLowerCase());
+      if (name) keys.push("n:" + name.toLowerCase());
+      if (keys.some(function (k) { return seen[k]; })) return;
+      keys.forEach(function (k) { seen[k] = true; });
+      out.push({
+        id: c.id || ("tcp-" + (out.length + 1)), name: name || email,
+        title: String(c.title || "").trim(), email: email, phone: String(c.phone || "").trim(),
+      });
+    });
+  });
+  return out;
+}
+
 // The Term Contracts entry for an awarded pursuit. `ctx` = { id, today }.
 // Only what the pursuit record already holds is carried; the rest is filled
 // in on the Term Contracts page.
@@ -99,6 +129,7 @@ function tcpEntryFromPursuit(p, ctx) {
     folderUrl: p.contractFolderUrl || "",
     region: String(p.team || "").toUpperCase().trim(),
     fromProjectId: p.id,
+    contacts: tcpContactsFromPursuit(p),
   };
 }
 
@@ -111,7 +142,7 @@ var TermContractPursuit = {
   VERSION: TERM_CONTRACT_PURSUIT_VERSION, STAGE_LABEL: TCP_STAGE_LABEL,
   isFlagged: tcpIsFlagged, stage: tcpStage, entryFor: tcpEntryFor,
   awardJustHappened: tcpAwardJustHappened, rows: tcpRows,
-  entryFromPursuit: tcpEntryFromPursuit, canMove: tcpCanMove,
+  entryFromPursuit: tcpEntryFromPursuit, contactsFromPursuit: tcpContactsFromPursuit, canMove: tcpCanMove,
 };
 if (typeof window !== "undefined") window.TermContractPursuit = TermContractPursuit;
 if (typeof module !== "undefined" && module.exports) module.exports = TermContractPursuit;

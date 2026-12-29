@@ -55,6 +55,25 @@ test("the entry carries what the pursuit holds and points back at it", () => {
   assert.match(e.notes, /Setty number SAPQ276901\.00\./);
 });
 
+test("the entry starts with the pursuit's contacts, each person once", () => {
+  const e = T.entryFromPursuit(pursuit({ projectContacts: {
+    proposal: [{ id: "a", name: "Ann Lee", title: "Director", email: "ann@city.example", phone: "555-0101" },
+               { id: "b", name: "Bo Diaz", email: "" }],
+    pm: [{ id: "a2", name: "Lee, Ann", email: "ANN@city.example" }, { id: "c", name: "", email: "" }, null],
+    contract: [{ id: "d", name: "Cy Roe", email: "cy@city.example" }],
+    accounting: [{ name: " bo diaz ", phone: "555-0102" }, { email: "ap@city.example" }],
+  } }), { id: "x" });
+  assert.deepEqual(e.contacts.map(c => c.name), ["Cy Roe", "Lee, Ann", "Bo Diaz", "ap@city.example"]);
+  assert.deepEqual(e.contacts[0], { id: "d", name: "Cy Roe", title: "", email: "cy@city.example", phone: "" });
+  assert.ok(e.contacts.every(c => c.id), "every contact has an id for the list key");
+});
+
+test("a pursuit with no contact lists gives an empty list, not a missing key", () => {
+  assert.deepEqual(T.entryFromPursuit(pursuit(), { id: "x" }).contacts, []);
+  assert.deepEqual(T.contactsFromPursuit(null), []);
+  assert.deepEqual(T.contactsFromPursuit({ projectContacts: { pm: "oops" } }), []);
+});
+
 test("the entry falls back to the prime and to a waiting status", () => {
   const e = T.entryFromPursuit(pursuit({ clientName: "", contractStatus: "" }), { id: "x" });
   assert.equal(e.client, "Arch Partners");
