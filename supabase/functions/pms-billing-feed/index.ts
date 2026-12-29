@@ -47,6 +47,18 @@ async function getJson(path: string) {
 const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+// Does an add service add to the contract value sent to SETTYfy? The same
+// rule as countsInContract in addServices.js, which every contract total in
+// the PMS page and the connector asks: approved, and without a project record
+// of its own (that record carries the fee). A draft, one sent and not yet
+// approved, or a declined one adds nothing. This folder is deployed on its
+// own, so the rule is repeated here; addServices.test.mjs runs the lines
+// between the two marks against addServices.js and fails if they differ.
+// contract-rule:start
+const countsInContract = (co: any): boolean =>
+  !!(co && co.approved === true && !String(co.linkedProjectId ?? "").trim());
+// contract-rule:end
+
 function buildProject(p: any, settyfyId: string | null, sovByKey: Map<string, string>) {
   const milestones = (Array.isArray(p.milestones) ? p.milestones : [])
     .filter((m: any) => m && m.type === "billable" && m.cancelled !== true)
@@ -74,9 +86,7 @@ function buildProject(p: any, settyfyId: string | null, sovByKey: Map<string, st
     }));
 
   const coTotal = (Array.isArray(p.changeOrders) ? p.changeOrders : [])
-    // An add service with its own project record is left out: that record
-    // carries the fee (countsInContract in addServices.js).
-    .filter((co: any) => co && co.status !== "Void" && co.cancelled !== true && !String(co.linkedProjectId ?? "").trim())
+    .filter(countsInContract)
     .reduce((s: number, co: any) => s + num(co.fee ?? co.amount ?? co.value), 0);
   const contractValuePMS = round2(billablePhases.reduce((s: number, ph: any) => s + ph.fee, 0) + coTotal);
 
