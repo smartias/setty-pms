@@ -539,8 +539,8 @@ browser (PMS pages) or from the connector (app permissions).
   stored, and it only asks: "Flag a possible add service" or "Not an add
   service", and either answer is kept as a lead carrying `costAt`, so the
   question returns only when the cost grows 10% past that. Lump-sum and
-  not-to-exceed fees on awarded projects only. The 10% is my proposal; the
-  user has not confirmed it.
+  not-to-exceed fees on awarded projects only. The user confirmed the
+  10% on 2026-12-29: do not change it without asking.
 - "✨ Scope review: send to Claude" on the Add Services tab opens a Claude chat
   with `scopeReviewPrompt(project)`. The chat puts what it finds under
   Possible with the connector's `flag_possible_add_service` (rules in
