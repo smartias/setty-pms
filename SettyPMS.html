@@ -17950,9 +17950,9 @@ function useContractExtractor(onReceive) {
       let success = false;
       let errMsg  = "";
       try {
-        // The PDF is taken only from a page with a real address: a window with
-        // origin "null" could be anything, and the file goes to SharePoint.
-        if (onReceive) await onReceive(d.payload, e.origin !== "null" && d.file instanceof Blob ? d.file : null);
+        // The files are taken only from a page with a real address: a window with
+        // origin "null" could be anything, and they go to SharePoint.
+        if (onReceive) await onReceive(d.payload, e.origin !== "null" && Array.isArray(d.files) ? d.files.filter(f => f instanceof Blob) : []);
         success = true;
       } catch (err) {
         console.error("[ContractExtractor→PMS] onReceive handler threw:", err);
@@ -18153,66 +18153,113 @@ function contractReviewDoc(extraction, record, recordType) {
     + buildContractAnalysisHtml(extraction, record, recordType) + '</body></html>';
 }
 
-// Saves the PDF a review was read from in the record's Contract Folder.
-// -> { state: "saved" | "there" | "none" | "failed", name, url, error }.
+// Saves one file in a record's Contract Folder. dir = the folder as Graph sees
+// it. -> { state: "saved" | "there", name, url }.
 // A file already there is never replaced: the same name and size is taken as
 // the same file, and a different one is saved next to it as "name (2).pdf".
-async function saveContractFile(folderUrl, file) {
+async function saveContractFile(dir, file) {
   const name = String(file.name || "Contract.pdf").replace(/[\\/:*?"<>|#%]/g, "_").trim() || "Contract.pdf";
+  const at = "/drives/" + dir.parentReference.driveId + "/items/" + dir.id + ":/";
+  const dot = name.lastIndexOf("."), base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
+  let bytes = null;
+  for (let n = 1; n <= 9; n++) {
+    const as = n === 1 ? name : base + " (" + n + ")" + ext;
+    const there = await graphFetch("GET", at + encodeURIComponent(as) + "?$select=id,name,size,webUrl");
+    if (there && there.id) {
+      if (there.size === file.size) return { state: "there", name: as, url: there.webUrl || dir.webUrl };
+      continue;
+    }
+    bytes = bytes || new Uint8Array(await file.arrayBuffer());
+    try {
+      const saved = await graphFetch("PUT", at + encodeURIComponent(as) + ":/content?@microsoft.graph.conflictBehavior=fail", bytes);
+      if (!saved || !saved.id) throw new Error("SharePoint did not confirm the file");
+      return { state: "saved", name: saved.name || as, url: saved.webUrl || dir.webUrl };
+    } catch (e) {
+      if (!/409|conflict|nameAlreadyExists/i.test(String((e && e.message) || ""))) throw e;
+    }
+  }
+  throw new Error("nine different files with that name are already in the folder");
+}
+
+// Files the contract, its attachments and a metadata file saying what each one
+// is (ContractReview.indexText), while the pop-up is open, and reports in it:
+// review.filing = { state: "none" | "saving" | "done" | "failed", done, total,
+// files: [{ of, state, name, url, error }], error }. A failure also gets an
+// alert, in case the pop-up is closed by then.
+async function fileContractFiles(folderUrl, files, ext, recordName, setReview) {
+  if (!files || !files.length) return;
+  const tell = filing => setReview(v => v && v.id === ext.reviewId ? { ...v, filing } : v);
   const link = String(folderUrl || "").trim();
-  if (!link) return { state: "none" };
+  if (!link) { tell({ state: "none" }); return; }
+  const results = [], total = files.length + 1;
+  tell({ state: "saving", done: 0, total });
   try {
     const b64 = btoa(unescape(encodeURIComponent(link))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
     // graphFetch returns null on 404: a link SharePoint cannot resolve.
     const dir = await graphFetch("GET", "/shares/u!" + b64 + "/driveItem?$select=id,webUrl,folder,parentReference");
     if (!dir || !dir.id || !dir.folder || !(dir.parentReference && dir.parentReference.driveId)) throw new Error("the Contract Folder link did not open as a SharePoint folder");
-    const at = "/drives/" + dir.parentReference.driveId + "/items/" + dir.id + ":/";
-    const dot = name.lastIndexOf("."), base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
-    let bytes = null;
-    for (let n = 1; n <= 9; n++) {
-      const as = n === 1 ? name : base + " (" + n + ")" + ext;
-      const there = await graphFetch("GET", at + encodeURIComponent(as) + "?$select=id,name,size,webUrl");
-      if (there && there.id) {
-        if (there.size === file.size) return { state: "there", name: as, url: there.webUrl || dir.webUrl };
-        continue;
+    const put = async file => {
+      try { results.push({ of: file.name, ...(await saveContractFile(dir, file)) }); }
+      catch (e) {
+        window.settyReportError?.(e, "saving a contract file to its folder");
+        results.push({ of: file.name, state: "failed", name: file.name, error: (e && e.message) || "unknown error" });
       }
-      bytes = bytes || new Uint8Array(await file.arrayBuffer());
-      try {
-        const saved = await graphFetch("PUT", at + encodeURIComponent(as) + ":/content?@microsoft.graph.conflictBehavior=fail", bytes);
-        if (!saved || !saved.id) throw new Error("SharePoint did not confirm the file");
-        return { state: "saved", name: saved.name || as, url: saved.webUrl || dir.webUrl };
-      } catch (e) {
-        if (!/409|conflict|nameAlreadyExists/i.test(String((e && e.message) || ""))) throw e;
-      }
-    }
-    throw new Error("nine different files with that name are already in the folder");
+      tell({ state: "saving", done: results.length, total });
+    };
+    for (const f of files) await put(f);
+    const savedAs = Object.fromEntries(results.map(r => [r.of, r.state === "failed" ? r.of + " (NOT saved here)" : r.name]));
+    await put(new File([window.ContractReview.indexText(ext, recordName, savedAs)], "Contract files " + String(ext.savedAt).slice(0, 10) + ".md", { type: "text/markdown" }));
+    tell({ state: "done", files: results });
+    const bad = results.filter(r => r.state === "failed");
+    if (bad.length) setTimeout(() => alert("The contract review is kept, but these were not saved in the Contract Folder:\n\n" + bad.map(r => r.name + ": " + r.error).join("\n") + "\n\nSave them there by hand."), 50);
   } catch (e) {
-    window.settyReportError?.(e, "saving a contract PDF to its folder");
-    return { state: "failed", name, error: (e && e.message) || "unknown error" };
+    window.settyReportError?.(e, "opening the contract folder");
+    const error = (e && e.message) || "unknown error";
+    tell({ state: "failed", error });
+    setTimeout(() => alert("The contract review is kept, but nothing was saved in the Contract Folder: " + error + "."), 50);
   }
 }
 
-// Runs the save while the pop-up is open and reports in it. A failure also
-// gets an alert, in case the pop-up is closed by then.
-async function fileContractPdf(folderUrl, file, reviewId, setReview) {
-  if (!file) return;
-  const tell = result => setReview(v => v && v.id === reviewId ? { ...v, file: result } : v);
-  if (String(folderUrl || "").trim()) tell({ state: "saving" });
-  const result = await saveContractFile(folderUrl, file);
-  tell(result);
-  if (result.state === "failed") setTimeout(() => alert("The contract review is kept, but the PDF was not saved in the Contract Folder: " + result.error + ". Save it there by hand."), 50);
+function ContractFilingNote({ filing }) {
+  if (!filing) return null;
+  const line = r => (
+    <div key={r.of} style={{ color: r.state === "failed" ? P.red : undefined }}>
+      {r.state !== "failed" && /^https:\/\//i.test(r.url || "") ? <a href={r.url} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{r.name}</a> : r.name}
+      {r.state === "there" && " (already there)"}{r.state === "failed" && ": not saved, " + r.error}
+    </div>
+  );
+  return (
+    <div style={{ marginTop: 8 }}>
+      {filing.state === "none" && "The files were not saved to SharePoint: no Contract Folder is set on this record."}
+      {filing.state === "saving" && "Saving to the Contract Folder: " + filing.done + " of " + filing.total + "…"}
+      {filing.state === "failed" && <span style={{ color: P.red }}>Nothing was saved in the Contract Folder: {filing.error}</span>}
+      {filing.state === "done" && <><strong>In the Contract Folder</strong>{filing.files.map(line)}</>}
+    </div>
+  );
 }
 
-function ContractFileNote({ file }) {
-  if (!file) return null;
-  const link = file.url && /^https:\/\//i.test(file.url) ? <a href={file.url} target="_blank" rel="noreferrer" style={{ color: P.accentLight }}>{file.name}</a> : file.name;
+// The files a review was read from, and what came from which.
+function ContractReviewFiles({ ext }) {
+  const files = ext.files || [];
+  if (files.length < 2) return null;
+  const cell = { padding: "4px 10px 4px 0", textAlign: "left", verticalAlign: "top" };
   return (
-    <div style={{ marginTop: 4, color: file.state === "failed" ? P.red : undefined }}>
-      {file.state === "saving" && "Saving the PDF in the Contract Folder…"}
-      {file.state === "saved" && <>PDF saved in the Contract Folder: {link}</>}
-      {file.state === "there" && <>The PDF was already in the Contract Folder: {link}</>}
-      {file.state === "none" && "The PDF was not saved to SharePoint: no Contract Folder is set on this record."}
-      {file.state === "failed" && "The PDF was not saved in the Contract Folder: " + file.error}
+    <div style={{ border: `1px solid ${P.border}`, borderRadius: 8, padding: "12px 14px", marginBottom: 14, fontSize: 12 }}>
+      <div style={{ fontWeight: 600, fontSize: 13, color: P.accentLight, marginBottom: 6 }}>Files in this review ({files.length})</div>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+        <tbody>
+          {files.map((f, i) => (
+            <tr key={i} style={{ borderTop: i ? `1px solid ${P.border}` : "none" }}>
+              <td style={{ ...cell, wordBreak: "break-word" }}>{f.name}</td>
+              <td style={cell}>{f.kind}{f.main ? " (main)" : ""}</td>
+              <td style={{ ...cell, color: f.read ? P.textMuted : P.yellow }}>{f.read ? [f.pages + (f.pages === 1 ? " page" : " pages"), f.note].filter(Boolean).join(", ") : "Not read: " + (f.note || "not a PDF")}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {(ext.differs || []).map((d, i) => (
+        <div key={i} style={{ color: P.yellow, marginTop: 6 }}>{d.file} gives a different {d.label.toLowerCase()}: {d.value}. The record keeps {d.kept} from the contract; change it if the attachment is newer.</div>
+      ))}
     </div>
   );
 }
@@ -18274,15 +18321,15 @@ function ContractReviewRates({ found, fileName, onUse, useLabel, useNote }) {
       {found.tables.length > 1 && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
           {found.tables.map((t, i) => (
-            <Btn key={i} small variant={i === pick ? "primary" : "ghost"} aria-pressed={i === pick} onClick={() => setPick(i)}>p. {t.pages.join(", ")} ({t.rates.length + t.unclear.length} roles)</Btn>
+            <Btn key={i} small variant={i === pick ? "primary" : "ghost"} aria-pressed={i === pick} onClick={() => setPick(i)}>{t.file ? t.file + ", " : ""}p. {t.pages.join(", ")} ({t.rates.length + t.unclear.length} roles)</Btn>
           ))}
         </div>
       )}
       {table && <>
         <div style={{ ...small, marginBottom: 8 }}>
-          Read from p. {table.pages.join(", ")}. Compare with the PDF before you use them; correct any row here.
+          Read from {table.file ? table.file + ", " : ""}p. {table.pages.join(", ")}. Compare with the PDF before you use them; correct any row here.
           {table.maximum && " The contract calls these maximum rates."}
-          {table.proposal && " This page is in Setty's own proposal attached to the contract, so these are the rates we offered."}
+          {table.proposal && " This is Setty's own proposal, so these are the rates we offered."}
         </div>
         {rows.map((r, i) => (
           <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 110px 28px", gap: 8, padding: "3px 0", alignItems: "center" }}>
@@ -18302,7 +18349,7 @@ function ContractReviewRates({ found, fileName, onUse, useLabel, useNote }) {
         )}
       </>}
       {found.figures.length > 0 && (
-        <div style={{ ...small, marginBottom: 8 }}>The contract also states {found.figures.map(f => FIG[f.kind](f.value) + " (p. " + f.page + ")").join(", ")}. Read those pages to see what each applies to.</div>
+        <div style={{ ...small, marginBottom: 8 }}>The contract also states {found.figures.map(f => FIG[f.kind](f.value) + " (p. " + f.page + (f.file ? " of " + f.file : "") + ")").join(", ")}. Read those pages to see what each applies to.</div>
       )}
       {table && (onUse ? (
         <div>
@@ -18334,9 +18381,10 @@ function ContractReviewModal({ record, recordType, review, onClose, onUseRates, 
           <strong>{review.applied.length ? "Filled in from the contract" : "No dates or numbers were found to fill in"}</strong>
           {review.applied.map(l => <div key={l}>{l}</div>)}
           {review.note && <div style={{ color: P.yellow, marginTop: 4 }}>{review.note}</div>}
-          <ContractFileNote file={review.file} />
+          <ContractFilingNote filing={review.filing} />
         </div>
       )}
+      <ContractReviewFiles ext={ext} />
       {ext.rates && pmsCan("fees.view") && (
         <ContractReviewRates found={ext.rates} fileName={ext.fileName} onUse={onUseRates} useLabel={useLabel} useNote={useNote} />
       )}
@@ -18358,7 +18406,8 @@ function contractReviewUpdates(record, payload, fields) {
     const value = payload[from];
     if (!value) continue;
     updates[to] = value;
-    if (value !== record[to]) applied.push(label + ": " + value + (record[to] ? " (was " + record[to] + ")" : ""));
+    const from2 = (payload.filledFrom || []).find(x => x.key === from);
+    if (value !== record[to]) applied.push(label + ": " + value + (record[to] ? " (was " + record[to] + ")" : "") + (from2 ? ", from " + from2.file : ""));
   }
   return { updates, applied };
 }
@@ -18369,7 +18418,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
   // ContractExtractor: the dates and numbers go straight onto the project, then
   // the review opens. The hourly rates wait for a person (useRates).
   const [review, setReview] = useState(null);
-  const handleExtractionReceived = React.useCallback((payload, file) => {
+  const handleExtractionReceived = React.useCallback((payload, files) => {
     const { updates, applied } = contractReviewUpdates(project, payload, [
       ["contractDate", "contractDate", "Contract Date"],
       ["contractExpiration", "contractExpirationDate", "Contract Expiration"],
@@ -18379,7 +18428,7 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
     onChange({ ...project, ...updates });
     const id = updates.contractExtraction.reviewId;
     setReview({ id, applied });
-    fileContractPdf(project.contractFolderUrl, file, id, setReview);
+    fileContractFiles(project.contractFolderUrl, files, updates.contractExtraction, [project.projectNumber, project.name].filter(Boolean).join(" "), setReview);
   }, [project, onChange]);
   const { openExtractor } = useContractExtractor(handleExtractionReceived);
 
@@ -22844,7 +22893,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
   // form does not lose it; a new contract waits for Save Term Contract.
   // review = { id, tcId?, applied?, note? }; tcId = opened from a card.
   const [review, setReview] = useState(null);
-  const handleExtractionReceived = React.useCallback((payload, file) => {
+  const handleExtractionReceived = React.useCallback((payload, files) => {
     if (!form) {
       alert("Extraction received, but no Term Contract is being edited. Open the Term Contracts view, click + New Term Contract or Edit an existing one, then re-extract.");
       return;
@@ -22859,7 +22908,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
     if (!isNew) onUpdateTermContracts(prev => prev.map(t => t.id === form.id ? { ...t, ...updates } : t));
     const id = updates.contractExtraction.reviewId;
     setReview({ id, applied, note: isNew ? "This is a new term contract: press Save Term Contract to keep it." : "" });
-    fileContractPdf(form.folderUrl, file, id, setReview);
+    fileContractFiles(form.folderUrl, files, updates.contractExtraction, form.name, setReview);
   }, [form, editingId, onUpdateTermContracts]);
   const { openExtractor } = useContractExtractor(handleExtractionReceived);
 

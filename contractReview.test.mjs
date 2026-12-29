@@ -87,6 +87,47 @@ test("a review written to OneNote before keeps its link, and its reading when th
   assert.deepEqual(C.list({}), []);
 });
 
+test("what a file is, and which one is the contract", () => {
+  for (const [n, k] of [["Executed_Agreement.pdf", "Contract"], ["Amendment 2 to Contract.pdf", "Amendment"], ["COI-2026.pdf", "Insurance"], ["Exhibit C - Hourly Rates.pdf", "Rate schedule"], ["Prime Agreement.pdf", "Prime agreement"], ["Exhibit A.pdf", "Exhibit or scope"], ["scan0001.pdf", "Other"]])
+    assert.equal(C.kindOf(n), k, n);
+  assert.equal(C.kindOf("scan0001.pdf", "CERTIFICATE OF LIABILITY INSURANCE"), "Insurance");
+  assert.equal(C.mainOf([{ name: "Exhibit A.pdf", size: 9e6 }, { name: "Setty MSA.pdf", size: 1e5 }, { name: "x.docx", size: 9e9 }]), 1);
+  assert.equal(C.mainOf([{ name: "a.pdf", size: 1 }, { name: "b.pdf", size: 2 }]), 1);
+  assert.equal(C.mainOf([{ name: "a.docx", size: 1 }]), -1);
+});
+
+const rateSet = n => ({ tables: [{ pages: [1], rates: [{ role: "PM", rate: n }], unclear: [], maximum: false, proposal: false }], figures: [], look: [] });
+const merged = () => C.merge(
+  { ...payload(1), contractNumber: "C-1", contractExpiration: "", flags: [{ id: "a", label: "A" }], payment: { retainage: "" }, rates: null },
+  { name: "1.pdf", kind: "Contract", size: 5, pages: 3 },
+  [
+    { name: "coi.pdf", kind: "Insurance", payload: { contractExpiration: "2026-03-01", contractNumber: "POL9", flags: [{ id: "z", label: "Z" }], rates: rateSet(50) } },
+    { name: "amd.pdf", kind: "Amendment", pages: 2, payload: { contractDate: "2027-01-01", contractExpiration: "2028-06-30", contractNumber: "C-1A", payment: { retainage: "5%" }, flags: [{ id: "a", label: "A" }, { id: "b", label: "B", sectionLabel: "§2" }], rates: rateSet(99) } },
+    { name: "scope.docx", kind: "Exhibit or scope", note: "not a PDF, so not read", payload: null },
+  ]);
+
+test("attachments fill the contract's blanks and change nothing it says", () => {
+  const m = merged();
+  assert.equal(m.contractExpiration, "2028-06-30");   // not the insurance policy's
+  assert.equal(m.contractNumber, "C-1");
+  assert.equal(m.contractDate, "2026-01-01");
+  assert.equal(m.payment.retainage, "5%");
+  assert.deepEqual(m.filledFrom.map(x => [x.label, x.file]), [["Contract expiration", "amd.pdf"], ["Retainage", "amd.pdf"]]);
+  assert.deepEqual(m.differs, [{ label: "Contract number", value: "C-1A", kept: "C-1", file: "amd.pdf" }]);
+  assert.deepEqual(m.flags.map(f => [f.id, f.sectionLabel]), [["a", undefined], ["b", "amd.pdf, §2"]]);
+  assert.deepEqual(m.rates.tables.map(t => [t.file, t.rates[0].rate]), [["amd.pdf", 99]]);
+  assert.deepEqual(m.files.map(f => [f.name, f.main, f.read]), [["1.pdf", true, true], ["coi.pdf", false, true], ["amd.pdf", false, true], ["scope.docx", false, false]]);
+});
+
+test("the metadata file lists every file, under the name it has in the folder", () => {
+  const t = C.indexText({ ...merged(), savedAt: "2026-12-29T10:00:00Z" }, "SCA | IDIQ", { "amd.pdf": "amd (2).pdf" });
+  assert.match(t, /^# Contract files: SCA \/ IDIQ\n/);
+  assert.match(t, /\| 1\.pdf \| Contract \(main\) \| 3 \| yes \|/);
+  assert.match(t, /\| amd \(2\)\.pdf \| Amendment \| 2 \| yes \|/);
+  assert.match(t, /\| scope\.docx \| Exhibit or scope \| - \| no: not a PDF, so not read \|/);
+  assert.match(t, /amd\.pdf says C-1A; kept C-1/);
+});
+
 test("the pages: same version, no OneNote page, nothing applied without a press", () => {
   for (const p of [pms, extractor]) assert.ok(p.includes(`contractReview.js?v=${C.VERSION}"`));
   assert.ok(!/createTeamsOneNotePage\(notebookId, "Contract/.test(pms));
@@ -95,5 +136,5 @@ test("the pages: same version, no OneNote page, nothing applied without a press"
   assert.ok(pms.includes('sandbox="allow-popups allow-popups-to-escape-sandbox"'));
   assert.match(pms, /default-src \\'none\\'; style-src/);
   assert.equal((pms.match(/saveContractFile\(/g) || []).length, 2);
-  assert.match(pms.slice(pms.indexOf("async function saveContractFile")).slice(0, 2600), /conflictBehavior=fail/);
+  assert.match(pms.slice(pms.indexOf("async function saveContractFile")).slice(0, 1700), /conflictBehavior=fail/);
 });

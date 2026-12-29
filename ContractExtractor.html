@@ -355,8 +355,8 @@
       window.location.origin,                  // same-origin fallback
     ])];
 
-    // file: the PDF itself, for the PMS to save in the Contract Folder.
-    function sendToPMS(payload, file) {
+    // files: the files themselves, for the PMS to save in the Contract Folder.
+    function sendToPMS(payload, files) {
       if (!window.opener) {
         alert("Open this tool from the SettyPMS Contracts tab to enable 'Apply and Save'.");
         return false;
@@ -367,7 +367,7 @@
       console.log("[ContractExtractor] sending to PMS:", { payload, allowedOrigins: PMS_ORIGINS });
       let attempts = 0;
       for (const origin of PMS_ORIGINS) {
-        try { window.opener.postMessage({ source: "ContractExtractor", type: "contractData", payload, file: file || null }, origin); attempts++; }
+        try { window.opener.postMessage({ source: "ContractExtractor", type: "contractData", payload, files: files || [] }, origin); attempts++; }
         catch (_) {}
       }
       console.log(`[ContractExtractor] posted to ${attempts}/${PMS_ORIGINS.length} candidate origins`);
@@ -380,6 +380,10 @@
     // ========================================================================
     // PDF reading (client-side, no upload)
     // ========================================================================
+    // A scanned attachment longer than this is filed but not read: OCR takes
+    // seconds a page. The contract itself is always read.
+    const SCAN_READ_MAX = 30;
+
     async function readPdf(file) {
       const buf = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
@@ -2426,6 +2430,7 @@
 
       return {
         log,
+        numPages: parsedPdf.numPages,
         rates,
         docType,
         flags,
@@ -2872,6 +2877,12 @@
 
     function App() {
       const [file, setFile] = useState(null);
+      // The other files dropped with the contract:
+      // [{ file, kind, pages, note, result, reading }]. mainKind: what the
+      // contract itself is. batchRef: a newer drop makes an older one stop.
+      const [others, setOthers] = useState([]);
+      const [mainKind, setMainKind] = useState("Contract");
+      const batchRef = useRef(0);
       const [parsing, setParsing] = useState(false);
       // Investigative caption that rotates through INVESTIGATIVE_QUOTES while
       // parsing is in progress. Holds { emoji, line } or null when not parsing.
@@ -2991,7 +3002,7 @@
       }, [result, pmsProjects, selectedProjectId, selectProject]);
 
       const handleFile = useCallback(async (f) => {
-        if (!f || f.type !== "application/pdf") { alert("Please drop a PDF file."); return; }
+        if (!f || (f.type !== "application/pdf" && !/\.pdf$/i.test(f.name))) { alert("Please drop a PDF file."); return; }
         // New contract → clear any prior project association so auto-match re-runs.
         setFile(f); setParsing(true); setResult(null); setPartialScan(null);
         setSelectedProjectId(""); setAutoMatched(false); setPmsContext(null); pmsContextRef.current = null;
@@ -3070,6 +3081,53 @@
           setInvestigation(null);
         }
       }, []);
+
+      // Everything dropped at once: the contract is read the usual way, then
+      // each attachment in turn. mainIdx: the person said which is the contract.
+      const takeFiles = async (list, mainIdx) => {
+        const files = Array.from(list || []).filter(f => f && f.name);
+        if (!files.length) return;
+        const CR = window.ContractReview;
+        const at = mainIdx != null ? mainIdx : CR ? CR.mainOf(files) : files.findIndex(f => f.type === "application/pdf");
+        if (at < 0) { alert("Please drop at least one PDF: the contract itself."); return; }
+        const batch = ++batchRef.current;
+        const isPdf = f => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+        const kindOf = (f, text) => CR ? CR.kindOf(f.name, text) : "Other";
+        const rest = files.filter((_, i) => i !== at);
+        setMainKind("Contract");
+        setOthers(rest.map(f => ({ file: f, kind: kindOf(f), pages: 0, note: isPdf(f) ? "" : "not a PDF", result: null, reading: isPdf(f) })));
+        await handleFile(files[at]);
+        for (const f of rest) {
+          if (batchRef.current !== batch) return;
+          if (!isPdf(f)) continue;
+          const done = { reading: false };
+          try {
+            const parsed = await readPdf(f);
+            done.pages = parsed.numPages;
+            if (parsed.isScanned && parsed.numPages > SCAN_READ_MAX) {
+              done.note = "a scan of " + parsed.numPages + " pages, too long to read here";
+            } else {
+              if (parsed.isScanned) {
+                setLog((prev) => [...prev, { type: "info", msg: `${f.name} is a scan: reading ${parsed.numPages} page(s) with OCR…` }]);
+                parsed.pages = await ocrPdfPages(parsed.pdfDoc);
+                parsed.fullText = parsed.pages.join("\n\n");
+                done.note = "a scan, read with OCR";
+              } else {
+                const blank = parsed.pages.filter(t => t.length < 100).length;
+                if (blank) done.note = blank + " of " + parsed.numPages + " pages have little or no text";
+              }
+              done.result = extractAll(parsed);
+              done.kind = kindOf(f, parsed.pages[0]);
+            }
+          } catch (e) {
+            done.note = "could not be read: " + (e.message || "unknown error");
+          }
+          if (batchRef.current !== batch) return;
+          // A kind the person picked while it was being read stays.
+          setOthers(prev => prev.map(o => o.file !== f ? o : { ...o, ...done, kind: o.picked ? o.kind : done.kind || o.kind }));
+          setLog((prev) => [...prev, { type: done.result ? "info" : "miss", msg: `${f.name}: ${done.result ? "read" : done.note}` }]);
+        }
+      };
 
       // OCR just the scanned pages of a mixed PDF, then re-run extractAll
       // with the merged text. User-triggered from the partial-scan banner.
@@ -3187,18 +3245,20 @@
         e.preventDefault(); setDragging(false);
         const sourceUrl = extractDragSourceUrl(e.dataTransfer);
         setDragSourceUrl(sourceUrl);  // remember even before file is parsed
-        if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+        const dirs = Array.from(e.dataTransfer.items || []).some(i => { const en = i.webkitGetAsEntry && i.webkitGetAsEntry(); return en && en.isDirectory; });
+        if (dirs) { alert("That is a folder. Open it, select the files inside and drag those here."); return; }
+        takeFiles(e.dataTransfer.files);
       };
 
       const updateField = useCallback((key, newVal) => {
         setResult((prev) => ({ ...prev, fields: { ...prev.fields, [key]: newVal } }));
       }, []);
 
-      const send = () => {
-        if (!result) return;
+      // One file's reading as the PMS stores it.
+      const payloadOf = (result, name, dragSourceUrl) => {
         const f = result.fields;
-        const payload = {
-          fileName: file?.name,
+        return {
+          fileName: name,
           dragSourceUrl,  // empty string if drag didn't carry a URL (e.g., File Explorer)
           docType: result.docType.type,
           docTypeYear: result.docType.year,
@@ -3267,7 +3327,15 @@
           // of Subrogation — renders as part of Key Numbers.
           presenceChecks: result.presenceChecks || null,
         };
-        if (sendToPMS(payload, file)) {
+      };
+
+      const send = () => {
+        if (!result || others.some(o => o.reading)) return;
+        const own = payloadOf(result, file?.name, dragSourceUrl);
+        const payload = window.ContractReview ? window.ContractReview.merge(own,
+          { name: file.name, kind: mainKind, size: file.size, pages: result.numPages || 0 },
+          others.map(o => ({ name: o.file.name, kind: o.kind, size: o.file.size, pages: o.pages, note: o.note, payload: o.result ? payloadOf(o.result, o.file.name, "") : null }))) : own;
+        if (sendToPMS(payload, [file, ...others.map(o => o.file)])) {
           // Transition to "writing" state until the PMS answers.
           // We used to close immediately, but the user had no idea whether
           // anything was happening between the extractor closing and the PMS
@@ -3303,14 +3371,15 @@
           <div className="header">
             <div>
               <h1>Setty Contract Extractor</h1>
-              <div className="sub">Surfaces client-imposed override terms · pdf.js · No AI · No data leaves your browser</div>
+              <div className="sub">Surfaces client-imposed override terms · pdf.js · No AI · Read in your browser; files go only to the PMS and your SharePoint</div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <div className={`pms-status ${pmsConnected ? "connected" : "disconnected"}`}>
                 {pmsConnected ? "● Connected to PMS" : "○ Standalone mode"}
               </div>
               {(() => {
-                const isDisabled = !pmsConnected || !result;
+                const reading = parsing || others.some(o => o.reading);
+                const isDisabled = !pmsConnected || !result || reading;
                 const isWriting  = sendState === "writing";
                 const isDone     = sendState === "done";
                 const isFailed   = sendState === "failed";
@@ -3342,8 +3411,9 @@
                   : isFailed  ? ("Not saved: " + (sendError || "see PMS window."))
                   : isTimeout ? "No response from PMS in 60 seconds. Check the PMS window for status."
                   : !pmsConnected ? "Open this tool from the SettyPMS Contracts tab to enable Apply and Save."
+                  : reading       ? "Still reading the files."
                   : !result       ? "Drop a contract PDF first."
-                  : "Send the review to the PMS. It fills in the dates and numbers, saves the PDF in the Contract Folder if one is set, and opens the review there.";
+                  : "Send the review to the PMS. It fills in the dates and numbers, saves the files in the Contract Folder if one is set, and opens the review there.";
                 const buttonDisabled = isDisabled || isWriting || isDone || isFailed;
                 const onClick = isTimeout
                   ? (() => { try { window.close(); } catch (_) {} })
@@ -3388,15 +3458,15 @@
           <div className="layout">
             {/* LEFT — drop zone */}
             <div className="panel">
-              <h2>1. Contract PDF</h2>
+              <h2>1. Contract and attachments</h2>
               <label className={`dropzone ${dragging ? "dragging" : ""}`}
                      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
                      onDragLeave={() => setDragging(false)}
                      onDrop={onDrop}>
                 <div className="icon" aria-hidden="true">📄</div>
-                <p><strong>Drop a contract PDF</strong></p>
-                <p>or click to browse</p>
-                <input type="file" accept="application/pdf" onChange={(e) => handleFile(e.target.files[0])} />
+                <p><strong>Drop the contract and all its attachments</strong></p>
+                <p>together, or click to browse</p>
+                <input type="file" multiple onChange={(e) => { setDragSourceUrl(""); takeFiles(Array.from(e.target.files)); e.target.value = ""; }} />
               </label>
               {file && (
                 <div className="file-info">
@@ -3416,6 +3486,35 @@
                   {parsing && <div><span className="spinner"></span>Parsing…</div>}
                 </div>
               )}
+
+              {file && others.length > 0 && (() => {
+                const all = [file, ...others.map(o => o.file)];
+                const kinds = window.ContractReview ? window.ContractReview.KINDS : ["Contract", "Other"];
+                const row = (f, i, kind, setKind, status) => (
+                  <div key={i} style={{ padding: "8px 0", borderTop: "1px solid #334155", fontSize: 12 }}>
+                    <div style={{ wordBreak: "break-word", fontWeight: i ? 400 : 700 }}>{f.name}</div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4, flexWrap: "wrap" }}>
+                      <select value={kind} onChange={e => setKind(e.target.value)} aria-label={"What is " + f.name} style={{ fontSize: 11, maxWidth: 170 }}>
+                        {kinds.map(k => <option key={k}>{k}</option>)}
+                      </select>
+                      {i === 0 ? <span style={{ color: "#34D399" }}>Main contract</span>
+                        : /\.pdf$/i.test(f.name) && !parsing && !others.some(o => o.reading) && sendState === "idle" && (
+                          <button type="button" onClick={() => takeFiles(all, i)} style={{ background: "none", border: "none", padding: 0, color: "#60A5FA", fontSize: 11, cursor: "pointer" }}>This is the main contract</button>
+                        )}
+                    </div>
+                    {status && <div style={{ color: "#94A3B8", fontSize: 11, marginTop: 3 }}>{status}</div>}
+                  </div>
+                );
+                return (
+                  <div style={{ marginTop: 12 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>{all.length} files. Check what each one is.</div>
+                    {row(file, 0, mainKind, setMainKind, "")}
+                    {others.map((o, n) => row(o.file, n + 1, o.kind,
+                      k => setOthers(prev => prev.map(x => x === o ? { ...x, kind: k, picked: true } : x)),
+                      o.reading ? "Reading…" : o.note || (o.result ? "Read, " + o.pages + (o.pages === 1 ? " page" : " pages") : "")))}
+                  </div>
+                );
+              })()}
 
               <h2 style={{marginTop: 20}}>PMS Project <span style={{textTransform:"none",fontWeight:400,color:"#8FA0B5"}}>(for context)</span></h2>
               {pmsLoadState === "loading" && (

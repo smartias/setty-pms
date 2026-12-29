@@ -9,6 +9,10 @@
 // findRates only OFFERS what it read. Nothing here writes a rate to a contract
 // or a project: a person looks at the table and presses the button.
 //
+// Several files dropped together (a contract and its attachments) become ONE
+// review: merge() fills the contract's blanks from the attachments, and
+// indexText() writes the metadata file saved next to them.
+//
 // Storage, the same on a project and on a Term Contracts entry:
 //   contractExtraction        the newest review, whole
 //   contractAnalysisHistory   one row per review; an older one carries its
@@ -156,10 +160,129 @@ function crTimes(rows, k) {
 // Where the saved rates came from.
 function crNote(table, multiplier, fileName) {
   return [
-    "From " + (fileName || "the contract") + ", p. " + table.pages.join(", "),
+    "From " + (table.file || fileName || "the contract") + ", p. " + table.pages.join(", "),
     table.maximum ? "Maximum rates" : "",
     Number(multiplier) > 0 ? "Printed rates x " + Number(multiplier) : "",
   ].filter(Boolean).join(". ");
+}
+
+// ── A contract and its attachments, read together ───────────────────────────
+var CR_KINDS = ["Contract", "Amendment", "Task order or notice to proceed", "Prime agreement", "Exhibit or scope", "Rate schedule", "Insurance", "Proposal", "Drawing", "Other"];
+var CR_KIND_RULES = [
+  ["Insurance", /insurance|certificate of liability|\bacord\b|\bcoi\b/i],
+  ["Amendment", /amend|addend|modification|change order|supplement(al)? agreement|renewal|extension/i],
+  ["Prime agreement", /prime (agreement|contract)|owner.?architect/i],
+  ["Rate schedule", /rate (schedule|sheet|card)|(hourly|billing|labor|salary) rates?|fee schedule|\brates\b/i],
+  ["Proposal", /proposal/i],
+  ["Task order or notice to proceed", /task order|work order|notice to proceed|\bntp\b|purchase order/i],
+  ["Drawing", /drawing|\bplans?\b|\.dwg$/i],
+  ["Exhibit or scope", /exhibit|appendix|attachment|schedule|scope|\brfp\b|\brfq\b|specification/i],
+  ["Contract", /contract|agreement|\bmsa\b|\bmca\b|subconsult|executed/i],
+];
+
+// What a file is, from its name, else from the top of its first page. A guess
+// the person can change in the extractor.
+function crKindOf(name, text) {
+  var n = String(name || "").replace(/[_-]+/g, " "), top = String(text || "").replace(/\s+/g, " ").slice(0, 400);
+  function hit(s) { var h = CR_KIND_RULES.filter(function (k) { return k[1].test(s); })[0]; return h && h[0]; }
+  return hit(n) || hit(top) || "Other";
+}
+
+// Which file is the contract itself: named like one, else the largest PDF.
+function crMainOf(files) {
+  var pdfs = (files || []).map(function (f, i) { return { i: i, f: f }; }).filter(function (x) { return /\.pdf$/i.test(x.f.name || ""); });
+  var named = pdfs.filter(function (x) { return crKindOf(x.f.name) === "Contract"; });
+  var best = (named.length ? named : pdfs).sort(function (a, b) { return (b.f.size || 0) - (a.f.size || 0); })[0];
+  return best ? best.i : -1;
+}
+
+// What an attachment may fill in when the contract itself is silent. An
+// insurance certificate's expiry is not the contract's, and a prime agreement's
+// number is not ours, so those kinds fill nothing. The contract date is only
+// ever read from the contract.
+var CR_FILLS = ["Amendment", "Task order or notice to proceed", "Exhibit or scope", "Contract"];
+var CR_FIELDS = [["contractExpiration", "Contract expiration"], ["contractNumber", "Contract number"], ["primeProjectNumber", "Prime's project number"], ["client", "Client / Prime"], ["project", "Project"]];
+var CR_GROUPS = ["payment", "reimbursable", "schedule", "legal"];
+
+// main: the contract's review. others: [{ name, kind, size, pages, note, payload }]
+// (payload null = not read, note says why). One review comes back: blanks of
+// the contract filled from its attachments (filledFrom says which), what an
+// attachment says differently (differs, nothing changed), their rate tables
+// and clauses with the file's name, and `files`.
+function crMerge(main, mainFile, others) {
+  var out = Object.assign({}, main), filled = [], differs = [], have = {};
+  var rates = main.rates ? { tables: main.rates.tables.slice(), figures: main.rates.figures.slice(), look: main.rates.look.slice() } : { tables: [], figures: [], look: [] };
+  out.flags = (main.flags || []).slice();
+  out.flags.forEach(function (f) { have[f.id] = true; });
+  function row(f, p, isMain) {
+    var x = { name: f.name, kind: f.kind || "Other", main: !!isMain, size: f.size || 0, pages: f.pages || 0, read: !!p, note: f.note || "" };
+    if (p) {
+      x.contractDate = p.contractDate || ""; x.contractExpiration = p.contractExpiration || ""; x.contractNumber = p.contractNumber || "";
+      x.clauses = (p.flags || []).length; x.rateTables = p.rates ? p.rates.tables.length : 0;
+    }
+    return x;
+  }
+  out.files = [row(mainFile, main, true)];
+  (others || []).forEach(function (o) {
+    var p = o.payload;
+    out.files.push(row(o, p, false));
+    if (!p) return;
+    if (CR_FILLS.indexOf(o.kind) !== -1) {
+      CR_FIELDS.forEach(function (f) {
+        var v = p[f[0]];
+        if (!v) return;
+        if (!out[f[0]]) { out[f[0]] = v; filled.push({ key: f[0], label: f[1], value: v, file: o.name }); }
+        else if (/^contract/.test(f[0]) && String(v).trim() !== String(out[f[0]]).trim()) differs.push({ label: f[1], value: v, kept: out[f[0]], file: o.name });
+      });
+      CR_GROUPS.forEach(function (g) {
+        Object.keys(p[g] || {}).forEach(function (k) {
+          if (!p[g][k] || (out[g] && out[g][k])) return;
+          out[g] = Object.assign({}, out[g]); out[g][k] = p[g][k];
+          filled.push({ key: g + "." + k, label: k.replace(/([A-Z])/g, " $1").replace(/^./, function (c) { return c.toUpperCase(); }), value: p[g][k], file: o.name });
+        });
+      });
+    }
+    if (o.kind !== "Insurance" && o.kind !== "Proposal") (p.flags || []).forEach(function (f) {
+      if (have[f.id]) return;
+      have[f.id] = true;
+      out.flags.push(Object.assign({}, f, { sectionLabel: o.name + (f.sectionLabel ? ", " + f.sectionLabel : "") }));
+    });
+    if (p.rates && o.kind !== "Insurance") {
+      p.rates.tables.forEach(function (t) { rates.tables.push(Object.assign({}, t, { file: o.name, proposal: t.proposal || o.kind === "Proposal" })); });
+      p.rates.figures.forEach(function (f) { rates.figures.push(Object.assign({}, f, { file: o.name })); });
+    }
+  });
+  out.rates = main.rates || rates.tables.length ? rates : null;
+  out.filledFrom = filled; out.differs = differs;
+  return out;
+}
+
+function crCell(v) { return String(v == null || v === "" ? "-" : v).replace(/\s+/g, " ").replace(/\|/g, "/"); }
+
+// The metadata file kept in the Contract Folder next to the files: plain text
+// (Markdown) that opens in SharePoint. savedAs: { name: name in the folder }.
+function crIndexText(ext, recordName, savedAs) {
+  var names = savedAs || {}, out = ["# Contract files: " + crCell(recordName), "", "Written by the Setty PMS on " + String(ext.savedAt || "").slice(0, 10) + " from the contract extractor. Read by pattern matching: check anything that matters in the file itself.", ""];
+  [["Contract number", ext.contractNumber], ["Contract date", ext.contractDate], ["Contract expiration", ext.contractExpiration], ["Prime's project number", ext.primeProjectNumber], ["Client / Prime", ext.client], ["Project", ext.project]]
+    .forEach(function (x) { if (x[1]) out.push("- " + x[0] + ": " + crCell(x[1])); });
+  out.push("", "| File | What it is | Pages | Read | Date | Expiration | Number | Clauses flagged | Rate tables |", "|---|---|---|---|---|---|---|---|---|");
+  (ext.files || []).forEach(function (f) {
+    out.push("| " + [names[f.name] || f.name, f.kind + (f.main ? " (main)" : ""), f.pages || "", f.read ? "yes" + (f.note ? ", " + f.note : "") : "no: " + (f.note || "not a PDF"),
+      f.contractDate, f.contractExpiration, f.contractNumber, f.read ? String(f.clauses) : "", f.read ? String(f.rateTables) : ""].map(crCell).join(" | ") + " |");
+  });
+  if ((ext.filledFrom || []).length) {
+    out.push("", "## Taken from an attachment because the contract did not say", "");
+    ext.filledFrom.forEach(function (x) { out.push("- " + x.label + ": " + crCell(x.value) + " (" + crCell(x.file) + ")"); });
+  }
+  if ((ext.differs || []).length) {
+    out.push("", "## An attachment says something different", "");
+    ext.differs.forEach(function (x) { out.push("- " + x.label + ": " + crCell(x.file) + " says " + crCell(x.value) + "; kept " + crCell(x.kept)); });
+  }
+  if ((ext.flags || []).length) {
+    out.push("", "## Clauses flagged", "");
+    ext.flags.forEach(function (f) { out.push("- " + crCell(f.label) + (f.value ? ": " + crCell(f.value) : "") + " (" + [f.sectionLabel, f.pageNumber ? "p. " + f.pageNumber : ""].filter(Boolean).map(crCell).join(", ") + ")"); });
+  }
+  return out.join("\n") + "\n";
 }
 
 // The review as stored: the log's full paragraphs are already in the flags.
@@ -206,6 +329,6 @@ function crAdd(record, payload, id, now) {
   };
 }
 
-var ContractReview = { VERSION: CONTRACT_REVIEW_VERSION, findRates: crFindRates, times: crTimes, note: crNote, slim: crSlim, list: crList, add: crAdd };
+var ContractReview = { VERSION: CONTRACT_REVIEW_VERSION, findRates: crFindRates, times: crTimes, note: crNote, KINDS: CR_KINDS, kindOf: crKindOf, mainOf: crMainOf, merge: crMerge, indexText: crIndexText, slim: crSlim, list: crList, add: crAdd };
 if (typeof window !== "undefined") window.ContractReview = ContractReview;
 if (typeof module !== "undefined" && module.exports) module.exports = ContractReview;

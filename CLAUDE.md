@@ -695,6 +695,28 @@ browser (PMS pages) or from the connector (app permissions).
   stays the record at award. Rates show only with `fees.view`. The connector's
   `get_project_billing` still returns `project.hourlyRates` and does not know
   about the contract's list yet.
+- Contract extractor reviews (since 2026-12-29) open in a pop-up
+  (`ContractReviewModal`) on a project's Contract tab and on a term contract;
+  no OneNote page is written any more, and links to the old pages stay in the
+  "Contract reviews" list. Rules in `contractReview.js`
+  (`contractReview.test.mjs`; loaded by `SettyPMS.html` AND
+  `ContractExtractor.html`: bump `CONTRACT_REVIEW_VERSION` and both `?v=`).
+  The review is drawn in a sandboxed frame because its text comes out of
+  someone else's PDF: do not put it in the page with `innerHTML`.
+  Hourly rates found in the PDFs (`findRates`) are only offered: a person
+  checks them and presses the button (a new unsaved rate list on a term
+  contract; `hourlyRates`, plus `contractRateSchedule` once awarded, on a
+  project). Never apply them by themselves: a contract often prints pay rates
+  that need its multiplier.
+  A contract and its attachments are dropped together and make one review
+  (`merge`): an attachment fills only what the contract leaves blank, never the
+  contract date, and an insurance certificate, prime agreement, rate sheet or
+  proposal fills no field. A different date or number is reported (`differs`),
+  not applied. On "Apply and Save" the PMS saves every file in the record's
+  Contract Folder (`fileContractFiles`) and a `Contract files <date>.md` saying
+  what each one is; nothing there is ever replaced. No folder set: nothing is
+  saved and the pop-up says so. "Create Contract Folder" uses the one NY
+  Contract Library for every region.
 - While a term contract is being PURSUED it is an ordinary pipeline record,
   marked `project.termContractPursuit` (a tick box on the Overview tab; the
   user took the button off the pipeline board on 2026-12-29). Rules in `termContractPursuit.js`
