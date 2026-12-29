@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v360-add-contact-directory-note";
+    window.__appVersion = "2026-12-29-pms-v361-add-service-own-record";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-29c";
+  import * as AddServices from "./addServices.js?v=2026-12-29d";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -17445,8 +17445,13 @@ function AddServiceFeeInput({ value, onChange, disabled, style }) {
   );
 }
 
-function ChangeOrdersView({ project, onChange }) {
+function ChangeOrdersView({ project, onChange, projects, onNavigateToProject }) {
   const cos = project.changeOrders || [];
+  // An add service that also has its own project record (co.linkedProjectId):
+  // a pointer only, rules in addServices.js. No fee moves.
+  const recChoices = window.AddServices && window.AddServices.recordChoices ? window.AddServices.recordChoices(project, projects) : [];
+  const parentLines = window.AddServices && window.AddServices.parentAddServices ? window.AddServices.parentAddServices(project, projects) : [];
+  const linkBtn = { background: "none", border: "none", padding: 0, cursor: "pointer", color: P.accentLight, fontSize: 12.5, fontWeight: 600, textAlign: "left" };
   const [emailingId, setEmailingId] = React.useState(null);
   const [emailMsgs, setEmailMsgs] = React.useState({});
   const [expandedScope, setExpandedScope] = React.useState(null);
@@ -17681,6 +17686,13 @@ Setty
           <Btn small onClick={addCO}>+ Add Service</Btn>
         </div>
       </div>
+      {parentLines.map(({ proj, co }) => (
+        <div key={proj.id + co.id} data-parent-add-service style={{ fontSize: 12.5, color: P.textMuted, background: P.surface, border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>
+          This record is add service <strong>{co.number}{co.name ? " · " + co.name : ""}</strong> of{" "}
+          <button type="button" style={linkBtn} onClick={() => onNavigateToProject && onNavigateToProject(proj.id)}>{(proj.projectNumber ? proj.projectNumber + " — " : "") + (proj.name || "(unnamed)")}</button>.
+          {" "}Keep its fee on one of the two, not both.
+        </div>
+      ))}
       <ScopeCheckNotice project={project} onChange={onChange} />
       <CostGrowthNotice project={project} onChange={onChange} />
       {AS && leadRows.length > 0 && (
@@ -17794,7 +17806,35 @@ Setty
                       {/* Most add services are a line under the parent with no folders of their own. */}
                       <input value={co.subNumber || ""} onChange={e => updateCO(co.id, { subNumber: e.target.value.slice(0, 24) })}
                         placeholder=".01" aria-label="Billing number of this add service" style={{ width: 140, fontSize: 12, fontFamily: "JetBrains Mono" }} />
+                      {AS && AS.linkedRecord && (() => {
+                        const rec = AS.linkedRecord(co, projects);
+                        const setRec = id => { const r = AS.setCoRecord(project, co.id, id); if (r.project) onChange(r.project); };
+                        if (!rec && recChoices.length === 0) return null;
+                        return (
+                          <React.Fragment>
+                            <span title="For an add service that needed its own set-up and is tracked as a separate project record. Pick that record here. Records in this project's Related Projects group, or numbered under the same job, are offered.">Own record</span>
+                            {rec ? (
+                              <span data-own-record style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                                {rec.found
+                                  ? <button type="button" style={linkBtn} title={"Open " + (rec.name || "the record")} onClick={() => onNavigateToProject && onNavigateToProject(rec.id)}>{rec.number || rec.name || "Open"}{rec.archived ? " (archived)" : ""}</button>
+                                  : <span style={{ color: P.yellow }}>Record not found</span>}
+                                <button type="button" onClick={() => setRec("")} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: P.textDim, fontSize: 11.5, textDecoration: "underline" }}>Unlink</button>
+                              </span>
+                            ) : (
+                              <select value="" aria-label={"Project record of " + co.number} onChange={e => { if (e.target.value) setRec(e.target.value); }} style={{ width: 140, fontSize: 12 }}>
+                                <option value="">None</option>
+                                {recChoices.map(c => <option key={c.id} value={c.id}>{(c.number ? c.number + " — " : "") + (c.name || "(unnamed)")}</option>)}
+                              </select>
+                            )}
+                          </React.Fragment>
+                        );
+                      })()}
                     </div>
+                    {AS && AS.feeOnBoth && AS.feeOnBoth(co, AS.linkedRecord(co, projects)) && (
+                      <div data-fee-on-both style={{ marginTop: 8, fontSize: 11.5, lineHeight: 1.4, color: P.yellow }}>
+                        ⚠ This fee is here and the linked record carries a fee of its own. Keep it on one of them, or it is counted twice.
+                      </div>
+                    )}
                     {AS && !co.approved && (co.declined
                       ? <button onClick={() => onChange(AS.reopenCo(project, co.id))} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, padding: "8px 0 0" }}>Reopen</button>
                       : <button onClick={() => declineOne(co)} title="The client said no, or we are not going ahead. It leaves the pending list and never counts as fee."
@@ -28096,7 +28136,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Subconsultants" && <SubsView project={project} onChange={onUpdate} clients={clients} onAddClient={onAddClient} />}
         {tab === "Projections" && <ProjectionsView project={project} />}
         {tab === "Financials" && <FinancialsView project={project} onChange={onUpdate} clients={clients} onUpdateClient={onUpdateClient} />}
-        {tab === "Change Orders" && <ChangeOrdersView project={project} onChange={onUpdate} />}
+        {tab === "Change Orders" && <ChangeOrdersView project={project} onChange={onUpdate} projects={projects} onNavigateToProject={onNavigateToProject} />}
         {tab === "RFIs" && <RFIsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
         {tab === "Submittals" && <SubmittalsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
         {tab === "Construction Changes" && <ConstructionChangesView project={project} onChange={onUpdate} />}

@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-29c";
+export const ADD_SERVICES_VERSION = "2026-12-29d";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -644,4 +644,74 @@ export function markFollowUp(project, coId, todayYmd) {
     ...project,
     changeOrders: list(project.changeOrders).map((c) => (c.id === coId ? { ...c, statusCheckSentAt: todayYmd } : c)),
   };
+}
+
+// ── An add service that has its own project record ───────────────────────
+// Most add services are a line under the parent. One that needed its own
+// set-up is ALSO a project record (the user, 2026-12-28: "like MADE various
+// tasks"). co.linkedProjectId names that record. It is a pointer only: no fee
+// moves and no total changes, so the page warns when both carry a fee.
+const baseNumberOf = (n) => str(n).toUpperCase().replace(/\.\d+$/, "");
+const groupOf = (p) => str(p && p.relatedGroup).toLowerCase();
+
+// Does this record carry a fee of its own (phases or billable milestones)?
+export function recordHasFee(p) {
+  return list(p && p.phases).some((ph) => feeOf(ph && ph.fee) > 0)
+    || list(p && p.milestones).some((m) => m && m.type === "billable" && !m.cancelled && feeOf(m.fee) > 0);
+}
+
+// The records a line may point at: live records in the same Related Projects
+// group, or numbered under the same base number (.01 of the same job).
+export function recordChoices(project, allProjects) {
+  const g = groupOf(project), b = baseNumberOf(project && project.projectNumber);
+  return list(allProjects)
+    .filter((p) => p && p.id && p.id !== (project && project.id) && !p.archived)
+    .filter((p) => (g && groupOf(p) === g) || (b && baseNumberOf(p.projectNumber) === b))
+    .map((p) => ({ id: p.id, number: str(p.projectNumber), name: str(p.name) }))
+    .sort((x, y) => x.number.localeCompare(y.number) || x.name.localeCompare(y.name));
+}
+
+// null when the line has no record. found:false when the record it names is
+// gone (deleted) or the list was not given.
+export function linkedRecord(co, allProjects) {
+  const id = str(co && co.linkedProjectId);
+  if (!id) return null;
+  const p = list(allProjects).find((x) => x && x.id === id);
+  if (!p) return { id, found: false };
+  return { id, found: true, number: str(p.projectNumber), name: str(p.name), status: str(p.status), archived: !!p.archived, hasOwnFee: recordHasFee(p) };
+}
+
+// Point a line at a record ("" clears it). Returns { project } or { error }.
+export function setCoRecord(project, coId, recordId) {
+  const id = str(recordId, 80);
+  if (id && id === (project && project.id)) return { error: "An add service cannot point at its own project." };
+  const cos = list(project && project.changeOrders);
+  if (!cos.some((c) => c && c.id === coId)) return { error: "That add service is not on this project." };
+  return {
+    project: {
+      ...project,
+      changeOrders: cos.map((c) => {
+        if (!c || c.id !== coId) return c;
+        const { linkedProjectId, ...rest } = c;
+        return id ? { ...rest, linkedProjectId: id } : rest;
+      }),
+    },
+  };
+}
+
+// The fee is on the line and on the record: someone should keep one.
+export function feeOnBoth(co, rec) {
+  return !!(rec && rec.found && rec.hasOwnFee && coFee(co) > 0 && stageOf(co) !== "declined");
+}
+
+// Seen from the record: the add service lines of other projects that name it.
+export function parentAddServices(project, allProjects) {
+  const id = project && project.id;
+  if (!id) return [];
+  const out = [];
+  for (const p of list(allProjects)) {
+    if (!p || p.id === id) continue;
+    for (const co of list(p.changeOrders)) if (co && co.linkedProjectId === id) out.push({ proj: p, co });
+  }
+  return out;
 }
