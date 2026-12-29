@@ -5699,7 +5699,8 @@ mcp.tool("get_project_billing", {
     "type and billing method, whether the job is hourly, the hourly rate schedule, the payment and reimbursable " +
     "terms captured by the contract review, each billable milestone with its fee, % complete and how much of it " +
     "the PMS invoices cover, the invoices (amount, paid, balance, days since the invoice date, hours billed), and " +
-    "Setty's own ADDITIONAL SERVICES with the client (sent / approved / not sent, days waiting). Use for 'what " +
+    "Setty's own ADDITIONAL SERVICES with the client (sent / approved / declined / not sent, days waiting, and the " +
+    "POSSIBLE ones flagged but not yet drafted, under additionalServices.possible). Use for 'what " +
     "invoices are open', 'is Add Service 3 approved', 'what does the contract say about invoicing', 'how much of " +
     "the CD fee is billed', and as the first call of a billing sheet. Much smaller than get_project. " +
     "THE PMS IS NOT THE ACCOUNTING RECORD: these fields are filled in on some projects and empty or out of date " +
@@ -5710,7 +5711,7 @@ mcp.tool("get_project_billing", {
     "PR, COR, CO between owner and contractor): that is list_construction_changes. Read-only.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name."),
-    openOnly: z.boolean().optional().describe("Only invoices with a balance and additional services not approved (default false). The totals still cover everything."),
+    openOnly: z.boolean().optional().describe("Only invoices with a balance and additional services still open, that is not approved and not declined (default false). The totals still cover everything."),
     includeLineItems: z.boolean().optional().describe("Add each hourly invoice's lines: person, role, rate, hours, amount (default false)."),
     scopeChars: z.number().optional().describe("How much of each additional service's scope text to return (default 400, max 4000, 0 for none)."),
   }),
