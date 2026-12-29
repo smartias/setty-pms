@@ -470,3 +470,61 @@ test("the SETTYfy feed counts the same add services as countsInContract", () => 
   assert.equal(feedRule({ fee: 1000, approved: true }), true, "approved");
   assert.equal(feedRule({ fee: 1000, approved: true, linkedProjectId: "r1" }), false, "approved, own record");
 });
+
+test("a chat fills in a draft that is already on the project, and only a draft", () => {
+  const ctx = () => { let n = 0; return { id: "newco", newId: () => "m" + (++n), today: "2026-12-29", at: "2026-12-29T10:00:00Z", by: "Pat" }; };
+  const base = {
+    projectNumber: "P1",
+    changeOrders: [
+      { id: "d1", number: "CO-1", name: "Underground filing", scope: "<p>old note</p>", fee: 0, milestones: [{ id: "keep", name: "", fee: 0, dueDate: "" }], notes: "From the list.", leadId: "L1", linkedProjectId: "rec9" },
+      { id: "s1", number: "CO-2", name: "Sent one", fee: 500, sentToClient: true },
+    ],
+    addServiceLeads: [{ id: "L1", title: "Underground filing", status: "started", coId: "d1" }],
+  };
+  const r = A.addDraftFromChat(base, { pmsNumber: "co-1", name: "ASR 1 - Underground plumbing filing", scope: "New DOB job.\nSplit set.", feeLines: [{ name: "Design", fee: 4000 }, { name: "Filing", fee: 1500 }], notes: "File ASR1.docx" }, ctx());
+  assert.equal(r.error, undefined);
+  assert.equal(r.updated, true);
+  assert.equal(r.project.changeOrders.length, 2);
+  const co = r.project.changeOrders[0];
+  assert.equal(co.id, "d1");
+  assert.equal(co.number, "CO-1");
+  assert.equal(co.name, "ASR 1 - Underground plumbing filing");
+  assert.equal(co.fee, 5500);
+  assert.equal(co.milestones[0].id, "keep");
+  assert.equal(co.scope, "<p>New DOB job.</p><p>Split set.</p>");
+  assert.equal(co.leadId, "L1");
+  assert.equal(co.linkedProjectId, "rec9");
+  assert.match(co.notes, /^From the list\. Filled in from a Claude chat by Pat on 2026-12-29\..*File ASR1\.docx$/);
+  assert.notEqual(co.sentToClient, true);
+  assert.notEqual(co.approved, true);
+  assert.equal(A.stageOf(co), "draft");
+  // No scope given: the scope already there stays.
+  assert.equal(A.addDraftFromChat(base, { pmsNumber: "CO-1", name: "Underground filing", fee: 10 }, ctx()).co.scope, "<p>old note</p>");
+  // A sent one is never touched; an unknown number is refused; a fee is still required.
+  assert.match(A.addDraftFromChat(base, { pmsNumber: "CO-2", name: "Sent one", fee: 10 }, ctx()).error, /CO-2 is sent, not a draft/);
+  assert.match(A.addDraftFromChat(base, { pmsNumber: "CO-9", name: "x", fee: 10 }, ctx()).error, /No add service numbered CO-9/);
+  assert.match(A.addDraftFromChat(base, { pmsNumber: "CO-1", name: "Underground filing" }, ctx()).error, /Give the fee/);
+  // Renaming it onto another line's title is refused; the same title with no number says how to fill the draft.
+  assert.match(A.addDraftFromChat(base, { pmsNumber: "CO-1", name: "Sent one", fee: 10 }, ctx()).error, /already on the project as CO-2/);
+  assert.match(A.addDraftFromChat(base, { name: "Underground filing", fee: 10 }, ctx()).error, /call again with pmsNumber "CO-1"/);
+});
+
+test("the Create-in-Claude request names the right save for a possible one and for a draft", () => {
+  const proj = { projectNumber: "P1", name: "Job" };
+  const a = A.draftPrompt(proj, { lead: { title: "Extra filing" } });
+  assert.match(a, /project P1/);
+  assert.match(a, /possible add services as: "Extra filing"/);
+  assert.match(a, /fromPossible set to the title above/);
+  assert.doesNotMatch(a, /pmsNumber/);
+  const b = A.draftPrompt(proj, { co: { number: "CO-3", name: "Extra filing" } });
+  assert.match(b, /already in the PMS as CO-3: "Extra filing"/);
+  assert.match(b, /pmsNumber "CO-3"/);
+  assert.doesNotMatch(b, /fromPossible/);
+  for (const s of [a, b]) {
+    assert.match(s, /Do not estimate a fee/);
+    assert.match(s, /Do not mark anything sent or approved/);
+    assert.ok(s.length < 3000);
+  }
+  const page = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.equal((page.match(/AS\.draftPrompt\(/g) || []).length, 2);
+});

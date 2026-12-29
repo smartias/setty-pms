@@ -562,7 +562,14 @@ browser (PMS pages) or from the connector (app permissions).
   be drafted again), takes the fee only from the caller, and marks the possible
   add service named in `fromPossible` started. Called with only a project it
   lists what is on record. `get_add_service_template` tells the chat to call
-  it (`afterDrafting`). `CO-n` is the PMS's own count; the number on the
+  it (`afterDrafting`). With `pmsNumber` it FILLS a draft already on the
+  project in place (same id and number, so its lead and own-record link
+  stay), and only a draft: a sent, approved or declined one is refused.
+  "✨ Create add service in Claude" on a possible add service and "✨ Draft in
+  Claude" on a draft's card open the chat with `draftPrompt` (lead: saves
+  with `fromPossible`; draft: saves with `pmsNumber`). The chat asks the
+  person for the fee and never estimates one. The page shows what was saved
+  after a refresh. `CO-n` is the PMS's own count; the number on the
   agreement lives in the title ("ASR 3 - ...").
 - The connector's `get_project_billing` (`billingView.ts`) reports add services
   by the page's stages (`stageOf`; `billingView.test.mjs` compares the two): a

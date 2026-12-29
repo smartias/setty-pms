@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v365-linked-add-service-not-in-total";
+    window.__appVersion = "2026-12-29-pms-v366-create-add-service-in-claude";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-29e";
+  import * as AddServices from "./addServices.js?v=2026-12-29f";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -17873,6 +17873,10 @@ Setty
                     <Btn small variant="ghost" onClick={() => setExpandedScope(expandedScope === co.id ? null : co.id)}>
                       {expandedScope === co.id ? "Close scope" : (scopeText ? "✎ Edit scope" : "✎ Write scope")}
                     </Btn>
+                    {AS && AS.draftPrompt && AS.stageOf(co) === "draft" && (
+                      <Btn small variant="ghost" onClick={() => claudeAddService(AS.draftPrompt(project, { co }))}
+                        title="Opens a Claude chat that writes the agreement with you, then fills in this draft's title, scope and fee. Nothing is sent.">✨ Draft in Claude</Btn>
+                    )}
                     <Btn small variant="ghost" onClick={() => printChangeOrder(co, project, cos)}>🖨 PDF</Btn>
                     <Btn small variant="ghost" disabled={emailingId === co.id} onClick={() => emailCO(co)}>
                       {emailingId === co.id ? "⏳" : "✉ Send"}
@@ -23135,6 +23139,14 @@ function FlagAddServiceDialog({ projects, project, initial, onSave, onClose }) {
 
 // The "Possible" rows: on the Add Services page (showProject) and at the top
 // of a project's Add Services tab. rows = [{ lead, proj }].
+// Opens the Claude chat that writes an add service. The chat saves back to
+// the project, so the page shows it after a refresh.
+function claudeAddService(text) {
+  openClaudeChat(text).then(r => {
+    if (r === "copied") window.alert("The request was too long for a link, so it is on your clipboard. Paste it into the Claude chat that just opened.");
+    else if (r === "blocked") window.alert("The browser blocked the new tab. Allow pop-ups for this page and press the button again.");
+  });
+}
 function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdateProject }) {
   const AS = window.AddServices;
   function start(proj, lead) {
@@ -23176,7 +23188,11 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
             <td style={{ color: P.textMuted, fontSize: 12, whiteSpace: "nowrap" }}>{asDay(lead.at)}{lead.by ? " · " + asWho(lead.by) : ""}</td>
             <td style={{ whiteSpace: "nowrap" }}>
               <div style={{ display: "flex", gap: 6 }}>
-                <Btn small onClick={() => start(proj, lead)} title="Make a draft add service on this project from this line. Nothing is sent.">Start add service</Btn>
+                {AS.draftPrompt && (
+                  <Btn small onClick={() => claudeAddService(AS.draftPrompt(proj, { lead }))}
+                    title="Opens a Claude chat that writes the agreement with you, then saves the title, scope and fee here as a draft. Nothing is sent.">✨ Create add service in Claude</Btn>
+                )}
+                <Btn small variant={AS.draftPrompt ? "ghost" : undefined} onClick={() => start(proj, lead)} title="Make a draft add service on this project from this line, to fill in by hand. Nothing is sent.">Start add service</Btn>
                 <Btn small variant="ghost" onClick={() => dismiss(proj, lead)} title="Take it off the list. It stays on the project's record so it is not raised twice.">Not an add service</Btn>
               </div>
             </td>
