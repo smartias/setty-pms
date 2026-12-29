@@ -64,7 +64,7 @@ test("the import offers owner, prime, due date and start date, and only full dat
   assert.ok(page.includes('firm("owner", "Owner / agency", dp.owner);'));
   assert.ok(page.includes('firm("prime", "Prime", dp.prime);'));
   assert.ok(page.includes('add("rfpReference", "RFP / RFQ",'), "the RFP's name is not offered");
-  assert.ok(page.includes('updateField("rfpReference", e.target.value)') && page.includes('updateField("rfpDate", e.target.value)'), "Overview lacks the RFP fields");
+  assert.ok(page.includes('updateField("rfpReference", v)') && page.includes('updateField("rfpDate", e.target.value)'), "Overview lacks the RFP fields");
   assert.ok(page.includes('add("proposalDueDate", "Proposal due", due, project.proposalDueDate);'));
   assert.ok(page.includes('if (newStart) nextProject = projectWithRebuiltSchedule(nextProject, newStart);'), "a new start date must rebuild the schedule, not be written as a bare field");
   const src = page.match(/function rfpDate\(v\) \{[\s\S]*?\n  \}/);
