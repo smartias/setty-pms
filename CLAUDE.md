@@ -140,6 +140,12 @@ browser (PMS pages) or from the connector (app permissions).
   not the editor: `scopeAsReference` in `ProjectDetail`. "Edit scope /
   proposal tools" opens `ScopeView` until the person leaves the project. It
   must stay read-only. The Fee Calculator already has its own locked view.
+- A project's main agency is `project.owner` (one name). Others on the same job
+  go in `project.otherAgencies`, a list of directory names (since 2026-12-29;
+  SPARC Hunter College is NYC EDC with CUNY and the DOE). Read it through
+  `otherAgenciesOf` (`otherAgencies.test.mjs`); never put two agencies in
+  `owner`, which is matched to the directory as one name. The connector and
+  the Marketing Suite read `owner` only.
 - The Overview tab is grouped under `OverviewSection` headings (Project,
   Contracting chain, Contract & fee, Contacts, Files & links; Teams, OneNote &
   templates is an `OverviewFold`, shut by default). Put a

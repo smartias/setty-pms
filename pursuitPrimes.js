@@ -21,11 +21,11 @@
 // A plain <script src> (not a module): SettyPMS.html and SettyMarketing.html
 // load it. Bump PURSUIT_PRIMES_VERSION and both ?v= values together.
 // Tests: pursuitPrimes.test.mjs.
-var PURSUIT_PRIMES_VERSION = "2026-12-27d";
+var PURSUIT_PRIMES_VERSION = "2026-12-29b";
 
 // Facts about the job itself, the same whichever prime asks.
 var PURSUIT_COPY_FIELDS = [
-  "owner", "projectAddress", "projectCity", "projectState",
+  "owner", "otherAgencies", "projectAddress", "projectCity", "projectState",
   "rfpReference", "rfpDate", "proposalDueDate", "startDate",
   "buildingCategory", "squareFootage", "manualConstructionCost", "manualRSMeansCostPerSF", "projectType",
   "projectManager", "deputyProjectManager", "team",

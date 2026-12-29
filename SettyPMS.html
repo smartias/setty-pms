@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v376-contract-rate-columns";
+    window.__appVersion = "2026-12-29-pms-v377-other-agencies";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -72,7 +72,7 @@
   <!-- pursuitPrimes.js: one job pursued with more than one prime (the copy
        rule and the link between the records). Shared with SettyMarketing.html.
        The ?v= must match PURSUIT_PRIMES_VERSION in the file. -->
-  <script src="pursuitPrimes.js?v=2026-12-27d"></script>
+  <script src="pursuitPrimes.js?v=2026-12-29b"></script>
   <!-- termContractPursuit.js: a pipeline pursuit that is for a term contract,
        its award status on the Term Contracts page and the move there on award.
        The ?v= must match TERM_CONTRACT_PURSUIT_VERSION in the file. -->
@@ -389,6 +389,21 @@ function uid() { return Math.random().toString(36).slice(2,10); }
 // in the Global Directory.
 function isSettyFirm(name) {
   return !!(name && name.toLowerCase().includes("setty"));
+}
+
+// Agencies on a project besides its main one (project.owner), such as CUNY
+// and the DOE on a job run by NYC EDC. project.otherAgencies is a list of
+// directory names; the main agency and repeats are left out.
+function otherAgenciesOf(project) {
+  const p = project || {};
+  const list = Array.isArray(p.otherAgencies) ? p.otherAgencies : [];
+  const seen = new Set([String(p.owner || "").trim().toLowerCase()]);
+  return list.map(n => String(n || "").trim()).filter(n => {
+    const k = n.toLowerCase();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 // The outside company whose people fill the PM / Proposal / Contract /
@@ -18838,6 +18853,7 @@ function getCompanyAutoRoles(companyName, project) {
   if (!co) return [];
   const roles = [];
   if (sameCompany(project.owner, co)) roles.push("Owner/Agency");
+  else if (otherAgenciesOf(project).some(n => sameCompany(n, co))) roles.push("Other agency");
   if (sameCompany(project.prime, co)) roles.push("Prime");
   if (sameCompany(project.clientName, co)) roles.push("Client");
   const subFirms = (project.subconsultants || []).map(s => (s.firm || "").trim().toLowerCase());
@@ -19024,6 +19040,7 @@ function getProjectCompanies(project) {
     companies.push({ name: t, role });
   }
   push(project.owner, "Owner/Agency");
+  otherAgenciesOf(project).forEach(n => push(n, "Other agency"));
   push(project.prime, "Prime");
   push(project.clientName, "Client");
   (project.subconsultants || []).forEach(sub => push(sub.firm, "Sub"));
@@ -28050,6 +28067,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             // Collapses to one node when Client = Prime (1-tier sub) and
             // expands to a full chain otherwise. Clickable to inline-edit.
             const owner  = (project.owner || "").trim();
+            const otherAgencies = otherAgenciesOf(project);
             const prime  = (project.prime || "").trim();
             const client = (project.clientName || "").trim();
             // Defensive: drop any sub whose firm name matches Setty so we
@@ -28080,7 +28098,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             const subTone    = { bg: P.bg,        text: P.textMuted,   border: P.border };
             const openEditor = () => setEditChain(true);
             // No data yet? Show a "Set up contracting chain" prompt instead of nothing.
-            if (!owner && !prime && !client && subs.length === 0 && !editChain) {
+            if (!owner && !otherAgencies.length && !prime && !client && subs.length === 0 && !editChain) {
               return (
                 <div style={{ marginTop: 8 }}>
                   <button onClick={openEditor}
@@ -28095,7 +28113,8 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
               <div style={{ marginTop: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                   {owner && chip("Owner", owner, ownerTone, openEditor)}
-                  {owner && arrow}
+                  {otherAgencies.map(n => <React.Fragment key={n}>{chip("Agency", n, ownerTone, openEditor)}</React.Fragment>)}
+                  {(owner || otherAgencies.length > 0) && arrow}
                   {isSettyPrime ? (
                     <>
                       {chip("Client", client || "—", clientTone, openEditor)}
@@ -28144,6 +28163,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                     <div>
                       <div style={{ fontSize: 10.5, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 4 }}>Owner / Agency</div>
                       <CompanyTypeahead value={project.owner || ""} onChange={v => updateField("owner", v)} clients={clients} filter="owner" placeholder="Owner / agency (top of chain)" onAddClient={onAddClient} />
+                      <OtherAgenciesField project={project} onChange={v => updateField("otherAgencies", v)} clients={clients} onAddClient={onAddClient} />
                     </div>
                     <div>
                       <div style={{ fontSize: 10.5, fontWeight: 700, color: P.textDim, textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 4 }}>Prime</div>
@@ -28679,6 +28699,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
                 placeholder="Owner / agency at top of chain (e.g. NYCEDC, SUNY)"
                 onAddClient={onAddClient}
               />
+              <OtherAgenciesField project={project} onChange={v => updateField("otherAgencies", v)} clients={clients} onAddClient={onAddClient} />
             </Field>
             <Field label="Prime">
               <CompanyTypeahead
@@ -40991,7 +41012,51 @@ function ContactTypeahead({ value, onChange, clients, companyName, onUpdateClien
   );
 }
 
-function CompanyTypeahead({ value, onChange, clients, filter, placeholder, onAddClient }) {
+// The project's other agencies, under its Owner / Agency box. A name is added
+// only by picking it from the list (or adding it to the directory), so typing
+// "SUNY" on the way to "SUNY Albany" adds nothing.
+function OtherAgenciesField({ project, onChange, clients, onAddClient }) {
+  const [adding, setAdding] = React.useState(false);
+  const [draft, setDraft] = React.useState("");
+  const list = otherAgenciesOf(project);
+  function add(name) {
+    onChange(otherAgenciesOf({ owner: project.owner, otherAgencies: [...list, name] }));
+    setDraft("");
+    setAdding(false);
+  }
+  return (
+    <div style={{ marginTop: 6 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        {list.map(n => (
+          <span key={n} style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 4px 2px 8px", borderRadius: 6, background: P.bg, color: P.textMuted, border: `1px solid ${P.border}`, fontSize: 11.5 }}>
+            {n}
+            <button type="button" aria-label={"Remove " + n} title={"Remove " + n} onClick={() => onChange(list.filter(x => x !== n))}
+              style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 13, lineHeight: 1, padding: "2px 4px" }}>×</button>
+          </span>
+        ))}
+        {!adding && (
+          <button type="button" onClick={() => setAdding(true)}
+            style={{ background: "transparent", border: `1px dashed ${P.border}`, borderRadius: 6, color: P.textDim, cursor: "pointer", fontSize: 11, padding: "2px 9px" }}>
+            + Add another agency
+          </button>
+        )}
+      </div>
+      {adding && (
+        <div style={{ display: "flex", gap: 6, alignItems: "flex-start", marginTop: 6 }}>
+          <div style={{ flex: 1 }}>
+            <CompanyTypeahead value={draft} onChange={setDraft} onPick={add} clients={clients} filter="owner" placeholder="Search, then pick the agency" onAddClient={onAddClient} />
+          </div>
+          <button type="button" onClick={() => { setDraft(""); setAdding(false); }}
+            style={{ background: "none", border: `1px solid ${P.border}`, borderRadius: 6, color: P.textDim, cursor: "pointer", fontSize: 11, padding: "5px 9px" }}>Cancel</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// onPick (optional) gets a name chosen from the list or just added to the
+// directory; without it a choice goes to onChange, as typing does.
+function CompanyTypeahead({ value, onChange, onPick, clients, filter, placeholder, onAddClient }) {
   const [open, setOpen] = React.useState(false);
   const [showModal, setShowModal] = React.useState(false);
   const matches = React.useMemo(() => {
@@ -41013,7 +41078,7 @@ function CompanyTypeahead({ value, onChange, clients, filter, placeholder, onAdd
 
   function handleAddSave(company) {
     onAddClient(company);
-    onChange(company.name);
+    (onPick || onChange)(company.name);
     setShowModal(false);
     setOpen(false);
   }
@@ -41036,8 +41101,8 @@ function CompanyTypeahead({ value, onChange, clients, filter, placeholder, onAdd
         <div style={{ position: "absolute", top: "100%", left: 0, zIndex: 200, background: P.card, border: "1px solid " + P.accent, borderRadius: 8, width: "100%", minWidth: 240, boxShadow: "0 4px 16px rgba(0,0,0,.4)", overflow: "hidden" }}>
           {matches.map(c => (
             <button type="button" key={c.id} data-co-opt
-              onMouseDown={() => { onChange(c.name); setOpen(false); }}
-              onClick={() => { onChange(c.name); setOpen(false); }}
+              onMouseDown={() => { (onPick || onChange)(c.name); setOpen(false); }}
+              onClick={() => { (onPick || onChange)(c.name); setOpen(false); }}
               onKeyDown={e => {
                 if (e.key === "ArrowDown") { e.preventDefault(); const n = e.currentTarget.nextElementSibling; if (n && n.tagName === "BUTTON") n.focus(); }
                 else if (e.key === "ArrowUp") { e.preventDefault(); const p = e.currentTarget.previousElementSibling; if (p && p.tagName === "BUTTON") p.focus(); else { const inp = e.currentTarget.parentElement.parentElement.querySelector("input"); if (inp) inp.focus(); } }
