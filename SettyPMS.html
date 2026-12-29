@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v364-term-contract-role-not-set";
+    window.__appVersion = "2026-12-29-pms-v364-term-contract-search-expiry";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -76,7 +76,7 @@
   <!-- termContractPursuit.js: a pipeline pursuit that is for a term contract,
        its award status on the Term Contracts page and the move there on award.
        The ?v= must match TERM_CONTRACT_PURSUIT_VERSION in the file. -->
-  <script src="termContractPursuit.js?v=2026-12-29d"></script>
+  <script src="termContractPursuit.js?v=2026-12-29e"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -22428,7 +22428,89 @@ function termContractRegions(tc, taskOrders) {
   return [...new Set((taskOrders || []).map(p => String(p.team || "").toUpperCase().trim()).filter(Boolean))].sort();
 }
 
-function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, onMovePursuit, clients, onAddClient, onUpdateClient }) {
+// The dashboard's Term Contracts card: a search box, and below it the contracts
+// ending soon (or what the search finds). It stores nothing; a click opens the
+// contract on the Term Contracts page.
+function TermContractsDashCard({ termContracts, projects, regionFilter, onOpen }) {
+  const TCP = window.TermContractPursuit;
+  const [query, setQuery] = useState("");
+  const today = localDateStr(new Date());
+  const pick = regionFilter && regionFilter.value !== "All" ? regionFilter.value : null;
+  const ordersOf = id => (projects || []).filter(p => p.isTaskOrder && p.taskOrderTermContractId === id && !p.archived);
+  if (!TCP || !(termContracts || []).length) return null;
+  const list = termContracts.filter(tc => {
+    if (!pick) return true;
+    const regions = termContractRegions(tc, ordersOf(tc.id));
+    return pick === NO_REGION ? regions.length === 0 : regions.includes(pick);
+  });
+  const q = query.trim();
+  const soon = TCP.expiringSoon(list, today);
+  const found = q ? list.filter(tc => TCP.matches(tc, q, ordersOf(tc.id))) : [];
+  const rows = q ? found.slice(0, 8) : soon.map(r => r.tc);
+  const count = s => list.filter(tc => TCP.expiry(tc, today).state === s).length;
+  const ends = tc => {
+    const x = TCP.expiry(tc, today);
+    if (x.state === "none") return <span style={{ color: P.textDim }}>No end date</span>;
+    if (x.state === "expired") return <span style={{ color: P.red }}>Expired {fmtShortDate(tc.expirationDate)}</span>;
+    const left = x.days === 0 ? "ends today" : x.days + " day" + (x.days === 1 ? "" : "s") + " left";
+    return <span style={{ color: x.state === "soon" ? P.yellow : P.textMuted }}>{fmtShortDate(tc.expirationDate)}{x.state === "soon" ? " (" + left + ")" : ""}</span>;
+  };
+  return (
+    <div style={{ background: P.card, border: "1px solid " + P.border, borderRadius: 10, marginBottom: 20, overflow: "hidden" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 18px", flexWrap: "wrap" }}>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>Term contracts</div>
+        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search term contracts…" aria-label="Search term contracts" style={{ width: 240, fontSize: 13 }} />
+        <div style={{ flex: 1, fontSize: 12, color: P.textMuted }}>
+          {q ? found.length + " found" + (found.length > rows.length ? ", first " + rows.length + " shown" : "")
+            : (soon.length ? soon.length + " expiring" : "None expiring") + " within " + TCP.SOON_DAYS + " days · " + count("expired") + " expired · " + count("none") + " with no end date"}
+        </div>
+        <a href="#termcontracts" style={{ fontSize: 12, color: P.accentLight }}>All term contracts</a>
+      </div>
+      {rows.length > 0 && (
+        <table style={{ margin: 0, borderTop: "1px solid " + P.border }}>
+          <tbody>
+            {rows.map(tc => (
+              <tr key={tc.id}>
+                <td>
+                  <button onClick={() => onOpen(tc.id)}
+                    style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
+                    {tc.name || "Unnamed Contract"}
+                  </button>
+                </td>
+                <td style={{ color: P.textMuted, fontSize: 12 }}>{TCP.parties(tc).map(x => x.name).join(" / ") || "—"}</td>
+                <td style={{ fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>{ends(tc)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function TermContractsView({ termContracts, projects, regionFilter, onUpdateTermContracts, onNavigateToProject, onMovePursuit, clients, onAddClient, onUpdateClient, focusId, onFocusDone }) {
+  // Search and expiry filter. The filter is remembered in this browser; the
+  // search is not.
+  const [query, setQuery] = useState("");
+  const [expiryPick, setExpiryPickState] = useState(() => {
+    if (focusId) return "all";
+    try { const v = localStorage.getItem("pmsTermContractExpiry"); return ["current", "soon", "expired", "none"].includes(v) ? v : "all"; } catch (e) { return "all"; }
+  });
+  const setExpiryPick = v => {
+    setExpiryPickState(v);
+    try { localStorage.setItem("pmsTermContractExpiry", v); } catch (e) { /* private window: not remembered */ }
+  };
+  // Opened from the dashboard card: show that contract, open and in view. After
+  // the app's own scroll to the top of a new page, hence the short wait.
+  React.useEffect(() => {
+    if (!focusId) return;
+    setExpandedId(focusId);
+    setTimeout(() => {
+      const el = document.getElementById("tc-" + focusId);
+      if (el) el.scrollIntoView({ block: "center" });
+    }, 150);
+    if (onFocusDone) onFocusDone();
+  }, [focusId]);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
@@ -22581,7 +22663,17 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
     const regions = termContractRegions(tc, taskOrders);
     return regionPick === NO_REGION ? regions.length === 0 : regions.includes(regionPick);
   };
-  const shownCount = regionPick ? termContracts.filter(tc => contractInRegion(tc, linkedProjects(tc.id))).length : termContracts.length;
+  const todayStr = localDateStr(today);
+  const TCX = window.TermContractPursuit;
+  // Region and search first; the expiry filter's counts are of what is left.
+  const searched = termContracts.filter(tc => {
+    const orders = linkedProjects(tc.id);
+    return contractInRegion(tc, orders) && TCX.matches(tc, query, orders);
+  });
+  const expiryCount = f => searched.filter(tc => TCX.inExpiryFilter(tc, f, todayStr)).length;
+  const shownIds = new Set(searched.filter(tc => TCX.inExpiryFilter(tc, expiryPick, todayStr)).map(tc => tc.id));
+  const shownCount = shownIds.size;
+  const filtering = !!query.trim() || expiryPick !== "all";
 
   // The edit form, in a pop-up. It used to be drawn at the top of the page,
   // which with a long list is off screen: pressing Edit looked like nothing
@@ -22692,7 +22784,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
           <h2 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4 }}>Term Contracts</h2>
           <div style={{ color: P.textMuted, fontSize: 13 }}>
             Master agreements with associated task orders
-            {regionPick && <span> · showing {shownCount} of {termContracts.length}</span>}
+            {(regionPick || filtering) && <span> · showing {shownCount} of {termContracts.length}</span>}
           </div>
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -22701,7 +22793,27 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
         </div>
       </div>
 
-      {regionPick && shownCount === 0 && termContracts.length > 0 && !form && (
+      {termContracts.length > 0 && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 20 }}>
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search name, client, number, contact or task order…" aria-label="Search term contracts" style={{ width: 340, fontSize: 13 }} />
+          <select value={expiryPick} onChange={e => setExpiryPick(e.target.value)} aria-label="Filter by expiration" style={{ fontSize: 13 }}>
+            <option value="all">All contracts ({expiryCount("all")})</option>
+            <option value="current">Hide expired ({expiryCount("current")})</option>
+            <option value="soon">Expiring within {TCX.SOON_DAYS} days ({expiryCount("soon")})</option>
+            <option value="expired">Expired only ({expiryCount("expired")})</option>
+            <option value="none">No end date ({expiryCount("none")})</option>
+          </select>
+          {filtering && <Btn small variant="ghost" onClick={() => { setQuery(""); setExpiryPick("all"); }}>Clear</Btn>}
+        </div>
+      )}
+
+      {filtering && shownCount === 0 && termContracts.length > 0 && !form && (
+        <div style={{ color: P.textDim, textAlign: "center", padding: 40 }}>
+          No term contracts match{regionPick ? " in this region" : ""}.
+        </div>
+      )}
+
+      {regionPick && !filtering && shownCount === 0 && termContracts.length > 0 && !form && (
         <div style={{ color: P.textDim, textAlign: "center", padding: 40 }}>
           No term contracts in this region. <button onClick={() => regionFilter.onChange("All")} style={{ color: P.accent, background: "none", border: "none", cursor: "pointer" }}>Show all regions</button>
         </div>
@@ -22771,21 +22883,20 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
       {/* Term contract cards */}
       {termContracts.map(tc => {
         const linkedAll = linkedProjects(tc.id);
-        if (!contractInRegion(tc, linkedAll)) return null;
+        if (!shownIds.has(tc.id)) return null;
         const linked = linkedAll.filter(taskOrderInRegion);
         const tcRegions = termContractRegions(tc, linkedAll);
         const feeOf = list => list.reduce((a, p) => a + (p.phases || []).filter(ph => ph.billable && ph.fee > 0).reduce((b, ph) => b + ph.fee, 0), 0);
         const allTOFee = feeOf(linkedAll);
         const isExpanded = expandedId === tc.id;
-        const expDate = tc.expirationDate ? new Date(tc.expirationDate + "T00:00:00") : null;
-        const daysToExp = expDate ? Math.ceil((expDate - today) / 86400000) : null;
-        const isExpired = daysToExp !== null && daysToExp < 0;
-        const isExpiringSoon = daysToExp !== null && daysToExp >= 0 && daysToExp <= 90;
+        const { state: expState, days: daysToExp } = TCX.expiry(tc, todayStr);
+        const isExpired = expState === "expired";
+        const isExpiringSoon = expState === "soon";
         const totalTOFee = feeOf(linked);
         const statusColor = CONTRACT_COLORS[tc.contractStatus] || { bg: P.border, text: P.textMuted };
 
         return (
-          <div key={tc.id} style={{ background: P.card, border: `1px solid ${isExpired ? P.red : isExpiringSoon ? P.yellow : P.border}`, borderRadius: 12, marginBottom: 16, overflow: "hidden" }}>
+          <div key={tc.id} id={"tc-" + tc.id} style={{ background: P.card, border: `1px solid ${isExpired ? P.red : isExpiringSoon ? P.yellow : P.border}`, borderRadius: 12, marginBottom: 16, overflow: "hidden" }}>
             {/* Header row */}
             <div style={{ padding: "16px 20px", display: "flex", alignItems: "center", gap: 16, cursor: "pointer" }}
               onClick={() => setExpandedId(isExpanded ? null : tc.id)}>
@@ -30902,7 +31013,7 @@ function DashMilestoneSpBtn({ milestone, project, onSave }) {
 }
 
 
-function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProject, onEagerSaveProject, staff }) {
+function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, regionFilter, onNavigateToProject, onUpdateProject, onEagerSaveProject, staff }) {
   // Once-per-day Dashboard greeting — pulls from time-of-day pools (with a
   // Friday afternoon "go home" variant). Slight delay so the toast appears
   // after the dashboard has rendered, not concurrently with the loading state.
@@ -31300,6 +31411,8 @@ function Dashboard({ projects, regionFilter, onNavigateToProject, onUpdateProjec
         </div>
       </div>
       <div style={{ color: P.textMuted, fontSize: 13, marginBottom: 20 }}>Setty & Associates, LTD, PC – Project Management System</div>
+
+      <TermContractsDashCard termContracts={termContracts} projects={allProjects} regionFilter={regionFilter} onOpen={onOpenTermContract} />
 
       {/* Add Non-Billable Milestone Modal (shared with the Schedule tab) */}
       {showAddMilestone && (
@@ -44020,6 +44133,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
   // "Add another prime": the same job with a second prime (pursuitPrimes.js).
   const [addPrimeFor, setAddPrimeFor] = useState(null);
   const [closePrimesFor, setClosePrimesFor] = useState(null); // { awardedId, ids } after an award
+  const [tcFocus, setTcFocus] = useState(null); // term contract opened from the dashboard card
   const [tcAwardFor, setTcAwardFor] = useState(null); // id of an awarded term contract pursuit offered the move
 
   // "Move to Term Contracts": the one place an awarded pursuit becomes a term
@@ -44336,13 +44450,13 @@ function renameCompanyAcrossProjects(oldName, newName) {
       <main id="pms-main">
       {loadErrorBanner}
 
-      {view === "dashboard" && <Dashboard projects={regionProjects} regionFilter={regionFilter} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} onEagerSaveProject={updateProjectAndFlush} staff={staff} />}
+      {view === "dashboard" && <Dashboard projects={regionProjects} termContracts={termContracts} allProjects={projects} onOpenTermContract={id => { setTcFocus(id); setView("termcontracts"); }} regionFilter={regionFilter} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} onEagerSaveProject={updateProjectAndFlush} staff={staff} />}
       {view === "staff" && <StaffDirectoryView staff={staff} onUpdateStaff={setStaff} projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} />}
       {view === "myprojects" && <MyProjectsView projects={projects} staff={staff} onUpdateStaff={setStaff} onUpdateProject={updateProject} onNavigateToProject={id => setView(`project:${id}`)} />}
       {view === "clients" && <ClientDirectoryView clients={clients} onUpdateClients={setClients} projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onRenameCompany={renameCompanyAcrossProjects} />}
       {view === "teamwbs" && <TeamWBSView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
       {view === "cashflow" && <CashFlowView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} />}
-      {view === "termcontracts" && <TermContractsView termContracts={termContracts} projects={projects} regionFilter={regionFilter} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} onMovePursuit={id => setTcAwardFor(id)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} onUpdateClient={c => setClients(prev => prev.map(x => x.id === c.id ? c : x))} />}
+      {view === "termcontracts" && <TermContractsView focusId={tcFocus} onFocusDone={() => setTcFocus(null)} termContracts={termContracts} projects={projects} regionFilter={regionFilter} onUpdateTermContracts={setTermContracts} onNavigateToProject={id => setView(`project:${id}`)} onMovePursuit={id => setTcAwardFor(id)} clients={clients} onAddClient={c => setClients(prev => [...prev, c])} onUpdateClient={c => setClients(prev => prev.map(x => x.id === c.id ? c : x))} />}
       {view === "pendingcos" && <PendingCOsView projects={projects} onNavigateToProject={id => setView(`project:${id}`)} onUpdateProject={updateProject} />}
 
       {view === "pipeline" && (

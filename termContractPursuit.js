@@ -25,7 +25,7 @@
 // A plain <script src> (not a module): SettyPMS.html loads it. Bump
 // TERM_CONTRACT_PURSUIT_VERSION and the ?v= together.
 // Tests: termContractPursuit.test.mjs.
-var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29d";
+var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29e";
 
 var TCP_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
 var TCP_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];
@@ -142,6 +142,50 @@ function tcpWithRole(tc, role) {
   return out;
 }
 
+// When a contract ends, measured from `today` ("YYYY-MM-DD"): { state, days }.
+//   "expired"  the end date has passed (the end date itself still counts)
+//   "soon"     it ends within TCP_SOON_DAYS
+//   "active"   it ends later than that
+//   "none"     no end date on the entry, so nobody can say; never counted as
+//              expired and never as in force
+var TCP_SOON_DAYS = 90;
+function tcpExpiry(tc, today) {
+  var end = tcpText(tc && tc.expirationDate).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return { state: "none", days: null };
+  var days = Math.round((Date.parse(end + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86400000);
+  if (isNaN(days)) return { state: "none", days: null };
+  return { state: days < 0 ? "expired" : days <= TCP_SOON_DAYS ? "soon" : "active", days: days };
+}
+
+// The page's expiry filter. "current" is everything not known to have expired,
+// so a contract with no end date stays in it.
+function tcpInExpiryFilter(tc, filter, today) {
+  if (!filter || filter === "all") return true;
+  var s = tcpExpiry(tc, today).state;
+  return filter === "current" ? s !== "expired" : s === filter;
+}
+
+// Search: every word typed must appear somewhere in the entry (name, firms,
+// number, notes, which hold the Setty number, contacts) or in the number or
+// name of one of its task orders.
+function tcpMatches(tc, query, taskOrders) {
+  var words = tcpText(query).toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  var parts = [tc.name, tc.client, tc.agency, tc.contractNumber, tc.description, tc.notes];
+  (tc.contacts || []).forEach(function (c) { if (c) parts.push(c.name, c.email); });
+  (taskOrders || []).forEach(function (p) { parts.push(p.projectNumber, p.name); });
+  var hay = parts.map(tcpText).join(" ").toLowerCase();
+  return words.every(function (w) { return hay.indexOf(w) >= 0; });
+}
+
+// Contracts ending within TCP_SOON_DAYS, the nearest first.
+function tcpExpiringSoon(termContracts, today) {
+  return (termContracts || [])
+    .map(function (tc) { return { tc: tc, days: tcpExpiry(tc, today).days, state: tcpExpiry(tc, today).state }; })
+    .filter(function (r) { return r.state === "soon"; })
+    .sort(function (a, b) { return a.days - b.days || String(a.tc.name || "").localeCompare(String(b.tc.name || "")); });
+}
+
 // The same three fields read off a pursuit. A blank Prime means the role is not
 // known (the proposal tools read it the same way), so it is left for a person
 // to set; it is not taken to mean that Setty is the prime.
@@ -195,6 +239,8 @@ var TermContractPursuit = {
   awardJustHappened: tcpAwardJustHappened, rows: tcpRows,
   entryFromPursuit: tcpEntryFromPursuit, contactsFromPursuit: tcpContactsFromPursuit, canMove: tcpCanMove,
   parties: tcpParties, withRole: tcpWithRole,
+  SOON_DAYS: TCP_SOON_DAYS, expiry: tcpExpiry, inExpiryFilter: tcpInExpiryFilter,
+  matches: tcpMatches, expiringSoon: tcpExpiringSoon,
 };
 if (typeof window !== "undefined") window.TermContractPursuit = TermContractPursuit;
 if (typeof module !== "undefined" && module.exports) module.exports = TermContractPursuit;

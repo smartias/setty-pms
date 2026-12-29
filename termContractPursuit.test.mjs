@@ -153,3 +153,35 @@ test("nothing moves without a press: the page makes the entry in one place", () 
   assert.equal(calls.length, 1, "entryFromPursuit is called only from moveToTermContracts");
   assert.ok(/function moveToTermContracts\(/.test(pms));
 });
+
+test("expiry: the end date itself still counts, and no date is never expired", () => {
+  const at = d => T.expiry({ expirationDate: d }, "2026-12-29");
+  assert.deepEqual(at("2026-12-28"), { state: "expired", days: -1 });
+  assert.deepEqual(at("2026-12-29"), { state: "soon", days: 0 });
+  assert.equal(at("2027-03-29").state, "soon");   // day 90
+  assert.equal(at("2027-03-30").state, "active"); // day 91
+  assert.equal(at("").state, "none");
+  assert.equal(at("2025").state, "none");
+});
+
+test("the expiry filter keeps undated contracts when expired ones are hidden", () => {
+  const f = (d, filter) => T.inExpiryFilter({ expirationDate: d }, filter, "2026-12-29");
+  assert.equal(f("2020-01-01", "current"), false);
+  assert.equal(f("", "current"), true);
+  assert.equal(f("2027-01-05", "current"), true);
+  assert.equal(f("2020-01-01", "expired"), true);
+  assert.equal(f("", "none"), true);
+  assert.equal(f("2020-01-01", "all"), true);
+});
+
+test("search needs every word, across the entry, its contacts and its task orders", () => {
+  const tc = { name: "City MEP IDIQ", client: "Arch Partners", agency: "City", notes: "Setty number SIPQ192904.00.", contacts: [{ name: "Ann Lee", email: "alee@city.gov" }] };
+  const tos = [{ projectNumber: "SIPQ262904.03", name: "City Hall Energy Audit" }];
+  for (const q of ["", "mep city", "192904", "ANN", "alee@", "262904.03", "energy arch"]) assert.equal(T.matches(tc, q, tos), true, q);
+  assert.equal(T.matches(tc, "mep county", tos), false);
+});
+
+test("expiring soon lists the nearest end first and leaves the rest out", () => {
+  const list = [["a", "2027-02-01"], ["b", "2026-12-31"], ["c", "2026-01-01"], ["d", ""], ["e", "2028-01-01"]].map(([name, expirationDate]) => ({ name, expirationDate }));
+  assert.deepEqual(T.expiringSoon(list, "2026-12-29").map(r => [r.tc.name, r.days]), [["b", 2], ["a", 34]]);
+});
