@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v380-card-add-services";
+    window.__appVersion = "2026-12-29-pms-v381-scope-tab-blank-fix";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -35457,7 +35457,9 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
   const rates = projectRates(project, true);
   // A task order's rates come from its term contract: shown here, edited there.
   const contractRates = window.TermContractRates.forProject(project, window.__pmsTermContracts, localDateStr(new Date()));
-  const ratesLocked = scopeLocked || !!contractRates;
+  // project.scopeLocked, not the scopeLocked const: that one is declared
+  // further down this component, and reading it here blanked the Scope tab.
+  const ratesLocked = !!project.scopeLocked || !!contractRates;
   function updateRate(idx, field, val) {
     if (ratesLocked) return;
     const next = rates.map((r, i) => i === idx ? { ...r, [field]: field === "rate" ? Number(val) || 0 : val } : r);
