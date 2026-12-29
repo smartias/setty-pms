@@ -82,7 +82,7 @@ test("addresses compare without case, encoding, query or trailing slash", () => 
 const PMS = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 test("SettyPMS.html loads spRegionDrive.js before its own code", () => {
-  const tag = PMS.indexOf('<script src="spRegionDrive.js"></script>');
+  const tag = PMS.indexOf('<script src="spRegionDrive.js?v=');
   assert.ok(tag > 0, "script tag missing");
   assert.ok(tag < PMS.indexOf('type="text/x-pms-jsx"'), "must load before the JSX blocks");
 });
@@ -194,14 +194,14 @@ for (const f of ["SettyFieldPhotos.html", "SiteReport.html", "transmittal.html"]
   test("onboarding: the NY libraries plus each enabled region's own", async () => {
     const r = await make([
       { team: "NY", region_name: "New York", enabled: true, sp_drive_id: NY_ID },       // repeats the first NY library
-      { team: "DC", region_name: "Washington DC", enabled: true, sp_drive_id: "b!DC" },
+      { team: "DC", region_name: "Washington DC", enabled: true, sp_drive_id: "b!DC", sp_contracts_drive_id: "b!DCcon" },
       { team: "BT", region_name: "Baltimore", enabled: true, sp_drive_id: "b!BT" },
       { team: "XX", region_name: "Not set up", enabled: true, sp_drive_id: null },
       { team: "YY", region_name: "Switched off", enabled: false, sp_drive_id: "b!YY" },
     ])();
     assert.deepEqual(plain(r.drives.map((d) => d.label)), [
       "Project Document Library", "Proposals", "Contracts",
-      "Washington DC project library", "Baltimore project library"]);
+      "Washington DC project library", "Washington DC contract library", "Baltimore project library"]);
     assert.equal(r.problem, "");
   });
 
@@ -213,5 +213,28 @@ for (const f of ["SettyFieldPhotos.html", "SiteReport.html", "transmittal.html"]
 
   test("onboarding: nothing counts libraries from the fixed list any more", () => {
     assert.ok(!/SP_DRIVES\.length/.test(admin));
+  });
+}
+
+// ── Contract folders ────────────────────────────────────────────────────────
+{
+  const { contractSpDrive } = sandbox;
+  const NYC = { driveId: "b!NYcon", libraryUrl: "https://setty.sharepoint.com/sites/NYCProjects/Contract%20Library" };
+  const DC = { ...DC_ROW, sp_contracts_drive_id: "b!DCcon", sp_contracts_library_url: "https://setty.sharepoint.com/sites/DCProjects/Contracts" };
+
+  test("a contract folder goes to its region's contract library, else NY", () => {
+    assert.equal(contractSpDrive("dc", [NY_ROW, DC, BT_EMPTY], NYC).driveId, "b!DCcon");
+    for (const [team, rows] of [["BT", [DC, BT_EMPTY]], ["", [DC]], [null, [DC]], ["NY", null], ["DC", [DC_ROW]], ["DC", [{ ...DC, enabled: false }]]])
+      assert.equal(contractSpDrive(team, rows, NYC).driveId, "b!NYcon", String(team));
+  });
+
+  test("region settings not readable: a DC contract folder is refused, not guessed", () => {
+    assert.throws(() => contractSpDrive("DC", null, NYC), /region settings/);
+  });
+
+  test("the PMS asks that rule in both places, and nothing else uses the NY id", () => {
+    const pms = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+    assert.equal(pms.split("await resolveContractLibrary(").length - 1, 2);
+    assert.equal(pms.split("SP_CONTRACTS_DRIVE_ID").length - 1, 2);
   });
 }

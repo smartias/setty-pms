@@ -103,6 +103,26 @@
     return pick;
   }
 
+  // Where a NEW contract folder goes: the region's contract library, else the
+  // fallback (the NY Contract Library). There is no "existing folder" rule: a
+  // record with a contract folder keeps its link and creates nothing.
+  // regions === null means "not loaded": only NY or no region is answered then.
+  function contractSpDrive(team, regions, fallback) {
+    var t = String(team || "").toUpperCase().trim();
+    if (regions == null && t && t !== "NY") {
+      throw new Error("Couldn't read the region settings, so the PMS can't tell which SharePoint site " +
+        "this contract folder belongs on. Check your connection and try again.");
+    }
+    var row = (regions || []).filter(function (r) {
+      return r && r.enabled !== false && t && String(r.team || "").toUpperCase().trim() === t &&
+        String(r.sp_contracts_drive_id || "").trim() && spUrlKey(r.sp_contracts_library_url);
+    })[0];
+    return row
+      ? { driveId: String(row.sp_contracts_drive_id).trim(), libraryUrl: String(row.sp_contracts_library_url).trim(), team: t }
+      : { driveId: fallback.driveId, libraryUrl: fallback.libraryUrl, team: null };
+  }
+
+  root.contractSpDrive = contractSpDrive;
   root.spUrlKey = spUrlKey;
   root.projectSpDrive = projectSpDrive;
   root.projectSpDriveChecked = projectSpDriveChecked;

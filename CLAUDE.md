@@ -110,12 +110,18 @@ browser (PMS pages) or from the connector (app permissions).
   Regions tab fills them in on save; empty = use NY). `spRegionDrive.js`
   (`projectSpDrive`, `spRegionDrive.test.mjs`) is the one rule: an existing
   folder keeps its library, a new folder goes to the region's library, NY
-  otherwise. Proposals and Contracts stay on NY. The PMS pages, the add-in and
+  otherwise. Proposals stay on NY. The PMS pages, the add-in and
   the connector do not use it yet; each is its own PR.
   Update 2026-12-03: the PMS pages, Field Photos, Site Report, Transmittal and
   the Outlook and Word panes now use it. The connector still does not. Admin
   onboarding (`grantSpAccess`, `spDrivesToGrant`) invites a new person on the
-  three NY libraries plus every enabled region's own library.
+  three NY libraries plus every enabled region's own libraries.
+  Update 2026-12-29: contract folders follow the region too
+  (`sp_contracts_drive_id` / `sp_contracts_library_url`, migration
+  20261229130000; `contractSpDrive`). DC and Baltimore have a "Contracts"
+  library, NY its "Contract Library"; the Admin console finds it by either name
+  on every region save, and a region without one uses NY. A term contract's
+  region is `termContractRegions`; several or none = NY. Proposals stay on NY.
 - Where the connector looks for one project's files is the region's rule
   (`pms_regions`): SharePoint, plus the drive when the region has one
   registered (NY and N:). `project.fileStorage` (`sharepoint`, `drive`, `both`)
@@ -740,8 +746,8 @@ browser (PMS pages) or from the connector (app permissions).
   not applied. On "Apply and Save" the PMS saves every file in the record's
   Contract Folder (`fileContractFiles`) and a `Contract files <date>.md` saying
   what each one is; nothing there is ever replaced. No folder set: nothing is
-  saved and the pop-up says so. "Create Contract Folder" uses the one NY
-  Contract Library for every region.
+  saved and the pop-up says so. "Create Contract Folder" uses the region's
+  contract library (`contractSpDrive`, "Regional sites").
 - While a term contract is being PURSUED it is an ordinary pipeline record,
   marked `project.termContractPursuit` (a tick box on the Overview tab; the
   user took the button off the pipeline board on 2026-12-29). Rules in `termContractPursuit.js`
