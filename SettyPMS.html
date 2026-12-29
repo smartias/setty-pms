@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v364-term-contract-search-expiry";
+    window.__appVersion = "2026-12-29-pms-v365-linked-add-service-not-in-total";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-29d";
+  import * as AddServices from "./addServices.js?v=2026-12-29e";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -7396,13 +7396,21 @@ function classicSignatureBlock(project) {
 // the Word export): phase split of the calculated-or-manual fee, plus
 // approved change orders. Keeping a single source is what stops the Word
 // document from showing different figures than the printed fee page.
+// Does an add service add to its project's contract total? Approved, and not
+// tracked on its own project record (rule: countsInContract in addServices.js).
+// Every contract total on this page filters with it.
+function coCountsInContract(c) {
+  const AS = window.AddServices;
+  return AS && AS.countsInContract ? AS.countsInContract(c) : !!(c && c.approved && !c.linkedProjectId);
+}
+
 function proposalFeeData(project) {
   const constructionCost = calcConstructionCost(project.squareFootage, project.buildingCategory, project.manualConstructionCost, project.manualRSMeansCostPerSF);
   const calced = calcSettyFee(constructionCost, project);
   const baseFee = project.manualSettyFee > 0 ? project.manualSettyFee : calced;
   const phasedFees = buildPhaseFees(baseFee, project.phases || []);
   const billable = phasedFees.filter(p => p.billable && p.fee > 0);
-  const changeOrders = (project.changeOrders || []).filter(c => c.approved);
+  const changeOrders = (project.changeOrders || []).filter(coCountsInContract);
   const coTotal = changeOrders.reduce((a, c) => a + (c.fee || 0), 0);
   return { billable, changeOrders, total: baseFee + coTotal };
 }
@@ -7475,7 +7483,7 @@ function printFeeProposal(project) {
   const phases = project.phases || [];
   const phasedFees = buildPhaseFees(baseFee, phases);
   const billablePhases = phasedFees.filter(p => p.billable && p.fee > 0);
-  const changeOrders = (project.changeOrders || []).filter(c => c.approved);
+  const changeOrders = (project.changeOrders || []).filter(coCountsInContract);
   const coTotal = changeOrders.reduce((a, c) => a + (c.fee || 0), 0);
   const totalContractFee = baseFee + coTotal;
 
@@ -10991,7 +10999,7 @@ function printInvoice(inv, project) {
   const contractFee = project.lockedSettyFee || auditFee || (project.manualSettyFee > 0 ? project.manualSettyFee : calcSettyFee(constructionCostInv, project)) || 0;
 
   // Approved COs add to contract value
-  const approvedCOs = (project.changeOrders || []).filter(c => c.approved);
+  const approvedCOs = (project.changeOrders || []).filter(coCountsInContract);
   const coTotal = approvedCOs.reduce((a, c) => a + (c.fee || 0), 0);
   const totalContractFee = contractFee + coTotal;
 
@@ -11145,7 +11153,7 @@ function printInvoice(inv, project) {
 
 function printChangeOrder(co, project, allCOs) {
   const prevApproved = (allCOs || [])
-    .filter(c => c.approved && c.id !== co.id)
+    .filter(c => coCountsInContract(c) && c.id !== co.id)
     .reduce((a, c) => a + (c.fee || 0), 0);
   // Use locked fee from fee schedule — prefer project.lockedSettyFee, fall back to last locked audit entry
   const auditLocked = (project.feeAuditLog || []).filter(e => e.action === "locked" && e.settyFee);
@@ -11282,7 +11290,7 @@ function FinancialsView({ project, onChange, clients, onUpdateClient }) {
   const invoices = project.invoices || [];
 
   const totalFee = billablePhases.reduce((a, p) => a + p.fee, 0);
-  const approvedCOTotal = changeOrders.filter(c => c.approved).reduce((a, c) => a + c.fee, 0);
+  const approvedCOTotal = changeOrders.filter(coCountsInContract).reduce((a, c) => a + c.fee, 0);
   const totalContract = totalFee + approvedCOTotal;
 
   // Earned value: pct read from milestones (same as Schedule tab)
@@ -11704,7 +11712,7 @@ function printStatement(project) {
   const auditFee = auditLocked.length > 0 ? auditLocked[auditLocked.length - 1].settyFee : 0;
   const constructionCostSt = calcConstructionCost(project.squareFootage, project.buildingCategory, project.manualConstructionCost, project.manualRSMeansCostPerSF);
   const contractFee = project.lockedSettyFee || auditFee || (project.manualSettyFee > 0 ? project.manualSettyFee : calcSettyFee(constructionCostSt, project)) || 0;
-  const approvedCOs = changeOrders.filter(c => c.approved);
+  const approvedCOs = changeOrders.filter(coCountsInContract);
   const coTotal = approvedCOs.reduce((a, c) => a + (c.fee || 0), 0);
   const totalContract = contractFee + coTotal;
 
@@ -17568,7 +17576,8 @@ Setty
     onChange({ ...project, changeOrders: newCOs, milestones });
   }
 
-  const approvedTotal = cos.filter(c => c.approved).reduce((a, c) => {
+  const onOwnRecordCount = cos.filter(c => c.approved && c.linkedProjectId).length;
+  const approvedTotal = cos.filter(coCountsInContract).reduce((a, c) => {
     if (c.milestones && c.milestones.length > 0) return a + c.milestones.reduce((s, m) => s + (+m.fee || 0), 0);
     return a + (+c.fee || 0);
   }, 0);
@@ -17672,6 +17681,7 @@ Setty
           {cos.length > 0 && (
             <div style={{ fontSize: 12, color: P.textDim, marginTop: 3 }}>
               Approved total: <span style={{ color: P.green, fontWeight: 600, fontFamily: "JetBrains Mono" }}>{fmt(approvedTotal)}</span>
+              {onOwnRecordCount > 0 && <span data-own-record-count title="An add service with its own project record is not added to this project's contract total: its fee is on that record." style={{ marginLeft: 8 }}>({onOwnRecordCount} on {onOwnRecordCount === 1 ? "its" : "their"} own record, not counted here)</span>}
               {AS && AS.openCount(project) > 0 && <span style={{ marginLeft: 12 }}>Open: <span style={{ color: P.yellow, fontWeight: 600 }}>{AS.openCount(project)}</span></span>}
             </div>
           )}
@@ -17799,7 +17809,7 @@ Setty
                       <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
                         <input type="checkbox" checked={!!co.approved} onChange={e => updateCO(co.id, { approved: e.target.checked })} /> Approved
                       </label>
-                      <span style={{ fontSize: 11.5, color: co.approved ? P.green : P.textDim }}>{co.approved ? "In the contract total" : "Adds the fee to the contract"}</span>
+                      <span style={{ fontSize: 11.5, color: co.approved ? P.green : P.textDim }}>{co.linkedProjectId ? (co.approved ? "Approved; fee on its own record, not in this total" : "Has its own record: will not add to this total") : co.approved ? "In the contract total" : "Adds the fee to the contract"}</span>
                       <span>Dated</span>
                       <input type="date" value={co.date || ""} aria-label="Date of the add service" onChange={e => updateCO(co.id, { date: e.target.value })} style={{ width: 140, fontSize: 12 }} />
                       <span title="The project number this add service is billed under, if it has its own (for example .01). Leave empty when it has none.">Billed as</span>
@@ -17830,11 +17840,14 @@ Setty
                         );
                       })()}
                     </div>
-                    {AS && AS.feeOnBoth && AS.feeOnBoth(co, AS.linkedRecord(co, projects)) && (
-                      <div data-fee-on-both style={{ marginTop: 8, fontSize: 11.5, lineHeight: 1.4, color: P.yellow }}>
-                        ⚠ This fee is here and the linked record carries a fee of its own. Keep it on one of them, or it is counted twice.
-                      </div>
-                    )}
+                    {AS && AS.linkedFeeNote && (() => {
+                      const n = AS.linkedFeeNote(co, AS.linkedRecord(co, projects));
+                      return n && (
+                        <div data-linked-fee-note={n.kind} style={{ marginTop: 8, fontSize: 11.5, lineHeight: 1.4, color: n.kind === "nowhere" ? P.yellow : P.textDim }}>
+                          {n.text}
+                        </div>
+                      );
+                    })()}
                     {AS && !co.approved && (co.declined
                       ? <button onClick={() => onChange(AS.reopenCo(project, co.id))} style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 12, padding: "8px 0 0" }}>Reopen</button>
                       : <button onClick={() => declineOne(co)} title="The client said no, or we are not going ahead. It leaves the pending list and never counts as fee."
@@ -23293,14 +23306,14 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
   const ownRecord = co => {
     const rec = AS.linkedRecord ? AS.linkedRecord(co, projects) : null;
     if (!rec) return null;
-    const both = AS.feeOnBoth(co, rec);
+    const feeNote = AS.linkedFeeNote ? AS.linkedFeeNote(co, rec) : null;
     return (
       <div data-own-record-row style={{ marginTop: 2, fontFamily: "inherit", fontSize: 11.5, whiteSpace: "nowrap" }}>
         {rec.found
           ? <button type="button" onClick={() => onNavigateToProject(rec.id)} title={"This add service has its own project record: " + (rec.name || rec.number) + ". Open it."}
               style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: P.accentLight, fontSize: 11.5 }}>↗ {rec.number || rec.name || "Own record"}{rec.archived ? " (archived)" : ""}</button>
           : <span style={{ color: P.yellow }} title="The record this add service was linked to no longer exists">↗ record not found</span>}
-        {both && <span title="This fee is here and the linked record carries a fee of its own. Keep it on one of them, or it is counted twice." style={{ color: P.yellow, marginLeft: 5 }}>⚠ fee on both</span>}
+        {feeNote && <span data-linked-fee-note={feeNote.kind} title={feeNote.text} style={{ color: feeNote.kind === "nowhere" ? P.yellow : P.textDim, marginLeft: 5 }}>{feeNote.short}</span>}
       </div>
     );
   };
@@ -23509,7 +23522,7 @@ function buildProjectCashFlow(project) {
   const auditFee = auditLocked.length > 0 ? auditLocked[auditLocked.length - 1].settyFee : 0;
   const constructionCostCF = calcConstructionCost(project.squareFootage, project.buildingCategory, project.manualConstructionCost, project.manualRSMeansCostPerSF);
   const baseFee = project.lockedSettyFee || auditFee || (project.manualSettyFee > 0 ? project.manualSettyFee : calcSettyFee(constructionCostCF, project)) || 0;
-  const approvedCOTotal = changeOrders.filter(c => c.approved).reduce((a, c) => a + (c.fee || 0), 0);
+  const approvedCOTotal = changeOrders.filter(coCountsInContract).reduce((a, c) => a + (c.fee || 0), 0);
   const totalFee = baseFee + approvedCOTotal;
   const totalInvoiced = invoices.reduce((a, i) => a + (i.amount || 0), 0);
   const totalPaid = invoices.reduce((a, i) => a + (i.amountPaid || 0), 0);
@@ -30725,7 +30738,7 @@ function InvoicePromptModal({ milestone, project, newPct, invoiceAmount, onLogIn
     var auditFee = auditLocked.length > 0 ? auditLocked[auditLocked.length - 1].settyFee : 0;
     var constructionCost = calcConstructionCost(project.squareFootage, project.buildingCategory, project.manualConstructionCost, project.manualRSMeansCostPerSF);
     var contractFee = project.lockedSettyFee || auditFee || (project.manualSettyFee > 0 ? project.manualSettyFee : calcSettyFee(constructionCost, project)) || 0;
-    var approvedCOs = (project.changeOrders || []).filter(function(c){ return c.approved; });
+    var approvedCOs = (project.changeOrders || []).filter(coCountsInContract);
     var coTotal = approvedCOs.reduce(function(a, c){ return a + (c.fee || 0); }, 0);
     var totalContractFee = contractFee + coTotal;
     var billablePhases = (project.phases || []).filter(function(p){ return p.billable && p.fee > 0; });
@@ -32117,7 +32130,7 @@ function printProposalBundle(project) {
   const phases = project.phases || [];
   const phasedFees = buildPhaseFees(baseFee, phases);
   const billablePhases = phasedFees.filter(p => p.billable && p.fee > 0);
-  const changeOrders = (project.changeOrders || []).filter(c => c.approved);
+  const changeOrders = (project.changeOrders || []).filter(coCountsInContract);
   const coTotal = changeOrders.reduce((a, c) => a + (c.fee || 0), 0);
   const totalContractFee = baseFee + coTotal;
 
@@ -32367,7 +32380,7 @@ async function sendProposalForReview(project) {
   const phases = project.phases || [];
   const phasedFees = buildPhaseFees(baseFee, phases);
   const billablePhases = phasedFees.filter(p => p.billable && p.fee > 0);
-  const changeOrders = (project.changeOrders || []).filter(c => c.approved);
+  const changeOrders = (project.changeOrders || []).filter(coCountsInContract);
   const coTotal = changeOrders.reduce((a, c) => a + (c.fee || 0), 0);
   const totalContractFee = baseFee + coTotal;
 
@@ -43888,7 +43901,7 @@ function App() {
     const rows = projects.map(p => {
       const phases = (p.phases || []).filter(ph => ph.billable && ph.fee > 0);
       const milestones = p.milestones || [];
-      const cos = (p.changeOrders || []).filter(c => c.approved);
+      const cos = (p.changeOrders || []).filter(coCountsInContract);
       const invoices = p.invoices || [];
 
       const baseFee = phases.reduce((a, ph) => a + (ph.fee || 0), 0);

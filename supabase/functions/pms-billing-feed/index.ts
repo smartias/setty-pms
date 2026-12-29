@@ -74,7 +74,9 @@ function buildProject(p: any, settyfyId: string | null, sovByKey: Map<string, st
     }));
 
   const coTotal = (Array.isArray(p.changeOrders) ? p.changeOrders : [])
-    .filter((co: any) => co && co.status !== "Void" && co.cancelled !== true)
+    // An add service with its own project record is left out: that record
+    // carries the fee (countsInContract in addServices.js).
+    .filter((co: any) => co && co.status !== "Void" && co.cancelled !== true && !String(co.linkedProjectId ?? "").trim())
     .reduce((s: number, co: any) => s + num(co.fee ?? co.amount ?? co.value), 0);
   const contractValuePMS = round2(billablePhases.reduce((s: number, ph: any) => s + ph.fee, 0) + coTotal);
 

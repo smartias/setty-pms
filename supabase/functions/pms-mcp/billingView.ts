@@ -137,15 +137,18 @@ function ownRecordOut(c: any, state: string, own: Record<string, OwnRecord> | un
   if (!id) return {};
   const r = own && own[id];
   if (!r) return { ownRecord: { found: false, note: "This add service points at its own project record, which no longer exists or is not visible to you." } };
-  const both = r.hasOwnFee && num(c.fee) > 0 && state !== "declined";
+  // A line with its own record is never added to this project's contract total
+  // (countsInContract in addServices.js): the record carries the fee.
+  const lineFee = num(c.fee) > 0 && state !== "declined";
+  const nowhere = lineFee && !r.hasOwnFee;
   return {
     ownRecord: {
       found: true, projectNumber: r.projectNumber, name: r.name, status: r.status, ...(r.archived ? { archived: true } : {}),
       // Keys end in Fee on purpose: a caller without fees.view gets neither.
-      recordCarriesFee: r.hasOwnFee, bothCarryFee: both,
-      note: both
-        ? "The fee is on this line AND on the record: it may be counted twice. A person decides which one keeps it."
-        : "A pointer only: the work is tracked on that record. Call get_project_billing on it for its own fee and invoices.",
+      recordCarriesFee: r.hasOwnFee, uncountedLineFee: nowhere,
+      note: nowhere
+        ? "This line's fee is counted NOWHERE: a line with its own record is not added to this project's contract total, and that record carries no fee. A person should put the fee on the record or unlink it."
+        : "A pointer only: this line is not added to this project's contract total. The work and its fee are on that record. Call get_project_billing on it for its own fee and invoices.",
     },
   };
 }
@@ -244,7 +247,12 @@ export function billingView(p: any, opts: BillingOpts, today: string) {
       count: svc.length, approved: count("approved"), sentNotApproved: count("sent-not-approved"), notSent: count("not-sent"),
       declined: count("declined"),
       // unapprovedFee is what is still open: a declined one is in neither total.
-      approvedFee: sum((c) => c.state === "approved"), unapprovedFee: sum(isOpen), declinedFee: sum((c) => c.state === "declined"),
+      // approvedFee is what approved add services add to this project's contract
+      // total. One with its own record is left out (its fee is on that record)
+      // and summed apart, so nothing is counted twice across projects.
+      approvedFee: sum((c) => c.state === "approved" && !c.ownRecord),
+      approvedOnOwnRecordFee: sum((c) => c.state === "approved" && !!c.ownRecord),
+      unapprovedFee: sum(isOpen), declinedFee: sum((c) => c.state === "declined"),
       items: opts.openOnly ? svc.filter(isOpen) : svc,
       // Noticed but not yet drafted or sent. Not an add service until a person starts one in the PMS.
       possible: { count: possible.length, items: possible },

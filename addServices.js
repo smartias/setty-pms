@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-29d";
+export const ADD_SERVICES_VERSION = "2026-12-29e";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -699,7 +699,30 @@ export function setCoRecord(project, coId, recordId) {
   };
 }
 
-// The fee is on the line and on the record: someone should keep one.
+// Does this add service add to its project's CONTRACT TOTAL? An approved one
+// does, unless it has its own project record: that record carries the fee, so
+// counting the line as well would count the work twice across the firm (the
+// user's choice, 2026-12-29). Every contract total in the page, the connector
+// and the SETTYfy feed asks this one question; none looks at the other record.
+export function countsInContract(co) {
+  return !!(co && co.approved === true && !str(co.linkedProjectId));
+}
+
+// What to tell a person about the fee typed on a line that has its own record.
+// null = nothing to say (not linked, no fee, or declined).
+//   "record"  = the record carries a fee: the line's figure is only a note.
+//   "nowhere" = the record carries no fee (or is gone): this fee is in no total.
+export function linkedFeeNote(co, rec) {
+  if (!co || !str(co.linkedProjectId) || !(coFee(co) > 0) || stageOf(co) === "declined") return null;
+  if (rec && rec.found && rec.hasOwnFee) {
+    return { kind: "record", short: "fee counted on the record",
+      text: "This fee is not added to this project's contract total: the add service has its own record, and that record carries the fee." };
+  }
+  return { kind: "nowhere", short: "⚠ fee counted nowhere",
+    text: "⚠ This fee is counted nowhere. An add service with its own record is not added to this project's contract total, and that record carries no fee. Put the fee on the record, or unlink it to count it here." };
+}
+
+// The fee is on the line and on the record (kept for older callers).
 export function feeOnBoth(co, rec) {
   return !!(rec && rec.found && rec.hasOwnFee && coFee(co) > 0 && stageOf(co) !== "declined");
 }
