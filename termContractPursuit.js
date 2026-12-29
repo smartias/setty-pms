@@ -7,8 +7,8 @@
 // where the request emails, the proposal and the award status live. This file
 // is the link between the two:
 //
-//   - `project.termContractPursuit: true` marks the pursuit ("Term Contract"
-//     on the pipeline board, a tick box on the Overview tab).
+//   - `project.termContractPursuit: true` marks the pursuit (a tick box
+//     on its Overview tab; the pipeline board has no button for it).
 //   - The Term Contracts page lists marked pursuits under "Being pursued" with
 //     their award status. That list is READ from the projects: nothing is
 //     stored for it.
@@ -24,7 +24,7 @@
 // A plain <script src> (not a module): SettyPMS.html loads it. Bump
 // TERM_CONTRACT_PURSUIT_VERSION and the ?v= together.
 // Tests: termContractPursuit.test.mjs.
-var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-28a";
+var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29a";
 
 var TCP_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
 var TCP_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];

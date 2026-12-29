@@ -606,8 +606,8 @@ browser (PMS pages) or from the connector (app permissions).
   region is its own `region`, else the regions (`project.team`) of its task
   orders (`termContractRegions`). Edit and New open in the page's `Modal`.
 - While a term contract is being PURSUED it is an ordinary pipeline record,
-  marked `project.termContractPursuit` ("Term Contract" on the pipeline board,
-  a tick box on the Overview tab). Rules in `termContractPursuit.js`
+  marked `project.termContractPursuit` (a tick box on the Overview tab; the
+  user took the button off the pipeline board on 2026-12-29). Rules in `termContractPursuit.js`
   (`window.TermContractPursuit`, `termContractPursuit.test.mjs`; bump
   `TERM_CONTRACT_PURSUIT_VERSION` and the `?v=` in `SettyPMS.html` together).
   The Term Contracts page lists marked pursuits under "Being pursued" with

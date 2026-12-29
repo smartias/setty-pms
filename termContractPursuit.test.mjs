@@ -93,6 +93,11 @@ test("the page loads the file under its own version and keeps no copy of the rul
   assert.ok(!/function tcpEntryFromPursuit|function tcpRows/.test(pms), "the page must not keep its own copy");
 });
 
+test("a pursuit is marked inside its record, not from the pipeline board", () => {
+  assert.equal((pms.match(/updateField\("termContractPursuit"/g) || []).length, 1);
+  assert.ok(!/termContractPursuit: !/.test(pms), "no toggle button on the pipeline board");
+});
+
 test("nothing moves without a press: the page makes the entry in one place", () => {
   const calls = pms.match(/\.entryFromPursuit\(/g) || [];
   assert.equal(calls.length, 1, "entryFromPursuit is called only from moveToTermContracts");
