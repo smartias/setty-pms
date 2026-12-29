@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { termContractContacts, termContractSearchText } from "./termContractShape.ts";
+import { termContractContacts, termContractParties, termContractSearchText } from "./termContractShape.ts";
 
 const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 
@@ -36,6 +36,17 @@ test("the query text covers the contract and its contacts", () => {
   for (const q of ["philaport on call", "regional port", "c-9", "andrew brennan", "abrennan@"]) assert.ok(hay.includes(q), q);
   assert.ok(!hay.includes("555"), "phone numbers are not searched");
   assert.equal(termContractSearchText({}), "");
+});
+
+test("prime and agency are named only when the role is recorded", () => {
+  assert.deepEqual(termContractParties({ settyRole: "sub", client: "Arch", agency: "City" }),
+    { settyRole: "sub", client: "Arch", prime: "Arch", agency: "City" });
+  assert.deepEqual(termContractParties({ settyRole: "prime", client: "City" }),
+    { settyRole: "prime", client: "City", prime: "Setty", agency: "City" });
+  assert.deepEqual(termContractParties({ client: "Arch" }),
+    { settyRole: null, client: "Arch", prime: null, agency: null });
+  assert.ok(termContractSearchText({ client: "Arch", agency: "City Schools" }).includes("city schools"));
+  assert.match(index, /\.\.\.termContractParties\(t\)/);
 });
 
 test("list_term_contracts returns the contacts and searches through the helper", () => {

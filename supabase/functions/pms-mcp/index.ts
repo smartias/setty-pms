@@ -196,7 +196,7 @@ import {
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
-import { termContractContacts, termContractSearchText } from "./termContractShape.ts";
+import { termContractContacts, termContractParties, termContractSearchText } from "./termContractShape.ts";
 import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
@@ -2540,12 +2540,14 @@ mcp.tool("list_term_contracts", {
     "master services agreements) and the task orders running under each. Use for \"what work is " +
     "running under the Perkins Eastman master agreement\", \"which term contracts do we have with " +
     "the SCA\", \"which masters have nothing running\", or when someone mentions an on-call or " +
-    "task-order job and you need the parent contract. Each entry gives the contract number, client, " +
+    "task-order job and you need the parent contract. Each entry gives the contract number, client " +
+    "(the firm Setty's contract is with), settyRole (\"prime\" = direct with the agency, \"sub\" = under " +
+    "another prime, null = not recorded: do not guess it), prime, agency, " +
     "status, dates, ceiling value where recorded, the contract's points of contact (name, title, " +
     "email, phone as recorded on the Term Contracts page; an empty list means none were entered), " +
     "and the task-order projects linked to it.",
   inputSchema: z.object({
-    query: z.string().optional().describe("Free text on contract name, client, contract number or a contact's name or email, e.g. 'Perkins Eastman' or 'EDC'"),
+    query: z.string().optional().describe("Free text on contract name, client, agency, contract number or a contact's name or email, e.g. 'Perkins Eastman' or 'EDC'"),
     includeExpired: z.boolean().optional().describe("Include contracts whose expiration date has passed (default true; they still carry history)"),
   }),
   handler: async ({ query, includeExpired }) => {
@@ -2594,7 +2596,7 @@ mcp.tool("list_term_contracts", {
       const exp = String(t?.expirationDate || "").slice(0, 10);
       return {
         name: t?.name ?? null,
-        client: t?.client || null,
+        ...termContractParties(t),
         contractNumber: t?.contractNumber || null,
         status: t?.contractStatus || null,
         startDate: t?.startDate || null,

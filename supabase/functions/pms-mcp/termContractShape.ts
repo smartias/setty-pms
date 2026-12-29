@@ -32,11 +32,26 @@ export function termContractContacts(entry: any): TermContractContact[] {
   return out;
 }
 
+// Who the contract is with. `client` is the firm Setty's contract is with; the
+// entry's settyRole says whether that is the agency itself ("prime") or another
+// prime Setty works under ("sub", with the agency in its own field). Entries
+// saved before 2026-12-29 have no role: prime and agency are then not claimed.
+export function termContractParties(entry: any): { settyRole: string | null; client: string | null; prime: string | null; agency: string | null } {
+  const role = entry?.settyRole === "prime" || entry?.settyRole === "sub" ? entry.settyRole : null;
+  const client = text(entry?.client) || null, agency = text(entry?.agency) || null;
+  return {
+    settyRole: role,
+    client,
+    prime: role === "sub" ? client : role === "prime" ? "Setty" : null,
+    agency: role === "sub" ? agency : role === "prime" ? client : null,
+  };
+}
+
 // The text list_term_contracts' `query` is matched against: the contract's own
-// name, client, number and description, plus its contacts' names and emails,
+// name, client, agency, number and description, plus its contacts' names and emails,
 // so "which contract is Andrew Brennan on" finds it.
 export function termContractSearchText(entry: any): string {
   const contacts = termContractContacts(entry).flatMap((c) => [c.name, c.email]);
-  return [entry?.name, entry?.client, entry?.contractNumber, entry?.description, ...contacts]
+  return [entry?.name, entry?.client, entry?.agency, entry?.contractNumber, entry?.description, ...contacts]
     .map(text).filter(Boolean).join(" ").toLowerCase();
 }

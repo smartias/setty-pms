@@ -25,7 +25,7 @@
 // A plain <script src> (not a module): SettyPMS.html loads it. Bump
 // TERM_CONTRACT_PURSUIT_VERSION and the ?v= together.
 // Tests: termContractPursuit.test.mjs.
-var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29b";
+var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29c";
 
 var TCP_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
 var TCP_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];
@@ -107,19 +107,69 @@ function tcpContactsFromPursuit(p) {
   return out;
 }
 
+// Who the contract is with. `client` is always the firm Setty's own contract is
+// with. `settyRole` says which kind of firm that is:
+//   "prime"  Setty holds the contract with the agency: client = the agency.
+//   "sub"    Setty is under another prime: client = that prime, and `agency`
+//            is the agency the prime works for.
+//   ""       not set (every entry saved before 2026-12-29): client could be
+//            either, so it is shown with no label rather than guessed.
+function tcpText(v) { return String(v || "").trim(); }
+
+// What the card shows: [{ label, name }], only what is filled in.
+function tcpParties(tc) {
+  tc = tc || {};
+  var role = tc.settyRole, client = tcpText(tc.client), agency = tcpText(tc.agency), out = [];
+  if (role === "sub") {
+    if (client) out.push({ label: "Prime", name: client });
+    if (agency) out.push({ label: "Agency", name: agency });
+  } else if (client) {
+    out.push({ label: role === "prime" ? "Agency (we are prime)" : "", name: client });
+  }
+  return out;
+}
+
+// The entry after its role is changed in the form. A name already typed is
+// kept, in the field it now belongs to. A name whose kind was never set stays
+// in `client`; the form's label says what that field now means.
+function tcpWithRole(tc, role) {
+  var out = Object.assign({}, tc, { settyRole: role });
+  var from = tc.settyRole || "";
+  var client = tcpText(tc.client), agency = tcpText(tc.agency);
+  if (from === "prime" && role === "sub") { out.client = ""; out.agency = client; }
+  if (from === "sub" && role !== "sub" && agency) { out.client = agency; out.agency = ""; }
+  return out;
+}
+
+// The same three fields read off a pursuit. A blank Prime means the role is not
+// known (the proposal tools read it the same way), so it is left for a person
+// to set; it is not taken to mean that Setty is the prime.
+function tcpPartiesFromPursuit(p) {
+  var prime = tcpText(p.prime), client = tcpText(p.clientName), owner = tcpText(p.owner);
+  var same = function (a, b) { return a.toLowerCase() === b.toLowerCase(); };
+  if (prime && !/^setty\b/i.test(prime)) {
+    return { settyRole: "sub", client: prime, agency: owner || (same(client, prime) ? "" : client) };
+  }
+  if (prime) return { settyRole: "prime", client: owner || client, agency: "" };
+  return { settyRole: "", client: client || owner, agency: "" };
+}
+
 // The Term Contracts entry for an awarded pursuit. `ctx` = { id, today }.
 // Only what the pursuit record already holds is carried; the rest is filled
 // in on the Term Contracts page.
 function tcpEntryFromPursuit(p, ctx) {
   p = p || {}; ctx = ctx || {};
   var number = String(p.projectNumber || "").trim();
+  var who = tcpPartiesFromPursuit(p);
   var note = "Awarded pursuit moved from the pipeline" + (ctx.today ? " on " + ctx.today : "") + "." +
     (number ? " Setty number " + number + "." : "");
   return {
     id: ctx.id,
     name: String(p.name || "").trim(),
     contractNumber: String(p.contractNumber || "").trim(),
-    client: String(p.clientName || p.prime || "").trim(),
+    settyRole: who.settyRole,
+    client: who.client,
+    agency: who.agency,
     contractStatus: p.contractStatus || "Waiting for NTP/Contract",
     startDate: p.contractDate || "",
     expirationDate: p.contractExpirationDate || "",
@@ -143,6 +193,7 @@ var TermContractPursuit = {
   isFlagged: tcpIsFlagged, stage: tcpStage, entryFor: tcpEntryFor,
   awardJustHappened: tcpAwardJustHappened, rows: tcpRows,
   entryFromPursuit: tcpEntryFromPursuit, contactsFromPursuit: tcpContactsFromPursuit, canMove: tcpCanMove,
+  parties: tcpParties, withRole: tcpWithRole,
 };
 if (typeof window !== "undefined") window.TermContractPursuit = TermContractPursuit;
 if (typeof module !== "undefined" && module.exports) module.exports = TermContractPursuit;

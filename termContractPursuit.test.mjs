@@ -44,7 +44,7 @@ test("the entry carries what the pursuit holds and points back at it", () => {
   assert.equal(e.id, "tc9");
   assert.equal(e.fromProjectId, "p1");
   assert.equal(e.name, "City MEP On-Call 2027");
-  assert.equal(e.client, "City Agency");
+  assert.deepEqual([e.settyRole, e.client, e.agency], ["sub", "Arch Partners", "City Agency"]);
   assert.equal(e.region, "NY");
   assert.equal(e.contractNumber, "C-9");
   assert.equal(e.startDate, "2027-02-01");
@@ -72,6 +72,33 @@ test("a pursuit with no contact lists gives an empty list, not a missing key", (
   assert.deepEqual(T.entryFromPursuit(pursuit(), { id: "x" }).contacts, []);
   assert.deepEqual(T.contactsFromPursuit(null), []);
   assert.deepEqual(T.contactsFromPursuit({ projectContacts: { pm: "oops" } }), []);
+});
+
+test("a pursuit's firms become the role, who we contract with, and the agency", () => {
+  const who = over => { const e = T.entryFromPursuit(pursuit(over), { id: "x" }); return [e.settyRole, e.client, e.agency]; };
+  assert.deepEqual(who({ prime: "Arch Partners", clientName: "Arch Partners", owner: "City" }), ["sub", "Arch Partners", "City"]);
+  assert.deepEqual(who({ prime: "Setty & Associates", clientName: "", owner: "City" }), ["prime", "City", ""]);
+  // A blank Prime is an unknown role: a person has to say which it is.
+  assert.deepEqual(who({ prime: "", clientName: "City", owner: "City" }), ["", "City", ""]);
+  assert.deepEqual(who({ prime: "", clientName: "Arch Partners", owner: "City" }), ["", "Arch Partners", ""]);
+  assert.deepEqual(who({ prime: "", clientName: "", owner: "" }), ["", "", ""]);
+});
+
+test("the card names the prime and the agency, and does not guess on an old entry", () => {
+  assert.deepEqual(T.parties({ settyRole: "sub", client: "Arch", agency: "City" }),
+    [{ label: "Prime", name: "Arch" }, { label: "Agency", name: "City" }]);
+  assert.deepEqual(T.parties({ settyRole: "prime", client: "City" }), [{ label: "Agency (we are prime)", name: "City" }]);
+  assert.deepEqual(T.parties({ client: "Arch" }), [{ label: "", name: "Arch" }]);
+  assert.deepEqual(T.parties({}), []);
+});
+
+test("changing the role keeps a typed name in the field it belongs to", () => {
+  const pick = t => [t.settyRole, t.client, t.agency || ""];
+  assert.deepEqual(pick(T.withRole({ client: "Arch" }, "sub")), ["sub", "Arch", ""]);
+  assert.deepEqual(pick(T.withRole({ client: "City" }, "prime")), ["prime", "City", ""]);
+  assert.deepEqual(pick(T.withRole({ settyRole: "prime", client: "City" }, "sub")), ["sub", "", "City"]);
+  assert.deepEqual(pick(T.withRole({ settyRole: "sub", client: "Arch", agency: "City" }, "prime")), ["prime", "City", ""]);
+  assert.deepEqual(pick(T.withRole({ settyRole: "sub", client: "Arch" }, "prime")), ["prime", "Arch", ""]);
 });
 
 test("the entry falls back to the prime and to a waiting status", () => {
