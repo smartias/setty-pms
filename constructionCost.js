@@ -50,23 +50,42 @@ export function costLogOf(project) {
     .sort((a, b) => (String(a.at) < String(b.at) ? -1 : String(a.at) > String(b.at) ? 1 : 0));
 }
 
+// The construction cost a PERSON entered in the Fee Calculator:
+//   basis "fee-calculator"     the total, typed
+//   basis "fee-calculator-sf"  square footage x a cost per SF, both typed
+// or null. With no cost per SF typed the calculator falls back to a built-in
+// average for the building category; nobody entered that, so it is not a cost
+// on record and is never returned.
+export function feeCalculatorCost(project) {
+  const num = (v) => { const n = +v; return Number.isFinite(n) && n > 0 ? n : 0; };
+  if (!project) return null;
+  const typed = num(project.manualConstructionCost);
+  if (typed) return { value: typed, basis: "fee-calculator" };
+  const sf = num(project.squareFootage), perSF = num(project.manualRSMeansCostPerSF);
+  if (sf && perSF) return { value: Math.round(sf * perSF), basis: "fee-calculator-sf", squareFootage: sf, costPerSF: perSF };
+  return null;
+}
+
 // The construction cost to use for a project today.
-//   basis "log"            the newest entry in the history
-//   basis "fee-calculator" no history; the cost typed in the Fee Calculator
-//   basis null             nothing on record (value null)
-// The Fee Calculator's square footage x cost per SF is a rule of thumb for
-// pricing a proposal and is never returned here.
+//   basis "log"   the newest entry in the history
+//   basis "fee-calculator" or "fee-calculator-sf"   no history (feeCalculatorCost)
+//   basis null    nothing on record (value null)
 export function latestConstructionCost(project) {
   const log = costLogOf(project);
   if (log.length) {
     const e = log[log.length - 1];
     return { value: +e.value, at: e.at, source: e.source || "other", deliverable: e.deliverable || null, basis: "log", checks: log.length };
   }
-  const manual = project ? +project.manualConstructionCost : 0;
-  if (Number.isFinite(manual) && manual > 0) {
-    return { value: manual, at: null, source: null, deliverable: null, basis: "fee-calculator", checks: 0 };
-  }
+  const calc = feeCalculatorCost(project);
+  if (calc) return { value: calc.value, at: null, source: null, deliverable: null, basis: calc.basis, checks: 0 };
   return { value: null, at: null, source: null, deliverable: null, basis: null, checks: 0 };
+}
+
+// The cost the RFIs-per-$1M measure divides by: a real construction cost, so
+// never square footage x cost per SF, which is only a way to price a proposal.
+export function costForRfiRate(project) {
+  const l = latestConstructionCost(project);
+  return l.basis === "fee-calculator-sf" ? null : l.value;
 }
 
 // A milestone whose completion is a moment to check the figure: a billable
