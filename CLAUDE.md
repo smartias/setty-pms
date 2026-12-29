@@ -582,6 +582,9 @@ browser (PMS pages) or from the connector (app permissions).
   is due a decision at once (`dueActions`). My Projects shows them in "Add
   services to act on" (`MyAddServicesCard`) to the project's PM and Deputy
   only, with no fees because everyone opens that page. No email is sent.
+- The Add Services page filters by project manager (`pmChoices`, `pmOf`,
+  `projectsOfPM`): only PMs with something on the page are offered, the pick is
+  kept in the browser (`pmsAddServicesPM`), and the totals follow the filter.
 - The page's "Status" button opens a follow-up to the client's PM contacts
   (`followUpEmail`, mailto like the pipeline's check-in) and stamps
   `co.statusCheckSentAt`: it records that the email was opened, not sent.

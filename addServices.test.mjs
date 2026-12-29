@@ -318,3 +318,26 @@ test("a Claude chat logs a drafted add service as a draft, never sent or approve
   assert.match(A.addDraftFromChat({}, { fee: 100 }, ctx()).error, /name/);
   assert.equal(A.addDraftFromChat({}, { name: "ASR 1", fee: 2500, subNumber: "01" }, ctx()).co.subNumber, undefined);
 });
+
+test("the Add Services page filters by project manager", () => {
+  const team = (name, role) => ({ teamMembers: [{ name: "Deputy Dan", role: "Deputy Project Manager" }, ...(name ? [{ name, role: role || "Project Manager" }] : [])] });
+  const lead = { id: "l", title: "x", status: "open", at: "2026-12-01T00:00:00Z" };
+  const ps = [
+    { id: "1", ...team("Zoe Park"), addServiceLeads: [lead] },
+    { id: "2", ...team("Al Reyes"), changeOrders: [{ id: "c", number: "CO-1", fee: 100, sentToClient: true, dateSent: "2026-12-01" }] },
+    { id: "3", ...team("Al Reyes"), addServiceLeads: [lead] },
+    { id: "4", teamMembers: [], addServiceLeads: [lead] },
+    { id: "5", ...team("Quiet Quinn") },
+    { id: "6", ...team("Gone Gail"), archived: true, addServiceLeads: [lead] },
+  ];
+  assert.equal(A.pmOf(ps[0]), "Zoe Park", "the PM, not the deputy listed first");
+  assert.equal(A.pmOf({ teamMembers: [{ name: "Deputy Dan", role: "Deputy Project Manager" }] }), "Deputy Dan", "a deputy when there is no PM");
+  assert.deepEqual(A.pmChoices(ps, "2026-12-29"), [{ name: "Al Reyes", count: 2 }, { name: "Zoe Park", count: 1 }, { name: A.NO_PM, count: 1 }],
+    "only PMs with something on the page; archived projects left out");
+  const al = A.pendingBoard(A.projectsOfPM(ps, "Al Reyes"), "2026-12-29");
+  assert.deepEqual([al.totals.possible, al.totals.sent], [1, 1]);
+  assert.equal(A.pendingBoard(A.projectsOfPM(ps, A.NO_PM), "2026-12-29").totals.possible, 1);
+  assert.equal(A.projectsOfPM(ps, "").length, ps.length);
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  assert.ok(html.includes('id="as-pm-filter"'));
+});

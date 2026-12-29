@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-29a";
+export const ADD_SERVICES_VERSION = "2026-12-29b";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -491,6 +491,34 @@ export function dueActions(projects, todayYmd) {
     if (g) rows.push({ kind: "cost-growth", proj, growth: g, days: null, overdue: false });
   }
   return rows;
+}
+
+// The project manager's name, for the Add Services page's PM filter: the team
+// member whose role is exactly "Project Manager", else the first role that
+// contains it (a deputy), else "".
+export function pmOf(project) {
+  const team = list(project && project.teamMembers).filter((m) => m && str(m.name, 120));
+  const pm = team.find((m) => /^\s*project manager\s*$/i.test(m.role || "")) || team.find((m) => /project manager/i.test(m.role || ""));
+  return pm ? str(pm.name, 120) : "";
+}
+export const NO_PM = "(no PM)";
+// The filter's choices: the PMs of the projects that have something on the
+// page, by name, with NO_PM last when a project has none. `count` is how many
+// of those projects each has.
+export function pmChoices(projects, todayYmd) {
+  const b = pendingBoard(projects, todayYmd);
+  const seen = new Map();
+  const rows = [...b.possible, ...b.sent, ...b.drafts, ...b.declined, ...b.costGrowth];
+  for (const p of new Set(rows.map((r) => r.proj))) {
+    const k = pmOf(p) || NO_PM;
+    seen.set(k, (seen.get(k) || 0) + 1);
+  }
+  return [...seen.entries()].map(([name, count]) => ({ name, count }))
+    .sort((a, b2) => (a.name === NO_PM) - (b2.name === NO_PM) || a.name.localeCompare(b2.name));
+}
+export function projectsOfPM(projects, pm) {
+  if (!pm) return list(projects);
+  return list(projects).filter((p) => p && (pmOf(p) || NO_PM) === pm);
 }
 
 // Everything the Pending page shows, across the projects handed in (the page
