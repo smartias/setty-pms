@@ -156,7 +156,9 @@ test("every amount sits under a key the fee redactor removes", () => {
     : v;
 
   const withRates = { ...P, billingMethod: "Hourly", hourlyRates: [{ role: "Engineer", rate: 185 }],
-    contractExtraction: { payment: { retainage: "10%" } } };
+    contractExtraction: { payment: { retainage: "10%" } },
+    changeOrders: [...P.changeOrders, { number: "CO-9", name: "Declined", fee: 8765.43, sentToClient: true, declined: { at: "2026-10-01T00:00:00Z" } }],
+    addServiceLeads: [{ id: "l1", title: "Possible", estFee: 4321.09, status: "open" }] };
   const red = redactFees(billingView(withRates, { includeLineItems: true }, TODAY));
   for (const k of ["feeType", "billingMethod", "hourlyRates", "invoices", "invoiced"]) assert.equal(red[k], MARK, k);
   assert.equal(red.additionalServices.approvedFee, MARK);
@@ -168,9 +170,64 @@ test("every amount sits under a key the fee redactor removes", () => {
   assert.equal(red.contractTerms.payment.retainage, "10%");
   assert.equal(red.additionalServices.items[0].state, "sent-not-approved");
   assert.equal(red.additionalServices.sentNotApproved, 1);
+  assert.equal(red.additionalServices.declinedFee, MARK);
+  assert.equal(red.additionalServices.possible.items[0].estFee, MARK);
+  assert.equal(red.additionalServices.possible.items[0].title, "Possible");
   // No amount from the fixture is left anywhere in the redacted result.
   const text = JSON.stringify(red);
-  for (const amount of ["37459.56", "37460", "38659.56", "1200", "10521.8", "5450", "12500", "15971.8", "185"]) {
+  for (const amount of ["37459.56", "37460", "38659.56", "1200", "10521.8", "5450", "12500", "15971.8", "185", "8765.43", "4321.09"]) {
     assert.ok(!text.includes(amount), `amount ${amount} survived redaction`);
+  }
+});
+
+test("a declined add service is closed: not waiting, not in the open total, not in openOnly", () => {
+  const proj = { ...P, changeOrders: [...P.changeOrders,
+    { number: "CO-5", name: "Add 5", fee: 5900, sentToClient: true, dateSent: "2026-01-05", approved: false, declined: { at: "2026-10-02T14:00:00Z", by: "a@b.c", reason: "Client withdrew it" } },
+    { number: "CO-6", name: "Add 6", fee: 100, sentToClient: true, dateSent: "2026-01-05", approved: true, declined: { at: "2026-02-01T00:00:00Z" } },
+  ] };
+  const s = billingView(proj, {}, TODAY).additionalServices;
+  const co5 = s.items.find((c) => c.number === "CO-5");
+  assert.equal(co5.state, "declined");
+  assert.equal(co5.daysSinceSent, null);
+  assert.equal(co5.declinedOn, "2026-10-02");
+  assert.equal(co5.declinedReason, "Client withdrew it");
+  assert.equal(s.declined, 1);
+  assert.equal(s.declinedFee, 5900);
+  assert.equal(s.sentNotApproved, 1);
+  assert.equal(s.unapprovedFee, 15971.8);
+  // Approved wins over an old decline, as on the PMS page.
+  assert.equal(s.items.find((c) => c.number === "CO-6").state, "approved");
+  assert.equal(s.count, s.approved + s.declined + s.sentNotApproved + s.notSent);
+  const open = billingView(proj, { openOnly: true }, TODAY).additionalServices.items.map((c) => c.number);
+  assert.deepEqual(open, ["CO-1", "CO-3"]);
+});
+
+test("possible add services: open ones only, no amount outside a fee key", () => {
+  const proj = { ...P, addServiceLeads: [
+    { id: "l1", title: "Owner asked for a second generator", note: "Raised at the 12/15 meeting", source: "minutes", estFee: 12000, status: "open", at: "2026-11-20T15:00:00Z" },
+    { id: "l2", title: "Dismissed one", status: "dismissed", at: "2026-11-01T00:00:00Z" },
+    { id: "l3", title: "Already started", status: "started" },
+    { id: "l4", title: "No status means open" },
+    null, { title: "no id" },
+  ] };
+  const poss = billingView(proj, {}, TODAY).additionalServices.possible;
+  assert.equal(poss.count, 2);
+  assert.deepEqual(poss.items.map((l) => l.title), ["Owner asked for a second generator", "No status means open"]);
+  assert.deepEqual(poss.items[0], { title: "Owner asked for a second generator", source: "minutes", flaggedOn: "2026-11-20", note: "Raised at the 12/15 meeting", estFee: 12000 });
+  assert.equal(poss.items[1].estFee, undefined);
+  assert.deepEqual(billingView(P, {}, TODAY).additionalServices.possible, { count: 0, items: [] });
+  assert.doesNotThrow(() => billingView({ addServiceLeads: "x" }, {}, TODAY));
+});
+
+test("the stage rule matches the PMS page's stageOf", async () => {
+  const AS = await import("./addServices.js");
+  const map = { approved: "approved", declined: "declined", sent: "sent-not-approved", draft: "not-sent" };
+  const cases = [
+    { approved: true }, { approved: true, declined: { at: "x" } }, { declined: { at: "x" }, sentToClient: true },
+    { declined: {} , sentToClient: true }, { sentToClient: true }, {},
+  ];
+  for (const co of cases) {
+    const got = billingView({ changeOrders: [{ number: "CO-1", ...co }] }, {}, TODAY).additionalServices.items[0].state;
+    assert.equal(got, map[AS.stageOf(co)], JSON.stringify(co));
   }
 });

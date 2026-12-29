@@ -362,3 +362,59 @@ test("minutes and design review comments can raise a possible add service; RFIs 
   assert.match(A.COMMENTS_ADD_SERVICE_ASK, /source 'review-comments'/);
   assert.match(A.COMMENTS_ADD_SERVICE_ASK, /error or omission in Setty's own drawings is never an add service/);
 });
+
+// ── An add service with its own project record ───────────────────────────
+test("recordChoices: same related group or same base number, never itself or archived", () => {
+  const parent = { id: "p1", projectNumber: "SAPX256009.00", relatedGroup: " MADE " };
+  const all = [parent,
+    { id: "a", projectNumber: "SAPX256009.03", name: "Task 4" },
+    { id: "b", projectNumber: "SIPX1.00", name: "Other job", relatedGroup: "made" },
+    { id: "c", projectNumber: "SAPX256009.02", name: "Archived", archived: true },
+    { id: "d", projectNumber: "SAPX999.00", name: "Unrelated" },
+    null];
+  assert.deepEqual(A.recordChoices(parent, all).map((x) => x.id), ["a", "b"]);
+  assert.deepEqual(A.recordChoices({ id: "x" }, all), []);
+});
+
+test("setCoRecord sets and clears the pointer and changes nothing else", () => {
+  const proj = { id: "p1", changeOrders: [{ id: "c1", fee: 500, approved: true }, { id: "c2", fee: 7 }] };
+  assert.ok(A.setCoRecord(proj, "c1", "p1").error);
+  assert.ok(A.setCoRecord(proj, "nope", "r1").error);
+  const linked = A.setCoRecord(proj, "c1", "r1").project;
+  assert.deepEqual(linked.changeOrders, [{ id: "c1", fee: 500, approved: true, linkedProjectId: "r1" }, { id: "c2", fee: 7 }]);
+  assert.deepEqual(A.setCoRecord(linked, "c1", "").project, proj);
+});
+
+test("linkedRecord and feeOnBoth", () => {
+  const all = [
+    { id: "r1", projectNumber: "SAPX1.03", name: "Trailer", status: "In Progress", phases: [{ fee: 100 }] },
+    { id: "r2", projectNumber: "SAPX1.04", name: "No fee", milestones: [{ type: "billable", fee: 50, cancelled: true }, { type: "non-billable", fee: 9 }] },
+  ];
+  assert.equal(A.linkedRecord({ id: "c" }, all), null);
+  assert.deepEqual(A.linkedRecord({ linkedProjectId: "gone" }, all), { id: "gone", found: false });
+  const r1 = A.linkedRecord({ linkedProjectId: "r1" }, all);
+  assert.deepEqual(r1, { id: "r1", found: true, number: "SAPX1.03", name: "Trailer", status: "In Progress", archived: false, hasOwnFee: true });
+  const r2 = A.linkedRecord({ linkedProjectId: "r2" }, all);
+  assert.equal(r2.hasOwnFee, false);
+  assert.equal(A.feeOnBoth({ fee: 500 }, r1), true);
+  assert.equal(A.feeOnBoth({ fee: 0 }, r1), false);
+  assert.equal(A.feeOnBoth({ fee: 500 }, r2), false);
+  assert.equal(A.feeOnBoth({ fee: 500, declined: { at: "x" } }, r1), false);
+  assert.equal(A.feeOnBoth({ fee: 500 }, { id: "gone", found: false }), false);
+});
+
+test("parentAddServices finds the lines that name a record", () => {
+  const rec = { id: "r1" };
+  const all = [rec, { id: "p1", changeOrders: [{ id: "c1", linkedProjectId: "r1" }, { id: "c2" }] }, { id: "p2", changeOrders: [{ id: "c3", linkedProjectId: "zz" }] },
+    { id: "r1", changeOrders: [{ id: "self", linkedProjectId: "r1" }] }];
+  assert.deepEqual(A.parentAddServices(rec, all).map((x) => x.proj.id + "/" + x.co.id), ["p1/c1"]);
+  assert.deepEqual(A.parentAddServices({}, all), []);
+});
+
+test("the Add Services page shows the own-record link in all three lists", () => {
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const a = html.indexOf("function PendingCOsView("), b = html.indexOf("\nfunction ", a + 10);
+  const view = html.slice(a, b);
+  assert.equal(view.split("{ownRecord(co)}").length - 1, 3);
+  assert.ok(/const ownRecord = co =>[\s\S]*AS\.linkedRecord\(co, projects\)/.test(view), "look the record up in all projects");
+});

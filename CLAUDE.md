@@ -564,6 +564,10 @@ browser (PMS pages) or from the connector (app permissions).
   lists what is on record. `get_add_service_template` tells the chat to call
   it (`afterDrafting`). `CO-n` is the PMS's own count; the number on the
   agreement lives in the title ("ASR 3 - ...").
+- The connector's `get_project_billing` (`billingView.ts`) reports add services
+  by the page's stages (`stageOf`; `billingView.test.mjs` compares the two): a
+  declined one is `declined`, in neither fee total and not in `openOnly`, and
+  the open possible ones are listed under `additionalServices.possible`.
 - Two more places raise a possible add service, both through
   `flag_possible_add_service` and both only a line under Possible (since
   2026-12-29): `file_meeting_minutes` answers with `possibleAddService`
@@ -599,8 +603,15 @@ browser (PMS pages) or from the connector (app permissions).
 - Most add services are a line under the parent project, billed under their
   own number with no folders (`co.subNumber`, for example `.01`). One that
   needs its own set-up is a separate project record tied to the parent with
-  the Related Projects group; the line and that record are not linked yet, so
-  its fee can be on both.
+  the Related Projects group. The line can name that record
+  (`co.linkedProjectId`, "Own record" on the card; `recordChoices`,
+  `setCoRecord`, `linkedRecord` in `addServices.js`): records in the same
+  related group or under the same base number are offered, and the record's
+  own Add Services tab says which line it is (`parentAddServices`). It is a
+  pointer only: no fee moves and no total changes. The card warns when both
+  carry a fee (`feeOnBoth`); a person decides which one keeps it.
+  The Add Services page shows the same link and warning under the number
+  (`ownRecord` in `PendingCOsView`).
 
 ## Term contracts (the list, and pursuits that are for one)
 

@@ -108,9 +108,23 @@ function hoursByRole(invoices: any[]) {
     .sort((a, b) => b.amount - a.amount);
 }
 
-function serviceState(c: any): "approved" | "sent-not-approved" | "not-sent" {
+// The stages of the PMS Add Services page (stageOf in addServices.js): an
+// approved one stays approved, a declined one (co.declined.at) is closed and is
+// no longer waiting on the client.
+function serviceState(c: any): "approved" | "declined" | "sent-not-approved" | "not-sent" {
   if (c.approved === true) return "approved";
+  if (c.declined && c.declined.at) return "declined";
   return c.sentToClient === true ? "sent-not-approved" : "not-sent";
+}
+
+// Possible add services (project.addServiceLeads): noticed, not yet drafted.
+// A person decides each one on the PMS page; this only lists the open ones.
+function possibleOut(l: any) {
+  return {
+    title: str(l.title) || null, source: str(l.source) || "manual", flaggedOn: day(l.at),
+    ...(str(l.note) ? { note: clip(str(l.note), 300) } : {}),
+    ...(num(l.estFee) > 0 ? { estFee: round2(num(l.estFee)) } : {}),
+  };
 }
 
 function serviceOut(c: any, today: string, scopeChars: number) {
@@ -122,6 +136,7 @@ function serviceOut(c: any, today: string, scopeChars: number) {
     // Days waiting counts only while it is with the client and unapproved.
     daysSinceSent: state === "sent-not-approved" ? daysBetween(c.dateSent, today) : null,
     ...(strip(c.scope) ? { scope: clip(strip(c.scope), scopeChars) } : {}),
+    ...(state === "declined" ? { declinedOn: day(c.declined.at), ...(str(c.declined.reason) ? { declinedReason: clip(str(c.declined.reason), 200) } : {}) } : {}),
     ...(str(c.notes) ? { notes: clip(strip(c.notes), 300) } : {}),
   };
 }
@@ -162,6 +177,8 @@ export function billingView(p: any, opts: BillingOpts, today: string) {
   const svc = services.map((c) => serviceOut(c, today, scopeChars));
   const count = (s: string) => svc.filter((c) => c.state === s).length;
   const sum = (f: (c: any) => boolean) => round2(svc.filter(f).reduce((a, c) => a + c.fee, 0));
+  const isOpen = (c: any) => c.state === "sent-not-approved" || c.state === "not-sent";
+  const possible = list(p?.addServiceLeads).filter((l) => l.id && (str(l.status) || "open") === "open").map(possibleOut);
 
   const empty: string[] = [];
   if (!str(p?.feeType)) empty.push("feeType");
@@ -196,8 +213,12 @@ export function billingView(p: any, opts: BillingOpts, today: string) {
     invoices: opts.openOnly ? open : invoices,
     additionalServices: {
       count: svc.length, approved: count("approved"), sentNotApproved: count("sent-not-approved"), notSent: count("not-sent"),
-      approvedFee: sum((c) => c.state === "approved"), unapprovedFee: sum((c) => c.state !== "approved"),
-      items: opts.openOnly ? svc.filter((c) => c.state !== "approved") : svc,
+      declined: count("declined"),
+      // unapprovedFee is what is still open: a declined one is in neither total.
+      approvedFee: sum((c) => c.state === "approved"), unapprovedFee: sum(isOpen), declinedFee: sum((c) => c.state === "declined"),
+      items: opts.openOnly ? svc.filter(isOpen) : svc,
+      // Noticed but not yet drafted or sent. Not an add service until a person starts one in the PMS.
+      possible: { count: possible.length, items: possible },
     },
     emptyFields: empty,
     reliability:
