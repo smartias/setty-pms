@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v355-add-services-pm-filter";
+    window.__appVersion = "2026-12-29-pms-v356-term-contract-in-record";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -76,7 +76,7 @@
   <!-- termContractPursuit.js: a pipeline pursuit that is for a term contract,
        its award status on the Term Contracts page and the move there on award.
        The ?v= must match TERM_CONTRACT_PURSUIT_VERSION in the file. -->
-  <script src="termContractPursuit.js?v=2026-12-28a"></script>
+  <script src="termContractPursuit.js?v=2026-12-29a"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -22646,7 +22646,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
           <div style={{ background: P.card, border: `1px solid ${P.border}`, borderRadius: 12, marginBottom: 20, padding: "14px 20px" }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 2 }}>Being pursued ({rows.length})</div>
             <div style={{ fontSize: 12, color: P.textDim, marginBottom: 10 }}>
-              Pipeline pursuits marked "Term Contract". An awarded one becomes a term contract below when you press "Move to Term Contracts".
+              Pipeline pursuits marked as a term contract on their Overview tab. An awarded one becomes a term contract below when you press "Move to Term Contracts".
             </div>
             <table>
               <thead>
@@ -42339,12 +42339,6 @@ function PipelineDashboard({ projects, regionFilter, onNavigateToProject, onAddP
                             })()}
                             {onAddPrime && <Btn small variant="ghost" onClick={() => onAddPrime(p)}
                               title="The same job with another prime: make a separate, linked pursuit for that prime">＋ Prime</Btn>}
-                            <Btn small variant={p.termContractPursuit ? "purple" : "ghost"}
-                              onClick={() => onUpdateProject({ ...p, termContractPursuit: !p.termContractPursuit }, { notifyTeams: false })}
-                              title={p.termContractPursuit
-                                ? "Marked as a term contract pursuit: it shows on the Term Contracts page, and on award you are offered to move it there. Click to unmark."
-                                : "This pursuit is for a term contract (IDIQ, on-call, master agreement): show it on the Term Contracts page and offer to move it there on award"}>
-                              {p.termContractPursuit ? "✓ Term Contract" : "Term Contract"}</Btn>
                             <Btn small variant="success" onClick={() => setConfirm({ projectId: p.id, action: "award" })}>🏆 Award</Btn>
                             <Btn small variant="danger" onClick={() => setLostFor(p)}>✗ Lost</Btn>
                           </div>
