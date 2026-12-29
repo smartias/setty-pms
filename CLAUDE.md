@@ -683,6 +683,18 @@ browser (PMS pages) or from the connector (app permissions).
   for a prime; with no role set, `client` counts only if the company directory
   types it "Agency". Anything else goes under "Agency not set", never guessed
   from the title. Two spellings meet through the directory's other names.
+- Hourly rates of a term contract: `rateLists` on the entry, one list per start
+  date (`termContractRates.js`, `termContractRates.test.mjs`; bump
+  `TERM_CONTRACT_RATES_VERSION` and the `?v=` together). An escalation is a NEW
+  list made by a person ("Add escalation"); the old one stays, and nothing
+  raises a rate by itself. A task order READS its contract's list in force
+  today, awarded or not (the user's choice, 2026-12-29), so do not copy the
+  list into the project. What does not move: `project.ratesOwn`, and a
+  finalized proposal, which prints the rates it was finalized with. Every page
+  use goes through `projectRates(project, proposal)`; `contractRateSchedule`
+  stays the record at award. Rates show only with `fees.view`. The connector's
+  `get_project_billing` still returns `project.hourlyRates` and does not know
+  about the contract's list yet.
 - While a term contract is being PURSUED it is an ordinary pipeline record,
   marked `project.termContractPursuit` (a tick box on the Overview tab; the
   user took the button off the pipeline board on 2026-12-29). Rules in `termContractPursuit.js`
