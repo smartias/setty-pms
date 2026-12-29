@@ -139,7 +139,7 @@ import {
   REVIEW_LEAD_SOURCES, LEAD_TITLE_MAX, LEAD_NOTE_MAX,
   MINUTES_ADD_SERVICE_ASK, COMMENTS_ADD_SERVICE_ASK,
   addDraftFromChat, coFee as addServiceFee, nextNumber as nextAddServiceNumber, DRAFT_FEE_LINES_MAX,
-  recordHasFee as addServiceRecordHasFee,
+  recordHasFee as addServiceRecordHasFee, parentAddServices,
 } from "./addServices.js";
 // The QA checklist review routine (start_checklist_routine / propose_checklist_items). Pure; see its tests.
 import { planProposals, PROPOSAL_PHASES, PROPOSAL_AUTOMATION, MIN_PROJECTS, MIN_RFIS, MIN_LESSONS, MIN_LESSON_PROJECTS, MIN_FIRM_WIDE, MIN_PREFERENCES, MIN_AGENCIES, PROPOSALS_MAX } from "./qaRoutine.js";
@@ -469,6 +469,35 @@ async function getProjects(): Promise<any[]> {
   const caps = await resolveCaps();
   if (caps.isAdmin) return all;
   return all.filter((p) => projectVisible(caps, p?.projectNumber));
+}
+
+// An add service can have its own project record (co.linkedProjectId, "Own
+// record" on the PMS card). Both directions come from the portfolio read that
+// is already cached (it carries every project's changeOrders), filtered to
+// what the caller may see: a hidden parent or record is simply not named.
+//   addServiceOfRecord: seen from the record, the parent line(s) that name it.
+//   ownRecordLabels:    id -> "number" of every visible project, to name a
+//                       line's own record in a list.
+async function addServiceOfRecord(p: any): Promise<any[] | null> {
+  if (!p?.id) return null;
+  const rows = parentAddServices(p, await getProjects()).map(({ proj, co }: any) => ({
+    projectNumber: proj.projectNumber || null, name: proj.name || null,
+    addService: co.number || null, title: co.name || null, stage: addServiceStageOf(co),
+  }));
+  return rows.length ? rows : null;
+}
+const ADD_SERVICE_OF_NOTE =
+  "This record is the add service named here, on that parent project. Its fee belongs on THIS record: the parent's " +
+  "line is not added to the parent's contract total.";
+async function ownRecordLabels(): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const q of await getProjects()) if (q?.id) out[q.id] = q.projectNumber || q.name || "";
+  return out;
+}
+function ownRecordOfLine(co: any, labels: Record<string, string>): { ownRecord?: string } {
+  const id = String(co?.linkedProjectId ?? "").trim();
+  if (!id) return {};
+  return { ownRecord: labels[id] || "a record that no longer exists or is not visible to you" };
 }
 
 // Search text only (projectSearch.ts): non-enumerable, so a tool that returns
@@ -2882,6 +2911,8 @@ mcp.tool("get_project", {
     const out = slimProjectForDetail(p);
     const related = await relatedProjectsOf(p);
     if (related) out.relatedProjects = related;
+    const addServiceOf = await addServiceOfRecord(p);
+    if (addServiceOf) { out.addServiceOf = addServiceOf; out.addServiceOfNote = ADD_SERVICE_OF_NOTE; }
     out._note = "Structured record only. For a 'what is going on' question this is background, not " +
       "the answer — call project_briefing to get the recent meeting minutes and review comments with it.";
     return asText(out);
@@ -5705,7 +5736,7 @@ mcp.tool("get_project_billing", {
     "Setty's own ADDITIONAL SERVICES with the client (sent / approved / declined / not sent, days waiting, and the " +
     "POSSIBLE ones flagged but not yet drafted, under additionalServices.possible; an add service tracked on its " +
     "own project record names it under `ownRecord`, a pointer only, with that record's fee read by calling this " +
-    "tool on it). Use for 'what " +
+    "tool on it; called on such a record, `addServiceOf` names the parent project and line). Use for 'what " +
     "invoices are open', 'is Add Service 3 approved', 'what does the contract say about invoicing', 'how much of " +
     "the CD fee is billed', and as the first call of a billing sheet. Much smaller than get_project. " +
     "THE PMS IS NOT THE ACCOUNTING RECORD: these fields are filled in on some projects and empty or out of date " +
@@ -5748,8 +5779,10 @@ mcp.tool("get_project_billing", {
         console.warn("[billing] own-record lookup failed:", String((e as any)?.message ?? e));
       }
     }
+    const addServiceOf = await addServiceOfRecord(p).catch(() => null);
     return asText({
       project: p.projectNumber || p.name || projectNumber, asOf: today,
+      ...(addServiceOf ? { addServiceOf, addServiceOfNote: ADD_SERVICE_OF_NOTE } : {}),
       ...billingView(p, { openOnly, includeLineItems, scopeChars, ownRecords }, today),
     });
   },
@@ -16060,6 +16093,7 @@ mcp.tool("flag_possible_add_service", {
     const pn = p.projectNumber || null;
     const project = pn || p.name || projectNumber;
     const caps = await resolveCaps();
+    const recLabels = await ownRecordLabels();
     const view = (proj: any) => ({
       possible: leadsOf(proj).map((l: any) => ({
         title: l.title, status: l.status || "open", source: l.source, flagged: String(l.at || "").slice(0, 10) || undefined,
@@ -16067,7 +16101,7 @@ mcp.tool("flag_possible_add_service", {
         ...(l.closed ? { notAnAddService: { by: l.closed.by || undefined, reason: l.closed.reason || undefined } } : {}),
       })),
       addServices: (Array.isArray(proj.changeOrders) ? proj.changeOrders : []).filter((co: any) => co && co.id)
-        .map((co: any) => ({ number: co.number, name: co.name || undefined, stage: addServiceStageOf(co) })),
+        .map((co: any) => ({ number: co.number, name: co.name || undefined, stage: addServiceStageOf(co), ...ownRecordOfLine(co, recLabels) })),
     });
     if (!title) {
       return asText({
@@ -16154,12 +16188,14 @@ mcp.tool("log_add_service_draft", {
     if (!capFor(caps, "fees.view", pn)) {
       return asText({ error: "Your PMS role cannot see fees on this project, and an add service is fee data.", nextStep: "A PMS admin can grant the fees permission." });
     }
+    const recLabels = await ownRecordLabels();
     const view = (proj: any) => {
       const cos = (Array.isArray(proj.changeOrders) ? proj.changeOrders : []).filter((co: any) => co && co.id);
       return {
         addServices: cos.map((co: any) => ({
           pmsNumber: co.number, title: co.name || undefined, stage: addServiceStageOf(co), fee: addServiceFee(co),
           billedAs: co.subNumber || undefined, dated: co.date || undefined, sent: co.dateSent || undefined,
+          ...ownRecordOfLine(co, recLabels),
         })),
         possible: leadsOf(proj).filter((l: any) => (l.status || "open") === "open").map((l: any) => ({ title: l.title, note: l.note || undefined })),
         nextPmsNumber: nextAddServiceNumber(cos),

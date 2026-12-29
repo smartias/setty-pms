@@ -571,7 +571,12 @@ browser (PMS pages) or from the connector (app permissions).
   A line with `co.linkedProjectId` carries `ownRecord` (number, name, status of
   that record, and whether its fee is counted nowhere): the handler reads those few
   records by id and names only the ones the caller may see (`ownRecordIds`).
-  It is a pointer; no total changes.
+  The connector reads the link both ways from the portfolio read it already
+  caches (which carries every project's `changeOrders`), through
+  `getProjects()` so a hidden project is never named: `get_project` and
+  `get_project_billing` on a record answer `addServiceOf` (the parent project
+  and line), and the lists of `flag_possible_add_service` and
+  `log_add_service_draft` name a line's `ownRecord`.
 - Two more places raise a possible add service, both through
   `flag_possible_add_service` and both only a line under Possible (since
   2026-12-29): `file_meeting_minutes` answers with `possibleAddService`
