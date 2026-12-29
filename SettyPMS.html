@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v378-directory-linked-projects";
+    window.__appVersion = "2026-12-29-pms-v379-card-construction-cost";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -31263,6 +31263,9 @@ function ProjectCard({ project, onClick }) {
   const contractColor = CONTRACT_COLORS[project.contractStatus] || {};
   const totalFee = (project.phases || []).filter(p => p.billable && p.fee > 0).reduce((a, p) => a + p.fee, 0);
   const openActions = openActionItemCount(project);
+  // Construction cost, only when one is on record (the history's newest figure,
+  // else the one typed in the Fee Calculator). Never the SF rule of thumb.
+  const cardCost = window.ConstructionCost ? window.ConstructionCost.latestConstructionCost(project).value : null;
 
   return (
     <div onClick={onClick}
@@ -31285,6 +31288,12 @@ function ProjectCard({ project, onClick }) {
         <div style={{ fontSize: 12, color: P.textDim }}>Total Fee</div>
         <div style={{ fontSize: 12, fontWeight: 700, color: P.green, fontFamily: "JetBrains Mono" }}>{fmt(totalFee)}</div>
       </div>
+      {cardCost > 0 && (
+        <div data-card-construction-cost style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+          <div style={{ fontSize: 11, color: P.text }}>Construction Cost</div>
+          <div style={{ fontSize: 11, color: P.text }}>{fmt(cardCost)}</div>
+        </div>
+      )}
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
         <div style={{ fontSize: 12, color: P.textDim }}>Progress</div>
         <div style={{ fontSize: 12, fontWeight: 600 }}>{pct}%</div>
