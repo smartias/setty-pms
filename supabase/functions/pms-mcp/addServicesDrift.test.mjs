@@ -57,3 +57,15 @@ test("filing minutes and saving comment responses ask the chat to flag possible 
   assert.match(skill("review-comment-responses"), /source: "review-comments"/);
   assert.ok(!/flag_possible_add_service/.test(skill("submittal-rfi-review")));
 });
+
+test("the connector reads an add service's own record in both directions", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  // From the record: get_project and get_project_billing name the parent line.
+  assert.equal((src.match(/await addServiceOfRecord\(p\)/g) || []).length, 2);
+  // From the parent: the billing view and both add-service lists name the record.
+  assert.equal((src.match(/\.\.\.ownRecordOfLine\(co, recLabels\)/g) || []).length, 2);
+  // Both go through the visible-projects list, so a hidden project is never named.
+  const helper = src.slice(src.indexOf("async function addServiceOfRecord"), src.indexOf("// Search text only (projectSearch.ts)"));
+  assert.equal((helper.match(/await getProjects\(\)/g) || []).length, 2);
+  assert.equal(/getProjectsUnfiltered/.test(helper), false);
+});
