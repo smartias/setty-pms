@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v377-other-agencies";
+    window.__appVersion = "2026-12-29-pms-v378-directory-linked-projects";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -32106,7 +32106,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
                           <tr key={p.id} style={{ cursor: "pointer" }} onClick={() => { setShowInConstruction(false); onNavigateToProject(p.id); }}>
                             <td style={{ color: P.textMuted, fontSize: 12 }}>{p.projectNumber || "—"}</td>
                             <td style={{ fontWeight: 600, color: P.accentLight }}>{p.name}</td>
-                            <td style={{ color: P.textMuted, fontSize: 12 }}>{p.client || "—"}</td>
+                            <td style={{ color: P.textMuted, fontSize: 12 }}>{p.clientName || p.prime || "—"}</td>
                             <td style={{ color: P.textMuted, fontSize: 12 }}>{p.projectManager || "—"}</td>
                             {pmsCan("financials.view") && <>
                               <td style={{ fontFamily: "JetBrains Mono", fontSize: 12, color: P.green }}>{fmt(totalFee)}</td>
@@ -37940,6 +37940,23 @@ function sameCompany(a, b) {
   const sx = companySquash(x);
   return !!sx && sx === companySquash(y);
 }
+// What a directory company is on one project: "Client", "Prime", "Owner", in
+// that order, or none. A project stores the firm's NAME in clientName, prime
+// and owner (there is no project.client), so the Global Directory's chips and
+// Linked Projects table ask this, by any of the firm's names.
+function companyProjectRoles(project, company) {
+  if (!project || !company || !company.name) return [];
+  const names = [company.name, ...companyOtherNames(company)];
+  const is = v => !!String(v || "").trim() && names.some(n => sameCompany(n, v));
+  const roles = [];
+  if (is(project.clientName)) roles.push("Client");
+  if (is(project.prime)) roles.push("Prime");
+  if (is(project.owner)) roles.push("Owner");
+  return roles;
+}
+function companyLinkedProjects(projects, company) {
+  return (projects || []).filter(p => p && !p.archived && companyProjectRoles(p, company).length > 0);
+}
 // The directory company a name refers to: the exact spelling first, then the
 // same firm spelled another way. ok(c) narrows the candidates.
 function findCompanyByName(clients, name, ok) {
@@ -38177,7 +38194,7 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
   function deleteClient(id) {
     const c = clients.find(x => x.id === id);
     const name = c ? c.name : "this company";
-    const linkedCount = (projects || []).filter(p => p.client === name || p.prime === name).length;
+    const linkedCount = c ? companyLinkedProjects(projects, c).length : 0;
     const msg = linkedCount > 0
       ? "Remove \"" + name + "\" from the directory?\n\n⚠ This company appears on " + linkedCount + " project" + (linkedCount !== 1 ? "s" : "") + ". Removing it does not change those projects, but the company name will no longer link back here."
       : "Remove \"" + name + "\" from the directory?";
@@ -38330,8 +38347,7 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
             // Trim/case-insensitive: renames propagate to projects (see
             // renameCompanyAcrossProjects), but stray whitespace or casing
             // drift in older records shouldn't hide a linked project.
-            const sameCo = (a, b) => (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
-            const linked = (projects||[]).filter(p => !p.archived && (sameCo(p.client, form.name) || sameCo(p.prime, form.name)));
+            const linked = companyLinkedProjects(projects, form);
             if (linked.length === 0) return null;
             return (
               <div style={{ gridColumn: "1/-1", background: P.card, border: "1px solid " + P.border, borderRadius: 12, padding: 24 }}>
@@ -38340,7 +38356,8 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
                   <thead><tr><th scope="col">#</th><th scope="col">Project</th><th scope="col">Role</th><th scope="col">PM</th><th scope="col">Status</th></tr></thead>
                   <tbody>
                     {linked.map(p => {
-                      const role = sameCo(p.client, form.name) && sameCo(p.prime, form.name) ? "Client + Prime" : sameCo(p.client, form.name) ? "Client" : "Prime/GC";
+                      const roles = companyProjectRoles(p, form);
+                      const role = roles.join(" + ");
                       const sc = STATUS_COLORS[p.status] || STATUS_COLORS["Not Started"];
                       return (
                         <tr key={p.id} style={{ cursor: "pointer" }} onClick={() => onNavigateToProject(p.id)}>
@@ -38518,7 +38535,7 @@ function ClientDirectoryView({ clients, onUpdateClients, projects, onNavigateToP
                   <td style={{ color: P.textMuted, fontSize: 12, opacity: primary && primary.inactive ? 0.55 : 1 }}>{primary ? primary.name + (primary.title ? " · " + primary.title : "") : "—"}</td>
                   <td style={{ fontSize: 12 }} onClick={e => e.stopPropagation()}>
                     {(() => {
-                      const linked = (projects||[]).filter(p => !p.archived && (p.client === c.name || p.prime === c.name));
+                      const linked = companyLinkedProjects(projects, c);
                       return linked.length === 0
                         ? <span style={{ color: P.textDim }}>—</span>
                         : <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -44727,7 +44744,7 @@ async function updateProjectAndFlush(updated) {
   await eagerSaveProjectV2(updated, versionsRef.current, lastSavedRef);
 }
 
-// Projects reference companies by NAME string (p.client / p.prime, sub firm
+// Projects reference companies by NAME string (p.clientName / p.prime / p.owner, sub firm
 // names, directory entries, the directoryCompanyTypes map) — there is no
 // company-ID foreign key. So when a company is renamed in the Client
 // Directory, every project reference must be carried along or the rename
@@ -44744,8 +44761,9 @@ function renameCompanyAcrossProjects(oldName, newName) {
   setProjects(prev => prev.map(p => {
     let touched = false;
     const next = { ...p };
-    if (matches(p.client)) { next.client = newTrim; touched = true; }
+    if (matches(p.clientName)) { next.clientName = newTrim; touched = true; }
     if (matches(p.prime))  { next.prime  = newTrim; touched = true; }
+    if (matches(p.owner))  { next.owner  = newTrim; touched = true; }
     if ((p.subconsultants || []).some(s => matches(s.firm))) {
       next.subconsultants = p.subconsultants.map(s => matches(s.firm) ? { ...s, firm: newTrim } : s);
       touched = true;

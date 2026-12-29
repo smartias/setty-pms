@@ -8,8 +8,8 @@ import { createRequire } from "node:module";
 
 const page = fs.readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const a = page.indexOf("const COMPANY_LEGAL_SUFFIXES"), b = page.indexOf("function CompanyDupWarning");
-const { sameCompany, findCompanyByName, companySquash, companyOtherNames, companyOtherNamesLine, parseAkaInput, companyQueryRank, companyMatchedAlias, findDuplicateCompanies } = new Function(
-  page.slice(a, page.lastIndexOf("\n//", b)) + "\nreturn { sameCompany, findCompanyByName, companySquash, companyOtherNames, companyOtherNamesLine, parseAkaInput, companyQueryRank, companyMatchedAlias, findDuplicateCompanies };")();
+const { sameCompany, findCompanyByName, companySquash, companyOtherNames, companyOtherNamesLine, parseAkaInput, companyQueryRank, companyMatchedAlias, findDuplicateCompanies, companyProjectRoles, companyLinkedProjects } = new Function(
+  page.slice(a, page.lastIndexOf("\n//", b)) + "\nreturn { sameCompany, findCompanyByName, companySquash, companyOtherNames, companyOtherNamesLine, parseAkaInput, companyQueryRank, companyMatchedAlias, findDuplicateCompanies, companyProjectRoles, companyLinkedProjects };")();
 const P = createRequire(import.meta.url)("./pursuitPrimes.js");
 
 test("& and + read as and; punctuation, case and legal suffixes do not matter", () => {
@@ -90,4 +90,25 @@ test("the directory shows and edits both, and the pick lists search them", () =>
   assert.match(page, /companyQueryRank\(c, q\)/);
   assert.match(page, /also known as \{companyMatchedAlias\(c, value\)\}/);
   assert.match(page, /<option key=\{o\.name\} value=\{o\.name\} label=\{o\.label\} \/>/);
+});
+
+test("the Global Directory finds a firm's projects by clientName, prime and owner, under any of its names", () => {
+  const arcadis = { name: "Arcadis Architects P.C.", aka: ["Arcadis"] };
+  const projects = [
+    { id: "a", clientName: "Arcadis Architects P.C." },
+    { id: "b", prime: "ARCADIS" },
+    { id: "c", owner: "arcadis", clientName: "Someone Else" },
+    { id: "d", clientName: "Arcadis Architects P.C.", archived: true },
+    { id: "e", clientName: "Arup" },
+    { id: "f" },
+  ];
+  assert.deepEqual(companyLinkedProjects(projects, arcadis).map(p => p.id), ["a", "b", "c"]);
+  assert.deepEqual(companyProjectRoles({ clientName: "Arcadis", prime: "Arcadis" }, arcadis), ["Client", "Prime"]);
+  assert.deepEqual(companyProjectRoles({ owner: "Arcadis" }, arcadis), ["Owner"]);
+  assert.deepEqual(companyProjectRoles({ clientName: "" }, arcadis), []);
+  assert.deepEqual(companyProjectRoles({ clientName: "Arcadis" }, { name: "" }), []);
+  // No project has a "client" field: a read of p.client finds nothing.
+  assert.doesNotMatch(page, /\bp\.client\b(?!Name)/, "use clientName");
+  assert.equal((page.match(/companyLinkedProjects\(projects, /g) || []).length, 4, "the function, then the delete warning, Linked Projects table and list chips");
+  assert.match(page, /if \(matches\(p\.clientName\)\) \{ next\.clientName = newTrim/, "a rename carries the client field");
 });
