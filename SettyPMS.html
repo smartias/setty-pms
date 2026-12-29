@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v379-card-construction-cost";
+    window.__appVersion = "2026-12-29-pms-v380-card-add-services";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -31257,6 +31257,20 @@ function AskClaudeMenu({ project }) {
   );
 }
 
+// The project card's add services line: how many are approved and how many are
+// still open (draft or sent), each with its total. Declined ones are left out.
+function cardAddServices(project) {
+  const stage = co => (window.AddServices ? window.AddServices.stageOf(co)
+    : co.approved ? "approved" : (co.declined && co.declined.at) ? "declined" : co.sentToClient ? "sent" : "draft");
+  const out = { approved: { n: 0, fee: 0 }, open: { n: 0, fee: 0 } };
+  ((project && project.changeOrders) || []).forEach(co => {
+    if (!co) return;
+    const s = stage(co);
+    const g = s === "approved" ? out.approved : (s === "draft" || s === "sent") ? out.open : null;
+    if (g) { g.n += 1; g.fee += Number(co.fee) || 0; }
+  });
+  return out;
+}
 function ProjectCard({ project, onClick }) {
   const pct = projectOverallPct(project);
   const statusColor = STATUS_COLORS[project.status] || STATUS_COLORS["Not Started"];
@@ -31266,6 +31280,7 @@ function ProjectCard({ project, onClick }) {
   // Construction cost, only when one is on record (the history's newest figure,
   // else the one typed in the Fee Calculator). Never the SF rule of thumb.
   const cardCost = window.ConstructionCost ? window.ConstructionCost.latestConstructionCost(project).value : null;
+  const cardAS = cardAddServices(project);
 
   return (
     <div onClick={onClick}
@@ -31292,6 +31307,15 @@ function ProjectCard({ project, onClick }) {
         <div data-card-construction-cost style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
           <div style={{ fontSize: 11, color: P.text }}>Construction Cost</div>
           <div style={{ fontSize: 11, color: P.text }}>{fmt(cardCost)}</div>
+        </div>
+      )}
+      {(cardAS.approved.n > 0 || cardAS.open.n > 0) && (
+        <div data-card-add-services style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
+          <div style={{ fontSize: 11, color: P.text }}>Add Services</div>
+          <div style={{ fontSize: 11, color: P.text, textAlign: "right" }}>
+            {cardAS.approved.n > 0 && <div>{cardAS.approved.n} approved {"\u00b7"} {fmt(cardAS.approved.fee)}</div>}
+            {cardAS.open.n > 0 && <div>{cardAS.open.n} open {"\u00b7"} {fmt(cardAS.open.fee)}</div>}
+          </div>
         </div>
       )}
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
