@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v368-term-contract-expired-status";
+    window.__appVersion = "2026-12-29-pms-v369-scope-review-refresh-reminder";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -17471,6 +17471,8 @@ function ChangeOrdersView({ project, onChange, projects, onNavigateToProject }) 
   // Possible add services and the declined mark: addServices.js.
   const AS = window.AddServices;
   const [flagging, setFlagging] = React.useState(false);
+  // After "Scope review: send to Claude": a reminder that the chat's finds need a refresh to show here.
+  const [reviewSent, setReviewSent] = React.useState("");
   const leadRows = AS ? AS.openLeads(project).map(lead => ({ lead, proj: project })) : [];
   function declineOne(co) {
     const why = window.prompt((co.sentToClient ? "Mark as declined by the client" : "Drop this draft") + ": why? (optional)\n\nIt leaves the pending list, is kept here and can be reopened.", "");
@@ -17694,12 +17696,13 @@ Setty
           {AS && AS.scopeReviewPrompt && (
             <Btn small variant="ghost"
               title="Opens a Claude chat that compares the job as it has gone (requests, redesign, schedule and durations, counts of meetings and submissions, size and cost growth) against what the fee was based on, and puts what it finds under Possible. Refresh this page when the chat is done. Nothing becomes an add service until a person decides."
-              onClick={() => claudeAddService(AS.scopeReviewPrompt(project))}>✨ Scope review: send to Claude</Btn>
+              onClick={() => { claudeAddService(AS.scopeReviewPrompt(project)); setReviewSent("review"); }}>✨ Scope review: send to Claude</Btn>
           )}
           {AS && <Btn small variant="ghost" onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>}
           <Btn small onClick={addCO}>+ Add Service</Btn>
         </div>
       </div>
+      {reviewSent && <ClaudeRefreshNote what={reviewSent} onHide={() => setReviewSent("")} />}
       {parentLines.map(({ proj, co }) => (
         <div key={proj.id + co.id} data-parent-add-service style={{ fontSize: 12.5, color: P.textMuted, background: P.surface, border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>
           This record is add service <strong>{co.number}{co.name ? " · " + co.name : ""}</strong> of{" "}
@@ -17878,7 +17881,7 @@ Setty
                       {expandedScope === co.id ? "Close scope" : (scopeText ? "✎ Edit scope" : "✎ Write scope")}
                     </Btn>
                     {AS && AS.draftPrompt && AS.stageOf(co) === "draft" && (
-                      <Btn small variant="ghost" onClick={() => claudeAddService(AS.draftPrompt(project, { co }))}
+                      <Btn small variant="ghost" onClick={() => { claudeAddService(AS.draftPrompt(project, { co })); setReviewSent("draft"); }}
                         title="Opens a Claude chat that writes the agreement with you, then fills in this draft's title, scope and fee. Nothing is sent.">✨ Draft in Claude</Btn>
                     )}
                     <Btn small variant="ghost" onClick={() => printChangeOrder(co, project, cos)}>🖨 PDF</Btn>
@@ -23151,8 +23154,26 @@ function claudeAddService(text) {
     else if (r === "blocked") window.alert("The browser blocked the new tab. Allow pop-ups for this page and press the button again.");
   });
 }
+// Shown after a button here opens a Claude chat: the chat saves straight to
+// the project, and an open page does not see that until it is reloaded.
+// `what` is "review" (the scope review) or "draft" (an add service being written).
+function ClaudeRefreshNote({ what, onHide }) {
+  return (
+    <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12.5, color: P.textMuted, background: P.surface, border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>
+      <span style={{ flex: 1, minWidth: 240 }}>
+        <strong style={{ color: P.text }}>{what === "review" ? "Scope review opened in Claude." : "Add service chat opened in Claude."}</strong>{" "}
+        {what === "review"
+          ? "The chat saves what it finds straight to the project, and this page does not show it until it is refreshed. When the chat says it is done, refresh."
+          : "Nothing changes here yet. The chat saves the draft when you accept it, and this page does not show it until it is refreshed. When the chat says it has saved, refresh."}
+      </span>
+      <Btn small onClick={() => window.location.reload()} title="Reload the PMS so what the chat saved shows up here">↻ Refresh page</Btn>
+      <Btn small variant="ghost" onClick={onHide}>Hide</Btn>
+    </div>
+  );
+}
 function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdateProject }) {
   const AS = window.AddServices;
+  const [chatSent, setChatSent] = React.useState(false);
   function start(proj, lead) {
     const r = AS.startFromLead(proj, lead.id, asCtx());
     if (r.error) { window.alert(r.error); return; }
@@ -23188,6 +23209,7 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
   }
   return (
     <React.Fragment>
+    {chatSent && <ClaudeRefreshNote what="draft" onHide={() => setChatSent(false)} />}
     {canCombine && (
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, color: P.textMuted, marginBottom: 8 }}>
         {picked.length < 2 ? (
@@ -23195,7 +23217,7 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
         ) : (
           <React.Fragment>
             <span style={{ color: P.text, fontWeight: 600 }}>{picked.length} ticked{showProject ? " on " + (picked[0].proj.projectNumber || picked[0].proj.name) : ""}:</span>
-            <Btn small onClick={() => claudeAddService(AS.draftPrompt(picked[0].proj, { leads: picked.map(x => x.lead) }))}
+            <Btn small onClick={() => { claudeAddService(AS.draftPrompt(picked[0].proj, { leads: picked.map(x => x.lead) })); setChatSent(true); }}
               title="Opens a Claude chat that writes ONE agreement covering the ticked items, then saves it here as one draft. Nothing is sent.">✨ Create one add service in Claude</Btn>
             <Btn small variant="ghost" onClick={combineByHand} title="Make one draft add service from the ticked items, to fill in by hand. Nothing is sent.">Start one add service</Btn>
             <Btn small variant="ghost" onClick={() => setPick({ projId: "", ids: [] })}>Clear</Btn>
@@ -23241,7 +23263,7 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
             <td style={{ whiteSpace: "nowrap" }}>
               <div style={{ display: "flex", gap: 6 }}>
                 {AS.draftPrompt && (
-                  <Btn small onClick={() => claudeAddService(AS.draftPrompt(proj, { lead }))}
+                  <Btn small onClick={() => { claudeAddService(AS.draftPrompt(proj, { lead })); setChatSent(true); }}
                     title="Opens a Claude chat that writes the agreement with you, then saves the title, scope and fee here as a draft. Nothing is sent.">✨ Create add service in Claude</Btn>
                 )}
                 <Btn small variant={AS.draftPrompt ? "ghost" : undefined} onClick={() => start(proj, lead)} title="Make a draft add service on this project from this line, to fill in by hand. Nothing is sent.">Start add service</Btn>
