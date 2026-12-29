@@ -542,7 +542,15 @@ browser (PMS pages) or from the connector (app permissions).
   not-to-exceed fees on awarded projects only. The user confirmed the
   10% on 2026-12-29: do not change it without asking.
 - "✨ Scope review: send to Claude" on the Add Services tab opens a Claude chat
-  with `scopeReviewPrompt(project)`. The chat puts what it finds under
+  with `scopeReviewPrompt(project)`. Since 2026-12-29 the request covers
+  more than added scope items (the user: "as much as possible including
+  durations, schedule, other factors that would warrant an add fee"): it
+  first writes down what the fee was based on, then compares scope,
+  redesign, schedule and duration, counts (submissions, meetings, site
+  visits), size and cost growth, and delivery or standards changes. A longer
+  schedule or a higher count is flagged only where the scope states the
+  figure it was based on. A single RFI or submittal is still never an item;
+  a construction period or site-visit count beyond the scope's is. The chat puts what it finds under
   Possible with the connector's `flag_possible_add_service` (rules in
   `addReviewLead`: sources `scope`, `cost-estimate`, `email`, `minutes`,
   `review-comments` only; never the

@@ -168,7 +168,7 @@
      Add Services tab. Own block, same reason: without it both say the module
      did not load. Bump ?v= with ADD_SERVICES_VERSION. -->
 <script type="module">
-  import * as AddServices from "./addServices.js?v=2026-12-29g";
+  import * as AddServices from "./addServices.js?v=2026-12-29h";
   window.AddServices = AddServices;
 </script>
 <!-- Step 1 of a proposal: Claude reads the saved request and stages the facts
@@ -17689,8 +17689,8 @@ Setty
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
           {AS && AS.scopeReviewPrompt && (
             <Btn small variant="ghost"
-              title="Opens a Claude chat that compares what the client has asked for in design against the contract scope and puts what it finds under Possible. Nothing becomes an add service until a person decides."
-              onClick={() => window.open("https://claude.ai/new?q=" + encodeURIComponent(AS.scopeReviewPrompt(project)), "_blank", "noopener")}>✨ Scope review: send to Claude</Btn>
+              title="Opens a Claude chat that compares the job as it has gone (requests, redesign, schedule and durations, counts of meetings and submissions, size and cost growth) against what the fee was based on, and puts what it finds under Possible. Refresh this page when the chat is done. Nothing becomes an add service until a person decides."
+              onClick={() => claudeAddService(AS.scopeReviewPrompt(project))}>✨ Scope review: send to Claude</Btn>
           )}
           {AS && <Btn small variant="ghost" onClick={() => setFlagging(true)} title="Put something the client is asking for on the list, so someone decides whether it is an add service">+ Flag possible add service</Btn>}
           <Btn small onClick={addCO}>+ Add Service</Btn>

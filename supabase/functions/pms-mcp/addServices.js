@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-29g";
+export const ADD_SERVICES_VERSION = "2026-12-29h";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -240,16 +240,23 @@ export function dismissCostGrowth(project, reason, ctx) {
 export function scopeReviewPrompt(project) {
   const pn = (project && (project.projectNumber || project.name)) || "";
   return [
-    "Run an add-service scope review on project " + pn + " with the Setty PMS connector.",
+    "Run an add-service scope review on project " + pn + " with the Setty PMS connector. Look at everything that could justify an added fee, not only added scope items.",
     "",
-    "1. Read the project (get_project): scopeContent is our contracted scope, with its exclusions, phases and deliverables. Read the fee by phase if you can see it.",
-    "2. Call flag_possible_add_service with only the project number to see the add services and possible add services already on record. Do not raise any of those again, including the ones a person dismissed.",
-    "3. Read what has been asked of us in DESIGN since the last deliverable: filed emails (search_emails, summarize_project_emails), meeting minutes, review comments and our responses, and the project notes. Leave RFIs and submittals out: construction-phase work is not part of this review.",
-    "4. List each request or change that is outside the contracted scope: added areas or systems, extra design options or redesign after an approval, extra meetings or site visits beyond the number in the scope, added deliverables or submissions, owner-driven changes, schedule extensions that add effort, and work the scope excludes.",
-    "5. For each one that holds up, call flag_possible_add_service with source \"scope\": a short title, who asked and when, which scope clause it falls outside, and the email or document it came from. Give a rough fee only if the record supports one.",
-    "6. Tell me what you flagged, what you looked at and left out and why, and what you could not read.",
+    "1. THE BASELINE. Read the project (get_project): scopeContent is our contracted scope. Read the proposal or agreement it came from if it is filed (find_document, read_document), and the request read under rfpIntake if there is one. Write down what the fee was based on: the areas, systems and disciplines; the phases and deliverables; the number of submissions, review rounds, meetings and site visits; the design schedule and construction duration it assumed; the construction cost or building area the fee was set on; the exclusions and assumptions. Read the fee by phase if you can see it (get_project_billing).",
+    "2. WHAT IS ON RECORD. Call flag_possible_add_service with only the project number to see the add services and possible add services already on record. Do not raise any of those again, including the ones a person dismissed.",
+    "3. WHAT HAPPENED. Read the filed emails (search_emails, summarize_project_emails), meeting minutes, review comments and our responses (search_review_feedback), project notes, the schedule and milestones (list_milestones), the construction cost history and estimates (get_cost_estimates), and the transmittals or drawing sets issued (find_latest_drawing_sets).",
+    "4. COMPARE, one by one:",
+    "   - Scope: added areas, floors, rooms, systems or disciplines; work the scope excludes; added filings, agencies or permits; added studies, calculations, narratives or cost estimates.",
+    "   - Redesign: changes after an approved deliverable; owner or architect changes of direction; value engineering and redrawing accepted VE items; more design options than the scope gives.",
+    "   - Schedule and duration: a design phase running longer than the schedule the fee assumed; holds, pauses and restarts; a phase split into more packages or bid sets; a construction period longer than the scope assumed; a start pushed far enough that rates have changed. Give the planned and actual dates and the difference in months.",
+    "   - Quantity: more submissions, resubmissions, review rounds, meetings, site visits or presentations than the number in the scope. Count them and say where each count comes from.",
+    "   - Size: growth in building area, program or construction cost since the fee was set. Give both figures and the percentage.",
+    "   - Delivery and standards: a change of delivery method, phasing or early packages; a code edition, agency standard or owner standard that changed after the fee was set; added BIM, coordination or documentation requirements; a consultant we now carry or coordinate that the scope did not include.",
+    "5. For each one that holds up, call flag_possible_add_service with source \"scope\": a short title, who asked and when, the numbers (planned against actual), which scope clause or assumption it falls outside, and the email or document it came from. Give a rough fee only if the record supports one.",
+    "6. Tell me what you flagged, what you looked at and left out and why, what is close to a limit but not past it yet, and what you could not read.",
     "",
-    "Flag only what the record supports. If you are unsure whether something is in scope, tell me and do not flag it. Do not draft or send an add service: a person decides each flag in the PMS.",
+    "Leave RFIs and submittals out as items: an individual RFI or submittal is construction-phase work under the contract, and the contractor's changes are not our add services. A construction period or a number of site visits beyond what our scope assumed is different: that is our fee with our client, so check it.",
+    "Flag only what the record supports. A longer schedule or a higher count is a flag only where the scope or proposal states the figure it was based on; where it states none, tell me and do not flag it. If you are unsure whether something is in scope, tell me and do not flag it. Never flag the cost of fixing our own error. Do not draft or send an add service: a person decides each flag in the PMS.",
   ].join("\n");
 }
 
