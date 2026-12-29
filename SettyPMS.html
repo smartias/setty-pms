@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v367-combine-possible-add-services";
+    window.__appVersion = "2026-12-29-pms-v368-term-contract-expired-status";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -324,6 +324,9 @@ const CONTRACT_STATUSES = [
   "Waiting for NTP/Contract","Internal Review or Action Required",
   "Comments sent to Client","Signed Contract out to Client","CARF","Fully Executed",
 ];
+// Term Contracts page only: a contract that has run out. A project's own
+// contract status keeps the list above.
+const TERM_CONTRACT_STATUSES = [...CONTRACT_STATUSES, "Expired"];
 
 const PROJECT_STATUSES = [
   "Not Started","In Progress","In for Review","On Hold","Top Priority",
@@ -2825,6 +2828,7 @@ const CONTRACT_COLORS = {
   "Signed Contract out to Client": { bg: P.purpleDim, text: "var(--c-c4b5fd)" },
   "CARF": { bg: "var(--c-451a03)", text: "var(--c-fcd34d)" },
   "Fully Executed": { bg: P.greenDim, text: "var(--c-34d399)" },
+  "Expired": { bg: P.border, text: P.textMuted },
 };
 
 const CSS = `
@@ -22744,7 +22748,7 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             )}
             <Field label="Contract Status">
               <select value={form.contractStatus} onChange={e => setF("contractStatus", e.target.value)} style={{ width: "100%" }}>
-                {CONTRACT_STATUSES.map(s => <option key={s}>{s}</option>)}
+                {TERM_CONTRACT_STATUSES.map(s => <option key={s}>{s}</option>)}
               </select>
             </Field>
             <Field label="Start Date">
