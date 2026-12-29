@@ -166,6 +166,109 @@ function crNote(table, multiplier, fileName) {
   ].filter(Boolean).join(". ");
 }
 
+// ── People named in a contract ──────────────────────────────────────────────
+var CR_JOB = /\b(president|vp|vice|chief|officer|ceo|cfo|coo|founder|owner|partner|principal|director|manager|commissioner|administrator|counsel|attorney|professional|representative|engineer|architect|specialist|analyst|coordinator|superintendent|secretary|treasurer|buyer|agent|associate|executive|supervisor)\b/i;
+var CR_NOT_NAME = /\b(inc|llc|llp|ltd|pc|dpc|corp|company|department|dept|bureau|office|division|agency|authority|university|college|school|city|county|state|street|avenue|ave|blvd|boulevard|road|floor|suite|new york|building|services?|project|contract|agreement|security|level|account|events?|electronic|record|status|email|telephone|phone|fax|attention|address|notice|invoices?|signature|document|date|the|and|of|for|to|by|with|any|all|not|via)\b/i;
+var CR_NAME = /^(?:(?:Mr|Ms|Mrs|Dr)\.? )?[A-Z][A-Za-z'\u2019-]+(?: [A-Z]\.?)?(?: [A-Z][A-Za-z'\u2019-]+){1,2}(?:, ?(?:PE|P\.E\.|RA|AIA|FAIA|Esq\.?|Jr\.?|LEED[ A-Z+]*))*$/;
+var CR_PHONE = /(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]{1,2}\d{3}[ .-]\d{4}(?:\s*(?:x|ext\.?)\s*\d+)?/gi;
+var CR_LABEL = /\s*\b(?:Attn|Attention|Name|Contact|Title|Email|E-mail|Telephone|Tel|Phone|By|Holder|Fax|Address|Printed Name)\s*:\s*/i;
+
+function crIsName(s) {
+  // "JOHN TOBIA" is a name too, "COMPLAINT BUREAU" and "Chief Financial Officer" are not.
+  return s.length <= 50 && CR_NAME.test(s) && !CR_NOT_NAME.test(s) && !CR_JOB.test(s);
+}
+function crPlain(s) { return String(s || "").toLowerCase().replace(/[^a-z]/g, ""); }
+// "John Q. Tobia, PE" and "Tobia, John" are one person.
+function crWho(s) {
+  return String(s || "").toLowerCase().replace(/[.'\u2019]/g, "").split(/[^a-z-]+/)
+    .filter(function (w) { return w.length > 1 && !/^(pe|ra|aia|faia|esq|jr|sr|mr|ms|mrs|dr|leed|ap)$/.test(w); }).sort().join(" ");
+}
+// Two columns of a contract come out on one line, two or more spaces apart.
+function crParts(line) {
+  return line.split(/ {2,}|\t/).reduce(function (a, x) { return a.concat(x.split(CR_LABEL)); }, []).map(crTidy).filter(Boolean);
+}
+
+// [{ name, title, email, phone, page }]: people whose email address is in the
+// text (the name must fit the address, so a neighbour's name is not used), and
+// people after "Attn:" with none. Never Setty's own staff, and never a shared
+// mailbox. signers: [{ name, title }] from the signature block.
+function crFindContacts(pages, signers) {
+  var out = [], ours = {};
+  function add(c) {
+    var key = crWho(c.name);
+    var had = out.filter(function (o) { return (c.email && o.email && o.email.toLowerCase() === c.email.toLowerCase()) || crWho(o.name) === key; })[0];
+    if (had) ["title", "email", "phone"].forEach(function (k) { if (!had[k] && c[k]) had[k] = c[k]; });
+    else out.push(c);
+  }
+  var attn = [];
+  (pages || []).forEach(function (p, pi) {
+    var lines = String(p || "").split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    lines.forEach(function (line, i) {
+      var mails = line.match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
+      mails.forEach(function (raw, mi) {
+        var email = raw.replace(/\.$/, ""), at = email.split("@"), local = crPlain(at[0]);
+        var name = "", title = "", phone = "";
+        // Nearest line first, above before below.
+        [0, -1, 1, -2, -3, -4, -5].some(function (d) {
+          var parts = crParts(lines[i + d] || "");
+          return parts.some(function (x, xi) {
+            if (!crIsName(x)) return false;
+            var words = x.replace(/,.*$/, "").split(" ").map(crPlain).filter(function (w) { return w.length > 2; });
+            if (!words.some(function (w) { return local.indexOf(w) !== -1; })) return false;
+            name = x;
+            // The job title follows the name: same line, or up to two lines on.
+            var next = parts.slice(xi + 1, xi + 2).concat(crParts(lines[i + d + 1] || "").slice(0, 1), crParts(lines[i + d + 2] || "").slice(0, 1));
+            title = next.filter(function (t) { return CR_JOB.test(t) && t.length <= 70 && !/[@:]/.test(t); })[0] || "";
+            return true;
+          });
+        });
+        if (!name) {
+          var two = at[0].match(/^([a-z]{2,})[._]([a-z]{2,})$/i);
+          if (two) name = two.slice(1).map(function (w) { return w[0].toUpperCase() + w.slice(1).toLowerCase(); }).join(" ");
+        }
+        if (!name) return;
+        if (/(^|\.)setty(associates)?\.com$/i.test(at[1])) { ours[crWho(name)] = true; return; }
+        [0, -1, 1].some(function (d) {
+          var ph = (lines[i + d] || "").match(CR_PHONE) || [];
+          if (ph.length === mails.length) phone = ph[mi]; else if (ph.length === 1 && mails.length === 1) phone = ph[0];
+          return !!phone;
+        });
+        add({ name: name, title: title, email: email, phone: phone.trim(), page: pi + 1 });
+      });
+      (line.match(/\b(?:Attn|Attention)\s*:\s*.*?(?= {2,}|$)/gi) || []).forEach(function (a) {
+        var bits = crTidy(a.replace(/^\w+\s*:\s*/, "")).split(/, ?(?!PE\b|P\.E|RA\b|AIA)/);
+        if (crIsName(bits[0])) attn.push({ name: bits[0], title: bits[1] && CR_JOB.test(bits[1]) ? bits[1] : "", email: "", phone: "", page: pi + 1 });
+      });
+    });
+  });
+  attn.forEach(add);
+  (signers || []).forEach(function (x) { if (crIsName(crTidy(x.name))) add({ name: crTidy(x.name), title: crTidy(x.title), email: "", phone: "", page: 0 }); });
+  return out.filter(function (c) { return !ours[crWho(c.name)] && !/\bsetty\b/i.test(c.name); }).slice(0, 25);
+}
+
+// The ones not yet on a record's list, by email or name.
+function crNewContacts(found, have) {
+  return (found || []).filter(function (c) {
+    return !(have || []).some(function (h) { return (c.email && String(h.email || "").toLowerCase() === c.email.toLowerCase()) || crWho(h.name) === crWho(c.name); });
+  });
+}
+
+// The directory firm a contact belongs to: the one whose people share the
+// email domain, else one of `near` (the record's client, prime, owner) whose
+// name contains it ("jacobs.com"). "" = not known, a person picks.
+function crFirmFor(c, clients, near) {
+  var dom = String(c.email || "").toLowerCase().split("@")[1] || "";
+  if (!dom || /^(gmail|yahoo|outlook|hotmail|aol|icloud|msn)\./.test(dom)) return "";
+  var n = {};
+  (clients || []).forEach(function (f) {
+    (f.contacts || []).forEach(function (x) { if (String(x.email || "").toLowerCase().split("@")[1] === dom) n[f.name] = (n[f.name] || 0) + 1; });
+  });
+  var best = Object.keys(n).sort(function (a, b) { return n[b] - n[a]; })[0];
+  if (best) return best;
+  var word = crPlain(dom.split(".").slice(-2)[0]);
+  return (near || []).filter(function (x) { return x && word.length > 3 && crPlain(x).indexOf(word) !== -1; })[0] || "";
+}
+
 // ── A contract and its attachments, read together ───────────────────────────
 var CR_KINDS = ["Contract", "Amendment", "Task order or notice to proceed", "Prime agreement", "Exhibit or scope", "Rate schedule", "Insurance", "Proposal", "Drawing", "Other"];
 var CR_KIND_RULES = [
@@ -252,6 +355,11 @@ function crMerge(main, mainFile, others) {
       p.rates.figures.forEach(function (f) { rates.figures.push(Object.assign({}, f, { file: o.name })); });
     }
   });
+  out.contacts = crNewContacts(main.contacts, []).slice();
+  (others || []).forEach(function (o) {
+    if (!o.payload || o.kind === "Insurance" || o.kind === "Proposal") return;
+    crNewContacts(o.payload.contacts, out.contacts).forEach(function (c) { out.contacts.push(Object.assign({}, c, { file: o.name })); });
+  });
   out.rates = main.rates || rates.tables.length ? rates : null;
   out.filledFrom = filled; out.differs = differs;
   return out;
@@ -277,6 +385,10 @@ function crIndexText(ext, recordName, savedAs) {
   if ((ext.differs || []).length) {
     out.push("", "## An attachment says something different", "");
     ext.differs.forEach(function (x) { out.push("- " + x.label + ": " + crCell(x.file) + " says " + crCell(x.value) + "; kept " + crCell(x.kept)); });
+  }
+  if ((ext.contacts || []).length) {
+    out.push("", "## People named", "");
+    ext.contacts.forEach(function (c) { out.push("- " + [c.name, c.title, c.email, c.phone].filter(Boolean).map(crCell).join(", ") + " (" + crCell(c.file || ext.fileName) + (c.page ? ", p. " + c.page : "") + ")"); });
   }
   if ((ext.flags || []).length) {
     out.push("", "## Clauses flagged", "");
@@ -329,6 +441,6 @@ function crAdd(record, payload, id, now) {
   };
 }
 
-var ContractReview = { VERSION: CONTRACT_REVIEW_VERSION, findRates: crFindRates, times: crTimes, note: crNote, KINDS: CR_KINDS, kindOf: crKindOf, mainOf: crMainOf, merge: crMerge, indexText: crIndexText, slim: crSlim, list: crList, add: crAdd };
+var ContractReview = { VERSION: CONTRACT_REVIEW_VERSION, findRates: crFindRates, times: crTimes, note: crNote, findContacts: crFindContacts, newContacts: crNewContacts, firmFor: crFirmFor, KINDS: CR_KINDS, kindOf: crKindOf, mainOf: crMainOf, merge: crMerge, indexText: crIndexText, slim: crSlim, list: crList, add: crAdd };
 if (typeof window !== "undefined") window.ContractReview = ContractReview;
 if (typeof module !== "undefined" && module.exports) module.exports = ContractReview;

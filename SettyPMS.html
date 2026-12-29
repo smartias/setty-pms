@@ -18413,9 +18413,65 @@ function ContractReviewRates({ found, fileName, onUse, useLabel, useNote }) {
   );
 }
 
+// People named in the files, ticked to start. On the press they go to the
+// record (onAdd: the project's Directory, or the term contract's contacts) and
+// to the firm's contacts in the company directory. have = the people already
+// on the record. A person with no firm picked goes to the record only.
+function ContractReviewContacts({ found, have, near, clients, onAdd, onAddClient, onUpdateClient, where, addNote }) {
+  const [off, setOff] = useState({});
+  const [firms, setFirms] = useState({});
+  const [done, setDone] = useState("");
+  const CR = window.ContractReview;
+  const everyone = React.useMemo(() => (clients || []).flatMap(c => c.contacts || []), [clients]);
+  if (!found.length) return null;
+  const rows = found.map(c => {
+    const firm = firms[c.name] !== undefined ? firms[c.name] : CR.firmFor(c, clients, near);
+    return { c, firm, company: findCompanyByName(clients, firm), toRecord: CR.newContacts([c], have).length > 0, toDir: CR.newContacts([c], everyone).length > 0 };
+  }).filter(r => r.toRecord || r.toDir);
+  // Nothing left to do for someone who is on the record and has no firm picked.
+  const picked = rows.filter(r => !off[r.c.name] && (r.toRecord || r.company));
+  function add() {
+    const person = c => ({ id: uid(), name: c.name, title: c.title, email: c.email, phone: c.phone });
+    const mine = picked.filter(r => r.toRecord), byFirm = new Map();
+    if (mine.length) onAdd(mine.map(r => ({ ...person(r.c), company: r.company ? r.company.name : r.firm.trim() })));
+    picked.filter(r => r.toDir && r.company).forEach(r => byFirm.set(r.company, [...(byFirm.get(r.company) || []), person(r.c)]));
+    byFirm.forEach((people, company) => onUpdateClient({ ...company, contacts: [...(company.contacts || []), ...people] }));
+    const n = [...byFirm.values()].reduce((s, l) => s + l.length, 0);
+    setDone(mine.length + " added to " + where + ", " + n + " to the company directory." + (mine.length && addNote ? " " + addNote : ""));
+  }
+  return (
+    <div style={{ border: `1px solid ${P.border}`, borderRadius: 8, padding: "12px 14px", marginBottom: 14, fontSize: 13 }}>
+      <div style={{ fontWeight: 600, color: P.accentLight, marginBottom: 6 }}>Contacts in these files</div>
+      {rows.map(({ c, firm, company, toRecord, toDir }) => (
+        <div key={c.name + c.email} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "6px 0", flexWrap: "wrap" }}>
+          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", flex: "1 1 260px", minWidth: 0 }}>
+            {onAdd && <input type="checkbox" checked={!off[c.name]} onChange={e => setOff({ ...off, [c.name]: !e.target.checked })} style={{ marginTop: 3 }} />}
+            <span style={{ minWidth: 0, wordBreak: "break-word" }}>{c.name}{c.title && ", " + c.title}
+              <span style={{ display: "block", fontSize: 12, color: P.textMuted }}>{[c.email, c.phone, (c.file || "") + (c.page ? (c.file ? ", " : "") + "p. " + c.page : c.file ? "" : "signature block")].filter(Boolean).join(" · ")}</span>
+            </span>
+          </label>
+          {onAdd && toDir && (
+            <div style={{ flex: "1 1 220px" }}>
+              <CompanyTypeahead value={firm} onChange={v => setFirms(f => ({ ...f, [c.name]: v }))} clients={clients} placeholder={"Firm of " + c.name} onAddClient={onAddClient} />
+              {!company && <div style={{ fontSize: 11, color: P.yellow, marginTop: 2 }}>Pick or add a firm to put this person in the company directory.</div>}
+            </div>
+          )}
+          {onAdd && !toDir && <div style={{ flex: "1 1 220px", fontSize: 12, color: P.textMuted }}>Already in the company directory</div>}
+          {onAdd && !toRecord && <div style={{ fontSize: 12, color: P.textMuted }}>Already in {where}</div>}
+        </div>
+      ))}
+      {done && <div role="status" style={{ color: P.green, fontSize: 12, marginTop: 4 }}>{done}</div>}
+      {!done && !rows.length && <div style={{ fontSize: 12, color: P.textMuted }}>Everyone named is already in {where} and the company directory.</div>}
+      {onAdd && rows.length > 0 && (
+        <div style={{ marginTop: 8 }}><Btn small disabled={!picked.length} onClick={add}>Add {picked.length} contact{picked.length === 1 ? "" : "s"}</Btn></div>
+      )}
+    </div>
+  );
+}
+
 // review = { id, applied?: ["Start Date: 2026-06-09 (was empty)"], note? };
 // `applied` is there only right after an extraction.
-function ContractReviewModal({ record, recordType, review, onClose, onUseRates, useLabel, useNote }) {
+function ContractReviewModal({ record, recordType, review, onClose, onUseRates, useLabel, useNote, onAddContacts, addNote, clients, onAddClient, onUpdateClient }) {
   const entry = window.ContractReview.list(record).find(r => r.id === review.id);
   const ext = entry && entry.extraction;
   const doc = React.useMemo(() => ext ? contractReviewDoc(ext, record, recordType) : "", [ext]);
@@ -18436,6 +18492,9 @@ function ContractReviewModal({ record, recordType, review, onClose, onUseRates, 
         </div>
       )}
       <ContractReviewFiles ext={ext} />
+      <ContractReviewContacts found={ext.contacts || []} clients={clients} onAddClient={onAddClient} onUpdateClient={onUpdateClient} onAdd={onAddContacts} addNote={addNote}
+        have={recordType === "project" ? buildMergedDirectory(record) : record.contacts} where={recordType === "project" ? "the project directory" : "this term contract's contacts"}
+        near={recordType === "project" ? [record.clientName, record.prime, record.owner] : [record.client, record.agency]} />
       {ext.rates && pmsCan("fees.view") && (
         <ContractReviewRates found={ext.rates} fileName={ext.fileName} onUse={onUseRates} useLabel={useLabel} useNote={useNote} />
       )}
@@ -18463,7 +18522,7 @@ function contractReviewUpdates(record, payload, fields) {
   return { updates, applied };
 }
 
-function ContractView({ project, onChange, onEagerSave, contractExpSyncState, contractExpSyncMsg, onSyncContractExp, termContracts, clients, onUpdateClient }) {
+function ContractView({ project, onChange, onEagerSave, contractExpSyncState, contractExpSyncMsg, onSyncContractExp, termContracts, clients, onAddClient, onUpdateClient }) {
   function setField(field, val) { onChange({ ...project, [field]: val }); }
 
   // ContractExtractor: the dates and numbers go straight onto the project, then
@@ -18506,6 +18565,8 @@ function ContractView({ project, onChange, onEagerSave, contractExpSyncState, co
       )}>Contract Details</SectionTitle>
       {review && (
         <ContractReviewModal record={project} recordType="project" review={review} onClose={() => setReview(null)}
+          clients={clients} onAddClient={onAddClient} onUpdateClient={onUpdateClient}
+          onAddContacts={list => onChange({ ...project, directory: [...(project.directory || []), ...list.map(c => newDirectoryEntry({ ...c, addedBy: getCurrentUserIdentity().email || getCurrentUser(), notes: "Read from the contract" }))] })}
           onUseRates={ratesBlocked ? null : useRates} useLabel="Use as this project's rates"
           useNote={ratesBlocked ? "This proposal is finalized. Unlock it on the Scope tab to change its rates."
             : ratesContract ? "This job is a task order under " + ratesContract.name + ", which is where its rates normally come from. Use these only if this job has rates of its own." : ""} />
@@ -23020,6 +23081,8 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
         <div>
           {review && !review.tcId && (
             <ContractReviewModal record={form} recordType="termContract" review={review} onClose={() => setReview(null)} onUseRates={useRates} useLabel="Add as a rate list"
+              clients={clients} onAddClient={onAddClient} onUpdateClient={onUpdateClient}
+              onAddContacts={list => setForm(f => ({ ...f, contacts: [...(f.contacts || []), ...list.map(({ id, name, title, email, phone }) => ({ id, name, title, email, phone }))] }))} addNote="Press Save Term Contract to keep them."
               useNote="They are added to the form for you to check. Nothing is saved until you press Save Term Contract." />
           )}
           <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: 16 }}>
@@ -28776,7 +28839,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Submittals" && <SubmittalsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
         {tab === "Construction Changes" && <ConstructionChangesView project={project} onChange={onUpdate} />}
         {tab === "Closeout" && <CloseoutView project={project} onChange={onUpdate} />}
-        {tab === "Contract" && <ContractView project={project} onChange={onUpdate} onEagerSave={onEagerSave} contractExpSyncState={contractExpSyncState} contractExpSyncMsg={contractExpSyncMsg} onSyncContractExp={syncContractExpiration} termContracts={termContracts} clients={clients} onUpdateClient={onUpdateClient} />}
+        {tab === "Contract" && <ContractView project={project} onChange={onUpdate} onEagerSave={onEagerSave} contractExpSyncState={contractExpSyncState} contractExpSyncMsg={contractExpSyncMsg} onSyncContractExp={syncContractExpiration} termContracts={termContracts} clients={clients} onAddClient={onAddClient} onUpdateClient={onUpdateClient} />}
         {tab === "Construction Costs" && <ConstructionCostsView project={project} onChange={onUpdate} />}
         {tab === "Team" && <TeamView project={project} onChange={onUpdate} staff={staff} onAddStaff={onAddStaff} />}
         {tab === "Directory" && <ProjectDirectoryView project={project} onChange={onUpdate} clients={clients} />}

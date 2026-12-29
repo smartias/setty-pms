@@ -721,6 +721,12 @@ browser (PMS pages) or from the connector (app permissions).
   contract; `hourlyRates`, plus `contractRateSchedule` once awarded, on a
   project). Never apply them by themselves: a contract often prints pay rates
   that need its multiplier.
+  People named in the files (`findContacts`: an email address with a name that
+  fits it, "Attn:", the signature block; never Setty staff) are offered ticked.
+  On a press they go to the project's Directory (or the term contract's
+  contacts, kept when it is saved) AND to their firm in the company directory;
+  the firm is guessed from the email domain (`firmFor`), and a person with no
+  firm picked goes to the record only.
   A contract and its attachments are dropped together and make one review
   (`merge`): an attachment fills only what the contract leaves blank, never the
   contract date, and an insurance certificate, prime agreement, rate sheet or

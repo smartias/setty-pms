@@ -87,6 +87,31 @@ test("a review written to OneNote before keeps its link, and its reading when th
   assert.deepEqual(C.list({}), []);
 });
 
+test("people: the name must fit the address, columns keep their own phone", () => {
+  const f = C.findContacts([
+    "Name:  Pat Example  Name:  Lee Sample\nTelephone:  720 555 0101  Telephone:  908 555 0102\nEmail:  pat.example@prime.test  Email:  lee.sample@prime.test",
+    "Attn: Robin Tester  Attn: Sam Ours\nrobin@agency.test  sam.ours@setty.com",
+    "Jordan Cimarron  Deputy Chief Contracting Officer\n718-555-0103  Jcimarron@dep.test",
+    "Invoice shall be sent by e-mail to  USAPInvoices@prime.test .\nAttention: COMPLAINT BUREAU\nAttention: Chief Financial Officer, 115 Fifth\nAttn: Alex Noemail, Vice President",
+    "Attn: Boss Setty, CEO",
+  ], [{ name: "Robin Tester", title: "Owner" }, { name: "Sam Ours", title: "Principal" }]);
+  assert.deepEqual(f.map(c => [c.name, c.title, c.email, c.phone]), [
+    ["Pat Example", "", "pat.example@prime.test", "720 555 0101"],
+    ["Lee Sample", "", "lee.sample@prime.test", "908 555 0102"],
+    ["Robin Tester", "Owner", "robin@agency.test", ""],
+    ["Jordan Cimarron", "Deputy Chief Contracting Officer", "Jcimarron@dep.test", "718-555-0103"],
+    ["Alex Noemail", "Vice President", "", ""],
+  ]);
+  assert.deepEqual(C.newContacts(f, [{ name: "x", email: "PAT.EXAMPLE@prime.test" }, { name: "Sample, Lee, PE" }]).length, 3);
+});
+
+test("a contact's firm comes from the email domain, or stays blank", () => {
+  const dir = [{ name: "Prime Inc", contacts: [{ email: "a@prime.test" }] }, { name: "Other", contacts: [{ email: "b@gmail.com" }] }];
+  assert.equal(C.firmFor({ email: "x@PRIME.test" }, dir, []), "Prime Inc");
+  assert.equal(C.firmFor({ email: "x@jacobs.com" }, dir, ["City", "Jacobs Civil Consultants"]), "Jacobs Civil Consultants");
+  for (const e of ["x@dep.nyc.gov", "x@gmail.com", ""]) assert.equal(C.firmFor({ email: e }, dir, ["Jacobs", "Gmail Co"]), "");
+});
+
 test("what a file is, and which one is the contract", () => {
   for (const [n, k] of [["Executed_Agreement.pdf", "Contract"], ["Amendment 2 to Contract.pdf", "Amendment"], ["COI-2026.pdf", "Insurance"], ["Exhibit C - Hourly Rates.pdf", "Rate schedule"], ["Prime Agreement.pdf", "Prime agreement"], ["Exhibit A.pdf", "Exhibit or scope"], ["scan0001.pdf", "Other"]])
     assert.equal(C.kindOf(n), k, n);

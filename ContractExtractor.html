@@ -2432,6 +2432,7 @@
         log,
         numPages: parsedPdf.numPages,
         rates,
+        contacts: window.ContractReview ? window.ContractReview.findContacts(clientPages, signatories) : [],
         docType,
         flags,
         // rawFlags is the UNFILTERED flag list — used by computeInsurance-
@@ -3308,6 +3309,7 @@
           // insurance limits even when their flag was suppressed for being
           // within Setty's standing coverage.
           rates: result.rates || null,
+          contacts: result.contacts || [],
           insuranceComparison: computeInsuranceComparison(result.rawFlags || result.flags, SETTY_STANDARDS, result.sourceText || ""),
           settyStandardMultiplier: SETTY_STANDARDS.multiplier,
           // Counterparty signers — name + title pulled from signature block.
