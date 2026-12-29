@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v369-scope-review-refresh-reminder";
+    window.__appVersion = "2026-12-29-pms-v370-term-contracts-by-agency";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -76,7 +76,7 @@
   <!-- termContractPursuit.js: a pipeline pursuit that is for a term contract,
        its award status on the Term Contracts page and the move there on award.
        The ?v= must match TERM_CONTRACT_PURSUIT_VERSION in the file. -->
-  <script src="termContractPursuit.js?v=2026-12-29e"></script>
+  <script src="termContractPursuit.js?v=2026-12-29f"></script>
   <!-- caDriveGhost.js: matches RFI / submittal files that are only on a
        regional network drive to the PMS log (the "ghost" rows). The ?v= must
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
@@ -22524,6 +22524,26 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
     setExpiryPickState(v);
     try { localStorage.setItem("pmsTermContractExpiry", v); } catch (e) { /* private window: not remembered */ }
   };
+  // Group by agency (the default) or one plain list; remembered in this browser.
+  const [groupPick, setGroupPickState] = useState(() => {
+    try { return localStorage.getItem("pmsTermContractGroup") === "none" ? "none" : "agency"; } catch (e) { return "agency"; }
+  });
+  const setGroupPick = v => {
+    setGroupPickState(v);
+    try { localStorage.setItem("pmsTermContractGroup", v); } catch (e) { /* private window: not remembered */ }
+  };
+  const [openGroups, setOpenGroups] = useState({});  // group key -> true (open) / false (shut)
+  // The company directory as the grouping rule reads it, each name looked up once.
+  const agencyLookup = React.useMemo(() => {
+    const seen = new Map();
+    return name => {
+      if (!seen.has(name)) {
+        const c = findCompanyByName(clients, name);
+        seen.set(name, c ? { name: c.name, isAgency: (c.types || []).includes("Agency"), others: companyOtherNames(c) } : null);
+      }
+      return seen.get(name);
+    };
+  }, [clients]);
   // Opened from the dashboard card: show that contract, open and in view. After
   // the app's own scroll to the top of a new page, hence the short wait.
   React.useEffect(() => {
@@ -22698,6 +22718,12 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
   const shownIds = new Set(searched.filter(tc => TCX.inExpiryFilter(tc, expiryPick, todayStr)).map(tc => tc.id));
   const shownCount = shownIds.size;
   const filtering = !!query.trim() || expiryPick !== "all";
+  // Agencies start shut so the page reads as a list of agencies; a search or an
+  // expiry filter opens the ones it found, and so does a contract opened from
+  // the dashboard. A press on the heading always wins.
+  const groups = groupPick === "agency" ? TCX.agencyGroups(termContracts.filter(tc => shownIds.has(tc.id)), agencyLookup) : [];
+  const groupOpen = g => g.key in openGroups ? openGroups[g.key] : filtering || g.items.some(tc => tc.id === expandedId);
+  const allOpen = groups.length > 0 && groups.every(groupOpen);
 
   // The edit form, in a pop-up. It used to be drawn at the top of the page,
   // which with a long list is off screen: pressing Edit looked like nothing
@@ -22828,6 +22854,13 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             <option value="none">No end date ({expiryCount("none")})</option>
           </select>
           {filtering && <Btn small variant="ghost" onClick={() => { setQuery(""); setExpiryPick("all"); }}>Clear</Btn>}
+          <select value={groupPick} onChange={e => setGroupPick(e.target.value)} aria-label="Group term contracts" style={{ fontSize: 13, marginLeft: "auto" }}>
+            <option value="agency">Grouped by agency</option>
+            <option value="none">Not grouped</option>
+          </select>
+          {groupPick === "agency" && groups.length > 0 && (
+            <Btn small variant="ghost" onClick={() => setOpenGroups(Object.fromEntries(groups.map(g => [g.key, !allOpen])))}>{allOpen ? "Collapse all" : "Expand all"}</Btn>
+          )}
         </div>
       )}
 
@@ -22904,8 +22937,9 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
         );
       })()}
 
-      {/* Term contract cards */}
-      {termContracts.map(tc => {
+      {/* Term contract cards, under their agency or as one list */}
+      {(() => {
+      const renderCard = tc => {
         const linkedAll = linkedProjects(tc.id);
         if (!shownIds.has(tc.id)) return null;
         const linked = linkedAll.filter(taskOrderInRegion);
@@ -23046,7 +23080,36 @@ function TermContractsView({ termContracts, projects, regionFilter, onUpdateTerm
             )}
           </div>
         );
-      })}
+      };
+      if (groupPick !== "agency") return termContracts.map(renderCard);
+      return groups.map(g => {
+        const open = groupOpen(g);
+        const count = state => g.items.filter(tc => TCX.expiry(tc, todayStr).state === state).length;
+        const orders = g.items.reduce((n, tc) => n + linkedProjects(tc.id).filter(taskOrderInRegion).length, 0);
+        const others = g.key ? ((agencyLookup(g.name) || {}).others || []) : [];
+        return (
+          <section key={g.key || "__none__"} style={{ marginBottom: 12 }}>
+            <button onClick={() => setOpenGroups(m => ({ ...m, [g.key]: !open }))} aria-expanded={open}
+              style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", textAlign: "left", background: P.card, color: P.text, border: `1px solid ${P.border}`, borderRadius: 10, padding: "10px 16px", cursor: "pointer", fontSize: 14 }}>
+              <span aria-hidden="true" style={{ color: P.textDim, fontSize: 11 }}>{open ? "▼" : "▶"}</span>
+              <span style={{ fontWeight: 700 }}>{g.name || "Agency not set"}</span>
+              {others.length > 0 && <span style={{ fontSize: 11.5, color: P.textDim }}>{others[0]}</span>}
+              <span style={{ fontSize: 12, color: P.textMuted, marginLeft: "auto" }}>
+                {g.items.length} contract{g.items.length !== 1 ? "s" : ""} · {orders} task order{orders !== 1 ? "s" : ""}
+              </span>
+              {count("soon") > 0 && <span style={{ fontSize: 11, fontWeight: 700, color: P.yellow }}>{count("soon")} expiring soon</span>}
+              {count("expired") > 0 && <span style={{ fontSize: 11, fontWeight: 700, color: P.red }}>{count("expired")} expired</span>}
+            </button>
+            {open && (
+              <div style={{ padding: "12px 0 0 18px" }}>
+                {!g.key && <div style={{ fontSize: 12, color: P.textDim, marginBottom: 10 }}>These name the firm we are under, or no firm at all, but not the agency. Press ✏ Edit, set Setty's Role and fill in the agency.</div>}
+                {g.items.map(renderCard)}
+              </div>
+            )}
+          </section>
+        );
+      });
+      })()}
       {/* Modal removed — extraction auto-applies via handleExtractionReceived callback in TermContractsView. */}
     </div>
   );

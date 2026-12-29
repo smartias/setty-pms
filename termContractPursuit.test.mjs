@@ -185,3 +185,21 @@ test("expiring soon lists the nearest end first and leaves the rest out", () => 
   const list = [["a", "2027-02-01"], ["b", "2026-12-31"], ["c", "2026-01-01"], ["d", ""], ["e", "2028-01-01"]].map(([name, expirationDate]) => ({ name, expirationDate }));
   assert.deepEqual(T.expiringSoon(list, "2026-12-29").map(r => [r.tc.name, r.days]), [["b", 2], ["a", 34]]);
 });
+
+test("agency groups: one per agency whatever the spelling, unknown ones last", () => {
+  const dir = { "mwaa": { name: "MWAA", isAgency: true }, "metro airports": { name: "MWAA", isAgency: true }, "arch co": { name: "Arch Co", isAgency: false } };
+  const lookup = n => dir[n.toLowerCase()] || null;
+  const list = [
+    { id: "1", client: "Arch Co" },                                            // no role, a private firm: agency not known
+    { id: "2", client: "Planner", settyRole: "sub", agency: "Metro Airports" },
+    { id: "3", client: "MWAA" },                                               // no role, but the directory says agency
+    { id: "4", client: "City of Bowie", settyRole: "prime" },                  // not in the directory
+    { id: "5", client: "Arch Co", settyRole: "sub", agency: "" },              // the prime is never shown as the agency
+    { id: "6", client: "city of bowie", settyRole: "prime" },
+    { id: "7", client: "Arch Co", agency: "MWAA" },
+  ];
+  const g = T.agencyGroups(list, lookup);
+  assert.deepEqual(g.map(x => [x.name, x.items.map(t => t.id).join("")]), [["City of Bowie", "46"], ["MWAA", "237"], ["", "15"]]);
+  assert.equal(T.agencyOf({ client: "City" }), "", "no directory, no role: not guessed");
+  assert.deepEqual(T.agencyGroups([], lookup), []);
+});

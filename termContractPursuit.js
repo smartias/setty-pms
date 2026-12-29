@@ -25,7 +25,7 @@
 // A plain <script src> (not a module): SettyPMS.html loads it. Bump
 // TERM_CONTRACT_PURSUIT_VERSION and the ?v= together.
 // Tests: termContractPursuit.test.mjs.
-var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29e";
+var TERM_CONTRACT_PURSUIT_VERSION = "2026-12-29f";
 
 var TCP_OPEN_STATUSES = ["Proposal Due", "Proposal Submitted"];
 var TCP_NOT_A_WIN = ["Lost", "Cancelled", "No Bid"];
@@ -186,6 +186,37 @@ function tcpExpiringSoon(termContracts, today) {
     .sort(function (a, b) { return a.days - b.days || String(a.tc.name || "").localeCompare(String(b.tc.name || "")); });
 }
 
+// The agency a contract is for, or "" when the entry does not say. `lookup(name)`
+// is the company directory: { name, isAgency } or null. As sub it is `agency`, as
+// prime it is `client`. With no role set, `client` counts only when the
+// directory lists that firm as an agency: otherwise it may be the prime we are
+// under, and the title is never read to guess one.
+function tcpAgencyOf(tc, lookup) {
+  tc = tc || {};
+  var role = tc.settyRole, client = tcpText(tc.client), agency = tcpText(tc.agency);
+  if (role === "sub") return agency;
+  if (role === "prime") return client;
+  if (agency) return agency;
+  var hit = client && lookup ? lookup(client) : null;
+  return hit && hit.isAgency ? client : "";
+}
+
+// The contracts grouped by agency: [{ key, name, items }], by name, with the
+// ones that name no agency last (key "", name ""). Two spellings of one agency
+// are one group, under its directory name.
+function tcpAgencyGroups(termContracts, lookup) {
+  var byKey = {}, out = [];
+  (termContracts || []).forEach(function (tc) {
+    var said = tcpAgencyOf(tc, lookup);
+    var hit = said && lookup ? lookup(said) : null;
+    var name = (hit && hit.name) || said;
+    var key = name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (!Object.prototype.hasOwnProperty.call(byKey, key)) { byKey[key] = { key: key, name: name, items: [] }; out.push(byKey[key]); }
+    byKey[key].items.push(tc);
+  });
+  return out.sort(function (a, b) { return (a.key ? 0 : 1) - (b.key ? 0 : 1) || a.name.localeCompare(b.name); });
+}
+
 // The same three fields read off a pursuit. A blank Prime means the role is not
 // known (the proposal tools read it the same way), so it is left for a person
 // to set; it is not taken to mean that Setty is the prime.
@@ -241,6 +272,7 @@ var TermContractPursuit = {
   parties: tcpParties, withRole: tcpWithRole,
   SOON_DAYS: TCP_SOON_DAYS, expiry: tcpExpiry, inExpiryFilter: tcpInExpiryFilter,
   matches: tcpMatches, expiringSoon: tcpExpiringSoon,
+  agencyOf: tcpAgencyOf, agencyGroups: tcpAgencyGroups,
 };
 if (typeof window !== "undefined") window.TermContractPursuit = TermContractPursuit;
 if (typeof module !== "undefined" && module.exports) module.exports = TermContractPursuit;
