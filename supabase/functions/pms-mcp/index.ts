@@ -126,7 +126,7 @@ import { cleanIntake, stageIntake, intakeFactCount, intakeFieldRules, INTAKE_FEE
 // cost history kept beside the Fee Calculator. A byte-identical copy of the
 // repo-root module the PMS loads (constructionCostDrift.test.mjs).
 import {
-  planCostCheck, latestConstructionCost, costLogOf, rfisPerMillion, costSourceLabel, COST_SOURCES,
+  planCostCheck, latestConstructionCost, costForRfiRate, costLogOf, rfisPerMillion, costSourceLabel, COST_SOURCES,
   looksLikeCostDocument, planCostDocFlags, openCostDocFlags, fillCostDocFlagSizes, costDocFlagsOf,
   planCostEstimateReview, costEstimateReviewsOf, markCostReviewStarted, ESTIMATE_DISCIPLINES, estimateDisciplineLabel,
   setReviewLines,
@@ -15380,7 +15380,7 @@ mcp.tool("rfi_root_cause_summary", {
       const byProject = new Map<string, number>();
       for (const r of rows) byProject.set(r.project, (byProject.get(r.project) || 0) + (r.preventable ? 1 : 0));
       const projs = await getProjects();
-      const costOf = new Map<string, number | null>(projs.map((x: any) => [String(x.projectNumber || ""), latestConstructionCost(x).value]));
+      const costOf = new Map<string, number | null>(projs.map((x: any) => [String(x.projectNumber || ""), costForRfiRate(x)]));
       const may = [...byProject.keys()].filter((pn) => capFor(caps, "fees.view", pn));
       if (may.length) {
         const m = rfisPerMillion(may.map((pn) => ({ project: pn, preventable: byProject.get(pn) || 0, cost: costOf.get(pn) ?? null })));
@@ -16028,7 +16028,7 @@ mcp.tool("record_construction_cost", {
       const l = latestConstructionCost(proj);
       return {
         onRecord: l.value, asOf: l.at, source: l.source ? costSourceLabel(l.source) : null, deliverable: l.deliverable,
-        basis: l.basis === "log" ? "history" : l.basis === "fee-calculator" ? "Fee Calculator (never checked at a deliverable)" : "nothing on record",
+        basis: l.basis === "log" ? "history" : l.basis === "fee-calculator" ? "Fee Calculator (never checked at a deliverable)" : l.basis === "fee-calculator-sf" ? "Fee Calculator, square footage x cost per SF (never checked at a deliverable)" : "nothing on record",
         history: costLogOf(proj).map((e: any) => ({
           date: String(e.at).slice(0, 10), constructionCost: e.value, unchanged: !!e.unchanged, source: costSourceLabel(e.source),
           deliverable: e.deliverable || undefined, document: e.document || undefined, note: e.note || undefined, by: e.by || undefined,
@@ -16358,7 +16358,7 @@ mcp.tool("get_cost_estimates", {
     return asText({
       project: g.project,
       projectName: p.name || undefined,
-      constructionCostOnRecord: { value: l.value, asOf: l.at, source: l.source ? costSourceLabel(l.source) : null, basis: l.basis === "log" ? "history" : l.basis === "fee-calculator" ? "Fee Calculator" : "nothing on record" },
+      constructionCostOnRecord: { value: l.value, asOf: l.at, source: l.source ? costSourceLabel(l.source) : null, basis: l.basis === "log" ? "history" : l.basis === "fee-calculator" ? "Fee Calculator" : l.basis === "fee-calculator-sf" ? "Fee Calculator (square footage x cost per SF)" : "nothing on record" },
       costHistory: costLogOf(p).slice(-20).map((e: any) => ({ date: String(e.at).slice(0, 10), constructionCost: e.value, source: costSourceLabel(e.source), deliverable: e.deliverable || undefined, document: e.document || undefined, note: e.note || undefined })),
       estimateReviewCount: reviews.length,
       estimateReviews: reviews.slice(0, limit ?? 5).map((r: any) => {
@@ -16460,7 +16460,7 @@ mcp.tool("get_cost_estimate_packet", {
       ...(onRelated.length ? { candidatesOnRelatedProjects: onRelated, relatedNote: RELATED_COST_DOC_NOTE } : {}),
       ...(wanted && !cand.some((c) => (c as any).requested) ? { candidateNote: `"${wanted}" is not in the file index yet (it is refreshed about daily). Find it with find_document or list_project_documents, which read live.` } : {}),
       ...(indexNote ? { indexNote } : {}),
-      constructionCostOnRecord: { value: l.value, asOf: l.at, source: l.source ? costSourceLabel(l.source) : null, basis: l.basis === "log" ? "history" : l.basis === "fee-calculator" ? "Fee Calculator" : "nothing on record" },
+      constructionCostOnRecord: { value: l.value, asOf: l.at, source: l.source ? costSourceLabel(l.source) : null, basis: l.basis === "log" ? "history" : l.basis === "fee-calculator" ? "Fee Calculator" : l.basis === "fee-calculator-sf" ? "Fee Calculator (square footage x cost per SF)" : "nothing on record" },
       costHistory: costLogOf(p).slice(-8).map((e: any) => ({ date: String(e.at).slice(0, 10), constructionCost: e.value, source: costSourceLabel(e.source), deliverable: e.deliverable || undefined, document: e.document || undefined })),
       previousReviews: costEstimateReviewsOf(p).slice(-3).reverse().map(estimateReviewView),
       disciplines: ESTIMATE_DISCIPLINES.map((d) => ({ discipline: d.key, label: d.label, usualCsiDivisions: d.divisions })),

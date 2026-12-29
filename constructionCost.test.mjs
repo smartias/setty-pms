@@ -7,7 +7,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
-  COST_SOURCES, costLogOf, latestConstructionCost, isCostCheckMilestone, flagCostCheck,
+  COST_SOURCES, costLogOf, latestConstructionCost, feeCalculatorCost, costForRfiRate, isCostCheckMilestone, flagCostCheck,
   pendingCostChecks, skipCostCheck, planCostCheck, rfisPerMillion, costSourceLabel,
   looksLikeCostDocument, planCostDocFlags, openCostDocFlags, dismissCostDocFlag, costDocFlagsOf, COST_DOC_FLAG_MAX,
   groupCostDocFlags, fillCostDocFlagSizes, costDocFlagKey,
@@ -38,6 +38,29 @@ test("with no history the Fee Calculator's typed cost is the fallback", () => {
   const l = latestConstructionCost(project({ manualConstructionCost: 18000000 }));
   assert.equal(l.value, 18000000);
   assert.equal(l.basis, "fee-calculator");
+});
+
+test("square footage x a typed cost per SF counts; the built-in average does not", () => {
+  const p = project({ squareFootage: "3580", manualRSMeansCostPerSF: "1100", buildingCategory: "Laboratory" });
+  assert.deepEqual(feeCalculatorCost(p), { value: 3938000, basis: "fee-calculator-sf", squareFootage: 3580, costPerSF: 1100 });
+  assert.equal(latestConstructionCost(p).value, 3938000);
+  assert.equal(latestConstructionCost(p).basis, "fee-calculator-sf");
+  assert.equal(feeCalculatorCost({ ...p, manualConstructionCost: 5000000 }).value, 5000000, "a typed total wins, as in the calculator");
+  assert.equal(feeCalculatorCost({ ...p, manualRSMeansCostPerSF: 0 }), null, "no cost per SF typed");
+  assert.equal(feeCalculatorCost({ ...p, squareFootage: 0 }), null);
+  assert.equal(feeCalculatorCost(null), null);
+  assert.equal(costForRfiRate(p), null, "not a basis for the RFI rate");
+  assert.equal(costForRfiRate({ manualConstructionCost: 5000000 }), 5000000);
+  const kept = planCostCheck(p, { unchanged: true, source: "other" }, stamp());
+  assert.equal(kept.entry.value, 3938000, "the figure can be confirmed at a deliverable");
+  assert.equal(latestConstructionCost(kept.project).basis, "log");
+});
+
+test("the page lists the Fee Calculator's figure as the first line of the history", () => {
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const panel = html.slice(html.indexOf("function ConstructionCostPanel("), html.indexOf("function ConstructionCostsView("));
+  assert.match(panel, /const historyCount = log\.length \+ \(priced \? 1 : 0\)/);
+  assert.match(panel, /data-fee-calculator-cost/);
 });
 
 test("an entry is appended and the Fee Calculator's number is not touched", () => {

@@ -564,6 +564,13 @@ browser (PMS pages) or from the connector (app permissions).
   question returns only when the cost grows 10% past that. Lump-sum and
   not-to-exceed fees on awarded projects only. The user confirmed the
   10% on 2026-12-29: do not change it without asking.
+- The construction cost on the project card, the Construction Costs tab and its
+  history is `latestConstructionCost` (`constructionCost.js`): the history's
+  newest entry, else what a person entered in the Fee Calculator
+  (`feeCalculatorCost`: a typed total, or square footage x a TYPED cost per SF).
+  The built-in average per building category is never shown as a cost on record.
+  The calculator's figure is the history's "At proposal" line, read live and not
+  stored. The RFIs-per-$1M measure leaves the SF figure out (`costForRfiRate`).
 - "✨ Scope review: send to Claude" on the Add Services tab opens a Claude chat
   with `scopeReviewPrompt(project)`. Since 2026-12-29 the request covers
   more than added scope items (the user: "as much as possible including
