@@ -569,7 +569,14 @@ browser (PMS pages) or from the connector (app permissions).
   Claude" on a draft's card open the chat with `draftPrompt` (lead: saves
   with `fromPossible`; draft: saves with `pmsNumber`). The chat asks the
   person for the fee and never estimates one. The page shows what was saved
-  after a refresh. `CO-n` is the PMS's own count; the number on the
+  after a refresh.
+- Several possible add services become ONE (since 2026-12-29): a person ticks
+  two or more on the SAME project (`AddServiceLeadRows`, none ticked to
+  start; at most `COMBINE_LEADS_MAX`, 10) and presses "✨ Create one add
+  service in Claude" (`draftPrompt` with `leads`; the chat saves once with
+  `fromPossible` + `alsoFromPossible`) or "Start one add service"
+  (`startFromLeads`). Every ticked one is marked started and points at the
+  one draft, which carries `leadIds`. Nothing combines without the ticks. `CO-n` is the PMS's own count; the number on the
   agreement lives in the title ("ASR 3 - ...").
 - The connector's `get_project_billing` (`billingView.ts`) reports add services
   by the page's stages (`stageOf`; `billingView.test.mjs` compares the two): a
