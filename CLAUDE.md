@@ -491,6 +491,12 @@ browser (PMS pages) or from the connector (app permissions).
   no new redirect address is needed in Azure. With no token it makes the old
   plain-text `mailto` email and says why. The Tracker has no office-drive
   lookup, so its email always offers the SharePoint folder button.
+- The firm's design task lists (what each discipline does per phase, and a PM's
+  start-up tasks) are rows in `pms_design_tasks`, read by the connector's
+  `get_design_tasks` (`designTasks.ts`, `designTasks.test.mjs`; since
+  2026-12-29). Do not add a status or a tick box: the user expects nobody to
+  keep a checklist. A chat compares the tasks with what is on file and names
+  the few gaps, as "nothing found on file", never "not done".
 - `projectThread.openItemsLog` is the project's Open Items & Design
   Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
   WORKBOOK named like one, read with the same reader as `read_document`. On
