@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v382-fee-calculator-cost";
+    window.__appVersion = "2026-12-29-pms-v383-scope-fix-locked-cost";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -522,6 +522,7 @@ function feeAuditLabel(action) {
   if (action === "locked") return "🔒 Locked";
   if (action === "unlocked") return "🔓 Unlocked";
   if (action === "connector-set") return "✎ Set via Claude";
+  if (action === "construction-cost") return "✎ Construction cost at proposal";
   return String(action || "Edited");
 }
 function buildSchedule(startDate, phases) {
@@ -7980,6 +7981,20 @@ function FeeCalculator({ project, onChange }) {
     onChange({ ...project, [field]: val });
   }
 
+  // The construction cost at the time of the proposal, entered after the fee
+  // schedule was locked. It must not move the fee: a locked fee that was
+  // calculated from the cost (no manual fee) is pinned to its locked figure
+  // first, so the phases and totals stay exactly as locked.
+  function setLockedConstructionCost(raw) {
+    const v = Math.max(0, +raw || 0);
+    if (v === (+project.manualConstructionCost || 0)) return;
+    const entry = { id: uid(), action: "construction-cost", user: getCurrentUser(), date: new Date().toISOString(),
+      note: (v ? "Construction cost at proposal set to " + fmt(v) : "Construction cost at proposal cleared") + " while the fee schedule was locked. Fee unchanged." };
+    onChange({ ...project, manualConstructionCost: v,
+      manualSettyFee: project.manualSettyFee > 0 ? project.manualSettyFee : (project.lockedSettyFee || baseFee),
+      feeAuditLog: [...auditLog, entry] });
+  }
+
   function setDisciplineOverride(disc, rawVal) {
     // rawVal is already divided by 100 before calling this
     const val = +rawVal;
@@ -8148,6 +8163,14 @@ function FeeCalculator({ project, onChange }) {
                 <div style={{ fontWeight: 700, fontSize: highlight ? 18 : 13, color: highlight ? P.green : P.text, fontFamily: mono !== false ? "JetBrains Mono" : "inherit" }}>{val}</div>
               </div>
             ))}
+          </div>
+
+          {/* Construction cost at proposal: the one figure that can be filled in while locked */}
+          <div data-locked-construction-cost style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 24, fontSize: 12 }}>
+            <label htmlFor="lockedConstructionCost" style={{ color: P.textDim }}>Construction cost at proposal</label>
+            <CommitInput value={project.manualConstructionCost || ""} onCommit={setLockedConstructionCost}
+              inputProps={{ id: "lockedConstructionCost", type: "number", min: 0, placeholder: "Not entered", style: { width: 160 } }} />
+            <span style={{ color: P.textDim }}>The cost the fee was based on. Entering it here does not change the locked fee. Later estimates go in the construction cost history on the Schedule tab.</span>
           </div>
 
           {/* Discipline fees */}
@@ -35473,7 +35496,9 @@ function ScopeView({ project, onChange, clients = [], staff = [], openDraftSigna
   const rates = projectRates(project, true);
   // A task order's rates come from its term contract: shown here, edited there.
   const contractRates = window.TermContractRates.forProject(project, window.__pmsTermContracts, localDateStr(new Date()));
-  const ratesLocked = scopeLocked || !!contractRates;
+  // project.scopeLocked, not the scopeLocked const: that one is declared
+  // further down this component, and reading it here blanked the Scope tab.
+  const ratesLocked = !!project.scopeLocked || !!contractRates;
   function updateRate(idx, field, val) {
     if (ratesLocked) return;
     const next = rates.map((r, i) => i === idx ? { ...r, [field]: field === "rate" ? Number(val) || 0 : val } : r);
