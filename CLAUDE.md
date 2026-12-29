@@ -654,6 +654,19 @@ browser (PMS pages) or from the connector (app permissions).
   The Add Services page shows the same link and warning under the number
   (`ownRecord` in `PendingCOsView`).
 
+## Fee lock and billing milestones
+
+- An invoice points at its billing milestone by id (`invoice.milestoneId`), and
+  "invoiced so far" on a phase is the sum of the invoices with that id. Locking
+  the fee schedule (`doLock`) goes through `feeLockMilestones`
+  (`feeLockKeepsMilestones.test.mjs`), which KEEPS a phase's existing milestone
+  (id, percent, notes, dates, pin) and only updates its name and fee. Until
+  2026-12-29 every lock made new milestones at 0%, so an unlock and re-lock cut
+  the invoices loose and the phases were billed again (67 invoices dated
+  2026-07-16; 39 repeats removed and 56 invoices re-tied by SQL that day).
+  Never replace a billable milestone that has an invoice or progress; change
+  it in place.
+
 ## Term contracts (the list, and pursuits that are for one)
 
 - A term contract (IDIQ, on-call, master agreement) is one entry in

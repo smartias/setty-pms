@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v372-contract-review-popup";
+    window.__appVersion = "2026-12-29-pms-v373-contract-review-popup";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -555,6 +555,59 @@ function projectWithRebuiltSchedule(project, newStartDate) {
   });
   return { ...project, startDate: newStartDate, phases: newPhases, milestones: newMilestones };
 }
+
+// ── FEE LOCK KEEPS MILESTONES: pure helper ──
+// Locking the fee schedule used to throw away every billable milestone and
+// make new ones: new ids, 0% complete, no notes. Invoices point at a milestone
+// by id, so after an unlock and re-lock every invoiced phase read as never
+// invoiced and was billed again (67 invoices dated 2026-07-16, found
+// 2026-12-29). A re-lock changes fees, not history:
+//   - a phase's existing milestone is kept (id, percent, notes, dates, pin)
+//     and takes the phase's name and fee; the phase takes the milestone's dates;
+//   - a phase split over several milestones keeps them all untouched;
+//   - a phase with no milestone gets a new one, as on a first lock;
+//   - a milestone whose phase left the schedule is kept when it has an invoice
+//     or any progress, and dropped only when it has neither;
+//   - add-service (coId), cancelled and non-billable milestones are not touched.
+// Returns { phases, milestones }. feeLockKeepsMilestones.test.mjs.
+function feeLockMilestones(project, scheduled, makeId) {
+  const all = (project && project.milestones) || [];
+  const invoiced = new Set(((project && project.invoices) || []).map(i => i && i.milestoneId).filter(Boolean));
+  const isPhaseMs = m => m && m.type === "billable" && !m.coId && !m.cancelled;
+  const live = (scheduled || []).filter(p => p.billable && p.fee > 0);
+  const liveCodes = new Set(live.map(p => p.code));
+  const byCode = {};
+  all.filter(isPhaseMs).forEach(m => { (byCode[m.phase] = byCode[m.phase] || []).push(m); });
+  const replaced = {};   // milestone id -> its updated copy
+  const added = [];
+  const phaseDates = {};
+  live.forEach(p => {
+    const mine = byCode[p.code] || [];
+    if (mine.length === 1) {
+      const m = mine[0];
+      const kept = { ...m, name: p.name, fee: p.fee,
+        startDate: m.startDate || p.startDate, dueDate: m.dueDate || p.endDate };
+      replaced[m.id] = kept;
+      phaseDates[p.code] = { startDate: kept.startDate, endDate: kept.dueDate, pinned: !!m.dueDateManual };
+    } else if (mine.length === 0) {
+      added.push({ id: makeId(), type: "billable", phase: p.code, name: p.name, fee: p.fee,
+        startDate: p.startDate, dueDate: p.endDate, pctComplete: 0, notes: "" });
+    }
+  });
+  const milestones = all.filter(m => {
+    if (!isPhaseMs(m) || liveCodes.has(m.phase)) return true;
+    return invoiced.has(m.id) || Number(m.pctComplete) > 0;
+  }).map(m => replaced[m.id] || m).concat(added);
+  const phases = (scheduled || []).map(p => {
+    const d = phaseDates[p.code];
+    if (!d) return p;
+    const next = { ...p, startDate: d.startDate, endDate: d.endDate };
+    if (d.pinned) next.endDateManual = true;
+    return next;
+  });
+  return { phases, milestones };
+}
+// ── end FEE LOCK KEEPS MILESTONES helper ──
 
 // ─── PHASE END ↔ MILESTONE DUE LOCKSTEP (2026-07-23, Sara) ───────────────────
 // A billable milestone's due date and its phase's end date are the SAME date:
@@ -7991,13 +8044,11 @@ function FeeCalculator({ project, onChange }) {
     };
     const finalized = buildPhaseFees(baseFee, phases);
     const scheduled = buildSchedule(project.startDate, finalized);
-    const existingNonBillable = (project.milestones || []).filter(m => m.type !== "billable");
-    const newBillable = scheduled.filter(p => p.billable && p.fee > 0).map(p => ({
-      id: uid(), type: "billable", phase: p.code, name: p.name, fee: p.fee,
-      startDate: p.startDate, dueDate: p.endDate, pctComplete: 0, notes: "",
-    }));
-    onChange({ ...project, phases: scheduled, feeScheduleFinalized: true,
-      milestones: [...existingNonBillable, ...newBillable],
+    // Keep the milestones a phase already has (feeLockMilestones): making new
+    // ones cut every invoice loose from its phase.
+    const locked = feeLockMilestones(project, scheduled, uid);
+    onChange({ ...project, phases: locked.phases, feeScheduleFinalized: true,
+      milestones: locked.milestones,
       lockedSettyFee: baseFee,
       feeAuditLog: [...auditLog, entry] });
     setShowLockModal(false);
