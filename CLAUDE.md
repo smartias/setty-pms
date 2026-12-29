@@ -564,6 +564,10 @@ browser (PMS pages) or from the connector (app permissions).
   lists what is on record. `get_add_service_template` tells the chat to call
   it (`afterDrafting`). `CO-n` is the PMS's own count; the number on the
   agreement lives in the title ("ASR 3 - ...").
+- The connector's `get_project_billing` (`billingView.ts`) reports add services
+  by the page's stages (`stageOf`; `billingView.test.mjs` compares the two): a
+  declined one is `declined`, in neither fee total and not in `openOnly`, and
+  the open possible ones are listed under `additionalServices.possible`.
 - Two more places raise a possible add service, both through
   `flag_possible_add_service` and both only a line under Possible (since
   2026-12-29): `file_meeting_minutes` answers with `possibleAddService`
