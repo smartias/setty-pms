@@ -105,7 +105,7 @@ The firm directory covers about 2,600 outside contacts and the staff roster.
 - `Who do we know for cost estimating on SCA work? WBE preferred.`  
   Searches by what a firm does and what it is certified as, and says whether we have worked with them.
 - `What work is running under the Perkins Eastman master agreement?`  
-  Term contracts and the task orders under each.
+  Term contracts, their points of contact and the task orders under each.
 
 ### Firm knowledge and standards
 
