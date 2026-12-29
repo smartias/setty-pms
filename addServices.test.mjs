@@ -441,6 +441,32 @@ test("every contract total on the page asks coCountsInContract", () => {
   // No total left on the old rule (the Add Services tab's own count of linked lines is the one other use).
   assert.equal(/changeOrders( \|\| \[\])?\)?\.filter\((c => c\.approved|function\(c\)\{ return c\.approved; \})\)/.test(html), false);
   assert.match(html, /AS\.countsInContract \? AS\.countsInContract\(c\)/);
+});
+
+// The SETTYfy feed is deployed from its own folder, so it repeats the rule.
+// This runs the feed's copy against countsInContract on every kind of line.
+test("the SETTYfy feed counts the same add services as countsInContract", () => {
   const feed = readFileSync(new URL("./supabase/functions/pms-billing-feed/index.ts", import.meta.url), "utf8");
-  assert.match(feed, /linkedProjectId/);
+  const m = /\/\/ contract-rule:start\n([\s\S]*?)\/\/ contract-rule:end/.exec(feed);
+  assert.ok(m, "the feed keeps its rule between the contract-rule marks");
+  const js = m[1].replace(/: any\b/g, "").replace(/\): boolean/g, ")");
+  const feedRule = new Function(js + "\nreturn countsInContract;")();
+  // The contract value is summed through that rule and nothing else.
+  assert.match(feed, /const coTotal = [^\n]*\n\s*\.filter\(countsInContract\)\n\s*\.reduce\(/);
+
+  const lines = [null, undefined, 0, "", "x", {}];
+  for (const approved of [undefined, null, false, true, "true", 1])
+    for (const linkedProjectId of [undefined, null, "", "  ", "r1", " r1 ", 7])
+      for (const extra of [{}, { sentToClient: true, dateSent: "2026-12-01" }, { declined: { at: "2026-12-02", by: "x", reason: "" } },
+        { status: "Void" }, { cancelled: true }])
+        lines.push({ id: "c", fee: 1000, approved, linkedProjectId, ...extra });
+  for (const co of lines) {
+    assert.equal(feedRule(co), A.countsInContract(co), "feed and countsInContract disagree on " + JSON.stringify(co));
+  }
+  // What the feed used to send: a draft, a sent one and a declined one counted.
+  assert.equal(feedRule({ fee: 1000 }), false, "draft");
+  assert.equal(feedRule({ fee: 1000, sentToClient: true }), false, "sent, not approved");
+  assert.equal(feedRule({ fee: 1000, sentToClient: true, declined: { at: "2026-12-02" } }), false, "declined");
+  assert.equal(feedRule({ fee: 1000, approved: true }), true, "approved");
+  assert.equal(feedRule({ fee: 1000, approved: true, linkedProjectId: "r1" }), false, "approved, own record");
 });

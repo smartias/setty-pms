@@ -618,7 +618,10 @@ browser (PMS pages) or from the connector (app permissions).
   contract total asks that one rule: `coCountsInContract` in `SettyPMS.html`
   (the test counts the call sites), `approvedFee` in the connector's billing
   view (linked ones are summed apart as `approvedOnOwnRecordFee`) and the
-  SETTYfy feed. A new total must use it too. The rule never reads the other
+  SETTYfy feed (`contractValuePMS`; the feed is deployed on its own, so it
+  repeats the rule between two `contract-rule` marks and `addServices.test.mjs`
+  runs that copy against `countsInContract`). Until 2026-12-29 the feed also
+  counted drafts, sent and declined ones. A new total must use it too. The rule never reads the other
   record, so a linked line whose record carries NO fee is counted nowhere:
   the card and the page say so (`linkedFeeNote`, kind `nowhere`).
   The Add Services page shows the same link and warning under the number
