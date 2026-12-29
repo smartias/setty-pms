@@ -14600,7 +14600,7 @@ mcp.tool("file_meeting_minutes", {
       ...(why ? { heldForReview: why, reviewWhere: "Intelligence console, Meeting Items tab." } : {}),
       ...(unownedActions ? { unowned: `${unownedActions} action item(s) have no owner, so nothing tracks them. Ask the user who owns each.` } : {}),
       // A site visit's items are the contractor's; add services are a design matter.
-      ...(meetingType !== "site" ? { possibleAddService: MINUTES_ADD_SERVICE_ASK } : {}),
+      ...(a.meetingType !== "site" ? { possibleAddService: MINUTES_ADD_SERVICE_ASK } : {}),
       note: "The full minutes are a project note (search_notes / read_note). Nothing was emailed: sending the minutes to attendees is the user's step. " +
         "Open PMS tabs on this project should be refreshed before the next save there.",
     });

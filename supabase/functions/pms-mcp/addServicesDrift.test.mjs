@@ -48,7 +48,7 @@ test("filing minutes and saving comment responses ask the chat to flag possible 
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   const tool = (name, next) => { const at = src.indexOf('mcp.tool("' + name + '"'); assert.ok(at > 0, name); return src.slice(at, src.indexOf('mcp.tool("', at + 20)); };
   const minutes = tool("file_meeting_minutes");
-  assert.ok(minutes.includes('meetingType !== "site" ? { possibleAddService: MINUTES_ADD_SERVICE_ASK }'), "not after a site visit");
+  assert.ok(minutes.includes('(a.meetingType !== "site" ? { possibleAddService: MINUTES_ADD_SERVICE_ASK }'), "not after a site visit");
   assert.ok(tool("save_comment_responses").includes("possibleAddService: COMMENTS_ADD_SERVICE_ASK"));
   // The RFI / submittal review must not carry it.
   assert.ok(!tool("save_ca_review").includes("possibleAddService"));
