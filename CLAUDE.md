@@ -610,6 +610,8 @@ browser (PMS pages) or from the connector (app permissions).
   own Add Services tab says which line it is (`parentAddServices`). It is a
   pointer only: no fee moves and no total changes. The card warns when both
   carry a fee (`feeOnBoth`); a person decides which one keeps it.
+  The Add Services page shows the same link and warning under the number
+  (`ownRecord` in `PendingCOsView`).
 
 ## Term contracts (the list, and pursuits that are for one)
 

@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v361-add-service-own-record";
+    window.__appVersion = "2026-12-29-pms-v362-add-services-page-own-record";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -23149,6 +23149,23 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
       </button>
     </td>
   );
+  // An add service that is also its own project record (co.linkedProjectId).
+  // Looked up in ALL projects, not the PM-filtered ones: the record can
+  // belong to another PM.
+  const ownRecord = co => {
+    const rec = AS.linkedRecord ? AS.linkedRecord(co, projects) : null;
+    if (!rec) return null;
+    const both = AS.feeOnBoth(co, rec);
+    return (
+      <div data-own-record-row style={{ marginTop: 2, fontFamily: "inherit", fontSize: 11.5, whiteSpace: "nowrap" }}>
+        {rec.found
+          ? <button type="button" onClick={() => onNavigateToProject(rec.id)} title={"This add service has its own project record: " + (rec.name || rec.number) + ". Open it."}
+              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: P.accentLight, fontSize: 11.5 }}>↗ {rec.number || rec.name || "Own record"}{rec.archived ? " (archived)" : ""}</button>
+          : <span style={{ color: P.yellow }} title="The record this add service was linked to no longer exists">↗ record not found</span>}
+        {both && <span title="This fee is here and the linked record carries a fee of its own. Keep it on one of them, or it is counted twice." style={{ color: P.yellow, marginLeft: 5 }}>⚠ fee on both</span>}
+      </div>
+    );
+  };
   const hiddenTh = <th scope="col"><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Actions</span></th>;
   const heading = (label, bg, color, count) => (
     <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10, display: "flex", alignItems: "center", gap: 10 }}>
@@ -23232,7 +23249,7 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
               {board.sent.map(({ co, proj, fee, daysSent, overdue, followUpDue }) => (
                 <tr key={co.id} style={{ background: overdue ? "var(--c-1a0a00)" : "transparent" }}>
                   {projCell(proj)}
-                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}</td>
+                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}{ownRecord(co)}</td>
                   <td style={{ fontWeight: 500 }}>{co.name || "—"}</td>
                   <td style={{ fontFamily: "JetBrains Mono", color: P.green }}>{fmt(fee)}</td>
                   <td style={{ color: P.textMuted, whiteSpace: "nowrap" }}>{co.dateSent || "—"}</td>
@@ -23285,7 +23302,7 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
                 return (
                   <tr key={co.id}>
                     {projCell(proj)}
-                    <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}</td>
+                    <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}{ownRecord(co)}</td>
                     <td style={{ fontWeight: 500 }}>{co.name || "—"}</td>
                     <td style={{ fontFamily: "JetBrains Mono", color: P.green }}>{fmt(fee)}</td>
                     <td style={{ color: P.textMuted, whiteSpace: "nowrap" }}>{co.date || "—"}</td>
@@ -23321,7 +23338,7 @@ function PendingCOsView({ projects, onNavigateToProject, onUpdateProject }) {
               {board.declined.map(({ co, proj, fee }) => (
                 <tr key={co.id}>
                   {projCell(proj)}
-                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}</td>
+                  <td style={{ fontFamily: "JetBrains Mono", fontSize: 12 }}>{co.number}{co.subNumber ? " · " + co.subNumber : ""}{ownRecord(co)}</td>
                   <td>{co.name || "—"}</td>
                   <td style={{ fontFamily: "JetBrains Mono", color: P.textDim }}>{fmt(fee)}</td>
                   <td style={{ color: P.textMuted, fontSize: 12, whiteSpace: "nowrap" }}>{asDay(co.declined.at)}{co.declined.by ? " · " + asWho(co.declined.by) : ""}</td>
