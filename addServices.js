@@ -19,7 +19,7 @@
 // SettyPMS.html loads this file (window.AddServices). Pure: no DOM, no fetch.
 // Bump ADD_SERVICES_VERSION and the ?v= in SettyPMS.html together.
 
-export const ADD_SERVICES_VERSION = "2026-12-28e";
+export const ADD_SERVICES_VERSION = "2026-12-29a";
 
 // Where a lead came from. The key is stored; the label is what people see.
 // "manual" and "email" are written by a person (the pages, the Outlook pane);
@@ -275,6 +275,67 @@ export function startFromLead(project, leadId, ctx) {
       changeOrders: [...cos, co],
       addServiceLeads: leadsOf(project).map((l) =>
         l.id === leadId ? { ...l, status: "started", coId: co.id, closed: { at: ctx.at || "", by: ctx.by || "", reason: "" } } : l),
+    },
+  };
+}
+
+// ── A draft logged by the Claude chat that wrote the add service ────────────
+// The connector's log_add_service_draft: when a chat drafts an add service
+// agreement it records it here as a DRAFT, so the Add Services page hears
+// about it. Never sent, never approved: a person does both in the PMS.
+//   input { name, scope, fee | feeLines: [{ name, fee, dueDate }], subNumber,
+//           notes, fromPossible }
+//     scope         plain text; the scope box holds HTML, so it is escaped
+//     fromPossible  the title of an open possible add service this draft is
+//                   for; that lead is then marked started
+//   ctx   { id, newId(), today, at, by }
+// The same name is not logged twice (a declined one may be drafted again).
+// Returns { project, co } or { error, existing }.
+export const DRAFT_FEE_LINES_MAX = 12;
+export function addDraftFromChat(project, input, ctx) {
+  const inp = input || {};
+  const name = str(inp.name, LEAD_TITLE_MAX);
+  if (!name) return { error: "Give the add service a name, as it is titled in the agreement." };
+  if (!ctx || !ctx.id || typeof ctx.newId !== "function") return { error: "No id for the new add service." };
+  const cos = list(project && project.changeOrders);
+  const same = cos.find((c) => c && titleKey(c.name) === titleKey(name) && stageOf(c) !== "declined");
+  if (same) return { existing: same, error: "This add service is already on the project as " + same.number + " (" + stageOf(same) + "). Tell the user; edit it in the PMS if the draft changed." };
+  const rawLines = list(inp.feeLines);
+  if (rawLines.length > DRAFT_FEE_LINES_MAX) return { error: "At most " + DRAFT_FEE_LINES_MAX + " fee lines. Combine the smaller ones." };
+  for (const l of rawLines) if (!l || !feeOf(l.fee)) return { error: "Each fee line needs a fee above zero." };
+  const day = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) ? d : "");
+  const milestones = rawLines.length
+    ? rawLines.map((l) => ({ id: ctx.newId(), name: str(l.name, 200), fee: feeOf(l.fee), dueDate: day(l.dueDate) }))
+    : [{ id: ctx.newId(), name: "", fee: feeOf(inp.fee), dueDate: "" }];
+  const fee = milestones.reduce((a, m) => a + m.fee, 0);
+  if (!fee) return { error: "Give the fee, or the fee lines. An add service with no fee is logged in the PMS by a person." };
+  const lead = inp.fromPossible ? openLeads(project).find((l) => titleKey(l.title) === titleKey(inp.fromPossible)) || null : null;
+  const scope = str(inp.scope, 6000);
+  const co = {
+    id: ctx.id,
+    number: nextNumber(cos),
+    name,
+    scope: scope ? "<p>" + esc(scope).replace(/\n+/g, "</p><p>") + "</p>" : "",
+    fee,
+    milestones,
+    sentToClient: false,
+    approved: false,
+    date: ctx.today || "",
+    notes: ("Draft logged from a Claude chat" + (ctx.by ? " by " + ctx.by : "") + (ctx.today ? " on " + ctx.today : "") + ". Not sent: mark it sent here when it goes to the client. " + str(inp.notes, 1500)).trim(),
+    links: [],
+    ...(/^\.\d{2}$/.test(String(inp.subNumber || "")) ? { subNumber: inp.subNumber } : {}),
+    ...(lead ? { leadId: lead.id } : {}),
+    loggedBy: { at: ctx.at || "", by: ctx.by || "", via: "connector" },
+  };
+  return {
+    co,
+    project: {
+      ...project,
+      changeOrders: [...cos, co],
+      ...(lead ? {
+        addServiceLeads: leadsOf(project).map((l) =>
+          l.id === lead.id ? { ...l, status: "started", coId: co.id, closed: { at: ctx.at || "", by: ctx.by || "", reason: "" } } : l),
+      } : {}),
     },
   };
 }

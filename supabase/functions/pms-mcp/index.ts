@@ -137,6 +137,7 @@ import {
 import {
   addReviewLead, leadsOf, stageOf as addServiceStageOf, costGrowth, costGrowthText,
   REVIEW_LEAD_SOURCES, LEAD_TITLE_MAX, LEAD_NOTE_MAX,
+  addDraftFromChat, coFee as addServiceFee, nextNumber as nextAddServiceNumber, DRAFT_FEE_LINES_MAX,
 } from "./addServices.js";
 // The QA checklist review routine (start_checklist_routine / propose_checklist_items). Pure; see its tests.
 import { planProposals, PROPOSAL_PHASES, PROPOSAL_AUTOMATION, MIN_PROJECTS, MIN_RFIS, MIN_LESSONS, MIN_LESSON_PROJECTS, MIN_FIRM_WIDE, MIN_PREFERENCES, MIN_AGENCIES, PROPOSALS_MAX } from "./qaRoutine.js";
@@ -16062,6 +16063,105 @@ mcp.tool("flag_possible_add_service", {
   },
 });
 
+// ─── ADD SERVICE DRAFTS: log_add_service_draft ───────────────────────────────
+// The chat that drafts an add service agreement records it on the project as
+// a DRAFT (project.changeOrders), so the PMS Add Services page and the PM's
+// follow-up reminders know it exists. It never marks one sent or approved and
+// so never moves a contract total or creates a billing milestone: a person
+// does both in the PMS. Fenced like set_project_fee (fees + edit).
+const ADD_SERVICE_LOG_STEP =
+  "When the user accepts the drafted agreement, call log_add_service_draft with its title, scope summary and fee " +
+  "(or fee lines) so it appears as a Draft on the PMS Add Services page. Call it first with only the project " +
+  "number to read the add services already on record: use their titles to work out the next add-service number " +
+  "(the PMS's own CO-n is an internal count, not the number on the agreement), and check the project's emails " +
+  "too, because add services sent before 2026-12 may not all be logged.";
+mcp.tool("log_add_service_draft", {
+  description:
+    "Record an add service you DRAFTED in this chat on its project as a Draft, or read the add services on record. " +
+    "An add service is additional DESIGN fee Setty asks its client for (get_add_service_template drafts the " +
+    "agreement). Call with only projectNumber to READ what is on record: number, title, stage, dates and fees, " +
+    "and the open possible add services. Read it before drafting, to number the new one and to avoid a duplicate. " +
+    "To LOG: after the user has accepted the draft, pass the title exactly as on the agreement (e.g. 'ASR 3 - " +
+    "Generator relocation'), a short plain-text scope summary, and the fee as one figure or as fee lines that add " +
+    "up to the agreement's total. Use only figures from the agreement you drafted; never estimate one here. If " +
+    "the draft answers a possible add service already on the list, give its title in fromPossible. This logs a " +
+    "DRAFT only: it is never marked sent or approved, changes no contract total and creates no billing " +
+    "milestone. Tell the user to mark it sent in the PMS when it goes out. Not for a contractor's change order " +
+    "(list_construction_changes) and not for an add service somebody else already sent or signed: tell the user " +
+    "to log those in the PMS. Needs a signed-in caller with the fees and edit-project permissions.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name: the PARENT project the add service is under."),
+    name: z.string().max(LEAD_TITLE_MAX).optional().describe("Title as on the agreement, with its add-service number, e.g. 'ASR 3 - Generator relocation'. Omit to read."),
+    scope: z.string().max(6000).optional().describe("Plain-text summary of the added scope, a few sentences or short lines. Not the whole agreement."),
+    fee: z.number().positive().optional().describe("Total fee in dollars when it is one lump sum. Use feeLines instead when the agreement breaks the fee down."),
+    feeLines: z.array(z.object({
+      name: z.string().max(200).describe("What the line is for, e.g. 'Design' or 'Construction administration'."),
+      fee: z.number().positive().describe("Dollars."),
+      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD, only if the agreement gives a date."),
+    })).max(DRAFT_FEE_LINES_MAX).optional().describe("The fee broken down as in the agreement. The lines must add up to its total."),
+    subNumber: z.string().regex(/^\.\d{2}$/).optional().describe("Billing suffix when the user gives one, e.g. '.03'. Omit otherwise."),
+    notes: z.string().max(1500).optional().describe("Who asked for it, the file name of the drafted agreement, anything the PM needs."),
+    fromPossible: z.string().max(LEAD_TITLE_MAX).optional().describe("Title of the open possible add service this draft is for, exactly as listed. It is then marked started."),
+  }),
+  handler: async ({ projectNumber, name, scope, fee, feeLines, subNumber, notes, fromPossible }) => {
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Add services need a signed-in Setty user behind them.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
+    }
+    const pid = await resolveProjectId(projectNumber);
+    const p = pid ? await getProjectById(pid) : null;
+    if (!pid || !p) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const pn = p.projectNumber || null;
+    const project = pn || p.name || projectNumber;
+    const caps = await resolveCaps();
+    if (!capFor(caps, "fees.view", pn)) {
+      return asText({ error: "Your PMS role cannot see fees on this project, and an add service is fee data.", nextStep: "A PMS admin can grant the fees permission." });
+    }
+    const view = (proj: any) => {
+      const cos = (Array.isArray(proj.changeOrders) ? proj.changeOrders : []).filter((co: any) => co && co.id);
+      return {
+        addServices: cos.map((co: any) => ({
+          pmsNumber: co.number, title: co.name || undefined, stage: addServiceStageOf(co), fee: addServiceFee(co),
+          billedAs: co.subNumber || undefined, dated: co.date || undefined, sent: co.dateSent || undefined,
+        })),
+        possible: leadsOf(proj).filter((l: any) => (l.status || "open") === "open").map((l: any) => ({ title: l.title, note: l.note || undefined })),
+        nextPmsNumber: nextAddServiceNumber(cos),
+      };
+    };
+    if (!name) {
+      return asText({
+        project, ...view(p),
+        note: "pmsNumber is the PMS's internal count. The number on the agreement comes from the titles (ASR 2, Add Service 3 ...). Add services sent before 2026-12 may not all be logged: check the project's emails before numbering a new one.",
+      });
+    }
+    if (!capFor(caps, "projects.edit", pn)) {
+      return asText({ error: "Your PMS role cannot edit this project. Nothing was logged.", nextStep: "Tell the user to add it on the project's Add Services tab." });
+    }
+    let out: any = null;
+    try {
+      await updateProjectRecord(pid, (proj) => {
+        const now = new Date();
+        out = addDraftFromChat(proj, { name, scope, fee, feeLines, subNumber, notes, fromPossible }, {
+          id: crypto.randomUUID().slice(0, 8), newId: () => crypto.randomUUID().slice(0, 8),
+          today: now.toISOString().slice(0, 10), at: now.toISOString(), by: c.name || c.email!,
+        });
+        // Returning the same reference tells updateProjectRecord to write nothing.
+        return out.error ? proj : out.project;
+      });
+    } catch (e) {
+      return asText({ error: `Could not log the add service: ${String((e as any)?.message ?? e)}`, nextStep: "Nothing was written. Call the tool again with the same content." });
+    }
+    if (!out) return asText({ error: "Could not log the add service: the project record could not be read." });
+    if (out.error) return asText({ project, logged: false, error: out.error });
+    return asText({
+      project, logged: true, pmsNumber: out.co.number, title: out.co.name, fee: addServiceFee(out.co), stage: "draft", loggedBy: c.email,
+      ...(fromPossible && !out.co.leadId ? { warning: `No open possible add service is titled "${fromPossible}", so none was marked started.` } : {}),
+      ...view(out.project),
+      note: "Logged as a DRAFT on the project's Add Services tab and the Add Services page. It is not sent and not approved, and no contract total changed. Tell the user: when the agreement goes to the client, mark it sent in the PMS; the PM is reminded if a draft sits unsent for 5 days. Anyone with this project open in the PMS should refresh the tab before editing.",
+    });
+  },
+});
+
 // ─── COST ESTIMATE REVIEW: get_cost_estimate_packet / save_cost_estimate_review (1.31.0) ─
 // The read and write sides of the cost-estimate-review skill and of the
 // Construction Costs tab's "Send to Claude for review" on a cost document, built like
@@ -18572,14 +18672,16 @@ mcp.tool("get_add_service_template", {
     "instructions (which sections are fixed contract boilerplate vs project-specific), and — " +
     "when projectNumber is given — that project's live PMS context (name, number, owner agency, " +
     "contacts) to pre-fill from. Ask the user for scope, fees, exclusions, and the original " +
-    "contract date if not provided; check the project's emails/documents for prior add services " +
-    "to determine the next add-service number.",
+    "contract date if not provided. Read the add services already on record with " +
+    "log_add_service_draft (project number only) and check the project's emails/documents for " +
+    "prior add services to determine the next add-service number. When the user accepts the " +
+    "draft, log it with log_add_service_draft so it shows as a Draft in the PMS.",
   inputSchema: z.object({
     projectNumber: z.string().optional().describe("Project number, id, or name — pulls live project context to pre-fill the header"),
   }),
   handler: async ({ projectNumber }) => {
     const projectContext = await projectHeaderContext(projectNumber);
-    return asText({ template: ADD_SERVICE_TEMPLATE, instructions: ADD_SERVICE_INSTRUCTIONS, projectContext });
+    return asText({ template: ADD_SERVICE_TEMPLATE, instructions: ADD_SERVICE_INSTRUCTIONS, projectContext, afterDrafting: ADD_SERVICE_LOG_STEP });
   },
 });
 
