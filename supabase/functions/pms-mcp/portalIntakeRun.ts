@@ -135,7 +135,7 @@ export function portalRecordFor(kind: Kind, read: FormRead, file: PortalFile, fo
     ...base, specSection: f.SpecSection || "",
     description: [f.Subject, f.Manufacturer].filter(Boolean).join(" — ").slice(0, 400),
     discipline: inferDiscipline({ specSection: f.SpecSection, title: f.Subject }, "submittal"),
-    dueDate: f.DateNeeded || addWorkdays(received, +proj?.submittalDueDays || 10),
+    dueDate: f.DateNeeded || addWorkdays(received, rev > 0 ? (+proj?.resubmittalDueDays || 5) : (+proj?.submittalDueDays || 10)),
     dateReturned: "", comments: "", status: "Received", stamp: "—", resubNumber: Number.isFinite(rev) ? rev : 0,
     notes: noteBits.join(" · "), registerItemId: "",
   };

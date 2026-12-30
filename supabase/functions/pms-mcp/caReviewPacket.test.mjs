@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   buildCaReviewPacket, pickFilesToRead, fileRank, clipToBudget, specSectionsIn, matchSpecs,
-  caFamilyRoot, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
+  caFamilyRoot, caSpecSeqKeys, relatedItems, resolveSheets, PACKET_LIMITS, matchDefaultResponses, pickSpecFile, specFileLeads, specFileMatch, defaultFileSections, defaultFileWords, defaultFileDivision, isSubmittalStandardsFolder,
   listPacketFiles, PacketListingDenied, isPacketDocument, issuedReturnName, pickIssuedReturns,
   threadQuery, pickThreadEmails, pickThreadItems, sheetLevelKey, sheetAreaKey, sheetAreaKeys, crossDisciplineSheets,
   isOpenItemsLogName, openItemsLogStamp, pickOpenItemsLog,
@@ -67,6 +67,18 @@ test("related: earlier rounds first, then the same spec section, then a shared s
   const rel = relatedItems(project, item, "submittal", ["P201"]);
   assert.deepEqual(rel.map((r) => r.number), ["23 22 16-1.0", "23 22 16.A-1.0", "RFI-9"]);
   assert.equal(rel[0].stamp, "Revise and Resubmit"); assert.equal(rel[0].answer, "Wrong valve"); assert.equal(rel[2].answer, "Route above");
+});
+
+test("related: a portal-numbered resubmittal finds its first round on a related project", () => {
+  const item = { id: "a", number: "SUB-203", specSection: "230900 - Instrumentation & Controls", description: "230900-001-000 – Temperature Control System", resubNumber: 1 };
+  const sibling = { projectNumber: "SAPX1.00", rfis: [], submittals: [
+    { id: "b", number: "230900-001-0", specSection: "230900", status: "Returned" },
+    { id: "c", number: "230900-002-0", specSection: "230900" },
+    { id: "d", number: "220500-001-0", specSection: "220500" }] };
+  const rel = relatedItems({ submittals: [item] }, item, "submittal", [], PACKET_LIMITS, [sibling]);
+  assert.deepEqual(rel.map((r) => [r.project, r.number]), [["SAPX1.00", "230900-001-0"]]);
+  assert.deepEqual(caSpecSeqKeys({ number: "23 09 00-001" }), ["230900|1"]);
+  assert.deepEqual(caSpecSeqKeys({ number: "SUB-203", description: "due 2026-12-28" }), []);
 });
 
 test("sheets: confirmed and named sheets are matched to the current set, unknown tokens dropped", () => {

@@ -549,16 +549,42 @@ export function caFamilyRoot(number: unknown): string {
   return (m ? m[1] : n).replace(/\s+/g, " ");
 }
 
-export function relatedItems(project: any, item: any, type: CaKind, sheetKeys: string[] = [], limits = PACKET_LIMITS): any[] {
+// A portal numbers a row its own way ("SUB-203") and keeps the spec-based
+// number in the subject ("230900-001-000 – Temperature Control System"). The
+// key is spec section + sequence, without the revision, read from either.
+export function caSpecSeqKeys(x: any): string[] {
+  const keys = new Set<string>();
+  for (const text of [x?.number, x?.title, x?.description]) {
+    const re = /(?<![\d.\-])(\d{2} ?\d{2} ?\d{2}(?:\.\d+)?) ?- ?0*(\d{1,3})(?!\d)/g;
+    for (const m of String(text || "").matchAll(re)) keys.add(m[1].replace(/ /g, "") + "|" + m[2]);
+  }
+  return [...keys];
+}
+
+export const RESUBMITTAL_NOTE =
+  "This is a resubmittal: what is being checked is whether the earlier comments were answered. Get EVERY comment from the " +
+  "earlier round (read_rfi_submittal with that row's project and number, and the return PDF in its folder or on the drive), " +
+  "then list each one in internalNotes as addressed, partly addressed or not addressed, with where you looked. " +
+  "Carry the ones still open into the suggested response. If most of them are not addressed, suggest Rejected rather than Revise and Resubmit, and say which. New material beyond the earlier comments is listed separately: " +
+  "it takes its own review time. If the earlier comments cannot be found, say that in the coverage note; never imply they were checked.";
+
+// `siblings` are the other records of the same job (Related Projects). Only an
+// earlier or later round of THIS submittal is taken from them.
+export function relatedItems(project: any, item: any, type: CaKind, sheetKeys: string[] = [], limits = PACKET_LIMITS, siblings: any[] = []): any[] {
   const out: Array<{ row: any; score: number }> = [];
   const root = caFamilyRoot(item?.number);
   const spec = specKeyOf(item?.specSection || "");
   const sheets = new Set(sheetKeys);
-  const visit = (x: any, kind: CaKind) => {
+  const specSeq = new Set(type === "submittal" ? caSpecSeqKeys(item) : []);
+  const sameSpecSeq = (x: any) => caSpecSeqKeys(x).some((k) => specSeq.has(k));
+  const ROUND = "earlier or later submission of this submittal";
+  const visit = (x: any, kind: CaKind, from: string | null = null) => {
     if (!x || x === item || (x.id && x.id === item?.id)) return;
     let why = "";
     let score = 0;
-    if (kind === type && root && caFamilyRoot(x.number) === root && String(x.number) !== String(item?.number)) { why = kind === "rfi" ? "follow-up / earlier round of this RFI" : "earlier or later submission of this submittal"; score = 100; }
+    if (from) { if (kind === type && sameSpecSeq(x)) { why = ROUND; score = 100; } }
+    else if (kind === type && root && caFamilyRoot(x.number) === root && String(x.number) !== String(item?.number)) { why = kind === "rfi" ? "follow-up / earlier round of this RFI" : ROUND; score = 100; }
+    else if (kind === "submittal" && type === "submittal" && sameSpecSeq(x)) { why = ROUND; score = 100; }
     else if (kind === "submittal" && type === "submittal" && spec && specKeyOf(x.specSection || "") === spec) { why = "same spec section"; score = 60; }
     else if (sheets.size) {
       const refs = (Array.isArray(x.sheetRefs) ? x.sheetRefs : []).filter((r: any) => r && r.status === "confirmed").map((r: any) => String(r.sheet || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
@@ -570,7 +596,7 @@ export function relatedItems(project: any, item: any, type: CaKind, sheetKeys: s
     out.push({
       score,
       row: {
-        type: kind, number: x.number, subject: x.title || String(x.description || "").slice(0, 100) || null,
+        type: kind, ...(from ? { project: from } : {}), number: x.number, subject: x.title || String(x.description || "").slice(0, 100) || null,
         status: x.status || null, ...(x.stamp && x.stamp !== "—" ? { stamp: x.stamp } : {}),
         closed: x.dateResponded || x.dateReturned || null, why,
         ...(answer ? { answer: answer.slice(0, 400) + (answer.length > 400 ? "…" : "") } : {}),
@@ -579,6 +605,10 @@ export function relatedItems(project: any, item: any, type: CaKind, sheetKeys: s
   };
   for (const r of (project?.rfis ?? [])) visit(r, "rfi");
   for (const s of (project?.submittals ?? [])) visit(s, "submittal");
+  for (const sib of siblings) {
+    const from = String(sib?.projectNumber || sib?.name || "related project");
+    for (const s of (sib?.submittals ?? [])) visit(s, "submittal", from);
+  }
   return out.sort((a, b) => b.score - a.score || String(b.row.closed || "").localeCompare(String(a.row.closed || ""))).slice(0, limits.related).map((x) => x.row);
 }
 
@@ -722,6 +752,7 @@ export interface PacketDeps {
 
 export interface PacketArgs {
   project: any;            // full project blob
+  siblings?: any[];        // related projects' blobs (submittals only)
   projectNumber: string;
   type: CaKind;
   item: any;
@@ -954,8 +985,12 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
       if (rows.length) { qaLedger = { count: rows.length, rows: rows.slice(0, L.ledgerRows) }; included.push("QA ledger rows on those sheets"); }
     } catch (e) { gaps.push("The QA ledger could not be read: " + msg(e)); }
   }
-  const related = relatedItems(a.project, a.item, a.type, resolved.sheets.map((s) => keyOf(String(s.sheet))), L);
+  const related = relatedItems(a.project, a.item, a.type, resolved.sheets.map((s) => keyOf(String(s.sheet))), L, a.siblings ?? []);
   if (related.length) included.push(`${related.length} related item(s)`);
+  const revision = Number(a.item?.resubNumber) || 0;
+  const rounds = !isRFI ? related.filter((r) => r.why === "earlier or later submission of this submittal") : [];
+  const resubmittal = !isRFI && (revision > 0 || rounds.length) ? { revision: revision || null, rounds, note: RESUBMITTAL_NOTE } : null;
+  if (resubmittal && !rounds.length) gaps.push("This is a resubmittal, but no earlier round was found in the log of this project or its related projects: find the earlier return (find_document, search_emails) before judging what was answered.");
 
   // ── What the item says about its own risk, before anything is read ──
   const riskSignals = caRiskSignals({ type: a.type, number: a.item?.number, specSection: a.item?.specSection, discipline: a.item?.discipline,
@@ -1025,6 +1060,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     ...(defaultResponse ? { defaultResponse } : {}),
     ...(qaLedger ? { qaLedger } : {}),
     ...(related.length ? { related } : {}),
+    ...(resubmittal ? { resubmittal } : {}),
     ...(projectThread ? { projectThread } : {}),
     ...(issuedPrecedent ? { issuedPrecedent } : {}),
     risk: { signals: riskSignals.map((s) => s.label), note: CA_RISK_NOTE },

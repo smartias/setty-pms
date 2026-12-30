@@ -365,6 +365,15 @@ does accepting it cost?
   the bid documents, the stamp and the red flags must both reflect that even
   when the product itself is fine.
 
+**Resubmittal** — the packet's `resubmittal` block names the earlier rounds
+(on this project or a related one). Read every comment from the earlier return
+first and list each in `internalNotes` as addressed, partly addressed or not
+addressed, with where you looked. That is the review's core: an owner expects a
+resubmittal back faster than a first submission. Carry open comments into the
+suggested response, and list new material separately. If most of the earlier
+comments are not addressed, suggest **Rejected** rather than Revise and
+Resubmit (the owner's ask on EDC work, December 2026); the reviewer decides.
+
 **RFI** — what do the contract documents actually say, and how do we answer
 without giving away scope?
 

@@ -5753,6 +5753,14 @@ mcp.tool("get_ca_review_packet", {
     // Zips among the item's files (a portal's "download all") are opened once
     // here: the files inside are listed after the zip and read like the rest.
     const zipOpened = new Map<string, Uint8Array>();
+    // Related Projects: the first round of a resubmittal is often logged on a
+    // sibling record (a phase, or the record the job used to run on).
+    let siblings: any[] = [];
+    let siblingError = "";
+    if (type === "submittal") {
+      try { for (const s of (await siblingProjectsOf(p)).slice(0, 4)) siblings.push(await getProjectById(s.id)); }
+      catch (e) { siblingError = String((e as any)?.message ?? e).slice(0, 200); }
+    }
     const packet = await buildCaReviewPacket(timedDeps({
       markStarted: async () => {
         const who = qaLedgerCaller();
@@ -5986,7 +5994,8 @@ mcp.tool("get_ca_review_packet", {
           matchedOn: r.matchedOn,
         }));
       },
-    }, { log: (line) => console.log(line), mem: workerMemMb }), { project: p, projectNumber: project, type, item, itemView, itemTexts, markStarted: markStarted !== false });
+    }, { log: (line) => console.log(line), mem: workerMemMb }), { project: p, siblings, projectNumber: project, type, item, itemView, itemTexts, markStarted: markStarted !== false });
+    if (siblingError) packet.coverage.gaps.push("Related projects were not searched for earlier rounds: " + siblingError);
     if (packet.qaLedger) (packet.qaLedger as any).note = QA_LEDGER_CA_NOTE;
     const fieldPhotos = await taggedPhotosForItem(String(pid), [item.title, question, item.specSection, item.notes].filter(Boolean).join("\n"));
     if (fieldPhotos) (packet as any).fieldPhotos = fieldPhotos;

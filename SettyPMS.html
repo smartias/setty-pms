@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v395-staff-directory-a-to-z";
+    window.__appVersion = "2026-12-30-pms-v396-resubmittal-review-days";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12807,6 +12807,12 @@ function caAgoLabel(m) { return m < 1 ? "just now" : m < 60 ? m + " min ago" : M
 // Void), which is what issuing does. The Tracker and the add-in read the same field.
 function caIsOpenStatus(isRFI, status) { return (isRFI ? RFI_OPEN_STATUSES : SUB_OPEN_STATUSES).includes(status || ""); }
 function isAnswerReady(item, isRFI) { return !!(item && item.answerReady && item.answerReady.at) && caIsOpenStatus(isRFI, item.status); }
+function ResubBadge({ item }) {
+  const n = Number(item.resubNumber) || 0;
+  if (!n) return null;
+  return <span title="Resubmittal: check it against the earlier round's comments" style={{ display: "inline-block", marginLeft: 6, padding: "1px 6px", borderRadius: 8, fontSize: 10, fontWeight: 700, border: `1px solid ${P.purple}`, color: P.purple, whiteSpace: "nowrap" }}>Resubmittal {n}</span>;
+}
+
 function AnswerReadyBadge({ item, isRFI }) {
   if (!isAnswerReady(item, isRFI)) return null;
   const mins = Math.max(0, Math.round((Date.now() - (Date.parse(item.answerReady.at) || Date.now())) / 60000));
@@ -14374,7 +14380,12 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
   function persist(next) { savedSig.current = JSON.stringify(next); if (onSave) onSave(next); }
   function requestClose() { if (JSON.stringify(formRef.current) !== savedSig.current) setCloseAsk(true); else onClose(); }
   const isRFI = type === "rfi";
-  const dueDays = isRFI ? (project.rfiDueDays || 5) : (project.submittalDueDays || 10);
+  // A resubmittal only has its corrections to check, so its period is shorter.
+  const isResub = !isRFI && Number(form.resubNumber) > 0;
+  const dueDays = isRFI ? (project.rfiDueDays || 5) : isResub ? (project.resubmittalDueDays || 5) : (project.submittalDueDays || 10);
+  // Offered, never applied by itself: the date on the item may be one agreed
+  // with the owner or printed in the contractor's log.
+  const resubDue = isResub && form.dateReceived && SUB_OPEN_STATUSES.includes(form.status) ? addWD(form.dateReceived, dueDays) : "";
   // An item the client-portal sweep logged (step 2): confirming it also moves
   // the contractor's form into a numbered folder and drafts the acknowledgement.
   const isPortalIntake = !!(form.intake && form.intake.by === "portal-ca-intake" && form.intake.driveItemId);
@@ -15403,6 +15414,19 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
               onChange={e => setF("dueDate", e.target.value)}
               style={{ width: "100%", borderColor: isOverdue(form) ? P.red : P.border, color: isOverdue(form) ? P.red : P.text }} />
           </Field>
+
+          {resubDue && form.dueDate !== resubDue && (
+            <div style={{ gridColumn: "1 / -1", fontSize: 12, color: P.textDim }}>
+              Resubmittal: {dueDays} working days from receipt is {fmtDate(resubDue)}. Holidays are not counted out.{" "}
+              <button type="button" onClick={() => setF("dueDate", resubDue)}>Use {fmtDate(resubDue)}</button>
+            </div>
+          )}
+          {!isRFI && (
+            <Field label="Resubmittal # (0 = first submission)">
+              <input type="number" min="0" step="1" value={form.resubNumber || 0}
+                onChange={e => setF("resubNumber", Math.max(0, Math.floor(Number(e.target.value) || 0)))} style={{ width: "100%" }} />
+            </Field>
+          )}
 
           {/* Spec section (submittals only) */}
           {!isRFI && (
@@ -17743,7 +17767,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
               const stc = STAMP_COLORS[s.stamp || "—"] || {};
               return (
                 <tr key={s.id} onClick={e => caRowClick(e, () => openItem(s))} title={caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).title : "Click to open"} style={{ cursor: "pointer", background: caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).background : overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ boxShadow: caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><DriveGhostBadge index={driveGhosts} isRFI={false} item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><CaProvisionalChip item={withFresh(s)} isRFI={false} /><AnswerReadyBadge item={s} isRFI={false} /></td>
+                  <td style={{ boxShadow: caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<ResubBadge item={s} /><IntakeBadge item={s} /><DriveGhostBadge index={driveGhosts} isRFI={false} item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><CaProvisionalChip item={withFresh(s)} isRFI={false} /><AnswerReadyBadge item={s} isRFI={false} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{s.description || <span style={{ color: P.textDim }}>No description</span>}</div>
                     {(s.from || s.fromGc || s.fromSub) && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{[s.from && "From: " + s.from, s.fromGc && "GC: " + s.fromGc, s.fromSub && "sub: " + s.fromSub].filter(Boolean).join(" · ")}</div>}
