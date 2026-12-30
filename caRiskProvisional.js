@@ -8,12 +8,14 @@
 // patterns here differ from that file). No document is read, so it can only
 // say two things, the same ceiling the connector keeps for signals alone:
 //   caution (teal, "Minor items")  something in the text says look harder
-//   low     (green, "Routine")     nothing in the text stands out
+//   none    (grey, "Not reviewed") nothing in the text stands out. Not green:
+//           the user, 2026-12-30, after all six unreviewed items came out
+//           "Routine?", one of them about a stairwell's fire rating.
 // It is never stored, never counted with the reviewed levels, and it is drawn
 // dashed and marked "?" so nobody takes it for a review. It must not hide or
 // reorder an item, and it is no reason to skip the review.
 (function (root) {
-  var CA_RISK_PROVISIONAL_VERSION = "2026-12-30a";
+  var CA_RISK_PROVISIONAL_VERSION = "2026-12-30b";
 
   var LIFE_SAFETY_RE = /\b(fire alarm|sprinklers?|standpipes?|fire pumps?|fire (?:and |\/ ?)?smoke dampers?|smoke (?:dampers?|control|exhaust|purge|detect\w*)|fire dampers?|fire ?stop\w*|stair(?:well)? pressuri[sz]\w*|emergency (?:power|generator|lighting|responder)|egress|life[- ]safety|fuel gas|natural gas|gas piping|carbon monoxide|refrigerant (?:detect\w*|monitor\w*|relief)|medical gas)\b/i
   var SUBSTITUTION_RE = /\b(substitut\w+|or[- ]equal|in lieu of|alternate (?:manufacturer|product|equipment|material)|value[- ]engineer\w*|deviat\w+ from|not (?:the )?basis[- ]of[- ]design|equal to (?:the )?specified)\b/i;
@@ -51,11 +53,11 @@
     if (!item) return null;
     var s = signals(item, isRFI);
     return {
-      level: s.length ? "caution" : "low",
+      level: s.length ? "caution" : "none",
       keys: s.map(function (x) { return x.key; }),
       why: s.length
         ? "Provisional, from the item's own words (" + s.map(function (x) { return x.label; }).join("; ") + "). No Claude review yet: this is not a review."
-        : "Provisional: nothing in the item's own words stands out. No Claude review yet: this is not a review, and no document was read.",
+        : "Not reviewed yet. Nothing in the item's own words stands out, but no document was read: send it to Claude for a level.",
     };
   }
 

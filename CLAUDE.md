@@ -490,9 +490,11 @@ browser (PMS pages) or from the connector (app permissions).
   `<script src>`, bump `CA_RISK_PROVISIONAL_VERSION` and the `?v=` in
   `SettyPMS.html` and the Tracker together) reads the item's own words with
   the same patterns as `caRiskSignals` (the test fails if they differ). It
-  says only teal (something in the text says look harder) or green (nothing
-  stands out), the ceiling signals alone have. `CaProvisionalChip` /
-  `caProvisionalChipHtml` draw it dashed with a "?" on the PMS lists, the Team
+  says only teal "Minor items?" (something in the text says look harder) or a
+  grey "Not reviewed" (nothing stands out; never green, the user's choice the
+  same day: all six unreviewed items had come out "Routine?"), the ceiling
+  signals alone have. `CaProvisionalChip` /
+  `caProvisionalChipHtml` draw it dashed on the PMS lists, the Team
   Dashboard and the Tracker list. It is never stored, and those items stay
   counted under "No review yet", not with the reviewed levels. Do not raise
   its ceiling or draw it like a saved level: no document was read.
