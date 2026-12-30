@@ -1015,6 +1015,8 @@ browser (PMS pages) or from the connector (app permissions).
   visit photos saved on the drive in a folder named by date and initials. The
   file index holds no pictures, so the drive walk keeps one row per DATED
   picture folder in `pms_drive_photo_folders`. It never logs a visit itself.
+  Its `folder_id` column came in its own migration (20261230120000): never
+  edit a migration file that has merged, even minutes ago. Add a new file.
 - A milestone the connector logs from a drive folder keeps it as
   `sourceFolder {label, drive, path}` (`log_completed_milestones` `folderId`,
   checked by `docLinksForProject`). `MilestoneFolderLink` in `SettyPMS.html`
