@@ -85,6 +85,7 @@
 import { type Wall, wallBlock } from "./wallDigest.ts";
 import { connectorLogBlock, connectorLogByPm } from "./connectorLog.ts";
 import { caItemUrl } from "./digestLinks.ts";
+import { onHoldBlock, onHoldByPm } from "./onHold.ts";
 import {
   READY_NOTICE_DAILY_MAX, type ReadyItem, readyNoticeInner, readyRecipients, readySkipReason, readySubject,
 } from "./answerReadyNotice.ts";
@@ -477,7 +478,7 @@ function kudosBlock(kudos: Kudo[]): string {
     </div>`;
 }
 
-function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall = "", logged = ""): string {
+function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall = "", logged = "", held = ""): string {
   const dated: FlatItem[] = [];
   const undated: FlatItem[] = [];
   const overdueFlat: FlatItem[] = [];
@@ -562,6 +563,7 @@ function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall
     ${logged}
     ${body}
     ${undatedBlock}
+    ${held}
     ${wall}
     <div style="font-size:9pt;color:#999;margin-top:24px">You get this because the weekly digest is on in <a href="${PMS_URL}#myprojects" style="color:#1F3864">My Projects → ⚙ My Settings</a> — turn it off there any time.</div>
   `, today);
@@ -584,6 +586,9 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
 
   // What the Claude connector logged on each NY PM's projects this past week.
   const loggedByPm = connectorLogByPm(projectRows, nameToEmail, new Date(today.getTime() - KUDOS_DAYS * 86400000).toISOString());
+
+  // Each PM's on-hold projects, for the small-print line. They are not in the digest itself.
+  const heldByPm = onHoldByPm(projectRows, nameToEmail);
 
   // Confirmed, current meeting-minutes items (issue #291), portfolio-wide in
   // one query, grouped by project below. Excludes Setty-owned action_items —
@@ -692,7 +697,7 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
     if (opts.dryRun) continue;
     const subject = `Your week ahead — ${today.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
     try {
-      await sendEmail(r.email, subject, digestHtml(digests, today, kudos, wall ? wallBlock(wall, r.email, ACCOLADES_URL) : "", connectorLogBlock(logged, PMS_URL)));
+      await sendEmail(r.email, subject, digestHtml(digests, today, kudos, wall ? wallBlock(wall, r.email, ACCOLADES_URL) : "", connectorLogBlock(logged, PMS_URL), onHoldBlock(heldByPm.get(r.email) || [])));
       sent.push(r.email);
     } catch (e: any) {
       failed.push({ email: r.email, error: e?.message || String(e) });
