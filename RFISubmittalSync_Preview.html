@@ -248,7 +248,7 @@
 <script src="setty-auth.js"></script>
 <!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with SettyPMS.html. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
 <script src="caReviewEmail.js?v=2026-12-28a"></script>
-<script src="caRiskProvisional.js?v=2026-12-30a"></script>
+<script src="caRiskProvisional.js?v=2026-12-30b"></script>
 <!-- Microsoft sign-in library (same version and hash as SettyPMS.html): only used to put the assignment email in Outlook Drafts with its formatting. -->
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.23.0/lib/msal-browser.min.js" integrity="sha384-leLuz4IOcklwCqvHdLBqO4nJyhJRCq7ZMxv0Pxa8U91EHPzte5Z4l9cCIZDQ9PnN" crossorigin="anonymous"></script>
 <script>
@@ -1146,11 +1146,12 @@ function caRiskChipHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; 
   const high=!!st[2];
   return `<span title="${esc(st[0]+(why?": "+why:""))}" style="font-size:${high?"11.5":"10"}px;font-weight:${high?800:700};text-transform:uppercase;letter-spacing:.04em;padding:${high?"2px 9px":"1px 6px"};border-radius:999px;border:1px solid ${st[1]};color:${high?"#fff":st[1]};background:${high?st[1]:"transparent"};white-space:nowrap">${high?"⚠ ":""}${st[0]}</span>`; }
 // An OPEN item with no saved level: a PROVISIONAL colour from the item's own
-// words (caRiskProvisional.js; the user, 2026-12-30). Teal or green only,
-// dashed and marked "?", never stored or counted with the reviewed levels.
+// words (caRiskProvisional.js; the user, 2026-12-30). Teal "Minor items?" or a
+// grey "Not reviewed" (never green), dashed, never stored or counted with the
+// reviewed levels.
 function caProvisionalChipHtml(kind,r){ if(!r||!window.CaRiskProvisional||!OPEN_STATUSES.includes(r.status||"")||caRiskKey(r)!=="none") return "";
-  const pr=window.CaRiskProvisional.of(r,kind==="rfi"), st=pr&&CA_RISK_STYLE[pr.level]; if(!st) return "";
-  return `<span title="${esc(pr.why)}" data-provisional="${pr.level}" style="font-size:10px;font-weight:600;letter-spacing:.04em;padding:1px 6px;border-radius:999px;border:1px dashed ${st[1]};color:${st[1]};opacity:.85;white-space:nowrap">${st[0]}?</span>`; }
+  const pr=window.CaRiskProvisional.of(r,kind==="rfi"), st=pr&&(pr.level==="none"?["","var(--muted)"]:CA_RISK_STYLE[pr.level]); if(!st) return "";
+  return `<span title="${esc(pr.why)}" data-provisional="${pr.level}" style="font-size:10px;font-weight:600;letter-spacing:.04em;padding:1px 6px;border-radius:999px;border:1px dashed ${st[1]};color:${st[1]};opacity:.85;white-space:nowrap">${pr.level==="none"?"Not reviewed":st[0]+"?"}</span>`; }
 // The OPEN items on screen counted by the colour of their saved review (the
 // user, 2026-12-29), as the PMS tabs' CaRiskTally. "none" = no review, or one
 // saved before the levels. A count is a filter the person presses (FILTER.risk);

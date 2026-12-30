@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v389-provisional-risk-colour";
+    window.__appVersion = "2026-12-30-pms-v390-not-reviewed-chip";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -94,7 +94,7 @@
   <script src="caDriveGhost.js?v=11"></script>
   <!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with the Tracker. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
   <script src="caReviewEmail.js?v=2026-12-28a"></script>
-  <script src="caRiskProvisional.js?v=2026-12-30a"></script>
+  <script src="caRiskProvisional.js?v=2026-12-30b"></script>
   <!-- Previews of pictures that stay on the network drive (Photos tab), shared
        with the Field Photos and Site Report pages. drivePhotoImport.js holds
        the naming rules and comes first. Bump each ?v= with the version its
@@ -12864,18 +12864,20 @@ function CaRiskChip({ ai, quiet }) {
 }
 // An OPEN item with no saved level gets a PROVISIONAL colour (the user,
 // 2026-12-30), read off the item's own words by caRiskProvisional.js: teal
-// when something in the text says look harder, green otherwise, never more.
-// Dashed and marked "?" so it is not taken for a review. It is not stored,
+// ("Minor items?") when something in the text says look harder, otherwise a
+// grey "Not reviewed" (never green: nobody has looked). Dashed so it is not
+// taken for a review. It is not stored,
 // not counted with the reviewed levels (those items stay under "No review
 // yet") and never hides or moves an item.
 function CaProvisionalChip({ item, isRFI }) {
   if (!item || !window.CaRiskProvisional || !caIsOpenStatus(isRFI, item.status) || caRiskOf(item.aiReview)) return null;
-  const pr = window.CaRiskProvisional.of(item, isRFI), st = pr && CA_RISK_STYLE[pr.level];
+  const pr = window.CaRiskProvisional.of(item, isRFI);
+  const st = pr && (pr.level === "none" ? { color: P.textMuted } : CA_RISK_STYLE[pr.level]);
   if (!st) return null;
   return (
     <span title={pr.why} data-provisional={pr.level}
       style={{ marginLeft: 6, fontSize: 10, fontWeight: 600, letterSpacing: ".04em", padding: "1px 6px", borderRadius: 999,
-        border: "1px dashed " + st.color, color: st.color, opacity: .85, verticalAlign: "middle", whiteSpace: "nowrap" }}>{st.label}?</span>
+        border: "1px dashed " + st.color, color: st.color, opacity: .85, verticalAlign: "middle", whiteSpace: "nowrap" }}>{pr.level === "none" ? "Not reviewed" : st.label + "?"}</span>
   );
 }
 // A CRITICAL item that is still open gets its whole list row tinted red with
