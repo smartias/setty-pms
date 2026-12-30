@@ -746,6 +746,13 @@ browser (PMS pages) or from the connector (app permissions).
   2026-07-16; 39 repeats removed and 56 invoices re-tied by SQL that day).
   Never replace a billable milestone that has an invoice or progress; change
   it in place.
+- The same holds for an add service: every edit on its card goes through
+  `addServiceMilestones` (`addServiceKeepsBilling.test.mjs`), which finds each
+  fee line's milestone and changes it in place. Until 2026-12-30 an edit to a
+  note replaced any milestone with no `coMilestoneId` (124 billed ones on 78
+  projects, many entered by SQL). Unticking "Approved" keeps billed lines.
+  Entering one by SQL: set `coMilestoneId` to the line's id in
+  `changeOrders[].milestones`.
 
 ## Term contracts (the list, and pursuits that are for one)
 

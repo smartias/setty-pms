@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v393-milestone-folder-link";
+    window.__appVersion = "2026-12-30-pms-v394-add-service-keeps-billing";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -628,6 +628,76 @@ function feeLockMilestones(project, scheduled, makeId) {
   return { phases, milestones };
 }
 // ── end FEE LOCK KEEPS MILESTONES helper ──
+
+// ── ADD SERVICE KEEPS BILLING LINES: pure helper ──
+// Any edit to an approved add service (a note, the date) rebuilt its billing
+// milestones. One with no coMilestoneId, or an add service with no saved fee
+// lines, never matched, so it was replaced by a new one: new id, 0% complete,
+// and its invoices pointed at nothing (124 billed lines on 78 projects were
+// exposed, found 2026-12-30). An edit now changes milestones in place:
+//   - a fee line finds its milestone by coMilestoneId, else by name, else by a
+//     fee only one of each has, else because one of each is left;
+//   - a milestone with an invoice or any progress is never dropped, also when
+//     "Approved" is unticked;
+//   - lines with no milestone get new ones, unless the milestones kept already
+//     cover the fee (one billed milestone standing for several lines).
+// Returns the project's whole milestones list. addServiceKeepsBilling.test.mjs.
+function addServiceMilestones(project, co, makeId) {
+  const all = (project && project.milestones) || [];
+  const mine = all.filter(m => m && m.coId === co.id);
+  const invoiced = new Set(((project && project.invoices) || []).map(i => i && i.milestoneId).filter(Boolean));
+  const hasHistory = m => invoiced.has(m.id) || Number(m.pctComplete) > 0;
+  if (!co.approved) return all.filter(m => !m || m.coId !== co.id || hasHistory(m));
+
+  const lines = co.milestones && co.milestones.length > 0
+    ? co.milestones
+    : [{ id: "legacy", name: "", fee: co.fee || 0, dueDate: co.date }];
+  const base = `CO: ${co.name || co.number}`;
+  const found = {};   // line index -> milestone
+  const taken = new Set();
+  const freeMs = () => mine.filter(m => !taken.has(m.id));
+  const openLines = () => lines.map((_, i) => i).filter(i => !found[i]);
+  const link = (i, m) => { found[i] = m; taken.add(m.id); };
+  const cents = v => Math.round((Number(v) || 0) * 100);
+
+  lines.forEach((l, i) => {
+    const m = freeMs().find(x => x.coMilestoneId && x.coMilestoneId === l.id);
+    if (m) link(i, m);
+  });
+  openLines().forEach(i => {
+    const name = String(lines[i].name || "").trim().toLowerCase();
+    if (!name) return;
+    const same = freeMs().filter(m => String(m.name || "").trim().toLowerCase().endsWith("— " + name));
+    if (same.length === 1) link(i, same[0]);
+  });
+  openLines().forEach(i => {
+    const fee = cents(lines[i].fee);
+    if (!fee || openLines().filter(j => cents(lines[j].fee) === fee).length !== 1) return;
+    const same = freeMs().filter(m => cents(m.fee) === fee);
+    if (same.length === 1) link(i, same[0]);
+  });
+  if (openLines().length === 1 && freeMs().length === 1) link(openLines()[0], freeMs()[0]);
+
+  const updated = {};   // milestone id -> its updated copy
+  lines.forEach((l, i) => {
+    const m = found[i];
+    if (!m) return;
+    updated[m.id] = { ...m, coMilestoneId: l.id, name: base + (l.name ? " — " + l.name : ""),
+      fee: Number(l.fee) || Number(m.fee) || 0, dueDate: m.dueDate || l.dueDate || co.date };
+  });
+  const kept = mine.filter(m => updated[m.id] || hasHistory(m)).map(m => updated[m.id] || m);
+  const keptIds = new Set(kept.map(m => m.id));
+
+  const missing = openLines().map(i => lines[i]);
+  const sum = list => list.reduce((a, x) => a + cents(x.fee), 0);
+  const strays = kept.some(m => !updated[m.id]);
+  const room = !strays || sum(kept) + sum(missing) <= sum(lines) + 100;
+  const added = room ? missing.map(l => ({ id: makeId(), coId: co.id, coMilestoneId: l.id, type: "billable", phase: "__CO__",
+    name: base + (l.name ? " — " + l.name : ""), fee: Number(l.fee) || 0, startDate: co.date, dueDate: l.dueDate || co.date,
+    pctComplete: 0, status: "Not Started", notes: co.notes || "" })) : [];
+  return all.filter(m => !m || m.coId !== co.id || keptIds.has(m.id)).map(m => (m && updated[m.id]) || m).concat(added);
+}
+// ── end ADD SERVICE KEEPS BILLING LINES helper ──
 
 // ─── PHASE END ↔ MILESTONE DUE LOCKSTEP (2026-07-23, Sara) ───────────────────
 // A billable milestone's due date and its phase's end date are the SAME date:
@@ -17847,28 +17917,8 @@ Setty
     if (updates.approved === true) updates = { ...updates, declined: undefined };
     const newCOs = cos.map(c => c.id === id ? { ...c, ...updates } : c);
     const co = newCOs.find(c => c.id === id);
-    let milestones = project.milestones || [];
-
-    if (co?.approved) {
-      // Remove old milestones for this CO
-      const existing = milestones.filter(m => m.coId === id);
-      const coMilestones = co.milestones && co.milestones.length > 0
-        ? co.milestones
-        : [{ id: uid(), name: co.name || co.number, fee: co.fee || 0, dueDate: co.date }];
-      // Build updated schedule milestones from CO milestones
-      const newSchedMilestones = coMilestones.map(cm => {
-        const existingM = existing.find(m => m.coMilestoneId === cm.id);
-        return existingM
-          ? { ...existingM, name: `CO: ${co.name || co.number} — ${cm.name || "Milestone"}`, fee: cm.fee || 0, dueDate: cm.dueDate || co.date }
-          : { id: uid(), coId: id, coMilestoneId: cm.id, type: "billable", phase: "__CO__",
-              name: `CO: ${co.name || co.number}${cm.name ? " — " + cm.name : ""}`,
-              fee: cm.fee || 0, startDate: co.date, dueDate: cm.dueDate || co.date,
-              pctComplete: 0, status: "Not Started", notes: co.notes || "" };
-      });
-      milestones = [...milestones.filter(m => m.coId !== id), ...newSchedMilestones];
-    } else {
-      milestones = milestones.filter(m => m.coId !== id);
-    }
+    // Changes the billing lines in place, so invoices keep their line.
+    const milestones = co ? addServiceMilestones(project, co, uid) : (project.milestones || []);
 
     onChange({ ...project, changeOrders: newCOs, milestones });
   }
