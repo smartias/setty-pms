@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v397-add-services-by-project";
+    window.__appVersion = "2026-12-30-pms-v398-ca-log-project";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -29168,6 +29168,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             )}
 
             {!isPipeline(project) && <DriveNumberField project={project} onUpdate={updateField} />}
+            {!isPipeline(project) && <CaLogProjectField project={project} projects={projects} onUpdate={updateField} />}
 
             <Field label="External Sites & Links" style={{ gridColumn: "1 / -1" }}>
               <ExternalLinksField project={project} onChange={onUpdate} />
@@ -29197,7 +29198,9 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
         {tab === "Projections" && <ProjectionsView project={project} />}
         {tab === "Financials" && <FinancialsView project={project} onChange={onUpdate} clients={clients} onUpdateClient={onUpdateClient} />}
         {tab === "Change Orders" && <ChangeOrdersView project={project} onChange={onUpdate} projects={projects} onNavigateToProject={onNavigateToProject} />}
+        {tab === "RFIs" && <CaLogNotice project={project} projects={projects} onNavigate={onNavigateToProject} />}
         {tab === "RFIs" && <RFIsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
+        {tab === "Submittals" && <CaLogNotice project={project} projects={projects} onNavigate={onNavigateToProject} />}
         {tab === "Submittals" && <SubmittalsView project={project} onChange={onUpdate} staff={staff} clients={clients} />}
         {tab === "Construction Changes" && <ConstructionChangesView project={project} onChange={onUpdate} />}
         {tab === "Closeout" && <CloseoutView project={project} onChange={onUpdate} />}
@@ -39790,6 +39793,47 @@ function OverviewFold({ title, hint, children }) {
 // 20261222150000). Empty = the project's own number. Few projects need it
 // (a task or package filed under the .00 project), so it sits folded shut
 // unless a number is set.
+// One construction contract split over two records (Homeport II Upland and
+// Warehouse): the record named here holds the RFI and submittal log for both.
+// Stored as project.caLogProjectId; the Outlook pane and the connector's
+// backfill send new items there. Fee and billing stay on each record.
+function caLogChoices(project, projects) {
+  const base = p => String(p.projectNumber || "").trim().toLowerCase().replace(/\.\d+$/, "");
+  const related = relatedSiblingProjects(project, projects).map(p => p.id);
+  return (projects || []).filter(p => p.id !== project.id && !p.archived && !p.caLogProjectId &&
+    (p.id === project.caLogProjectId || related.includes(p.id) || (base(project) && base(p) === base(project))));
+}
+function caLogName(p) { return [p.projectNumber, p.name].filter(Boolean).join(" - "); }
+function CaLogProjectField({ project, projects, onUpdate }) {
+  const choices = caLogChoices(project, projects);
+  if (!choices.length && !project.caLogProjectId) return null;
+  return (
+    <details open={!!project.caLogProjectId || undefined} style={{ gridColumn: "1 / -1", marginBottom: 14 }}>
+      <summary style={{ fontSize: 12, color: P.textMuted, cursor: "pointer" }}>RFIs and submittals logged on a related project?</summary>
+      <div style={{ marginTop: 8 }}>
+        <select value={project.caLogProjectId || ""} aria-label="Project that holds the RFI and submittal log"
+          onChange={e => onUpdate("caLogProjectId", e.target.value)} style={{ fontSize: 13, minWidth: 260 }}>
+          <option value="">No, on this project</option>
+          {choices.map(p => <option key={p.id} value={p.id}>{caLogName(p)}</option>)}
+        </select>
+        <div style={{ fontSize: 11, color: P.textDim, marginTop: 4, lineHeight: 1.4 }}>
+          New items logged from Outlook go to that project. Items already logged here are not moved. Fee and billing stay on each project.
+        </div>
+      </div>
+    </details>
+  );
+}
+function CaLogNotice({ project, projects, onNavigate }) {
+  const home = (projects || []).find(p => p.id === project.caLogProjectId);
+  if (!home) return null;
+  return (
+    <div style={{ border: "1px solid " + P.border, borderRadius: 8, padding: "8px 12px", marginBottom: 12, fontSize: 13 }}>
+      RFIs and submittals for this job are logged on <strong>{caLogName(home)}</strong>. Add new ones there.
+      {onNavigate && <button type="button" onClick={() => onNavigate(home.id)} style={{ marginLeft: 8, cursor: "pointer" }}>Open it</button>}
+    </div>
+  );
+}
+
 function DriveNumberField({ project, onUpdate }) {
   const own = String(project.projectNumber || "").trim();
   const set = String(project.driveNumber || "").trim();
