@@ -28,6 +28,18 @@ test("placeholders are listed apart from what is truly overdue", () => {
   assert.deepEqual(r.overdue.map((o) => o.milestone), ["Draft"]);
 });
 
+test("a construction phase with no confirmed schedule is listed however far out", () => {
+  const ca = ms("Construction Administration", "2028-10-11");
+  const r = placeholderReport([
+    proj({ projectNumber: "A", milestones: [ca] }),
+    proj({ projectNumber: "B", status: "In Construction Administration", milestones: [ms("CA", "")] }),
+    proj({ projectNumber: "C", milestones: [{ ...ca, calendarEventId: "e" }] }),
+    proj({ projectNumber: "D", status: "On Hold", milestones: [ca] }),
+  ], { today, withinDays: 14 });
+  assert.deepEqual(r.construction.map((c) => [c.project, c.inConstruction, c.milestones[0].placeholderDate]), [["B", true, null], ["A", false, "2028-10-11"]]);
+  assert.ok(!r.waiting.some((w) => w.project === "A"), "not in the near-term list");
+});
+
 test("only active NY work waits on a schedule, and a manager filter applies", () => {
   const m = [ms("DD", "2026-12-20")];
   const list = [proj({ milestones: m, team: "DC" }), proj({ milestones: m, status: "On Hold" }), proj({ milestones: m, status: "Proposal Submitted" }), proj({ milestones: m, archived: true })];

@@ -42,6 +42,24 @@ export function dateStatus(m: any, team: unknown): DateStatus | null {
   return onCalendar(m) ? "on calendar" : "placeholder";
 }
 
+// A construction phase, by the milestone's NAME: PMs rename phases and keep the
+// code. Documents, cost work and what comes before or after construction are not it.
+export const isConstructionPhase = (m: any) => {
+  const n = String(m?.name ?? "");
+  return m?.type === "billable" && /\bCA\b|\bconstruction\b/i.test(n) &&
+    !/\b(pre|post)[\s-]*(CA|construction)\b|construction\s+(doc|drawing|cost|estimate|set)/i.test(n);
+};
+
+// Its end date comes from the contractor's schedule. Until that is confirmed on
+// the calendar, the project manager has to get one (Sara, 2026-12-30).
+export const needsConstructionSchedule = (m: any, team: unknown) =>
+  isConstructionPhase(m) && ["placeholder", "no date"].includes(dateStatus(m, team) ?? "");
+
+export type NeedsConstruction = {
+  project: string | null; name: string | null; projectManager: string | null; status: string;
+  inConstruction: boolean; milestones: Array<{ name: string; placeholderDate: string | null }>;
+};
+
 export type WaitingProject = {
   project: string | null; name: string | null; projectManager: string | null; status: string;
   waiting: Array<{ name: string; type: string; placeholderDate: string | null; daysPast: number }>;
@@ -56,6 +74,7 @@ export function placeholderReport(projects: any[], opts: { today: string; within
   const horizon = addDays(opts.today, opts.withinDays);
   const pm = String(opts.projectManager ?? "").trim().toLowerCase();
   const waiting: WaitingProject[] = [];
+  const construction: NeedsConstruction[] = [];
   const overdue: Array<{ project: string | null; name: string | null; projectManager: string | null; milestone: string; type: string; due: string; daysPast: number }> = [];
   for (const p of projects ?? []) {
     if (p?.team !== CALENDAR_TEAM || p.archived || !ACTIVE_STATUSES.has(String(p.status ?? ""))) continue;
@@ -74,6 +93,10 @@ export function placeholderReport(projects: any[], opts: { today: string; within
       else if (due <= horizon) now.push({ name: m.name, type: m.type, placeholderDate: due, daysPast: Math.max(0, daysBetween(due, opts.today)) });
       else later++;
     }
+    // At any distance: a guessed end date two years out still needs the schedule.
+    const ca = (p.milestones ?? []).filter((m: any) => needsConstructionSchedule(m, p.team));
+    if (ca.length) construction.push({ ...id, status: p.status, inConstruction: p.status === "In Construction Administration",
+      milestones: ca.map((m: any) => ({ name: m.name, placeholderDate: day(m.dueDate) || null })) });
     if (!now.length) continue;
     now.sort((a, b) => b.daysPast - a.daysPast || String(a.placeholderDate ?? "").localeCompare(String(b.placeholderDate ?? "")));
     onCal.sort((a, b) => a.due.localeCompare(b.due));
@@ -82,7 +105,8 @@ export function placeholderReport(projects: any[], opts: { today: string; within
   const pmKey = (x: { projectManager: string | null }) => x.projectManager ?? "\uffff";
   waiting.sort((a, b) => pmKey(a).localeCompare(pmKey(b)) || b.waiting[0].daysPast - a.waiting[0].daysPast);
   overdue.sort((a, b) => b.daysPast - a.daysPast);
-  return { waiting, overdue };
+  construction.sort((a, b) => Number(b.inConstruction) - Number(a.inConstruction) || pmKey(a).localeCompare(pmKey(b)));
+  return { waiting, overdue, construction };
 }
 
 // ── Outgoing packages against the schedule ─────────────────────────────────

@@ -4791,7 +4791,9 @@ mcp.tool("list_placeholder_dates", {
     "NY projects only. Open milestones whose due date is a PLACEHOLDER: not synced to the NYC Shared Calendar, so the " +
     "date is a guess until the client's schedule arrives. Lists the ones already passed or coming up, by project " +
     "manager, with the project's next date that IS on the calendar, and separately the milestones that are truly " +
-    "overdue (on the calendar and passed). Use for 'which dates are we waiting on', 'what schedules do we need', and " +
+    "overdue (on the calendar and passed). needsConstructionSchedule lists every project whose construction phase (CA) " +
+    "still has a placeholder or no date, however far out: its project manager needs to get the construction schedule " +
+    "and confirm the date, jobs already in construction first. Use for 'which dates are we waiting on', 'what schedules do we need', and " +
     "any NY overdue question. Never describe a placeholder as late. Read-only: a person sets the real date and syncs " +
     "it to the calendar in the PMS, and it then leaves this list. A milestone can have a real date nobody synced, so " +
     "say 'not on the calendar', not 'no date exists'.",
@@ -4805,6 +4807,7 @@ mcp.tool("list_placeholder_dates", {
     return asText({
       today, team: CALENDAR_TEAM, projectsWaiting: r.waiting.length, waiting: r.waiting,
       overdueOnCalendarCount: r.overdue.length, overdueOnCalendar: r.overdue,
+      needsConstructionScheduleCount: r.construction.length, needsConstructionSchedule: r.construction,
       note: "waiting = not on the NYC Shared Calendar. laterPlaceholders counts the project's further-out placeholders. On-hold projects and proposals are left out.",
     });
   },
