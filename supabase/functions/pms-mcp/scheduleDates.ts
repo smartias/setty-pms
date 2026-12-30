@@ -179,12 +179,14 @@ export function unloggedOutgoing(rows: any[], projects: any[], opts: { today: st
     else packages.set(k, { number, folder: at.folder, ...parsed, files: 1, folderId });
   }
   const notLogged: any[] = [], needsLook: any[] = [];
+  // Counted apart so the three lists always add up to `packages` (Monday run, 2026-12-30).
+  const noNyProject: Array<{ number: string; folder: string; date: string }> = [];
   let alreadyLogged = 0;
   for (const k of [...packages.values()].sort((a, b) => b.date.localeCompare(a.date) || a.number.localeCompare(b.number))) {
     const own = byNumber.get(k.number);
     // Sub-projects can share the parent's folder, and the parent record may be archived.
     const owners = own ? [own] : ny.filter((p) => base(String(p.projectNumber).toUpperCase()) === base(k.number));
-    if (!owners.length) continue;
+    if (!owners.length) { noNyProject.push({ number: k.number, folder: k.folder, date: k.date }); continue; }
     const near = owners.flatMap((p) => (p.milestones ?? [])
       .filter((m: any) => m && m.type === "non-billable" && !m.cancelled && isDay(day(m.dueDate)) && Math.abs(daysBetween(day(m.dueDate), k.date)) <= NEAR_DAYS)
       .map((m: any) => ({ name: String(m.name ?? ""), date: day(m.dueDate), completed: done(m), project: p.projectNumber })));
@@ -206,5 +208,5 @@ export function unloggedOutgoing(rows: any[], projects: any[], opts: { today: st
     if (reasons.length) needsLook.push({ ...row, reasons, ...(near.length ? { loggedNearby: near.map(({ name, date, completed }) => ({ name, date, completed })) } : {}) });
     else notLogged.push(row);
   }
-  return { packages: packages.size, alreadyLogged, notLogged, needsLook };
+  return { packages: packages.size - noNyProject.length, alreadyLogged, notLogged, needsLook, noNyProjectCount: noNyProject.length, noNyProject };
 }

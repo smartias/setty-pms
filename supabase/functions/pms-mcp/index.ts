@@ -4840,7 +4840,7 @@ mcp.tool("list_unlogged_outgoing", {
     "NY projects only. Dated packages filed in a project's Outgoing folder (SharePoint and the office drive) in the " +
     "last days, against the project's non-billable milestones. notLogged = nothing on the schedule near that date: when " +
     "the user asked for Outgoing to be logged, pass `entry` to log_completed_milestones (one call per project). " +
-    "needsLook = possibly already logged under another name, a folder several projects share, a site visit, or a project " +
+    "packages = alreadyLogged + notLogged + needsLook. noNyProject = folders under a number with no NY project in the PMS (another office, archived or unknown): not counted and not to be logged. needsLook = possibly already logged under another name, a folder several projects share, a site visit, or a project " +
     "that is not active; `reasons` says which. Compare the names, and never log one of these without the user. " +
     "Read-only. The file index is refreshed about daily, so a package filed today can be missing until tomorrow. A " +
     "folder shows a package was filed, not that it was sent.",

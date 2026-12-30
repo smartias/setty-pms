@@ -137,3 +137,15 @@ test("index.ts: the sync refuses an on-hold project unless told, before any writ
   assert.ok(tool.indexOf("isOnHold(p.status) && !allowOnHold") > 0);
   assert.ok(tool.indexOf("isOnHold(p.status) && !allowOnHold") < tool.indexOf("updateProjectRecord("));
 });
+
+test("unloggedOutgoing: the three lists add up to packages, and folders with no NY project are counted apart", () => {
+  const rows = [
+    { folder_path: "Outgoing/2026-12-22_Set A/a.pdf", project_prefix: "sapx260001.00", item_id: "x" },
+    { folder_path: "Outgoing/2026-12-23_Set B/b.pdf", project_prefix: "sadc260009.00", item_id: "y" },
+  ];
+  const ny = [{ projectNumber: "SAPX260001.00", name: "Job", team: "NY", status: "In Progress", milestones: [] }];
+  const r = unloggedOutgoing(rows, ny, { today: "2026-12-30", since: "2026-12-23" });
+  assert.equal(r.packages, 1);
+  assert.equal(r.alreadyLogged + r.notLogged.length + r.needsLook.length, r.packages);
+  assert.deepEqual(r.noNyProject, [{ number: "SADC260009.00", folder: "2026-12-23_Set B", date: "2026-12-23" }]);
+});
