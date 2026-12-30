@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v385-proposal-folder";
+    window.__appVersion = "2026-12-29-pms-v387-risk-counts-on-tiles";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12801,6 +12801,45 @@ function caRiskOf(ai) {
   if (!r || !CA_RISK_STYLE[r.level]) return null;
   return { level: r.level, reasons: (Array.isArray(r.reasons) ? r.reasons : []).map(x => String(x || "")).filter(Boolean), ...CA_RISK_STYLE[r.level] };
 }
+// The OPEN items of one log counted by the colour of their saved Claude review
+// (the user, 2026-12-29: counts by colour on the dashboard tiles). "none" is an
+// open item with no review, or a review saved before the levels existed.
+const CA_RISK_ORDER = ["critical", "high", "elevated", "medium", "caution", "low"];
+function caRiskKey(item) { const r = caRiskOf(item && item.aiReview); return r ? r.level : "none"; }
+function caRiskTally(items, isRFI) {
+  const out = { none: 0, reviewed: 0 };
+  CA_RISK_ORDER.forEach(k => { out[k] = 0; });
+  (items || []).forEach(it => {
+    if (!caIsOpenStatus(isRFI, it.status)) return;
+    const k = caRiskKey(it);
+    out[k]++;
+    if (k !== "none") out.reviewed++;
+  });
+  return out;
+}
+// The row under the tiles. A count is a filter the person presses, like the
+// tiles above it; nothing is hidden or moved until they do. Not drawn on a
+// log with no reviewed open item: there is no colour to count.
+function CaRiskTally({ items, isRFI, quick, onQuick }) {
+  const t = caRiskTally(items, isRFI);
+  if (!t.reviewed) return null;
+  const chip = (key, label, color, n) => {
+    const on = quick === "risk:" + key;
+    return (
+      <button key={key} type="button" aria-pressed={on} onClick={() => onQuick("risk:" + key)}
+        title={(on ? "Showing only these. Press to show all" : "Show only the open items at this level")}
+        style={{ fontSize: 11.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
+          border: "1px solid " + color, color: on ? "#fff" : color, background: on ? color : "transparent" }}>{label} <span style={{ fontFamily: "JetBrains Mono" }}>{n}</span></button>
+    );
+  };
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "-8px 0 18px" }}>
+      <span style={{ fontSize: 11, color: P.textDim }}>Open, by Claude review:</span>
+      {CA_RISK_ORDER.filter(k => t[k] > 0).map(k => chip(k, CA_RISK_STYLE[k].label, CA_RISK_STYLE[k].color, t[k]))}
+      {t.none > 0 && chip("none", "No review yet", P.textMuted, t.none)}
+    </div>
+  );
+}
 // The list rows and the review panel show every level.
 // Critical and high are made to stand out (a larger, heavier, filled chip with
 // a warning sign): the levels a person must not miss. It never hides or moves
@@ -16914,7 +16953,8 @@ function CaAssignEmailMark({ item, staffList, isRFI, onEmail, projectId }) {
 function caAssigneeNames(item, staffList) {
   return (item.assignedTo || []).map(id => { const m = staffList.find(x => x.id === id); return m ? (m.name || m.role) : null; }).filter(Boolean);
 }
-// `ctx`: { isRFI, staffList, myIds, dupMap }.
+// `ctx`: { isRFI, staffList, myIds, dupMap, fresh }. `fresh` lays a review that
+// landed while the tab was open over the item, as the rows do (withFresh).
 function caListFilter(items, st, search, ctx) {
   const openSet = ctx.isRFI ? RFI_OPEN_STATUSES : SUB_OPEN_STATUSES;
   const q = String(search || "").trim().toLowerCase();
@@ -16922,6 +16962,8 @@ function caListFilter(items, st, search, ctx) {
     if (st.status !== "All" && r.status !== st.status) return false;
     if (st.disc !== "All" && r.discipline !== st.disc) return false;
     if (st.mine && !(r.assignedTo || []).some(id => ctx.myIds.includes(id))) return false;
+    // A count pressed in the "Open, by Claude review" row (CaRiskTally).
+    if (String(st.quick || "").indexOf("risk:") === 0 && (!openSet.includes(r.status) || caRiskKey(ctx.fresh ? ctx.fresh(r) : r) !== st.quick.slice(5))) return false;
     switch (st.quick) {
       case "open":       if (!openSet.includes(r.status)) return false; break;
       case "overdue":    if (!isOverdue(r)) return false; break;
@@ -17167,7 +17209,7 @@ function RFIsView({ project, onChange, staff, clients }) {
   const dupCnt        = Object.keys(dupMap).length;
   const subLateCnt    = caSubLateCount(project, rfis);
   const staffList     = project.teamMembers || [];
-  const listCtx       = { isRFI: true, staffList, myIds: caMyMemberIds(project), dupMap };
+  const listCtx       = { isRFI: true, staffList, myIds: caMyMemberIds(project), dupMap, fresh: withFresh };
   const filtered      = caListSort(caListFilter(rfis, ls, search, listCtx), ls, listCtx);
   // KPI boxes are filters: click one to show only those rows, click it again (or Total) for everything.
   const quick = q => patchLs({ quick: ls.quick === q ? "all" : q });
@@ -17186,6 +17228,7 @@ function RFIsView({ project, onChange, staff, clients }) {
         {dupCnt > 0 && <KpiBox label="Possible duplicates" val={String(dupCnt)} color={P.red} active={ls.quick === "dups"} onClick={() => quick("dups")} title="Show only these" />}
         {subLateCnt > 0 && <KpiBox label="Sub late" val={String(subLateCnt)} color={P.red} />}
       </div>
+      <CaRiskTally items={rfis.map(withFresh)} isRFI={true} quick={ls.quick} onQuick={quick} />
 
       <CaPrimePanel project={project} type="rfi" onChange={onChange} onOpen={setEditing} />
       <DriveUnloggedPanel index={driveGhosts} isRFI={true} items={rfis} onLog={logFromDrive} onLogMany={logManyFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />
@@ -17392,7 +17435,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
   const readyCnt     = subs.filter(s => isAnswerReady(s, false)).length;
   const subLateCnt   = caSubLateCount(project, subs);
   const staffList    = project.teamMembers || [];
-  const listCtx      = { isRFI: false, staffList, myIds: caMyMemberIds(project) };
+  const listCtx      = { isRFI: false, staffList, myIds: caMyMemberIds(project), fresh: withFresh };
   const filtered     = caListSort(caListFilter(subs, ls, search, listCtx), ls, listCtx);
   const quick = q => patchLs({ quick: ls.quick === q ? "all" : q });
 
@@ -17410,6 +17453,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
         {subs.some(isUnreviewedIntake) && <KpiBox label="Unreviewed" val={String(subs.filter(isUnreviewedIntake).length)} color={P.yellow} active={ls.quick === "unreviewed"} onClick={() => quick("unreviewed")} title="Show only these" />}
         {subLateCnt > 0 && <KpiBox label="Sub late" val={String(subLateCnt)} color={P.red} />}
       </div>
+      <CaRiskTally items={subs.map(withFresh)} isRFI={false} quick={ls.quick} onQuick={quick} />
 
       <CaPrimePanel project={project} type="submittal" onChange={onChange} onOpen={setEditing} />
       <DriveUnloggedPanel index={driveGhosts} isRFI={false} items={subs} onLog={logFromDrive} onLogMany={logManyFromDrive} projectNumber={String(project.projectNumber || "").trim()} hidden={project.driveHideUnlogged === true} />

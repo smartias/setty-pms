@@ -478,6 +478,10 @@ browser (PMS pages) or from the connector (app permissions).
   stay quiet, so do not dress them up the same way. Reviews saved before that date have no level. Do
   not let a level hide or reorder items, and do not skip a person's review of
   a "low" item because of it: it says where to look hard, not what is safe.
+  Under the tiles on the PMS RFI and Submittals tabs, and under the Tracker's
+  filter bar, a row counts the OPEN items by level (`CaRiskTally`,
+  `renderRiskTally`; since 2026-12-29). A count is a filter the person presses
+  (`quick: "risk:<level>"`, `FILTER.risk`), off to start and never a default.
 - A QA finding carries the same six levels: `pms_qa_findings.risk_level`, a
   GENERATED column (migration 20261228110000), so the rule lives in one place
   and nothing writes it. At QA every finding is in our own drawings, so the

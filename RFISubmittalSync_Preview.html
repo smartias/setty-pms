@@ -217,6 +217,8 @@
   <span id="filterCount" role="status" class="muted" style="font-size:13px"></span>
 </div>
 
+<div class="filterbar" id="riskTally" style="display:none;padding-top:6px;padding-bottom:6px"></div>
+
 <div id="portal" class="portal" style="display:none" aria-live="polite"></div>
 <div id="out"><p class="empty">Loading projects…</p></div>
 </main>
@@ -454,7 +456,7 @@ function srUndecide(sheet){ if(!EDIT)return; EDIT.sheetRefsWork=(EDIT.sheetRefsW
 function srRestore(){ if(!EDIT)return; EDIT.sheetRefsWork=(EDIT.sheetRefsWork||[]).filter(x=>x.status==="confirmed"); srPaint(); }
 
 /* =========================== STATE + PICKER =========================== */
-const FILTER_DEFAULT=()=>({type:"all",disc:"all",status:"__open__",text:"",mine:false,ready:false,overdue:false,unassigned:false});
+const FILTER_DEFAULT=()=>({type:"all",disc:"all",status:"__open__",text:"",mine:false,ready:false,overdue:false,unassigned:false,risk:""});
 let PROJECTS=[], CURRENT=null, FILTER=FILTER_DEFAULT();
 async function init(){
   try{ applyTheme(localStorage.getItem("rfiTrackTheme")==="light"?"light":"dark"); }catch(e){}
@@ -699,6 +701,7 @@ function isMine(r){ const me=myIdentity(); if(!me) return false; const team=team
   return (r.assignedTo||[]).some(id=>{ const m=team.find(t=>t.id===id); if(!m) return false;
     return (me.email&&String(m.email||"").trim().toLowerCase()===me.email)||(me.name&&String(m.name||"").trim().toLowerCase()===me.name); }); }
 function passFilter(r){
+  if(FILTER.risk&&(!OPEN_STATUSES.includes(r.status||"")||caRiskKey(r)!==FILTER.risk)) return false;
   if(FILTER.mine&&!isMine(r)) return false;
   if(FILTER.ready&&!isAnswerReady(r)) return false;
   if(FILTER.overdue&&!isOverdueRow(r)) return false;
@@ -872,6 +875,7 @@ function renderProject(){
   if(FILTER.type!=="rfi"){ const s=renderSection("submittal","Submittals",CURRENT.submittals,CURRENT.inbox.submittal); out.appendChild(s.el); total+=s.total; shownTot+=s.shown; }
   const d=FILTER_DEFAULT(); const filtered=Object.keys(d).some(k=>FILTER[k]!==d[k]);
   document.getElementById("filterCount").textContent = filtered? `showing ${shownTot} of ${total}` : "";
+  renderRiskTally();
 }
 /* The "To import from portal emails" panel is switched off for now (it
    confused people; to be reworked). Everything behind it is still here: set
@@ -1140,6 +1144,23 @@ function caRiskChipHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; 
   const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean).join("; ");
   const high=!!st[2];
   return `<span title="${esc(st[0]+(why?": "+why:""))}" style="font-size:${high?"11.5":"10"}px;font-weight:${high?800:700};text-transform:uppercase;letter-spacing:.04em;padding:${high?"2px 9px":"1px 6px"};border-radius:999px;border:1px solid ${st[1]};color:${high?"#fff":st[1]};background:${high?st[1]:"transparent"};white-space:nowrap">${high?"⚠ ":""}${st[0]}</span>`; }
+// The OPEN items on screen counted by the colour of their saved review (the
+// user, 2026-12-29), as the PMS tabs' CaRiskTally. "none" = no review, or one
+// saved before the levels. A count is a filter the person presses (FILTER.risk);
+// nothing is hidden or moved until they do. Not drawn when no open item has a
+// level. It counts the type picked in the first filter and ignores the others.
+const CA_RISK_ORDER=["critical","high","elevated","medium","caution","low"];
+function caRiskKey(r){ const k=r&&r.aiReview&&r.aiReview.risk; return k&&CA_RISK_STYLE[k.level]?k.level:"none"; }
+function caRiskTally(rows){ const t={none:0,reviewed:0}; CA_RISK_ORDER.forEach(k=>t[k]=0);
+  (rows||[]).forEach(r=>{ if(!OPEN_STATUSES.includes(r.status||"")) return; const k=caRiskKey(r); t[k]++; if(k!=="none") t.reviewed++; }); return t; }
+function toggleRisk(k){ FILTER.risk=FILTER.risk===k?"":k; syncFilterUi(); renderProject(); }
+function renderRiskTally(){ const el=document.getElementById("riskTally"); if(!el) return;
+  const rows=[].concat(FILTER.type!=="submittal"?(CURRENT&&CURRENT.rfis)||[]:[], FILTER.type!=="rfi"?(CURRENT&&CURRENT.submittals)||[]:[]);
+  const t=caRiskTally(rows); if(!t.reviewed){ el.style.display="none"; el.innerHTML=""; if(FILTER.risk){ FILTER.risk=""; renderProject(); } return; } /* a level picked on another project: drop it and draw the list again, once */
+  const chip=(k,label,color,n)=>{ const on=FILTER.risk===k;
+    return `<button type="button" aria-pressed="${on}" onclick="toggleRisk('${k}')" title="${on?"Showing only these. Press to show all":"Show only the open items at this level"}" style="font-size:11.5px;font-weight:700;padding:3px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;border:1px solid ${color};color:${on?"#fff":color};background:${on?color:"transparent"}">${esc(label)} ${n}</button>`; };
+  el.style.display="flex";
+  el.innerHTML=`<span class="muted" style="font-size:12px">Open, by Claude review:</span>`+CA_RISK_ORDER.filter(k=>t[k]>0).map(k=>chip(k,CA_RISK_STYLE[k][0],CA_RISK_STYLE[k][1],t[k])).join("")+(t.none>0?chip("none","No review yet","var(--muted)",t.none):""); }
 // An OPEN item whose saved review is critical: its list row is tinted (class
 // riskhigh) and carries the chip, as in the PMS lists (caRiskRow there).
 // Styling only: it never hides or moves a row.
