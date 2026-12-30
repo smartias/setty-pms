@@ -215,7 +215,7 @@ import {
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
 import { planCalendarSync, SYNC_EVENTS_MAX, type SyncPlan } from "./calendarSync.ts";
-import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogPlan } from "./nonBillableLog.ts";
+import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogEntry, type LogPlan } from "./nonBillableLog.ts";
 // Real dates against placeholders, and Outgoing packages not on the schedule. Pure; see its tests.
 import { pictureFolderCounts, unloggedSitePhotos } from "./sitePhotoFolders.ts";
 import { CALENDAR_TEAM, addDays as plusDays, dateStatus, nyToday, placeholderReport, unloggedOutgoing } from "./scheduleDates.ts";
@@ -4834,7 +4834,7 @@ mcp.tool("list_unlogged_outgoing", {
     try {
       // By when the file was first seen, so a folder saved late is not missed.
       // first_seen_at leads the order: item_id alone makes the read walk the whole index.
-      rows = await sbGetAll("pms_documents?select=folder_path,project_prefix&deleted_at=is.null&project_prefix=like.sap*" +
+      rows = await sbGetAll("pms_documents?select=folder_path,project_prefix,item_id&deleted_at=is.null&project_prefix=like.sap*" +
         "&first_seen_at=gte." + since + "&or=(area.eq.Outgoing,folder_path.ilike.99-*_OUT/*)&order=first_seen_at,item_id");
     } catch (e) {
       return asText({ error: `Could not read the file index: ${String((e as any)?.message ?? e)}`, nextStep: "Try again in a minute. Do not report that nothing went out." });
@@ -4863,7 +4863,7 @@ mcp.tool("list_unlogged_site_photos", {
     const today = nyToday(), since = plusDays(today, -(days ?? 7));
     let rows: any[];
     try {
-      rows = await sbGetAll("pms_drive_photo_folders?select=project_prefix,folder_path,pictures&project_prefix=like.sap*" +
+      rows = await sbGetAll("pms_drive_photo_folders?select=project_prefix,folder_path,pictures,folder_id&project_prefix=like.sap*" +
         "&first_seen_at=gte." + since + "&order=first_seen_at,project_prefix,folder_path");
     } catch (e) {
       return asText({ error: `Could not read the photo folders: ${String((e as any)?.message ?? e)}`, nextStep: "Try again in a minute. Do not report that no photos were filed." });
@@ -4961,6 +4961,7 @@ mcp.tool("log_completed_milestones", {
       renameFrom: z.string().max(LOG_NAME_MAX).optional().describe("Current name of a completed non-billable entry on that date to RENAME instead of adding one."),
       completes: z.string().max(300).optional().describe("Current name of an OPEN non-billable milestone to mark complete on this date, instead of adding one."),
       allowSameDay: z.boolean().optional().describe("Add it although another non-billable entry is on that date. Only after the user said it is a separate one."),
+      folderId: z.string().max(700).optional().describe("The folderId a list tool gave for this entry (its folder on the project's office drive). Saved on the milestone as a link the PMS opens. Pass it as given; never build one."),
     })).min(1).max(LOG_ENTRIES_MAX),
   }),
   handler: async ({ projectNumber, entries }) => {
@@ -4976,11 +4977,22 @@ mcp.tool("log_completed_milestones", {
     if (!capFor(caps, "projects.edit", pn)) {
       return asText({ error: "Your PMS role cannot edit this project. Nothing was logged.", nextStep: "A PMS admin can grant the edit-project permission." });
     }
+    // A folder link is kept only when it is inside this project's drive folder.
+    const linksNotSaved: Array<{ name: string; reason: string }> = [];
+    const withLinks: LogEntry[] = [];
+    for (const e of entries) {
+      const { folderId, ...rest } = e as any;
+      if (!folderId) { withLinks.push(rest); continue; }
+      const { links, dropped } = await docLinksForProject([{ driveId: String(folderId), label: String(folderId).split("/").pop() || "Folder" }], p);
+      const l = links[0];
+      if (l && l.drive && l.path) withLinks.push({ ...rest, folder: { label: l.label, drive: l.drive, path: l.path } });
+      else { withLinks.push(rest); linksNotSaved.push({ name: rest.name, reason: dropped[0]?.reason || "the folder could not be checked" }); }
+    }
     let plan: LogPlan | null = null;
     try {
       await updateProjectRecord(pid, (proj) => {
         const now = new Date();
-        plan = planCompletedMilestones(proj, entries, {
+        plan = planCompletedMilestones(proj, withLinks, {
           today: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(now),
           at: now.toISOString(), by: c.name || c.email!, newId: () => crypto.randomUUID().slice(0, 8),
         });
@@ -4997,6 +5009,7 @@ mcp.tool("log_completed_milestones", {
     return asText({
       project, written: done.changed, added: done.added, renamed: done.renamed, completed: done.completed,
       ...(done.alreadyLogged.length ? { alreadyLogged: done.alreadyLogged } : {}),
+      ...(linksNotSaved.length ? { folderLinksNotSaved: linksNotSaved } : {}),
       ...(done.needsConfirmation.length ? { needsConfirmation: done.needsConfirmation, needsConfirmationNote: "NOT added: another entry is on that date. Ask the user whether it is the same visit or a second one." } : {}),
       note: done.changed
         ? "Saved as completed non-billable milestones on the Schedule tab. Anyone with this project open in the PMS should refresh the tab before editing."

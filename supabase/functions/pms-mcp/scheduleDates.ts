@@ -123,12 +123,21 @@ export function parsePackageName(name: string): { date: string; title: string } 
 
 // The package folder and the number its Outgoing folder carries. One NY job
 // names it "99-<number>_OUT", which the file index does not class as Outgoing.
-export function packageOf(folderPath: string): { folder: string; number: string | null } | null {
+export function packageOf(folderPath: string): { folder: string; number: string | null; path: string } | null {
   const parts = String(folderPath ?? "").split("/").map((s) => s.trim()).filter(Boolean);
   const i = parts.findIndex((s) => /outgoing/i.test(s) || /^99-.*_out$/i.test(s));
   if (i < 0 || !parts[i + 1]) return null;
   const num = /[A-Z]{4}\d{6}(?:\.\d{2})?/i.exec(parts[i]);
-  return { folder: parts[i + 1], number: num ? num[0].toUpperCase() : null };
+  return { folder: parts[i + 1], number: num ? num[0].toUpperCase() : null, path: parts.slice(0, i + 2).join("/") };
+}
+
+// The drive id of a folder, from the id of a file in or under it. `relFolder`
+// is the folder's path inside the project folder. Null for a SharePoint file:
+// its id names the file, not a path.
+export function driveFolderId(itemId: unknown, relFolder: string): string | null {
+  const id = String(itemId ?? "");
+  const i = id.indexOf("/" + relFolder + "/");
+  return id.startsWith("az:") && relFolder && i > 0 ? id.slice(0, i + 1 + relFolder.length) : null;
 }
 
 const words = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^a-z0-9%]+/g, " ").trim();
@@ -138,7 +147,7 @@ export function unloggedOutgoing(rows: any[], projects: any[], opts: { today: st
   const ny = (projects ?? []).filter((p) => p?.team === CALENDAR_TEAM && !p.archived && p.projectNumber);
   const byNumber = new Map(ny.map((p) => [String(p.projectNumber).toUpperCase(), p]));
   const oldest = addDays(opts.since, -LATE_FILING_DAYS);
-  const packages = new Map<string, { number: string; folder: string; date: string; title: string; files: number }>();
+  const packages = new Map<string, { number: string; folder: string; date: string; title: string; files: number; folderId: string | null }>();
   for (const r of rows ?? []) {
     const at = packageOf(r?.folder_path);
     const parsed = at && parsePackageName(at.folder);
@@ -146,8 +155,9 @@ export function unloggedOutgoing(rows: any[], projects: any[], opts: { today: st
     const number = at.number ?? String(r.project_prefix ?? "").toUpperCase();
     const k = number + "|" + at.folder.toLowerCase();
     const seen = packages.get(k);
-    if (seen) seen.files++;
-    else packages.set(k, { number, folder: at.folder, ...parsed, files: 1 });
+    const folderId = driveFolderId(r.item_id, at.path);
+    if (seen) { seen.files++; seen.folderId ??= folderId; }
+    else packages.set(k, { number, folder: at.folder, ...parsed, files: 1, folderId });
   }
   const notLogged: any[] = [], needsLook: any[] = [];
   let alreadyLogged = 0;
@@ -165,7 +175,7 @@ export function unloggedOutgoing(rows: any[], projects: any[], opts: { today: st
       project: own ? own.projectNumber : null, projectName: own ? own.name || null : null, projectStatus: own ? own.status || null : null, projectManager: own ? own.projectManager || null : null,
       ...(own ? {} : { sharedFolderOf: owners.map((p) => ({ project: p.projectNumber, name: p.name || null, status: p.status || null, projectManager: p.projectManager || null })) }),
       folder: k.folder, date: k.date, files: k.files,
-      entry: { name: k.title, date: k.date, notes: `From Outgoing folder: ${k.folder}` },
+      entry: { name: k.title, date: k.date, notes: `From Outgoing folder: ${k.folder}`, ...(k.folderId ? { folderId: k.folderId } : {}) },
     };
     const reasons = [
       ...(!own ? ["the folder is shared by several projects: pick the one it was for"] : []),

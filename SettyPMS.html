@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v392-construction-schedule";
+    window.__appVersion = "2026-12-30-pms-v393-milestone-folder-link";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -10654,6 +10654,7 @@ function updateMilestone(id, field, val, skipPrompt = false, options = {}) {
   rows: 1,
   style: { width: 220, minHeight: 26, resize: "vertical", overflow: "hidden", fontFamily: "inherit", fontSize: 13, padding: "4px 6px", lineHeight: 1.4, boxSizing: "border-box" }}}
 />}
+                  <div><MilestoneFolderLink m={m} projectNumber={project.projectNumber} /></div>
                 </td>
                 <td>
                   <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -13154,6 +13155,74 @@ function ReviewDocLink({ link, projectNumber, style, children }) {
     <a href="#" role="button" style={style}
       title={"On the office drive: " + reviewDocLinkPath(link) + ". Opens here, no VPN needed."}
       onClick={e => { e.preventDefault(); openDriveDocLink(projectNumber, link); }}>{children}</a>
+  );
+}
+// The folder a milestone was logged from (m.sourceFolder, written by the
+// connector's log_completed_milestones): { label, drive, path } on the office
+// drive, or { label, url }. The drive kind opens a small file list through
+// driveBrowse as the signed-in person, like a ghost row's "Show files".
+function milestoneFolderOf(m) {
+  const f = m && m.sourceFolder;
+  if (!f || typeof f !== "object") return null;
+  if (/^https:\/\//i.test(String(f.url || ""))) return { label: String(f.label || "Folder"), url: String(f.url) };
+  if (!f.url && f.drive && f.path) return { label: String(f.label || "Folder"), drive: String(f.drive), path: String(f.path) };
+  return null;
+}
+function MilestoneFolderLink({ m, projectNumber }) {
+  const [open, setOpen] = useState(false);
+  const f = milestoneFolderOf(m);
+  if (!f) return null;
+  const style = { fontSize: 11, color: P.accentLight, whiteSpace: "nowrap", textDecoration: "none", background: "none", border: "none", padding: 0, cursor: "pointer" };
+  if (f.url) return <a href={f.url} target="_blank" rel="noreferrer" style={style} title={f.label}>📁 Folder</a>;
+  return (
+    <React.Fragment>
+      <button type="button" style={style} onClick={() => setOpen(true)}
+        title={"On the office drive: " + reviewDocLinkPath(f) + ". Opens here, no VPN needed."}>📁 Folder</button>
+      {open && <MilestoneFolderDialog link={f} projectNumber={projectNumber} onClose={() => setOpen(false)} />}
+    </React.Fragment>
+  );
+}
+function MilestoneFolderDialog({ link, projectNumber, onClose }) {
+  const root = String(link.path).replace(/^\/+|\/+$/g, "");
+  const [path, setPath] = useState(root);
+  const [state, setState] = useState({ loading: true });
+  useEffect(() => {
+    let live = true;
+    setState({ loading: true });
+    driveBrowse(projectNumber, link.drive, path)
+      .then(listing => { if (live) setState({ listing }); })
+      .catch(e => { if (live) setState({ error: String((e && e.message) || e) }); });
+    return () => { live = false; };
+  }, [path]);
+  const openFile = file => {
+    const viewable = typeof window.caDriveViewType === "function" && window.caDriveViewType(file.name, file.size);
+    const tab = viewable ? window.open("", "_blank") : null;
+    openDriveFile(file, tab).catch(e => pmsNotice("Could not open " + file.name + ": " + String((e && e.message) || e)));
+  };
+  const listing = state.listing || {};
+  const folders = listing.folders || [], files = listing.files || [];
+  const row = { display: "block", width: "100%", textAlign: "left", background: "none", border: "none", borderBottom: "1px solid " + P.border, padding: "7px 4px", color: P.text, fontSize: 13, cursor: "pointer" };
+  return (
+    <Modal title={"📁 " + link.label} onClose={onClose}>
+      <div style={{ fontSize: 11, color: P.textDim, marginBottom: 8, wordBreak: "break-all" }}>
+        {reviewDocLinkPath({ drive: link.drive, path })}
+      </div>
+      {path !== root && (
+        <button type="button" style={{ ...row, color: P.accentLight }} onClick={() => setPath(path.slice(0, path.lastIndexOf("/")))}>← Back</button>
+      )}
+      {state.loading && <div style={{ fontSize: 13, color: P.textDim, padding: 8 }}>Reading the folder…</div>}
+      {state.error && <div style={{ fontSize: 13, color: P.red, padding: 8 }}>{state.error}</div>}
+      {folders.map(d => (
+        <button key={"d:" + d.name} type="button" style={row} onClick={() => setPath(path + "/" + d.name)}>📁 {d.name}</button>
+      ))}
+      {files.map(file => (
+        <button key={"f:" + file.name} type="button" style={row} onClick={() => openFile(file)}>{file.name}</button>
+      ))}
+      {state.listing && !folders.length && !files.length && (
+        <div style={{ fontSize: 13, color: P.textDim, padding: 8 }}>Nothing is in this folder.</div>
+      )}
+      {listing.truncated && <div style={{ fontSize: 11, color: P.textDim, padding: 8 }}>The folder holds more than is listed here.</div>}
+    </Modal>
   );
 }
 // Previews of a drive folder's pictures (the Photos tab). The drive makes no
@@ -32793,6 +32862,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
                       onFocus={() => setFocusedNotesId(m.id)}
                       onBlur={() => setFocusedNotesId(id => id === m.id ? null : id)}
                       style={{ width: focusedNotesId === m.id ? 360 : 160, fontSize: 12, transition: "width 180ms ease-out" }} />
+                    <div><MilestoneFolderLink m={m} projectNumber={(projectMap[m.projectId] || {}).projectNumber} /></div>
                   </td>
                   <td>
                     <select value={projStatus} onChange={e => updateProjectStatus(e.target.value)}

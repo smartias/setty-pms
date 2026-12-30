@@ -16,6 +16,9 @@ create table if not exists public.pms_drive_photo_folders (
   project_prefix text not null,
   folder_path    text not null,
   pictures       integer not null default 0,
+  -- The folder's id on the drive (az:<region>.<drive>:<path>), so a milestone
+  -- logged from it can link to it.
+  folder_id      text,
   first_seen_at  timestamptz not null default now(),
   last_seen_at   timestamptz not null default now(),
   primary key (project_prefix, folder_path)

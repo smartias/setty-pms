@@ -24,7 +24,9 @@ test("the walk keeps drive pictures by dated folder and nothing else", () => {
     f("a.jpg", "05-X_PHOTOS/01-Pictures/2026-12-22_JT"), f("b.HEIC", "05-X_PHOTOS/01-Pictures/2026-12-22_JT/more"),
     f("c.pdf", "05-X_PHOTOS/01-Pictures/2026-12-22_JT"), f("d.jpg", "05-X_PHOTOS/01-Pictures"),
     f("e.jpg", "05-X_PHOTOS/01-Pictures/2026-12-22_JT", "drive|item"), f("f.png", "23-X_M/details/2026-12-01"),
-  ]), [{ folder_path: "05-X_PHOTOS/01-Pictures/2026-12-22_JT", pictures: 2 }]);
+  ]), [{ folder_path: "05-X_PHOTOS/01-Pictures/2026-12-22_JT", pictures: 2, folder_id: null }]);
+  assert.equal(pictureFolderCounts([{ itemId: "az:NY.N:SAP/2026/X/05-X_PHOTOS/01-Pictures/2026-12-22_JT/more/a.jpg", ext: "jpg", folderPath: "05-X_PHOTOS/01-Pictures/2026-12-22_JT/more" }])[0].folder_id,
+    "az:NY.N:SAP/2026/X/05-X_PHOTOS/01-Pictures/2026-12-22_JT");
 });
 
 test("initials and first names are read from the staff list, never guessed", () => {
@@ -42,6 +44,8 @@ test("a folder with a clear name and no visit on record is offered as an entry",
   assert.equal(r.folders, 1, "an old folder met for the first time is history");
   assert.deepEqual(r.notLogged[0].entry, { name: "Site Visit- Joshen", date: "2026-12-22", notes: "From drive photos folder: 2026-12-22_JT" });
   assert.equal(r.notLogged[0].reasons, undefined);
+  const linked = unloggedSitePhotos([row("2026-12-22_JT", { folder_id: "az:NY.N:p/2026-12-22_JT" })], [proj()], staff, { today, since });
+  assert.equal(linked.notLogged[0].entry.folderId, "az:NY.N:p/2026-12-22_JT");
 });
 
 test("a visit already logged that day is left alone; one with no names is offered a rename", () => {

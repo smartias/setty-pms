@@ -12,6 +12,19 @@ const visit = { id: "v1", type: "non-billable", phase: "NB", name: "Site Visit",
 const proj = () => ({ id: "p", projectNumber: "X1", milestones: [{ ...billable }, { ...visit }] });
 const plan = (entries, p = proj()) => planCompletedMilestones(p, entries, ctx);
 
+test("a checked folder link is kept on the entry it was logged from", () => {
+  const folder = { label: "2026-12-23_Set", drive: "N", path: "SAP/2026/X/99-X_OUTGOING/2026-12-23_Set" };
+  const ctx = { today: "2026-12-30", at: "2026-12-30T10:00:00Z", by: "Pat", newId: () => "n1" };
+  const r = planCompletedMilestones({ milestones: [] }, [{ name: "Filing Set", date: "2026-12-23", folder }, { name: "Other", date: "2026-12-22" }], ctx);
+  assert.deepEqual(r.project.milestones[0].sourceFolder, folder);
+  assert.equal("sourceFolder" in r.project.milestones[1], false);
+  const bare = { id: "a", type: "non-billable", name: "Site Visit", dueDate: "2026-12-22", pctComplete: 100 };
+  const rn = planCompletedMilestones({ milestones: [bare] }, [{ name: "Site Visit- Joshen", date: "2026-12-22", renameFrom: "Site Visit", folder }], ctx);
+  assert.deepEqual(rn.project.milestones[0].sourceFolder, folder);
+  const kept = planCompletedMilestones({ milestones: [{ ...bare, sourceFolder: { label: "mine", url: "https://x" } }] }, [{ name: "Site Visit- Joshen", date: "2026-12-22", renameFrom: "Site Visit", folder }], ctx);
+  assert.equal(kept.project.milestones[0].sourceFolder.label, "mine", "an existing link is never replaced");
+});
+
 test("adds a completed row in the page's shape and leaves the others alone", () => {
   const p = proj(), before = structuredClone(p);
   const r = plan([{ name: " Site Visit-  Lee and Kim ", date: "2026-07-28" }], p);

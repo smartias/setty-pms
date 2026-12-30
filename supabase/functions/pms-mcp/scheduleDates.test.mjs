@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dateStatus, placeholderReport, parsePackageName, packageOf, unloggedOutgoing } from "./scheduleDates.ts";
+import { dateStatus, placeholderReport, parsePackageName, packageOf, unloggedOutgoing, driveFolderId } from "./scheduleDates.ts";
 
 const today = "2026-12-30";
 const ms = (name, dueDate, o = {}) => ({ name, type: "billable", dueDate, pctComplete: 0, ...o });
@@ -53,14 +53,23 @@ test("hand-typed folder names are read", () => {
   assert.deepEqual(parsePackageName("2026_12_22 Draft Field Report"), { date: "2026-12-22", title: "Draft Field Report" });
   assert.deepEqual(parsePackageName("2026-12-3 Updated Drawings"), { date: "2026-12-03", title: "Updated Drawings" });
   for (const bad of ["xxxx-xx-xx_DESCRIPTION", "2026-13-01 X", "2026-02-30 X", "Drawings"]) assert.equal(parsePackageName(bad), null);
-  assert.deepEqual(packageOf("99-SAPX260001.00_OUT/2026-12-16_Set/M"), { folder: "2026-12-16_Set", number: "SAPX260001.00" });
-  assert.deepEqual(packageOf("99 📤 Outgoing/2026-12-16_Set"), { folder: "2026-12-16_Set", number: null });
+  assert.deepEqual(packageOf("99-SAPX260001.00_OUT/2026-12-16_Set/M"), { folder: "2026-12-16_Set", number: "SAPX260001.00", path: "99-SAPX260001.00_OUT/2026-12-16_Set" });
+  assert.deepEqual(packageOf("99 📤 Outgoing/2026-12-16_Set"), { folder: "2026-12-16_Set", number: null, path: "99 📤 Outgoing/2026-12-16_Set" });
   assert.equal(packageOf("01-SAPX260001.00_INCOMING/2026-12-16_Set"), null);
 });
 
 const row = (folder, prefix = "sapx260001.00") => ({ project_prefix: prefix, folder_path: `99-${prefix.toUpperCase()}_OUTGOING/${folder}` });
 const nb = (name, dueDate, o = {}) => ({ name, dueDate, type: "non-billable", pctComplete: 100, ...o });
 const check = (rows, projects) => unloggedOutgoing(rows, projects, { today, since: "2026-12-23" });
+
+test("a drive package carries the id of its folder; a SharePoint one carries none", () => {
+  const az = "az:NY.N:SAP/2026/SAPX260001.00/99-SAPX260001.00_OUTGOING/2026-12-23_Filing Set/M/a.pdf";
+  assert.equal(driveFolderId(az, "99-SAPX260001.00_OUTGOING/2026-12-23_Filing Set"), "az:NY.N:SAP/2026/SAPX260001.00/99-SAPX260001.00_OUTGOING/2026-12-23_Filing Set");
+  assert.equal(driveFolderId("b!drive|01ITEM", "99-SAPX260001.00_OUTGOING/2026-12-23_Filing Set"), null);
+  const r = check([{ ...row("2026-12-23_Filing Set/M"), item_id: az }, { ...row("2026-12-24_Other"), item_id: "b!drive|01ITEM" }], [proj()]);
+  assert.equal(r.notLogged.find((x) => x.date === "2026-12-23").entry.folderId, "az:NY.N:SAP/2026/SAPX260001.00/99-SAPX260001.00_OUTGOING/2026-12-23_Filing Set");
+  assert.equal("folderId" in r.notLogged.find((x) => x.date === "2026-12-24").entry, false);
+});
 
 test("a package with nothing near it is not logged; its files count once", () => {
   const r = check([row("2026-12-23_Filing Set"), row("2026-12-23_Filing Set/M"), row("2026-12-01_Old Set")], [proj({ milestones: [ms("CD", "2026-12-23")] })]);
