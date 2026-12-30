@@ -428,6 +428,16 @@ test("the Add Services page shows the own-record link in all three lists", () =>
   assert.ok(/const ownRecord = co =>[\s\S]*AS\.linkedRecord\(co, projects\)/.test(view), "look the record up in all projects");
 });
 
+test("the Add Services page lists possible ones under one heading per project", () => {
+  const html = readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8");
+  const a = html.indexOf("function AddServiceLeadRows("), b = html.indexOf("\nfunction ", a + 10);
+  const view = html.slice(a, b);
+  assert.match(view, /groups\.find\(x => x\.proj\.id === row\.proj\.id\)/);
+  assert.match(view, /\{showProject && \(\s*<tr data-lead-project=/, "headings on the page, not on a project's own tab");
+  assert.match(view, /useState\(\{ projId: "", ids: \[\] \}\)/, "none ticked to start");
+  assert.match(view, /g\.rows\.length <= combineMax/, "Tick all never offers more than can be combined");
+});
+
 test("an add service with its own record is not in the parent's contract total", () => {
   assert.equal(A.countsInContract({ approved: true }), true);
   assert.equal(A.countsInContract({ approved: true, linkedProjectId: "r1" }), false);
