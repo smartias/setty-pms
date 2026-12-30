@@ -4,16 +4,13 @@ description: >
   Build and keep a billing sheet for a Setty project with the Setty PMS
   connector (setty-pms), for the billing team and the PM: the billing
   instructions the contract, filed emails and other documents carry (what an
-  invoice must include, where and when it goes, the client's own requests),
+  invoice must include, where and when it goes),
   the work completed in the invoice cycle, the hours position on hourly and
   not-to-exceed work, invoices that are unpaid, and additional services or
   change orders the client has not approved. Use whenever someone asks about
-  invoicing or billing on a project: "billing sheet for Tabler", "what does
-  the contract say about invoicing on SAPX229002", "what can we bill this
-  month", "check this invoice before it goes out", "which invoices are
-  unpaid", "who do I need to chase", "is Add Service 3 approved", "how many
-  hours are left on the NTE", "what did the client ask us to change on the
-  invoice". Reads the record and reports; it saves billing instructions and
+  invoicing or billing on a project: "billing sheet for Tabler", "what can we
+  bill this month", "check this invoice before it goes out", "which
+  invoices are unpaid", "how many hours are left on the NTE". Reads the record and reports; it saves billing instructions and
   adds follow-ups only after the user says yes. It never creates, edits or
   sends an invoice, never marks anything paid or approved, never emails a
   client, and never states an amount, date or hour count the record does not
