@@ -100,7 +100,7 @@ test("the Team Dashboard's RFI and submittal rows and the Tracker's lists carry 
 test("the count row under the tiles counts open items by level, in both pages", () => {
   const style = /const CA_RISK_STYLE = \{[\s\S]*?\n\};/.exec(pms)[0];
   const order = /const CA_RISK_ORDER = \[[^\]]*\];/.exec(pms)[0];
-  const tally = new Function("caIsOpenStatus", style + order + fn(pms, "caRiskOf") + fn(pms, "caRiskKey") + fn(pms, "caRiskTally") + "; return caRiskTally;")(
+  const tally = new Function("caIsOpenStatus", style + order + fn(pms, "caRiskOf") + fn(pms, "caRiskKey") + fn(pms, "caRiskTally") + fn(pms, "caRiskTallyRows") + "; return caRiskTally;")(
     (isRFI, st) => ["Open", "Under Review"].includes(st));
   const items = [
     { status: "Open", aiReview: { risk: { level: "critical" } } },
@@ -128,4 +128,15 @@ test("the count row under the tiles counts open items by level, in both pages", 
   assert.match(fn(pms, "caListFilter"), /indexOf\("risk:"\) === 0 && \(!openSet\.includes\(r\.status\) \|\| caRiskKey\(ctx\.fresh \? ctx\.fresh\(r\) : r\) !== st\.quick\.slice\(5\)\)/);
   assert.equal((pms.match(/<CaRiskTally items=\{(rfis|subs)\.map\(withFresh\)\}/g) || []).length, 2, "on the RFI and the Submittals tab");
   assert.equal((pms.match(/const listCtx\s*= \{[^\n]*fresh: withFresh \};/g) || []).length, 2);
+});
+
+// The Team Dashboard counts the RFIs and submittals its other filters leave on
+// the list, and a pressed count narrows the list; off to start.
+test("the Team Dashboard has the same count row", () => {
+  const dash = fn(pms, "Dashboard");
+  assert.match(dash, /const \[dashRiskFilter, setDashRiskFilter\] = useState\(""\);/);
+  assert.match(dash, /caRiskTallyRows\(allMilestones\.filter\(m => isCaRow\(m\) && dashPass\(m\)\)\.map\(dashCaItemOf\)\)/, "counts what the other filters leave");
+  assert.match(dash, /<CaRiskTally tally=\{dashRiskTally\}/);
+  assert.match(dash, /setDashDueFilter\("All"\); setDashRiskFilter\(""\);/, "Clear filters clears it");
+  assert.match(fn(pms, "CaRiskTally"), /const t = tally \|\| caRiskTally\(items, isRFI\);/);
 });

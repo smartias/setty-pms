@@ -482,6 +482,9 @@ browser (PMS pages) or from the connector (app permissions).
   filter bar, a row counts the OPEN items by level (`CaRiskTally`,
   `renderRiskTally`; since 2026-12-29). A count is a filter the person presses
   (`quick: "risk:<level>"`, `FILTER.risk`), off to start and never a default.
+  The Team Dashboard has the same row above its list (`dashRiskTally`,
+  `dashRiskFilter`; since 2026-12-30): it counts the RFIs and submittals the
+  other filters leave on the list, and "Clear filters" clears it.
 - A QA finding carries the same six levels: `pms_qa_findings.risk_level`, a
   GENERATED column (migration 20261228110000), so the rule lives in one place
   and nothing writes it. At QA every finding is in our own drawings, so the

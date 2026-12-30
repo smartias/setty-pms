@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-29-pms-v387-risk-counts-on-tiles";
+    window.__appVersion = "2026-12-30-pms-v388-risk-counts-on-dashboard";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -12807,10 +12807,14 @@ function caRiskOf(ai) {
 const CA_RISK_ORDER = ["critical", "high", "elevated", "medium", "caution", "low"];
 function caRiskKey(item) { const r = caRiskOf(item && item.aiReview); return r ? r.level : "none"; }
 function caRiskTally(items, isRFI) {
+  return caRiskTallyRows((items || []).filter(it => caIsOpenStatus(isRFI, it.status)));
+}
+// The same count for items a caller has already narrowed to the open ones
+// (the Team Dashboard's rows).
+function caRiskTallyRows(items) {
   const out = { none: 0, reviewed: 0 };
   CA_RISK_ORDER.forEach(k => { out[k] = 0; });
   (items || []).forEach(it => {
-    if (!caIsOpenStatus(isRFI, it.status)) return;
     const k = caRiskKey(it);
     out[k]++;
     if (k !== "none") out.reviewed++;
@@ -12820,8 +12824,8 @@ function caRiskTally(items, isRFI) {
 // The row under the tiles. A count is a filter the person presses, like the
 // tiles above it; nothing is hidden or moved until they do. Not drawn on a
 // log with no reviewed open item: there is no colour to count.
-function CaRiskTally({ items, isRFI, quick, onQuick }) {
-  const t = caRiskTally(items, isRFI);
+function CaRiskTally({ items, isRFI, quick, onQuick, tally, label }) {
+  const t = tally || caRiskTally(items, isRFI);
   if (!t.reviewed) return null;
   const chip = (key, label, color, n) => {
     const on = quick === "risk:" + key;
@@ -12834,7 +12838,7 @@ function CaRiskTally({ items, isRFI, quick, onQuick }) {
   };
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "-8px 0 18px" }}>
-      <span style={{ fontSize: 11, color: P.textDim }}>Open, by Claude review:</span>
+      <span style={{ fontSize: 11, color: P.textDim }}>{label || "Open, by Claude review:"}</span>
       {CA_RISK_ORDER.filter(k => t[k] > 0).map(k => chip(k, CA_RISK_STYLE[k].label, CA_RISK_STYLE[k].color, t[k]))}
       {t.none > 0 && chip("none", "No review yet", P.textMuted, t.none)}
     </div>
@@ -31770,6 +31774,9 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
   const [dashStatusFilter, setDashStatusFilter] = useState("All");
   const [dashTypeFilter, setDashTypeFilter] = useState("All");   // All | milestone | rfi | submittal
   const [dashDueFilter, setDashDueFilter] = useState("All");     // All | overdue | soon
+  // A count pressed in the "Open RFIs and submittals, by Claude review" row:
+  // "" or "risk:<level>". Off to start; never a default.
+  const [dashRiskFilter, setDashRiskFilter] = useState("");
   // The row whose due date is being edited stays put even if its new date no
   // longer matches the Due filter (same reason the sort order is frozen).
   const [dueEditId, setDueEditId] = useState(null);
@@ -31989,20 +31996,27 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
   // project list and other pages). Clear resets it too, by the user's choice
   // (2026-12-28), but only when the Region select is actually in the bar.
   const dashRegionOn = !!(regionFilter && regionFilter.options.length > 2 && regionFilter.value !== "All");
-  const dashFiltersOn = dashRegionOn || dashPMFilter !== "All" || dashStatusFilter !== "All" || dashTypeFilter !== "All" || dashDueFilter !== "All";
+  const dashFiltersOn = dashRegionOn || dashPMFilter !== "All" || dashStatusFilter !== "All" || dashTypeFilter !== "All" || dashDueFilter !== "All" || !!dashRiskFilter;
   function clearDashFilters() {
-    setDashPMFilter("All"); setDashStatusFilter("All"); setDashTypeFilter("All"); setDashDueFilter("All");
+    setDashPMFilter("All"); setDashStatusFilter("All"); setDashTypeFilter("All"); setDashDueFilter("All"); setDashRiskFilter("");
     if (dashRegionOn) regionFilter.onChange("All");
   }
   const isCaRow = m => ["rfi","submittal"].includes(m.type);
-  const shownMilestones = allMilestones.filter(m => {
+  const dashPass = m => {
     if (!(justCompleted.has(m.id) || !(!isCaRow(m) && (m.pctComplete || 0) >= 100))) return false;
     if (dashStatusFilter !== "All" && m.projectStatus !== dashStatusFilter) return false;
     if (dashTypeFilter !== "All" && (isCaRow(m) ? m.type : "milestone") !== dashTypeFilter) return false;
     if (dashDueFilter !== "All" && m.id !== dueEditId && !justCompleted.has(m.id)
         && !(dashDueFilter === "overdue" ? isOverdueItem(m) : isDueSoonItem(m))) return false;
     return true;
-  });
+  };
+  // The RFIs and submittals the other filters leave on the list, counted by
+  // the colour of their saved review. A pressed count narrows the list to
+  // that level's RFIs and submittals (milestones have no level).
+  const dashCaItemOf = m => m._rfi || m._sub;
+  const dashRiskTally = caRiskTallyRows(allMilestones.filter(m => isCaRow(m) && dashPass(m)).map(dashCaItemOf));
+  const dashRiskOn = dashRiskFilter && dashRiskTally.reviewed ? dashRiskFilter.slice(5) : "";
+  const shownMilestones = allMilestones.filter(m => dashPass(m) && (!dashRiskOn || (isCaRow(m) && caRiskKey(dashCaItemOf(m)) === dashRiskOn)));
   const dashSelectStyle = { fontSize: 12, padding: "4px 8px", borderRadius: 6 };
 
   return (
@@ -32530,6 +32544,8 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
               style={{ background: "none", border: "none", color: P.textDim, cursor: "pointer", fontSize: 12 }}>✕ Clear filters</button>
           )}
         </div>
+        <CaRiskTally tally={dashRiskTally} label="Open RFIs and submittals, by Claude review:" quick={dashRiskOn ? "risk:" + dashRiskOn : ""}
+          onQuick={q => setDashRiskFilter(dashRiskFilter === q ? "" : q)} />
         <table>
           <thead>
             <tr style={{ position: "sticky", top: 54, zIndex: 50 }}>
