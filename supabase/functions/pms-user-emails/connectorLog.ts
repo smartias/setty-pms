@@ -43,6 +43,15 @@ export function connectorLogByPm(rows: any[], nameToEmail: Map<string, string>, 
 
 const shortDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "";
 
+// What Claude did, in the PM's words (Sara, 2026-12-30). Who asked is not shown.
+export function whatWasDone(l: LogLine): string {
+  const from = shortDate(l.from || "");
+  if (l.kind === "added") return "Added to the PMS as complete";
+  if (l.kind === "completed") return "Closed out" + (from && from !== shortDate(l.date) ? `, date changed from ${from}` : "");
+  if (l.kind === "moved") return `Date changed${from ? ` from ${from}` : ""} to match the NYC calendar`;
+  return `Renamed from "${l.from || ""}"`;
+}
+
 export function connectorLogBlock(lines: LogLine[], pmsUrl: string): string {
   if (!lines.length) return "";
   return `
@@ -51,8 +60,9 @@ export function connectorLogBlock(lines: LogLine[], pmsUrl: string): string {
       <div style="font-size:9pt;color:#666;margin-bottom:4px">Claude logged or updated these milestones on your projects. Please fix any that are wrong in the <a href="${esc(pmsUrl)}" style="color:#1F3864">PMS</a>.</div>
       ${lines.map((l) => `
       <div style="padding:4px 0;font-size:10pt;color:#222">
-        <b>${esc(shortDate(l.date))}</b> &nbsp;${esc(l.name)}${l.kind === "renamed" ? ` <span style="color:#888">(renamed from "${esc(l.from)}")</span>` : l.kind === "moved" ? ` <span style="color:#888">(date moved${shortDate(l.from || "") ? ` from ${esc(shortDate(l.from || ""))}` : ""} to match the NYC calendar)</span>` : l.kind === "completed" ? ` <span style="color:#888">(marked complete${shortDate(l.from || "") ? `, was due ${esc(shortDate(l.from || ""))}` : ""})</span>` : ""}
-        <span style="color:#999;font-size:8.5pt"> · ${esc(l.projectNumber)} ${esc(l.projectName)}${l.by ? ` · for ${esc(l.by)}` : ""}</span>
+        <b>${esc(shortDate(l.date))}</b> &nbsp;${esc(l.name)}
+        <span style="color:#1F3864;font-size:9pt;font-weight:600"> · ${esc(whatWasDone(l))}</span>
+        <span style="color:#999;font-size:8.5pt"> · ${esc(l.projectNumber)} ${esc(l.projectName)}</span>
       </div>`).join("")}
     </div>`;
 }
