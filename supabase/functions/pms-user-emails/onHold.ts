@@ -32,3 +32,13 @@ export function onHoldBlock(list: HeldProject[]): string {
       <span style="font-weight:700;letter-spacing:1px;text-transform:uppercase">On hold (${list.length})</span> · left out of the list above: ${names}
     </div>`;
 }
+
+// Reminder shown to people on a NY project: a site visit is only on record
+// once it is logged as a non-billable milestone with who went (Sara, 2026-12-30).
+export function siteVisitReminder(show: boolean): string {
+  if (!show) return "";
+  return `
+    <div style="margin-top:20px;padding:8px 14px;background:#f4f6fa;border-left:3px solid #1F3864;border-radius:3px;font-size:9.5pt;color:#333">
+      <b>Went on a site visit?</b> Log it as a non-billable milestone, with the date and the name of everyone who went. Do it straight from Outlook, or with <b>+ Non-Billable Milestone</b> on the Team Dashboard in the PMS.
+    </div>`;
+}

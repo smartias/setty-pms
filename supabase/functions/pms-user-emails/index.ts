@@ -85,7 +85,7 @@
 import { type Wall, wallBlock } from "./wallDigest.ts";
 import { connectorLogBlock, connectorLogByPm } from "./connectorLog.ts";
 import { caItemUrl } from "./digestLinks.ts";
-import { onHoldBlock, onHoldByPm } from "./onHold.ts";
+import { onHoldBlock, onHoldByPm, siteVisitReminder } from "./onHold.ts";
 import {
   READY_NOTICE_DAILY_MAX, type ReadyItem, readyNoticeInner, readyRecipients, readySkipReason, readySubject,
 } from "./answerReadyNotice.ts";
@@ -478,7 +478,7 @@ function kudosBlock(kudos: Kudo[]): string {
     </div>`;
 }
 
-function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall = "", logged = "", held = ""): string {
+function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall = "", logged = "", held = "", reminder = ""): string {
   const dated: FlatItem[] = [];
   const undated: FlatItem[] = [];
   const overdueFlat: FlatItem[] = [];
@@ -561,6 +561,7 @@ function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall
     ${kudosBlock(kudos)}
     ${overdueBlock}
     ${logged}
+    ${reminder}
     ${body}
     ${undatedBlock}
     ${held}
@@ -608,7 +609,7 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
   }
 
   // Build each project's digest once; remember which member emails it maps to.
-  const perProject: { digest: ProjDigest; memberEmails: Set<string> }[] = [];
+  const perProject: { digest: ProjDigest; memberEmails: Set<string>; team: string }[] = [];
   for (const row of projectRows) {
     const digest = buildProjectDigest(row.project, today, nameToEmail, meetingItemsByProject.get(row.project?.projectNumber) || []);
     if (!digest) continue;
@@ -619,7 +620,7 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
       if (viaField) memberEmails.add(viaField);
       if (viaName) memberEmails.add(viaName);
     }
-    perProject.push({ digest, memberEmails });
+    perProject.push({ digest, memberEmails, team: String(row.team || "") });
   }
 
   // Last week's accolades, grouped by the people they name. Optional: a
@@ -697,7 +698,8 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
     if (opts.dryRun) continue;
     const subject = `Your week ahead — ${today.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
     try {
-      await sendEmail(r.email, subject, digestHtml(digests, today, kudos, wall ? wallBlock(wall, r.email, ACCOLADES_URL) : "", connectorLogBlock(logged, PMS_URL), onHoldBlock(heldByPm.get(r.email) || [])));
+      await sendEmail(r.email, subject, digestHtml(digests, today, kudos, wall ? wallBlock(wall, r.email, ACCOLADES_URL) : "", connectorLogBlock(logged, PMS_URL), onHoldBlock(heldByPm.get(r.email) || []),
+        siteVisitReminder(perProject.some(p => p.team === "NY" && p.memberEmails.has(r.email)))));
       sent.push(r.email);
     } catch (e: any) {
       failed.push({ email: r.email, error: e?.message || String(e) });

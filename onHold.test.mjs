@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { onHoldBlock, onHoldByPm } from "./supabase/functions/pms-user-emails/onHold.ts";
+import { onHoldBlock, onHoldByPm, siteVisitReminder } from "./supabase/functions/pms-user-emails/onHold.ts";
 
 const names = new Map([["pat lee", "pat@example.com"], ["sam roe", "sam@example.com"]]);
 const row = (number, status, pm, extra = {}) => ({ team: "NY", project: { projectNumber: number, name: "Job " + number, status, projectManager: pm, ...extra } });
@@ -31,4 +31,14 @@ test("the email draws the line for the recipient", () => {
   const src = readFileSync(new URL("./supabase/functions/pms-user-emails/index.ts", import.meta.url), "utf8");
   assert.ok(src.includes("onHoldBlock(heldByPm.get(r.email) || [])"));
   assert.ok(src.includes("${held}"));
+});
+
+test("the site visit reminder shows only when asked, and names the dashboard button the page has", () => {
+  assert.equal(siteVisitReminder(false), "");
+  const html = siteVisitReminder(true);
+  assert.match(html, /Went on a site visit\?/);
+  assert.ok(html.includes("+ Non-Billable Milestone"));
+  assert.ok(readFileSync(new URL("./SettyPMS.html", import.meta.url), "utf8").includes("+ Non-Billable Milestone"));
+  const src = readFileSync(new URL("./supabase/functions/pms-user-emails/index.ts", import.meta.url), "utf8");
+  assert.ok(src.includes('p.team === "NY" && p.memberEmails.has(r.email)'));
 });
