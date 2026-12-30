@@ -124,6 +124,8 @@ test("the count row under the tiles counts open items by level, in both pages", 
   assert.match(fn(pms, "CaRiskTally"), /if \(!t\.reviewed\) return null;/);
   assert.match(fn(tracker, "renderRiskTally"), /if\(!t\.reviewed\)\{ el\.style\.display="none";/);
   assert.match(tracker, /unassigned:false,risk:""\}\)/, "the Tracker opens with no level picked");
-  assert.match(fn(pms, "caListFilter"), /indexOf\("risk:"\) === 0 && \(!openSet\.includes\(r\.status\) \|\| caRiskKey\(r\) !== st\.quick\.slice\(5\)\)/);
-  assert.equal((pms.match(/<CaRiskTally items=/g) || []).length, 2, "on the RFI and the Submittals tab");
+  // A review that landed while the tab was open is counted and filtered as the row shows it.
+  assert.match(fn(pms, "caListFilter"), /indexOf\("risk:"\) === 0 && \(!openSet\.includes\(r\.status\) \|\| caRiskKey\(ctx\.fresh \? ctx\.fresh\(r\) : r\) !== st\.quick\.slice\(5\)\)/);
+  assert.equal((pms.match(/<CaRiskTally items=\{(rfis|subs)\.map\(withFresh\)\}/g) || []).length, 2, "on the RFI and the Submittals tab");
+  assert.equal((pms.match(/const listCtx\s*= \{[^\n]*fresh: withFresh \};/g) || []).length, 2);
 });
