@@ -15949,8 +15949,13 @@ mcp.tool("backload_ca_item", {
       if (!st) return asText({ error: `"${args.status}" is not a ${type === "rfi" ? "RFI" : "submittal"} status.`, allowed: CA_STATUSES[type], nextStep: "Call again with one of the allowed statuses, or leave status out for the default." });
       args.status = st;
     }
-    const pid = await resolveProjectId(projectNumber);
+    let pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    // One job split over two records: the one holding the CA log takes the item.
+    const homeId = (await getProjectById(pid))?.caLogProjectId;
+    const home = homeId ? await getProjectById(homeId) : null;
+    const loggedOn = home ? `This job's RFIs and submittals are logged on ${home.projectNumber || home.name}; use that project from here on. ` : "";
+    if (home) pid = homeId;
     const now = new Date().toISOString();
     const backload = { by: who.email, at: now, sourceDoc: sourceDoc ?? null };
 
@@ -16035,9 +16040,9 @@ mcp.tool("backload_ca_item", {
       project: (await getProjectById(pid))?.projectNumber || projectNumber,
       type, number: stored?.number || number, outcome, backfilledBy: who.email,
       item: stored ? { id: stored.id, number: stored.number, status: stored.status, discipline: stored.discipline } : null,
-      note: outcome === "exists"
+      note: loggedOn + (outcome === "exists"
         ? "Already logged — left untouched (pass update:true to merge new fields). Now run the review with save_ca_review."
-        : "Logged. Now review it against the current set and specs, then persist with save_ca_review.",
+        : "Logged. Now review it against the current set and specs, then persist with save_ca_review."),
     });
   },
 });

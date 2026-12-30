@@ -1351,3 +1351,12 @@ browser (PMS pages) or from the connector (app permissions).
   switch: `update pms_accolade_settings set instant_emails = false`. Turn it
   off before loading accolades in bulk by SQL. An admin call with `?dryRun=1`
   and `{"kind":"accolade","accolade_id":N}` previews one and sends nothing.
+
+## One job, two records: where the CA log lives
+
+- `project.caLogProjectId` (Overview tab, "RFIs and submittals logged on a
+  related project?") names the record that holds the log for both (Homeport II
+  Warehouse .01 logs on Upland .00, since 2026-12-30). The Outlook pane's Log
+  RFI / Submittal and the connector's `backload_ca_item` switch to it.
+  `assignedTo` holds TEAM ROW ids, which differ per record: moving an item to
+  another record by SQL must remap them.
