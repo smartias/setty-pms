@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v391-placeholder-dates";
+    window.__appVersion = "2026-12-30-pms-v392-construction-schedule";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -740,6 +740,17 @@ function isPlaceholderDate(m, team) {
     && !["rfi", "submittal"].includes(m.type) && !m.calendarEventId && !isMilestoneDone(m)
     // Matched to a calendar event by the connector, and the date is still that one.
     && !(m.calendarMatch && m.calendarMatch.date === m.dueDate);
+}
+
+// A construction phase (CA) whose date is still a placeholder, or missing: the PM
+// needs to get the construction schedule and confirm it (Sara, 2026-12-30). Told
+// by the milestone's name, as in the connector's scheduleDates.ts.
+function needsConstructionSchedule(m, team) {
+  const n = String((m && m.name) || "");
+  return !!m && m.type === "billable" && !m.cancelled && String(team || "").toUpperCase().trim() === "NY"
+    && /\bCA\b|\bconstruction\b/i.test(n)
+    && !/\b(pre|post)[\s-]*(CA|construction)\b|construction\s+(doc|drawing|cost|estimate|set)/i.test(n)
+    && (m.dueDate ? isPlaceholderDate(m, team) : !isMilestoneDone(m));
 }
 
 // Phase pctComplete is derived from its billable milestones
@@ -32014,6 +32025,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
   // are never "done" here. Milestones go through the canonical pct-based test.
   const isItemDone = m => ["rfi","submittal"].includes(m.type) ? false : isMilestoneDone(m);
   const isWaitingItem = m => isPlaceholderDate(m, m.projectTeam);
+  const isConstructionWaitItem = m => needsConstructionSchedule(m, m.projectTeam);
   const isOverdueItem = m => !!m.dueDate && new Date(m.dueDate) < now && !isItemDone(m) && !isWaitingItem(m);
   const isDueSoonItem = m => { const d = new Date(m.dueDate); return d >= now && d <= in14 && !isItemDone(m); };
 
@@ -32041,7 +32053,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
     if (dashStatusFilter !== "All" && m.projectStatus !== dashStatusFilter) return false;
     if (dashTypeFilter !== "All" && (isCaRow(m) ? m.type : "milestone") !== dashTypeFilter) return false;
     if (dashDueFilter !== "All" && m.id !== dueEditId && !justCompleted.has(m.id)
-        && !(dashDueFilter === "overdue" ? isOverdueItem(m) : dashDueFilter === "waiting" ? isWaitingItem(m) : isDueSoonItem(m))) return false;
+        && !(dashDueFilter === "overdue" ? isOverdueItem(m) : dashDueFilter === "waiting" ? isWaitingItem(m) : dashDueFilter === "construction" ? isConstructionWaitItem(m) : isDueSoonItem(m))) return false;
     return true;
   };
   // The RFIs and submittals the other filters leave on the list, counted by
@@ -32572,6 +32584,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
               <option value="overdue">Overdue</option>
               <option value="soon">Next 14 days</option>
               <option value="waiting">Waiting on schedule (NY)</option>
+              <option value="construction">Needs construction schedule (NY)</option>
             </select>
           </label>
           {dashFiltersOn && (
@@ -32737,7 +32750,10 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
                         borderColor: isOverdue ? P.red : ["rfi","submittal"].includes(m.type) ? "transparent" : P.border,
                         color: isOverdue ? P.red : P.text,
                         background: ["rfi","submittal"].includes(m.type) ? "transparent" : undefined }} />
-                    {isWaiting && (
+                    {isConstructionWaitItem(m) ? (
+                      <span title="This construction date is not on the NYC Shared Calendar, so it is a placeholder. The project manager needs to get the construction schedule and confirm the date: set it here, then press the 📅 button on this row to sync it."
+                        style={{ fontSize: 10, fontWeight: 600, color: P.yellow, border: "1px solid " + P.yellow, borderRadius: 6, padding: "1px 5px", whiteSpace: "nowrap", cursor: "help" }}>Get construction schedule</span>
+                    ) : isWaiting && (
                       <span title="This date is not on the NYC Shared Calendar, so it is a placeholder until the schedule comes in. Set the real date, then press the 📅 button on this row to sync it."
                         style={{ fontSize: 10, color: P.textDim, border: "1px dashed " + P.border, borderRadius: 6, padding: "1px 5px", whiteSpace: "nowrap", cursor: "help" }}>Placeholder</span>
                     )}

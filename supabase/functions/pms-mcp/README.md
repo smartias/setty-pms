@@ -1418,7 +1418,9 @@ Rules in `scheduleDates.ts`; both tools are read-only.
   Other offices have no such calendar, so they get none of these fields.
 - `list_placeholder_dates` lists the placeholders passed or due soon, by project
   manager, so they are chased and not called late. Syncing the milestone in the
-  PMS takes it off the list.
+  PMS takes it off the list. `needsConstructionSchedule` lists each project whose
+  construction phase (CA, told by the milestone's name) has no confirmed date,
+  at any distance: its PM needs to get the construction schedule.
 - `list_unlogged_outgoing` compares dated Outgoing folders with the non-billable
   milestones within 3 days. It reads the file index by `first_seen_at`, so a
   folder saved up to 14 days late is still caught, and also reads the one

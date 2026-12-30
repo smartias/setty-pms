@@ -1000,7 +1000,11 @@ browser (PMS pages) or from the connector (app permissions).
   placeholder overdue: `scheduleDates.ts`, `list_placeholder_dates`.
   The Team Dashboard uses the same rule (`isPlaceholderDate`,
   `dashPlaceholder.test.mjs`): a "Placeholder" tag in place of red, and a
-  "Waiting on schedule (NY)" choice in the Due filter.
+  "Waiting on schedule (NY)" choice in the Due filter. A construction phase
+  (CA, told by the milestone's NAME) with no confirmed date is tagged "Get
+  construction schedule" instead, at any distance: the PM has to get one and
+  confirm it (the user, 2026-12-30). `needsConstructionSchedule` exists in the
+  page and in `scheduleDates.ts`; the test compares them.
 - `sync_milestones_to_calendar` (`calendarSync.ts`) moves NY milestone dates,
   billable too, to match that calendar (the user, 2026-12-30). It stores
   `calendarMatch`, not an event id: Outlook search ids are not the ids the page
