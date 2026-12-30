@@ -33,6 +33,14 @@ test("the file tools say which connector is for what", () => {
   }
 });
 
+test("the drive connector is the first stop for live folder browsing, the PMS for what is current", () => {
+  const m = /const PMS_VS_DRIVE_DESC =([\s\S]*?);\n/.exec(src);
+  assert.ok(m);
+  assert.match(m[1], /better first stop/);
+  assert.match(m[1], /current or superseded/);
+  assert.match(m[1], /SharePoint/);
+});
+
 test("a file search result says where it came from", () => {
   assert.match(toolBlock("find_document"), /kind: "pms_documents", indexedAt: table\.indexedAt, note:/);
 });

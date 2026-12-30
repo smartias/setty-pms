@@ -2849,8 +2849,11 @@ const DRIVE_TOOL_HANDOFF =
 const PMS_VS_DRIVE_DESC =
   " WHICH TOOL: use this connector for anything tied to a PMS project record (RFIs, submittals, filed " +
   "emails, issued drawing sets, reviews, the file index). When another connector that reads the office " +
-  "network drives directly is also available, that one is the better choice for browsing a folder the " +
-  "PMS has no record of; say which tool an answer came from.";
+  "network drives directly is also available, that one is the better first stop for plain browsing of " +
+  "an office-drive folder or looking for a file there by name (it reads the drive live; this file index " +
+  "is refreshed about daily), and for any folder the PMS has no record of. Come back here for which set " +
+  "is current or superseded, for SharePoint files, and for anything logged in the PMS. Say which tool an " +
+  "answer came from.";
 const RELATED_DESC = " A project in a Related Projects group (phases, sister buildings, task orders) is read together with its siblings by default: ";
 
 // Sibling logs can hold the same item twice (logged on both projects, often
