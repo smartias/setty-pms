@@ -985,6 +985,9 @@ browser (PMS pages) or from the connector (app permissions).
   Shared Calendar (`calendarEventId`); any other date is a placeholder until
   the schedule comes in (the user, 2026-12-30). The connector never calls a
   placeholder overdue: `scheduleDates.ts`, `list_placeholder_dates`.
+  The Team Dashboard uses the same rule (`isPlaceholderDate`,
+  `dashPlaceholder.test.mjs`): a "Placeholder" tag in place of red, and a
+  "Waiting on schedule (NY)" choice in the Due filter.
 - `list_unlogged_outgoing` compares last week's Outgoing folders (SharePoint and
   the N: drive, through `pms_documents`) with the milestones, NY projects only.
 - What the connector adds or renames carries `loggedBy` / `renamedBy`. The
