@@ -295,6 +295,7 @@ function welcomeHtml(p: { email: string; role: string; display_name?: string; ad
 
 // ── /digest ──────────────────────────────────────────────────────────────────
 type Item = { type: string; label: string; dueDate?: string; owner?: string; ownerEmails?: string[]; href?: string };
+const PERSONAL_TYPES = new Set(["action", "rfi", "submittal"]);
 type ProjDigest = { projectName: string; projectNumber: string; items: Item[]; undatedActions: Item[]; overdue: Item[] };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -371,7 +372,7 @@ function buildProjectDigest(
     if (r.status !== "Open") continue;
     const label = [r.number, r.title].filter(Boolean).join(" — ");
     const href = caItemUrl(PMS_URL, project.id, "rfi", r.number);
-    if (inLookahead(r.dueDate, today)) items.push({ type: "rfi", label, dueDate: r.dueDate, href });
+    if (inLookahead(r.dueDate, today)) items.push({ type: "rfi", label, dueDate: r.dueDate, href, ownerEmails: assigneeEmails(r.assignedTo) });
     else if (isOverdue(r.dueDate)) {
       const ownerEmails = assigneeEmails(r.assignedTo);
       if (ownerEmails.length) overdue.push({ type: "rfi", label, dueDate: r.dueDate, ownerEmails, href });
@@ -381,7 +382,7 @@ function buildProjectDigest(
     if (s.status !== "Under Review") continue;
     const label = [s.number, s.description].filter(Boolean).join(" — ");
     const href = caItemUrl(PMS_URL, project.id, "submittal", s.number);
-    if (inLookahead(s.dueDate, today)) items.push({ type: "submittal", label, dueDate: s.dueDate, href });
+    if (inLookahead(s.dueDate, today)) items.push({ type: "submittal", label, dueDate: s.dueDate, href, ownerEmails: assigneeEmails(s.assignedTo) });
     else if (isOverdue(s.dueDate)) {
       const ownerEmails = assigneeEmails(s.assignedTo);
       if (ownerEmails.length) overdue.push({ type: "submittal", label, dueDate: s.dueDate, ownerEmails, href });
@@ -667,12 +668,14 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
   const failed: { email: string; error: string }[] = [];
   const preview: Record<string, { projects: number; items: number; kudos: number; logged: number; wall: boolean }> = {};
 
-  // Action items are personal: one with an owner we can resolve to a staff
-  // email goes only to that person's digest. Unowned (or unresolvable-owner)
-  // items still go to everyone on the project so nothing silently disappears.
+  // Action items, RFIs and submittals are personal: one with an owner or
+  // assignee we can resolve to a staff email goes only to that person's digest
+  // (RFIs and submittals: Sara, 2026-12-30, assignees only, not the whole team
+  // and not the PM). Unowned (or unresolvable-owner) items still go to everyone
+  // on the project so nothing silently disappears.
   // The overdue bucket is stricter: only items assigned to the recipient.
   const forRecipient = (d: ProjDigest, email: string): ProjDigest | null => {
-    const mine = (i: Item) => i.type !== "action" || !i.ownerEmails?.length || i.ownerEmails.includes(email);
+    const mine = (i: Item) => !PERSONAL_TYPES.has(i.type) || !i.ownerEmails?.length || i.ownerEmails.includes(email);
     const items = d.items.filter(mine);
     const undatedActions = d.undatedActions.filter(mine);
     const overdue = d.overdue.filter(i => i.ownerEmails?.includes(email));
