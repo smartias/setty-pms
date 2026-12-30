@@ -121,7 +121,10 @@ test("the count row under the tiles counts open items by level, in both pages", 
   assert.deepEqual(JSON.parse(trOrder.slice(trOrder.indexOf("["), -1)), JSON.parse(order.slice(order.indexOf("["), -1)), "same order in both pages");
 
   // Not drawn with nothing to count, and off until pressed.
-  assert.match(fn(pms, "CaRiskTally"), /if \(!t\.reviewed\) return null;/);
+  assert.match(fn(pms, "CaRiskTally"), /if \(!t\.reviewed && !picked\) return null;/);
+  // The pressed count stays on screen when it drops to zero, so it can be pressed off.
+  assert.match(fn(pms, "CaRiskTally"), /t\[k\] > 0 \|\| k === picked/);
+  assert.match(fn(tracker, "renderRiskTally"), /t\[k\]>0\|\|FILTER\.risk===k/);
   assert.match(fn(tracker, "renderRiskTally"), /if\(!t\.reviewed\)\{ el\.style\.display="none";/);
   assert.match(tracker, /unassigned:false,risk:""\}\)/, "the Tracker opens with no level picked");
   // A review that landed while the tab was open is counted and filtered as the row shows it.

@@ -12826,7 +12826,10 @@ function caRiskTallyRows(items) {
 // log with no reviewed open item: there is no colour to count.
 function CaRiskTally({ items, isRFI, quick, onQuick, tally, label }) {
   const t = tally || caRiskTally(items, isRFI);
-  if (!t.reviewed) return null;
+  // The pressed count stays on screen at zero, so the filter in force can
+  // always be seen and pressed off.
+  const picked = String(quick || "").indexOf("risk:") === 0 ? quick.slice(5) : "";
+  if (!t.reviewed && !picked) return null;
   const chip = (key, label, color, n) => {
     const on = quick === "risk:" + key;
     return (
@@ -12839,8 +12842,8 @@ function CaRiskTally({ items, isRFI, quick, onQuick, tally, label }) {
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "-8px 0 18px" }}>
       <span style={{ fontSize: 11, color: P.textDim }}>{label || "Open, by Claude review:"}</span>
-      {CA_RISK_ORDER.filter(k => t[k] > 0).map(k => chip(k, CA_RISK_STYLE[k].label, CA_RISK_STYLE[k].color, t[k]))}
-      {t.none > 0 && chip("none", "No review yet", P.textMuted, t.none)}
+      {CA_RISK_ORDER.filter(k => t[k] > 0 || k === picked).map(k => chip(k, CA_RISK_STYLE[k].label, CA_RISK_STYLE[k].color, t[k]))}
+      {(t.none > 0 || picked === "none") && chip("none", "No review yet", P.textMuted, t.none)}
     </div>
   );
 }
@@ -32015,7 +32018,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
   // that level's RFIs and submittals (milestones have no level).
   const dashCaItemOf = m => m._rfi || m._sub;
   const dashRiskTally = caRiskTallyRows(allMilestones.filter(m => isCaRow(m) && dashPass(m)).map(dashCaItemOf));
-  const dashRiskOn = dashRiskFilter && dashRiskTally.reviewed ? dashRiskFilter.slice(5) : "";
+  const dashRiskOn = dashRiskFilter ? dashRiskFilter.slice(5) : "";
   const shownMilestones = allMilestones.filter(m => dashPass(m) && (!dashRiskOn || (isCaRow(m) && caRiskKey(dashCaItemOf(m)) === dashRiskOn)));
   const dashSelectStyle = { fontSize: 12, padding: "4px 8px", borderRadius: 6 };
 
