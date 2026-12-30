@@ -84,6 +84,7 @@
 
 import { type Wall, wallBlock } from "./wallDigest.ts";
 import { connectorLogBlock, connectorLogByPm } from "./connectorLog.ts";
+import { caItemUrl } from "./digestLinks.ts";
 import {
   READY_NOTICE_DAILY_MAX, type ReadyItem, readyNoticeInner, readyRecipients, readySkipReason, readySubject,
 } from "./answerReadyNotice.ts";
@@ -292,7 +293,7 @@ function welcomeHtml(p: { email: string; role: string; display_name?: string; ad
 }
 
 // ── /digest ──────────────────────────────────────────────────────────────────
-type Item = { type: string; label: string; dueDate?: string; owner?: string; ownerEmails?: string[] };
+type Item = { type: string; label: string; dueDate?: string; owner?: string; ownerEmails?: string[]; href?: string };
 type ProjDigest = { projectName: string; projectNumber: string; items: Item[]; undatedActions: Item[]; overdue: Item[] };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -368,19 +369,21 @@ function buildProjectDigest(
   for (const r of project.rfis || []) {
     if (r.status !== "Open") continue;
     const label = [r.number, r.title].filter(Boolean).join(" — ");
-    if (inLookahead(r.dueDate, today)) items.push({ type: "rfi", label, dueDate: r.dueDate });
+    const href = caItemUrl(PMS_URL, project.id, "rfi", r.number);
+    if (inLookahead(r.dueDate, today)) items.push({ type: "rfi", label, dueDate: r.dueDate, href });
     else if (isOverdue(r.dueDate)) {
       const ownerEmails = assigneeEmails(r.assignedTo);
-      if (ownerEmails.length) overdue.push({ type: "rfi", label, dueDate: r.dueDate, ownerEmails });
+      if (ownerEmails.length) overdue.push({ type: "rfi", label, dueDate: r.dueDate, ownerEmails, href });
     }
   }
   for (const s of project.submittals || []) {
     if (s.status !== "Under Review") continue;
     const label = [s.number, s.description].filter(Boolean).join(" — ");
-    if (inLookahead(s.dueDate, today)) items.push({ type: "submittal", label, dueDate: s.dueDate });
+    const href = caItemUrl(PMS_URL, project.id, "submittal", s.number);
+    if (inLookahead(s.dueDate, today)) items.push({ type: "submittal", label, dueDate: s.dueDate, href });
     else if (isOverdue(s.dueDate)) {
       const ownerEmails = assigneeEmails(s.assignedTo);
-      if (ownerEmails.length) overdue.push({ type: "submittal", label, dueDate: s.dueDate, ownerEmails });
+      if (ownerEmails.length) overdue.push({ type: "submittal", label, dueDate: s.dueDate, ownerEmails, href });
     }
   }
   for (const n of project.notes || []) {
@@ -432,7 +435,7 @@ function buildProjectDigest(
 // projects — week dividers, then a day block per due date (big date numeral in
 // the margin, ruled item lines beside it, project tag on every line). Undated
 // action items land in a pinned "Anytime" tray at the bottom.
-type FlatItem = { date?: string; type: string; label: string; owner?: string; projectName: string; projectNumber: string };
+type FlatItem = { date?: string; type: string; label: string; owner?: string; projectName: string; projectNumber: string; href?: string };
 
 const TYPE_CHIP: Record<string, string> = {
   milestone: "#1F3864", rfi: "#B45309", submittal: "#047857", action: "#7C3AED",
@@ -443,7 +446,7 @@ function itemLine(i: FlatItem, isLast: boolean, dueTag?: string): string {
   return `
     <div style="padding:4px 0;font-size:10pt;color:#222;${isLast ? "" : "border-bottom:1px dotted #e4e4e4"}">
       <span style="color:${TYPE_CHIP[i.type] || "#666"};font-weight:700;font-size:8.5pt;white-space:nowrap">${TYPE_LABELS[i.type] || i.type}</span>
-      &nbsp;${esc(i.label)}${i.owner ? ` <span style="color:#888">— ${esc(i.owner)}</span>` : ""}
+      &nbsp;${i.href ? `<a href="${esc(i.href)}" style="color:#1F3864">${esc(i.label)}</a>` : esc(i.label)}${i.owner ? ` <span style="color:#888">— ${esc(i.owner)}</span>` : ""}
       <span style="color:#999;font-size:8.5pt;white-space:nowrap"> · ${esc(i.projectNumber || "")}${i.projectNumber && i.projectName ? " " : ""}${esc(i.projectName)}</span>${dueTag ? ` <span style="color:#C00000;font-size:8.5pt;font-weight:700;white-space:nowrap">· was due ${esc(dueTag)}</span>` : ""}
     </div>`;
 }
@@ -480,14 +483,14 @@ function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall
   const overdueFlat: FlatItem[] = [];
   for (const d of digests) {
     for (const i of d.items) {
-      const flat = { date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber };
+      const flat = { date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href };
       if (i.dueDate) dated.push(flat); else undated.push(flat);
     }
     for (const i of d.undatedActions) {
-      undated.push({ type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber });
+      undated.push({ type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href });
     }
     for (const i of d.overdue) {
-      overdueFlat.push({ date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber });
+      overdueFlat.push({ date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href });
     }
   }
   dated.sort((a, b) => a.date!.localeCompare(b.date!));
