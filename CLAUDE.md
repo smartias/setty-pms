@@ -510,7 +510,8 @@ browser (PMS pages) or from the connector (app permissions).
   `nextSteps`, the skill and both "Send to Claude" requests
   (`CA_REVIEWER_QUESTIONS_ASK`, same words in both pages) say so. A new thing
   the reviewer must see goes in the saved block, not in the chat reply. The
-  Outlook pane does not show the questions yet.
+  Outlook pane shows them too, first in its review panel (setty-pms-addin,
+  since 2026-12-28).
 - The reviewer's assignment email is built in ONE place, `caReviewEmail.js`
   (`assignEmail`, `caReviewEmail.test.mjs`; a plain `<script src>`, bump
   `CA_REVIEW_EMAIL_VERSION` and the `?v=` in `SettyPMS.html` and the Tracker
