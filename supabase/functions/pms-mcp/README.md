@@ -642,6 +642,12 @@ those `pms_qa_reviews` rows (`report_url`, this project's rows only) so the tab
 links the report. Findings appear only in the project's QA Reviews tab; nothing
 here writes to the knowledge layer.
 
+With a `reviewId`, `checklistResults` and `knowledgeResults` are merged into the
+stored lists (`mergeChecklistResults`, `mergeKnowledgeResults`): an entry for the
+same item, or the same kind and ref, replaces the old one and the rest are kept,
+so a correction can be sent alone. `unreadSheets`, the narrative and the coverage
+note are still replaced whole.
+
 **Backgrounds in the drawing index (2026-11-16).** `search_drawings` with a
 `subfolder` indexes any folder, so the architect's and structural engineer's
 sets can be indexed from where they were received (`Emails/...`, an Incoming or

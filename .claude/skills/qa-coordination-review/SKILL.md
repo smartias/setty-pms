@@ -2004,6 +2004,9 @@ The result reports `checklistStored`, `designNarrativeStored` and
 says `checklistAndNarrativeNotStored`, the database is missing a migration:
 tell the user, and send both again with `reviewId` once it has run. To add
 either to a review recorded earlier, pass that review's `reviewId`.
+With a `reviewId`, `checklistResults` and `knowledgeResults` are merged into
+what the review holds: send only the new or corrected entries.
+`unreadSheets` and `designNarrative` are replaced by what you send.
 
 **Record: `record_qa_findings`.** Write the punch-list items into the
 ledger (project, set, phase, coverage, and per finding: title, item id,

@@ -53,6 +53,18 @@ export function cleanChecklistResults(input: unknown): {
   return { results, dropped, counts };
 }
 
+// A call with a reviewId adds to a stored review, and often re-sends only the
+// entries it corrected. Lay those over what the row holds: a re-sent entry
+// replaces the one with the same item (checklist) or kind and ref (knowledge),
+// every other stored entry stays, in its place. Writing the sent list alone
+// once dropped 87 checklist results from a review.
+export function mergeChecklistResults(stored: unknown, sent: QaChecklistResult[]) {
+  return cleanChecklistResults([...(Array.isArray(stored) ? stored : []), ...sent]);
+}
+export function mergeKnowledgeResults(stored: unknown, sent: QaKnowledgeResult[]) {
+  return cleanKnowledgeResults([...(Array.isArray(stored) ? stored : []), ...sent]);
+}
+
 // "12 clean, 9 finding/flag, 3 partial, 105 not attempted, 4 n/a (of 133)"
 export function checklistCountsLine(counts: Record<string, number>): string {
   const n = (k: string) => counts[k] ?? 0;
