@@ -979,6 +979,18 @@ browser (PMS pages) or from the connector (app permissions).
   or a comma list). An admin call with `?dryRun=1` and
   `{"project_row_id","item_type","item_id"}` previews one and sends nothing.
 
+## Milestone dates and the connector's own entries (NY)
+
+- In the NY office a milestone date is real only when it is synced to the NYC
+  Shared Calendar (`calendarEventId`); any other date is a placeholder until
+  the schedule comes in (the user, 2026-12-30). The connector never calls a
+  placeholder overdue: `scheduleDates.ts`, `list_placeholder_dates`.
+- `list_unlogged_outgoing` compares last week's Outgoing folders (SharePoint and
+  the N: drive, through `pms_documents`) with the milestones, NY projects only.
+- What the connector adds or renames carries `loggedBy` / `renamedBy`. The
+  Monday "Your week ahead" email lists the past 7 days of both to the project's
+  PM (`connectorLog.ts`, `connectorLog.test.mjs`), NY projects only.
+
 ## End-of-day "high risk" email to the PM
 
 - Once a day (pg_cron `pms-high-risk-digest`, 22:07 UTC = 5:07 pm New York in

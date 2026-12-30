@@ -34,6 +34,10 @@ Start here for any project you have not looked at in a while.
   Milestones with pinned dates come back first.
 - `Which of my projects have overdue milestones or open action items?`  
   Works across everything your role can see.
+- `Which NY dates are still placeholders waiting on a schedule?`  
+  NY only: dates not yet on the NYC Shared Calendar, by project manager.
+- `What went out this week on NY projects that is not logged in the PMS?`  
+  NY only: Outgoing folders against the non-billable milestones.
 
 ### Documents and folders
 

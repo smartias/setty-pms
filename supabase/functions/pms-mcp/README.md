@@ -1389,9 +1389,28 @@ to be retyped. Rules in `nonBillableLog.ts`:
   entry on that date comes back under `needsConfirmation` until the user says
   it is a second one (`allowSameDay`).
 - `renameFrom` changes the name of one completed entry, for adding names.
-- New rows carry `loggedBy {via: "connector", by, at}`. No calendar event is made.
+- New rows carry `loggedBy {via: "connector", by, at}` and renamed ones
+  `renamedBy {via, by, at, from}`. On NY projects the Monday email lists both to
+  the project's PM (`connectorLog.ts` in `pms-user-emails`). No calendar event is made.
 
 Signed-in callers with `projects.edit`, saved through `updateProjectRecord`.
+
+## Placeholder dates and unlogged Outgoing (NY only)
+
+Rules in `scheduleDates.ts`; both tools are read-only.
+
+- **A NY due date is real once it is on the NYC Shared Calendar**
+  (`calendarEventId`). Any other open date is a placeholder waiting for a
+  schedule. `list_milestones` returns it as `dateStatus`, and project summaries
+  split `overdueCount` into `overdueOnCalendar` and `placeholderDatesPassed`.
+  Other offices have no such calendar, so they get none of these fields.
+- `list_placeholder_dates` lists the placeholders passed or due soon, by project
+  manager, so they are chased and not called late. Syncing the milestone in the
+  PMS takes it off the list.
+- `list_unlogged_outgoing` compares dated Outgoing folders with the non-billable
+  milestones within 3 days. It reads the file index by `first_seen_at`, so a
+  folder saved up to 14 days late is still caught, and also reads the one
+  drive folder named `99-<number>_OUT`. Anything ambiguous is `needsLook`.
 
 ## Fee Calculator write (`set_project_fee`, 1.25.0; inputs 1.26.0)
 

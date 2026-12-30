@@ -1,0 +1,88 @@
+// Tests for scheduleDates.ts and the two NY tools in index.ts that use it.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dateStatus, placeholderReport, parsePackageName, packageOf, unloggedOutgoing } from "./scheduleDates.ts";
+
+const today = "2026-12-30";
+const ms = (name, dueDate, o = {}) => ({ name, type: "billable", dueDate, pctComplete: 0, ...o });
+const proj = (o = {}) => ({ projectNumber: "SAPX260001.00", name: "Job", team: "NY", status: "In Progress", projectManager: "Pat Doe", milestones: [], ...o });
+
+test("a NY date is real only when it is on the calendar", () => {
+  assert.equal(dateStatus(ms("DD", "2026-12-21"), "NY"), "placeholder");
+  assert.equal(dateStatus(ms("DD", "2026-12-21", { calendarEventId: "e" }), "NY"), "on calendar");
+  assert.equal(dateStatus(ms("DD", ""), "NY"), "no date");
+  assert.equal(dateStatus(ms("DD", "2026-12-21", { dueDateManual: true }), "NY"), "placeholder", "a pin is not a schedule");
+  for (const [m, team] of [[ms("DD", "2026-12-21"), "DC"], [ms("DD", "2026-12-21"), null], [ms("DD", "2026-12-21", { pctComplete: 100 }), "NY"], [ms("DD", "2026-12-21", { cancelled: true }), "NY"]]) {
+    assert.equal(dateStatus(m, team), null);
+  }
+});
+
+test("placeholders are listed apart from what is truly overdue", () => {
+  const p = proj({ milestones: [ms("DD", "2026-12-20"), ms("CD", "2027-01-15"), ms("CA", "2028-01-01"),
+    ms("Specs", "2027-01-08", { calendarEventId: "e" }), ms("Draft", "2026-12-21", { calendarEventId: "f" })] });
+  const r = placeholderReport([p], { today, withinDays: 30 });
+  assert.deepEqual(r.waiting[0].waiting.map((w) => [w.name, w.daysPast]), [["DD", 10], ["CD", 0]]);
+  assert.equal(r.waiting[0].laterPlaceholders, 1);
+  assert.deepEqual(r.waiting[0].nextOnCalendar, { name: "Specs", due: "2027-01-08" });
+  assert.deepEqual(r.overdue.map((o) => o.milestone), ["Draft"]);
+});
+
+test("only active NY work waits on a schedule, and a manager filter applies", () => {
+  const m = [ms("DD", "2026-12-20")];
+  const list = [proj({ milestones: m, team: "DC" }), proj({ milestones: m, status: "On Hold" }), proj({ milestones: m, status: "Proposal Submitted" }), proj({ milestones: m, archived: true })];
+  assert.equal(placeholderReport(list, { today, withinDays: 30 }).waiting.length, 0);
+  assert.equal(placeholderReport([proj({ milestones: m })], { today, withinDays: 30, projectManager: "lee" }).waiting.length, 0);
+  assert.equal(placeholderReport([proj({ milestones: m })], { today, withinDays: 30, projectManager: "doe" }).waiting.length, 1);
+});
+
+test("hand-typed folder names are read", () => {
+  assert.deepEqual(parsePackageName("2026-12-23_Updated Filing Set"), { date: "2026-12-23", title: "Updated Filing Set" });
+  assert.deepEqual(parsePackageName("2026_12_22 Draft Field Report"), { date: "2026-12-22", title: "Draft Field Report" });
+  assert.deepEqual(parsePackageName("2026-12-3 Updated Drawings"), { date: "2026-12-03", title: "Updated Drawings" });
+  for (const bad of ["xxxx-xx-xx_DESCRIPTION", "2026-13-01 X", "2026-02-30 X", "Drawings"]) assert.equal(parsePackageName(bad), null);
+  assert.deepEqual(packageOf("99-SAPX260001.00_OUT/2026-12-16_Set/M"), { folder: "2026-12-16_Set", number: "SAPX260001.00" });
+  assert.deepEqual(packageOf("99 📤 Outgoing/2026-12-16_Set"), { folder: "2026-12-16_Set", number: null });
+  assert.equal(packageOf("01-SAPX260001.00_INCOMING/2026-12-16_Set"), null);
+});
+
+const row = (folder, prefix = "sapx260001.00") => ({ project_prefix: prefix, folder_path: `99-${prefix.toUpperCase()}_OUTGOING/${folder}` });
+const nb = (name, dueDate, o = {}) => ({ name, dueDate, type: "non-billable", pctComplete: 100, ...o });
+const check = (rows, projects) => unloggedOutgoing(rows, projects, { today, since: "2026-12-23" });
+
+test("a package with nothing near it is not logged; its files count once", () => {
+  const r = check([row("2026-12-23_Filing Set"), row("2026-12-23_Filing Set/M"), row("2026-12-01_Old Set")], [proj({ milestones: [ms("CD", "2026-12-23")] })]);
+  assert.equal(r.packages, 1);
+  assert.equal(r.notLogged[0].files, 2);
+  assert.deepEqual(r.notLogged[0].entry, { name: "Filing Set", date: "2026-12-23", notes: "From Outgoing folder: 2026-12-23_Filing Set" });
+});
+
+test("the same entry, with or without a sender's name, is already logged", () => {
+  for (const name of ["Filing Set", "filing set- Pat Doe"]) {
+    const r = check([row("2026-12-23_Filing Set")], [proj({ milestones: [nb(name, "2026-12-22")] })]);
+    assert.deepEqual([r.alreadyLogged, r.notLogged.length, r.needsLook.length], [1, 0, 0]);
+  }
+});
+
+test("anything a person should decide is held back with the reason", () => {
+  const why = (rows, p) => { const r = check(rows, p); assert.equal(r.notLogged.length, 0); return r.needsLook[0].reasons.join(";"); };
+  assert.match(why([row("2026-12-23_Filing Set")], [proj({ milestones: [nb("DOB package", "2026-12-24")] })]), /may already be/);
+  assert.match(why([row("2026-12-23_Filing Set")], [proj({ milestones: [nb("Filing Set", "2026-12-23", { pctComplete: 0 })] })]), /may already be/);
+  assert.match(why([row("2026-12-23_Site Visit")], [proj()]), /who went/);
+  assert.match(why([row("2026-12-23")], [proj()]), /no description/);
+  assert.match(why([row("2026-12-23_Filing Set")], [proj({ status: "On Hold" })]), /On Hold/);
+  assert.match(why([row("2026-12-23_Tap Letter")], [proj({ archived: true }), proj({ projectNumber: "SAPX260001.04" })]), /shared/);
+});
+
+test("other offices are never listed", () => {
+  assert.equal(check([row("2026-12-23_Set")], [proj({ team: "DC" })]).notLogged.length, 0);
+});
+
+test("both tools are read-only and read projects through the visibility gate", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  for (const t of ["list_placeholder_dates", "list_unlogged_outgoing"]) {
+    const at = src.indexOf(`mcp.tool("${t}"`), tool = src.slice(at, src.indexOf("\n});", at));
+    assert.ok(at > 0 && tool.includes("await getProjects()"));
+    assert.ok(!/updateProjectRecord|sbInsert|sbUpsert|getProjectsUnfiltered/.test(tool));
+  }
+});

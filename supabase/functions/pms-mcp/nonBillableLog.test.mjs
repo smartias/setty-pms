@@ -52,7 +52,10 @@ test("another entry on that day is asked about, not added", () => {
 
 test("renames one completed row in place, and never a billable one", () => {
   const r = plan([{ name: "Site Visit- Kim", date: "2026-07-07", renameFrom: "Site Visit" }]);
-  assert.deepEqual(r.project.milestones[1], { ...visit, name: "Site Visit- Kim" });
+  const { renamedBy, ...row } = r.project.milestones[1];
+  assert.deepEqual(row, { ...visit, name: "Site Visit- Kim" });
+  assert.equal(renamedBy.via, "connector");
+  assert.equal(renamedBy.from, "Site Visit");
   assert.equal(r.project.milestones.length, 2);
   // A repeat after the rename changes nothing.
   assert.equal(plan([{ name: "Site Visit- Kim", date: "2026-07-07", renameFrom: "Site Visit" }], r.project).changed, false);

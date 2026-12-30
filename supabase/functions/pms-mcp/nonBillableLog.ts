@@ -68,7 +68,8 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
       }
       if (!isDone(hits[0])) { errors.push(`${label}: "${hits[0].name}" is not completed; a person changes it in the PMS.`); continue; }
       if (clean(hits[0].name) === name) { alreadyLogged.push({ name, date }); continue; }
-      milestones = milestones.map((m) => m === hits[0] ? { ...m, name } : m);
+      milestones = milestones.map((m) => m === hits[0]
+        ? { ...m, name, renamedBy: { via: "connector", by: ctx.by, at: ctx.at, from: clean(hits[0].name) } } : m);
       renamed.push({ from: hits[0].name, to: name, date });
       continue;
     }
