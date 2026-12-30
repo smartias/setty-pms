@@ -485,6 +485,17 @@ browser (PMS pages) or from the connector (app permissions).
   The Team Dashboard has the same row above its list (`dashRiskTally`,
   `dashRiskFilter`; since 2026-12-30): it counts the RFIs and submittals the
   other filters leave on the list, and "Clear filters" clears it.
+  An OPEN item with no saved level shows a PROVISIONAL colour (the user,
+  2026-12-30): `caRiskProvisional.js` (`caRiskProvisional.test.mjs`; a plain
+  `<script src>`, bump `CA_RISK_PROVISIONAL_VERSION` and the `?v=` in
+  `SettyPMS.html` and the Tracker together) reads the item's own words with
+  the same patterns as `caRiskSignals` (the test fails if they differ). It
+  says only teal (something in the text says look harder) or green (nothing
+  stands out), the ceiling signals alone have. `CaProvisionalChip` /
+  `caProvisionalChipHtml` draw it dashed with a "?" on the PMS lists, the Team
+  Dashboard and the Tracker list. It is never stored, and those items stay
+  counted under "No review yet", not with the reviewed levels. Do not raise
+  its ceiling or draw it like a saved level: no document was read.
 - A QA finding carries the same six levels: `pms_qa_findings.risk_level`, a
   GENERATED column (migration 20261228110000), so the rule lives in one place
   and nothing writes it. At QA every finding is in our own drawings, so the

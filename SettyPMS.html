@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v388-risk-counts-on-dashboard";
+    window.__appVersion = "2026-12-30-pms-v389-provisional-risk-colour";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -94,6 +94,7 @@
   <script src="caDriveGhost.js?v=11"></script>
   <!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with the Tracker. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
   <script src="caReviewEmail.js?v=2026-12-28a"></script>
+  <script src="caRiskProvisional.js?v=2026-12-30a"></script>
   <!-- Previews of pictures that stay on the network drive (Photos tab), shared
        with the Field Photos and Site Report pages. drivePhotoImport.js holds
        the naming rules and comes first. Bump each ?v= with the version its
@@ -12861,6 +12862,22 @@ function CaRiskChip({ ai, quiet }) {
         border: "1px solid " + r.color, color: high ? "#fff" : r.color, background: high ? r.color : "transparent", verticalAlign: "middle", whiteSpace: "nowrap" }}>{high ? "⚠ " : ""}{r.label}</span>
   );
 }
+// An OPEN item with no saved level gets a PROVISIONAL colour (the user,
+// 2026-12-30), read off the item's own words by caRiskProvisional.js: teal
+// when something in the text says look harder, green otherwise, never more.
+// Dashed and marked "?" so it is not taken for a review. It is not stored,
+// not counted with the reviewed levels (those items stay under "No review
+// yet") and never hides or moves an item.
+function CaProvisionalChip({ item, isRFI }) {
+  if (!item || !window.CaRiskProvisional || !caIsOpenStatus(isRFI, item.status) || caRiskOf(item.aiReview)) return null;
+  const pr = window.CaRiskProvisional.of(item, isRFI), st = pr && CA_RISK_STYLE[pr.level];
+  if (!st) return null;
+  return (
+    <span title={pr.why} data-provisional={pr.level}
+      style={{ marginLeft: 6, fontSize: 10, fontWeight: 600, letterSpacing: ".04em", padding: "1px 6px", borderRadius: 999,
+        border: "1px dashed " + st.color, color: st.color, opacity: .85, verticalAlign: "middle", whiteSpace: "nowrap" }}>{st.label}?</span>
+  );
+}
 // A CRITICAL item that is still open gets its whole list row tinted red with
 // a red left edge (the user, 2026-12-27: it must be seen when scanning the
 // list). null for anything else, so the other levels and closed items look as they
@@ -17290,7 +17307,7 @@ function RFIsView({ project, onChange, staff, clients }) {
               const overdue = isOverdue(r);
               return (
                 <tr key={r.id} onClick={e => caRowClick(e, () => openItem(r))} title={caRiskRow(withFresh(r), true) ? caRiskRow(withFresh(r), true).title : "Click to open"} style={{ cursor: "pointer", background: caRiskRow(withFresh(r), true) ? caRiskRow(withFresh(r), true).background : overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ boxShadow: caRiskRow(withFresh(r), true) ? caRiskRow(withFresh(r), true).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight, maxWidth: 220 }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><DriveGhostBadge index={driveGhosts} isRFI={true} item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><AnswerReadyBadge item={r} isRFI={true} /></td>
+                  <td style={{ boxShadow: caRiskRow(withFresh(r), true) ? caRiskRow(withFresh(r), true).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.accentLight, maxWidth: 220 }}>{r.number}<DuplicateBadge twins={dupMap[r.id]} /><IntakeBadge item={r} /><DriveGhostBadge index={driveGhosts} isRFI={true} item={r} /><IntakeStatusBadge item={r} /><AiReviewMark item={withFresh(r)} /><CaProvisionalChip item={withFresh(r)} isRFI={true} /><AnswerReadyBadge item={r} isRFI={true} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{r.title || <span style={{ color: P.textDim }}>No title</span>}</div>
                     {r.description && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{r.description.slice(0, 80)}{r.description.length > 80 ? "…" : ""}</div>}
@@ -17563,7 +17580,7 @@ function SubmittalsView({ project, onChange, staff, clients }) {
               const stc = STAMP_COLORS[s.stamp || "—"] || {};
               return (
                 <tr key={s.id} onClick={e => caRowClick(e, () => openItem(s))} title={caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).title : "Click to open"} style={{ cursor: "pointer", background: caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).background : overdue ? "rgba(239,68,68,.06)" : "transparent" }}>
-                  <td style={{ boxShadow: caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><DriveGhostBadge index={driveGhosts} isRFI={false} item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><AnswerReadyBadge item={s} isRFI={false} /></td>
+                  <td style={{ boxShadow: caRiskRow(withFresh(s), false) ? caRiskRow(withFresh(s), false).edge : undefined, fontFamily: "JetBrains Mono", fontWeight: 700, color: P.purple }}>{s.number}<IntakeBadge item={s} /><DriveGhostBadge index={driveGhosts} isRFI={false} item={s} /><IntakeStatusBadge item={s} /><AiReviewMark item={withFresh(s)} /><CaProvisionalChip item={withFresh(s)} isRFI={false} /><AnswerReadyBadge item={s} isRFI={false} /></td>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: 13 }}>{s.description || <span style={{ color: P.textDim }}>No description</span>}</div>
                     {(s.from || s.fromGc || s.fromSub) && <div style={{ fontSize: 11, color: P.textDim, marginTop: 2 }}>{[s.from && "From: " + s.from, s.fromGc && "GC: " + s.fromGc, s.fromSub && "sub: " + s.fromSub].filter(Boolean).join(" · ")}</div>}
@@ -32671,6 +32688,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
                     }} />}
                     {dashCaItem && <AnswerReadyBadge item={dashCaItem} isRFI={m.type === "rfi"} />}
                     {dashCaItem && <CaRiskChip ai={dashCaItem.aiReview} quiet />}
+                    {dashCaItem && <CaProvisionalChip item={dashCaItem} isRFI={m.type === "rfi"} />}
                   </td>
                   <td>
                     {m.type === "rfi"
