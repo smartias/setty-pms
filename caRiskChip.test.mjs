@@ -94,3 +94,36 @@ test("the Team Dashboard's RFI and submittal rows and the Tracker's lists carry 
   assert.match(pms, /\{dashCaItem && <CaRiskChip ai=\{dashCaItem\.aiReview\} quiet \/>\}/);
   assert.match(tracker, /const riskChip=caRiskChipHtml\(r\.aiReview\)\?/, "not only on high rows; the all-projects view uses the same row");
 });
+
+// The user, 2026-12-29: counts by colour on the dashboard tiles. Open items
+// only; a count is a filter the person presses, never a default.
+test("the count row under the tiles counts open items by level, in both pages", () => {
+  const style = /const CA_RISK_STYLE = \{[\s\S]*?\n\};/.exec(pms)[0];
+  const order = /const CA_RISK_ORDER = \[[^\]]*\];/.exec(pms)[0];
+  const tally = new Function("caIsOpenStatus", style + order + fn(pms, "caRiskOf") + fn(pms, "caRiskKey") + fn(pms, "caRiskTally") + "; return caRiskTally;")(
+    (isRFI, st) => ["Open", "Under Review"].includes(st));
+  const items = [
+    { status: "Open", aiReview: { risk: { level: "critical" } } },
+    { status: "Open", aiReview: { risk: { level: "low" } } },
+    { status: "Under Review", aiReview: { risk: { level: "low" } } },
+    { status: "Open" },
+    { status: "Open", aiReview: {} },
+    { status: "Closed", aiReview: { risk: { level: "critical" } } },
+  ];
+  const t = tally(items, true);
+  assert.deepEqual([t.critical, t.high, t.low, t.none, t.reviewed], [1, 0, 2, 2, 3], "a closed item is not counted");
+
+  const trOrder = /const CA_RISK_ORDER=\[[^\]]*\];/.exec(tracker)[0];
+  const trStyle = /const CA_RISK_STYLE=\{[^\n]*\};/.exec(tracker)[0];
+  const trTally = new Function("OPEN_STATUSES", trStyle + trOrder + fn(tracker, "caRiskKey") + fn(tracker, "caRiskTally") + "; return caRiskTally;")(["Open", "Under Review"]);
+  const u = trTally(items);
+  assert.deepEqual([u.critical, u.high, u.low, u.none, u.reviewed], [1, 0, 2, 2, 3], "the Tracker counts the same way");
+  assert.deepEqual(JSON.parse(trOrder.slice(trOrder.indexOf("["), -1)), JSON.parse(order.slice(order.indexOf("["), -1)), "same order in both pages");
+
+  // Not drawn with nothing to count, and off until pressed.
+  assert.match(fn(pms, "CaRiskTally"), /if \(!t\.reviewed\) return null;/);
+  assert.match(fn(tracker, "renderRiskTally"), /if\(!t\.reviewed\)\{ el\.style\.display="none";/);
+  assert.match(tracker, /unassigned:false,risk:""\}\)/, "the Tracker opens with no level picked");
+  assert.match(fn(pms, "caListFilter"), /indexOf\("risk:"\) === 0 && \(!openSet\.includes\(r\.status\) \|\| caRiskKey\(r\) !== st\.quick\.slice\(5\)\)/);
+  assert.equal((pms.match(/<CaRiskTally items=/g) || []).length, 2, "on the RFI and the Submittals tab");
+});
