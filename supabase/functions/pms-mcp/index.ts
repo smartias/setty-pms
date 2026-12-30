@@ -202,6 +202,7 @@ import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
 import { termContractContacts, termContractParties, termContractSearchText } from "./termContractShape.ts";
 import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
+import { planScopeRecord, compsRow, compsMatch, compsView, hasScope, SERVICE_TYPES, SCOPE_CONFIDENCE, SCOPE_RECORD_REFUSED_STATUSES, type ScopeRecordPlan } from "./scopeRecord.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
@@ -16119,6 +16120,209 @@ mcp.tool("record_construction_cost", {
       ...(costGrowthNote(plan.project) ? { possibleAddService: costGrowthNote(plan.project) } : {}),
       ...view(plan.project),
       note: "Added to the project's construction cost history (Construction Costs tab, under Overview). The Fee Calculator and every fee are unchanged. Tell the user the figure and where it came from. Anyone with this project open in the PMS should refresh the tab before editing.",
+    });
+  },
+});
+
+// ─── SCOPE RECONSTRUCTED FROM THE RECORDS (2026-12-30) ───────────────────────
+// Most records brought in from the drives have no scope. A Claude run reads
+// what is filed (RFP, emails, drawings), saves a description to the record and
+// locks it, and keeps the comps facts in pms_project_comps. Rules and their
+// reasons are in scopeRecord.ts. Three tools: the list of what is left, the
+// write, and the search over what has been recorded.
+const SERVICE_TYPE_KEYS = SERVICE_TYPES.map((s) => s.key) as [string, ...string[]];
+
+mcp.tool("list_projects_missing_scope", {
+  description:
+    "List projects whose PMS record has NO scope (empty Scope tab, not locked), for a run that fills them in from " +
+    "the records with save_scope_record. Returns number, name, status and office for each, oldest record first, " +
+    "plus counts. Projects already handled are left out: one with a scope, and one a run marked 'insufficient' " +
+    "(not enough on file) unless includeInsufficient is true. Proposals still being written (Proposal Due) are " +
+    "left out because save_scope_record refuses them. Pass team (NY, DC, BT) to work one office. Reads no scope " +
+    "text and changes nothing.",
+  inputSchema: z.object({
+    team: z.string().optional().describe("Office code to limit to: NY, DC or BT. Omit for every office the caller can see."),
+    includeArchived: z.boolean().optional().describe("Include archived projects (default false)."),
+    includeInsufficient: z.boolean().optional().describe("Also list projects an earlier run marked 'insufficient', to try them again (default false)."),
+    limit: z.number().int().positive().max(200).optional().describe("How many to return (default 25, max 200)."),
+  }),
+  handler: async ({ team, includeArchived, includeInsufficient, limit }) => {
+    const visible = new Map((await getProjects()).map((p: any) => [String(p.id), p]));
+    let rows: any[] = [], done: any[] = [];
+    try {
+      rows = await sbRpc("pms_projects_missing_scope", {});
+      done = await sbGetAll("pms_project_comps?select=project_id,status&order=project_id.asc");
+    } catch (e) {
+      return asText({ error: `Could not read the list: ${String((e as any)?.message ?? e).slice(0, 200)}`, nextStep: "The migration that adds pms_projects_missing_scope may not be applied yet." });
+    }
+    const status = new Map(done.map((d: any) => [String(d.project_id), String(d.status)]));
+    const want = String(team || "").trim().toUpperCase();
+    const pool = (rows || []).filter((r: any) => visible.has(String(r.pid)) &&
+      (!want || String(r.team || "").toUpperCase() === want) && (includeArchived || !r.archived));
+    const refused = pool.filter((r: any) => SCOPE_RECORD_REFUSED_STATUSES.includes(String(r.status)));
+    const insufficient = pool.filter((r: any) => status.get(String(r.pid)) === "insufficient");
+    const todo = pool.filter((r: any) => !SCOPE_RECORD_REFUSED_STATUSES.includes(String(r.status)) &&
+      (includeInsufficient || status.get(String(r.pid)) !== "insufficient"));
+    const n = Math.min(limit ?? 25, 200);
+    return asText({
+      remaining: todo.length, returned: Math.min(n, todo.length),
+      markedInsufficient: insufficient.length, proposalsBeingWritten: refused.length,
+      ...(want ? { office: want } : {}),
+      projects: todo.slice(0, n).map((r: any) => ({
+        projectNumber: r.pn || null, name: r.nm, status: r.status, office: r.team || null,
+        ...(r.archived ? { archived: true } : {}),
+        ...(status.get(String(r.pid)) === "insufficient" ? { earlierRun: "insufficient" } : {}),
+      })),
+      note: "For each: read what is filed (list_project_documents for the proposal folder and the RFP, search_emails, " +
+        "find_document, search_drawings), then save_scope_record. A project with no number is named by its name.",
+    });
+  },
+});
+
+mcp.tool("save_scope_record", {
+  description:
+    "WRITE a project's scope description, RECONSTRUCTED from its records, into the PMS and LOCK it, for a project " +
+    "whose Scope tab is empty. Also saves the comps facts (size, facility, type of work, agency, systems, " +
+    "construction cost, location, dates) so search_project_comps finds the project. Use it only after reading " +
+    "what is filed: the RFP or RFQ and Setty's proposal (list_project_documents, proposalFolder), filed emails " +
+    "(search_emails, read_email), issued drawings and narratives (find_document, search_drawings, read_document). " +
+    "Report only what those STATE; leave a fact out when they do not, and name it in notOnFile. Never estimate a " +
+    "size, cost or date and never infer one fact from another. Every source is listed by name. The text is saved " +
+    "to the Project Description box under a line saying it was reconstructed by Claude and is NOT the contract " +
+    "scope; Included Services is left empty because nothing here knows what the fee covers. REFUSED when the " +
+    "project already has a scope, a locked scope or a finalized proposal, or is a proposal still being written " +
+    "(Proposal Due): a person's text is never replaced. No fee field is touched: square footage and construction " +
+    "cost go in the text and the comps record only, not the Fee Calculator. When the records do not say what the " +
+    "project is, call with insufficient:true and a reason: the project record is left alone and the project is " +
+    "marked so a later run skips it. Needs a signed-in caller with the edit-project permission. After a write, " +
+    "anyone with the project open in the PMS should refresh the tab. A person can unlock and edit the scope on " +
+    "the Scope tab.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name."),
+    insufficient: z.boolean().optional().describe("true = the records do not say enough to describe the project. Writes nothing to the project; marks it so later runs skip it. Give the reason in summary and what you read in sources."),
+    summary: z.string().describe("What the project is and what Setty did on it, in plain sentences (80 to 2,500 characters): the building, the work, Setty's role and services. With insufficient:true, one or two sentences on what was looked for and not found."),
+    serviceTypes: z.array(z.enum(SERVICE_TYPE_KEYS)).optional().describe("The kind of work, one or more of: " + SERVICE_TYPES.map((s) => `${s.key} (${s.label})`).join(", ") + ". Required unless insufficient."),
+    facilityType: z.string().optional().describe("The kind of facility in a few words, e.g. 'K-12 school auditorium', 'university laboratory building', 'courthouse'."),
+    sizeSf: z.number().positive().optional().describe("Gross area of the work in square feet, only when a document states it."),
+    sizeNote: z.string().optional().describe("Other measures of size the documents give: floors, seats, beds, tons of cooling, kW."),
+    agency: z.string().optional().describe("The owner agency or building owner. Omit to use the record's own."),
+    systems: z.array(z.string()).optional().describe("The systems the work covered, one each: 'chilled water plant', 'VRF', 'fire alarm', 'emergency generator', 'BMS / DDC controls'."),
+    disciplines: z.array(z.string()).optional().describe("Setty's disciplines on the job: Mechanical, Electrical, Plumbing, Fire Protection, Lighting, Low Voltage, Commissioning."),
+    constructionCost: z.number().positive().optional().describe("Construction cost in dollars, only when a document states it (construction only, not the fee)."),
+    constructionCostNote: z.string().optional().describe("What the figure is and where it is from: 'estimate at 100% DD', 'bid', 'budget in the RFP'; or a range the documents give."),
+    city: z.string().optional().describe("City. Omit to use the record's own."),
+    state: z.string().optional().describe("Two-letter state. Omit to use the record's own."),
+    address: z.string().optional().describe("Street address or campus and building. Omit to use the record's own."),
+    startDate: z.string().optional().describe("When Setty's work started, as the records give it: YYYY, YYYY-MM or YYYY-MM-DD."),
+    completionDate: z.string().optional().describe("When the design was issued or construction finished: YYYY, YYYY-MM or YYYY-MM-DD."),
+    datesNote: z.string().optional().describe("What the dates are: 'design 2023, construction complete 2025'."),
+    caseStudy: z.string().optional().describe("What makes the project worth telling: a constraint, a result, something unusual. Only what the records show. Up to 1,500 characters."),
+    sources: z.array(z.string()).describe("Each document, email or sheet read, one line each: file name and folder, or sender and date. At least one."),
+    notOnFile: z.array(z.string()).optional().describe("Facts looked for and not found, e.g. 'construction cost', 'square footage', 'the RFP'."),
+    confidence: z.enum(SCOPE_CONFIDENCE as unknown as [string, ...string[]]).optional().describe("How well the records support the description: high (RFP or proposal read), medium (drawings and emails), low (thin). Required unless insufficient."),
+  }),
+  handler: async (input) => {
+    const { projectNumber, insufficient } = input;
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Writing a scope needs a signed-in Setty user behind it. Nothing was written.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
+    }
+    const pid = await resolveProjectId(projectNumber);
+    const p = pid ? await getProjectById(pid) : null;
+    if (!pid || !p) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const pn = p.projectNumber || null;
+    const project = pn || p.name || projectNumber;
+    const caps = await resolveCaps();
+    if (!capFor(caps, "projects.edit", pn)) {
+      return asText({ error: "Your PMS role cannot edit this project. Nothing was written.", nextStep: "A PMS admin can grant the edit-project permission." });
+    }
+    const by = c.name || c.email!, at = new Date().toISOString();
+    const teamRows = await sbGet("pms_projects?select=team&id=eq." + encodeURIComponent(pid)).catch(() => null);
+    const team = teamRows?.[0]?.team ? String(teamRows[0].team) : null;
+
+    if (insufficient === true) {
+      const reason = String(input.summary || "").trim();
+      if (reason.length < 20) return asText({ error: "Say in summary what was looked for and not found. Nothing was saved." });
+      if (hasScope(p)) return asText({ project, error: "This project already has a scope in the PMS. Nothing was saved." });
+      try {
+        await sbUpsert("pms_project_comps", "project_id", [{ ...compsRow(p, team, "insufficient", reason.slice(0, 2500),
+          { sources: (input.sources || []).map((s) => String(s).slice(0, 300)).slice(0, 25), notOnFile: (input.notOnFile || []).map((s) => String(s).slice(0, 300)).slice(0, 20) }, c.email!, at), project_id: pid }]);
+      } catch (e) {
+        return asText({ project, error: `Could not save the mark: ${String((e as any)?.message ?? e).slice(0, 200)}` });
+      }
+      return asText({ project, written: false, marked: "insufficient", markedBy: c.email,
+        note: "The project record is unchanged. It is marked 'not enough on file', so list_projects_missing_scope leaves it out unless includeInsufficient is true." });
+    }
+
+    let plan: ScopeRecordPlan | null = null;
+    try {
+      await updateProjectRecord(pid, (proj) => {
+        plan = planScopeRecord(proj, input, { date: at, by, id: crypto.randomUUID().slice(0, 8) });
+        // Returning the same reference tells updateProjectRecord to write nothing.
+        return plan.ok ? plan.project : proj;
+      });
+    } catch (e) {
+      return asText({ project, error: `Could not write the scope: ${String((e as any)?.message ?? e)}` });
+    }
+    const done = plan as ScopeRecordPlan | null;
+    if (!done) return asText({ project, error: "Could not write the scope: the project record could not be read." });
+    if (!done.ok) return asText({ project, written: false, error: done.error, ...(done.nextStep ? { nextStep: done.nextStep } : {}) });
+    let compsSaved = true, compsError = "";
+    try {
+      await sbUpsert("pms_project_comps", "project_id", [{ ...compsRow(done.project, team, "recorded", done.summary, done.facts, c.email!, at), project_id: pid }]);
+    } catch (e) {
+      compsSaved = false; compsError = String((e as any)?.message ?? e).slice(0, 200);
+    }
+    return asText({
+      project, written: true, locked: true, savedBy: c.email, words: done.words, sources: done.facts.sources.length,
+      compsSaved, ...(compsSaved ? {} : { compsError, nextStep: "The scope is on the record and locked, but the comps facts were not saved, so search_project_comps will not find this project. Tell the user." }),
+      note: "Saved to the Project Description box on the Scope tab, marked as reconstructed and not the contract scope, and locked (Scope tab, audit log). No fee field was changed. Anyone with this project open in the PMS should refresh the tab before editing.",
+    });
+  },
+});
+
+mcp.tool("search_project_comps", {
+  description:
+    "Find COMPARABLE past projects for marketing, qualifications and fee comps: by kind of facility, type of work " +
+    "(design, study, commissioning...), agency, system, location, construction cost and size. Answers 'K-12 " +
+    "chiller replacements over $2M in Brooklyn', 'commissioning jobs for DASNY', 'lab renovations around 40,000 " +
+    "SF'. Searches the comps facts saved by save_scope_record, so it covers ONLY projects whose scope was " +
+    "reconstructed from the records (coverage in the result says how many); a project with a scope a person " +
+    "wrote is found with search_projects and read with get_project. Each result gives the facts, a short " +
+    "description, what is worth telling about the job, the confidence of the read and its sources: these are " +
+    "reconstructed from documents, so check the source before a figure goes into a proposal. A cost or size " +
+    "limit leaves out projects with no figure on record. Returns no fees.",
+  inputSchema: z.object({
+    query: z.string().optional().describe("Free text; every word must appear in the project's name, description, facility, systems, agency or location."),
+    facilityType: z.string().optional().describe("Part of the facility description, e.g. 'school', 'laboratory', 'courthouse'."),
+    serviceType: z.enum(SERVICE_TYPE_KEYS).optional().describe("Type of work: " + SERVICE_TYPES.map((s) => s.key).join(", ") + "."),
+    agency: z.string().optional().describe("Part of the owner agency's name as recorded, e.g. 'School Construction', 'DASNY'."),
+    system: z.string().optional().describe("Part of a system name, e.g. 'chiller', 'fire alarm', 'VRF'."),
+    city: z.string().optional().describe("City (part of the name)."),
+    state: z.string().optional().describe("Two-letter state."),
+    team: z.string().optional().describe("Office code: NY, DC or BT."),
+    minCost: z.number().positive().optional().describe("Lowest construction cost in dollars."),
+    maxCost: z.number().positive().optional().describe("Highest construction cost in dollars."),
+    minSf: z.number().positive().optional().describe("Smallest size in square feet."),
+    maxSf: z.number().positive().optional().describe("Largest size in square feet."),
+    limit: z.number().int().positive().max(50).optional().describe("How many to return (default 15, max 50)."),
+  }),
+  handler: async ({ limit, ...flt }) => {
+    const visible = new Set((await getProjects()).map((p: any) => String(p.id)));
+    let rows: any[] = [];
+    try {
+      rows = await sbGetAll("pms_project_comps?select=*&status=eq.recorded&order=updated_at.desc");
+    } catch (e) {
+      return asText({ error: `Could not read the comps: ${String((e as any)?.message ?? e).slice(0, 200)}` });
+    }
+    const seen = rows.filter((r: any) => visible.has(String(r.project_id)));
+    const hits = seen.filter((r: any) => compsMatch(r, flt));
+    const n = Math.min(limit ?? 15, 50);
+    return asText({
+      count: hits.length, returned: Math.min(n, hits.length),
+      coverage: `${seen.length} project${seen.length === 1 ? "" : "s"} have comps facts on record. Others are not searched here.`,
+      results: hits.slice(0, n).map(compsView),
+      ...(hits.length ? {} : { nextStep: "Nothing matched. Loosen a filter, or use search_projects (name, agency, type, city) for projects with no comps facts yet." }),
     });
   },
 });
