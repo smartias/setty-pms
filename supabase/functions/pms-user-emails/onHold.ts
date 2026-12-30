@@ -29,6 +29,6 @@ export function onHoldBlock(list: HeldProject[]): string {
   const names = list.map((p) => esc([p.projectNumber, p.projectName].filter(Boolean).join(" "))).join(" · ");
   return `
     <div style="font-size:8pt;color:#999;margin-top:18px;line-height:1.5">
-      <span style="font-weight:700;letter-spacing:1px;text-transform:uppercase">On hold (${list.length})</span> — not listed above, and their dates are not checked: ${names}
+      <span style="font-weight:700;letter-spacing:1px;text-transform:uppercase">On hold (${list.length})</span> · left out of the list above: ${names}
     </div>`;
 }
