@@ -214,6 +214,7 @@ import {
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
+import { planCalendarSync, SYNC_EVENTS_MAX, type SyncPlan } from "./calendarSync.ts";
 import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogPlan } from "./nonBillableLog.ts";
 // Real dates against placeholders, and Outgoing packages not on the schedule. Pure; see its tests.
 import { CALENDAR_TEAM, addDays as plusDays, dateStatus, nyToday, placeholderReport, unloggedOutgoing } from "./scheduleDates.ts";
@@ -551,7 +552,8 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     "driveNumber:project->>driveNumber," +
     // Secondary search fields (projectSearch.ts): folded into `searchExtras`
     // text below and not kept. The directory is ~1 MB across the portfolio,
-    // against ~9 MB for the rest of this projection.
+    // against ~9 MB for the rest of this projection. projectManager is also
+    // kept: the NY date and Outgoing lists are read by project manager.
     "projectAddress:project->>projectAddress,projectManager:project->>projectManager," +
     "deputyProjectManager:project->>deputyProjectManager,drivePath:project->createdFrom->>drivePath," +
     "directory:project->directory,teamMembers:project->teamMembers," +
@@ -580,7 +582,7 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     primeProjectNumber: r.primeProjectNumber, driveNumber: r.driveNumber || "",
     isTaskOrder: r.isTaskOrder === true, taskOrderTermContractId: r.taskOrderTermContractId,
     relatedGroup: r.relatedGroup, relatedRole: r.relatedRole,
-    team: r.team ?? null,
+    team: r.team ?? null, projectManager: r.projectManager || null,
     milestones: r.milestones ?? [], rfis: r.rfis ?? [], submittals: r.submittals ?? [], notes: r.notes ?? [],
     changeOrders: r.changeOrders ?? [],
   }, r)).filter((p: any) => p.id || p.projectNumber || p.name);
@@ -4838,9 +4840,71 @@ mcp.tool("list_unlogged_outgoing", {
   },
 });
 
+// NY milestone dates made to match the NYC Shared Calendar, which the caller has
+// read (Sara, 2026-12-30). Rules in calendarSync.ts.
+mcp.tool("sync_milestones_to_calendar", {
+  description:
+    "WRITE: make a NEW YORK project's milestone dates match the NYC Shared Calendar, billable and non-billable. NY only: " +
+    "that calendar is the source of the real date. Read the calendar first (Microsoft 365 calendar search, calendarName " +
+    "'NYC Shared Calendar'), then pass each milestone event's title and START date exactly as they appear there, one " +
+    "project per call. This tool cannot see the calendar, so never pass a date from an email or a guess. When the title " +
+    "names the project and ends with an open milestone's name, that milestone takes the event's date; if the dates " +
+    "already agree it is marked as confirmed on the calendar and stops being a placeholder. Moving a billable milestone " +
+    "also moves its phase end and the phase's other open billable milestones (alsoMoved). Never changes a fee, a percent " +
+    "or finished work. add:true creates an open non-billable milestone for an upcoming DEADLINE or SUBMISSION the PMS " +
+    "does not have (not meetings, site visits, time off or proposals). Anything unclear comes back under " +
+    "needsConfirmation and is not changed: ask the user, and only after their yes send it again with confirmed:true. An " +
+    "automated run never sets confirmed. It does not change the calendar. Needs a signed-in caller with the edit-project permission.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name."),
+    events: z.array(z.object({
+      eventTitle: z.string().max(400).describe("The event's title, exactly as on the calendar."),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("The event's start date, YYYY-MM-DD."),
+      milestone: z.string().max(300).optional().describe("The milestone's current name in the PMS, when the title words it differently."),
+      add: z.boolean().optional().describe("Create the milestone when the project has none with this name."),
+      confirmed: z.boolean().optional().describe("Only after the user said this event is this milestone and the calendar date is right."),
+    })).min(1).max(SYNC_EVENTS_MAX),
+  }),
+  handler: async ({ projectNumber, events }) => {
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Changing milestone dates needs a signed-in Setty user behind it.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
+    }
+    const pid = await resolveProjectId(projectNumber);
+    const p = pid ? await getProjectById(pid) : null;
+    if (!pid || !p) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const pn = p.projectNumber || null;
+    const team = (await getProjects()).find((x: any) => x.id === pid)?.team ?? null;
+    if (team !== CALENDAR_TEAM) return asText({ error: "This is not a New York project, and only NY uses the NYC Shared Calendar. Nothing was changed." });
+    const caps = await resolveCaps();
+    if (!capFor(caps, "projects.edit", pn)) {
+      return asText({ error: "Your PMS role cannot edit this project. Nothing was changed.", nextStep: "A PMS admin can grant the edit-project permission." });
+    }
+    let plan: SyncPlan | null = null;
+    try {
+      await updateProjectRecord(pid, (proj) => {
+        const made = planCalendarSync(proj, events, { today: nyToday(), at: new Date().toISOString(), by: c.name || c.email || "", newId: () => crypto.randomUUID() });
+        plan = made;
+        return made.ok ? made.project : proj;
+      });
+    } catch (e) {
+      return asText({ error: `Could not save the dates: ${String((e as any)?.message ?? e)}`, nextStep: "Nothing was saved. Run it again." });
+    }
+    const done = plan as SyncPlan | null;
+    const project = { number: pn, name: p.name || null };
+    if (!done) return asText({ project, error: "Could not read the project record. Nothing was changed." });
+    if (!done.ok) return asText({ project, written: false, errors: done.errors, note: "Nothing was written." });
+    const { ok: _ok, changed, project: _p, ...lists } = done;
+    return asText({
+      project, written: changed, ...lists,
+      note: changed ? "Saved. Anyone with this project open in the PMS should refresh it before editing." : "Nothing needed changing.",
+    });
+  },
+});
+
 // Completed non-billable work (site visits with who went, finished non-billable
 // deliverables) logged from a chat, so nobody retypes a list (Sara, 2026-12-30).
-// Rules in nonBillableLog.ts: it adds or renames a non-billable row only, never
+// Rules in nonBillableLog.ts: it adds, renames or completes a non-billable row only, never
 // a billable milestone. Same save guard as set_project_fee (updateProjectRecord).
 mcp.tool("log_completed_milestones", {
   description:
@@ -4849,10 +4913,11 @@ mcp.tool("log_completed_milestones", {
     "when the user asks to log, record or add them. Log ONLY what the user confirmed happened: a calendar entry or an " +
     "email shows who was scheduled, not who went, so show the user the project, dates and names first. Name a visit " +
     "'Site Visit- <names>'. To add names to a completed entry already on record, pass its current name in renameFrom " +
-    "with the same date. One project per call. An entry already on record is left alone and reported. If a DIFFERENT " +
+    "with the same date. To finish an OPEN non-billable milestone already on the schedule, pass its current name in completes and " +
+    "the day it was really done as date: it goes to 100% on that day, in place of its planned date. One project per call. An entry already on record is left alone and reported. If a DIFFERENT " +
     "non-billable entry sits on the same date, that entry comes back under needsConfirmation and is not added: ask the " +
     "user whether it is the same visit (rename it) or a second one (send it again with allowSameDay). One invalid entry " +
-    "writes nothing. Never for a billable milestone, a future date or an open item: a person does those in the PMS. It " +
+    "writes nothing. Never for a billable milestone, or a future date: a person does those in the PMS. It " +
     "does not add to the NYC calendar. Needs a signed-in caller with the edit-project permission.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name."),
@@ -4861,6 +4926,7 @@ mcp.tool("log_completed_milestones", {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("The day it happened, YYYY-MM-DD. Not in the future."),
       notes: z.string().max(1000).optional().describe("Optional note kept on the milestone (new entries only)."),
       renameFrom: z.string().max(LOG_NAME_MAX).optional().describe("Current name of a completed non-billable entry on that date to RENAME instead of adding one."),
+      completes: z.string().max(300).optional().describe("Current name of an OPEN non-billable milestone to mark complete on this date, instead of adding one."),
       allowSameDay: z.boolean().optional().describe("Add it although another non-billable entry is on that date. Only after the user said it is a separate one."),
     })).min(1).max(LOG_ENTRIES_MAX),
   }),
@@ -4896,7 +4962,7 @@ mcp.tool("log_completed_milestones", {
     if (!done) return asText({ project, error: "Could not log the milestones: the project record could not be read." });
     if (!done.ok) return asText({ project, written: false, errors: done.errors, note: "Nothing was written." });
     return asText({
-      project, written: done.changed, added: done.added, renamed: done.renamed,
+      project, written: done.changed, added: done.added, renamed: done.renamed, completed: done.completed,
       ...(done.alreadyLogged.length ? { alreadyLogged: done.alreadyLogged } : {}),
       ...(done.needsConfirmation.length ? { needsConfirmation: done.needsConfirmation, needsConfirmationNote: "NOT added: another entry is on that date. Ask the user whether it is the same visit or a second one." } : {}),
       note: done.changed

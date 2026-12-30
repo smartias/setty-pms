@@ -1423,6 +1423,12 @@ Rules in `scheduleDates.ts`; both tools are read-only.
   milestones within 3 days. It reads the file index by `first_seen_at`, so a
   folder saved up to 14 days late is still caught, and also reads the one
   drive folder named `99-<number>_OUT`. Anything ambiguous is `needsLook`.
+- `sync_milestones_to_calendar` (`calendarSync.ts`) is the write: the caller reads
+  the NYC Shared Calendar and passes event titles and dates, and a milestone the
+  title names exactly takes that date. `calendarMatch {date, title, via, by, at}`
+  marks it as on the calendar while the due date stays the same; `dateSyncedBy`
+  keeps the previous date. A billable date moves its phase end too, as on the
+  page. Fees, percents and finished work are never touched.
 
 ## Fee Calculator write (`set_project_fee`, 1.25.0; inputs 1.26.0)
 

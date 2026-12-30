@@ -92,3 +92,18 @@ test("the tool is signed-in only, needs projects.edit, and uses the version-guar
   assert.ok(tool.indexOf('capFor(caps, "projects.edit", pn)') < tool.indexOf("updateProjectRecord(pid"));
   assert.ok(tool.includes("planCompletedMilestones("));
 });
+
+test("completes one open row on the day it was really done, and asks nothing of the old date", () => {
+  const open = { id: "o", type: "non-billable", name: "Energy analysis", dueDate: "2026-12-09", pctComplete: 0, notes: "from email", calendarEventId: "cal" };
+  const p = { milestones: [{ ...billable, name: "Energy analysis" }, open] };
+  const e = { name: "Energy analysis", date: "2026-12-17", completes: "energy analysis" };
+  const r = plan([e], p);
+  assert.deepEqual(r.completed, [{ name: "Energy analysis", date: "2026-12-17", wasDue: "2026-12-09" }]);
+  const { completedBy, ...row } = r.project.milestones[1];
+  assert.deepEqual(row, { ...open, dueDate: "2026-12-17", pctComplete: 100, status: "Completed", outlookDateAck: "2026-12-09" });
+  assert.equal(completedBy.from, "2026-12-09");
+  assert.deepEqual(r.project.milestones[0], p.milestones[0], "a billable one of that name is untouched");
+  assert.equal(plan([e], r.project).changed, false);
+  assert.equal(plan([e], { milestones: [open, { ...open, id: "o2" }] }).ok, false);
+  assert.equal(plan([e], { milestones: [p.milestones[0]] }).ok, false);
+});

@@ -30,12 +30,16 @@ export const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + 
 export const nyToday = (now = new Date()) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
+// Synced from the PMS, or matched to a calendar event by the connector
+// (calendarSync.ts), which holds only while the date is still that one.
+export const onCalendar = (m: any) => !!m?.calendarEventId || (!!m?.calendarMatch?.date && m.calendarMatch.date === day(m.dueDate));
+
 // Null when there is nothing to say: finished or cancelled work, or an office
 // without the shared calendar.
 export function dateStatus(m: any, team: unknown): DateStatus | null {
   if (team !== CALENDAR_TEAM || !open(m)) return null;
   if (!isDay(day(m.dueDate))) return "no date";
-  return m.calendarEventId ? "on calendar" : "placeholder";
+  return onCalendar(m) ? "on calendar" : "placeholder";
 }
 
 export type WaitingProject = {
@@ -134,8 +138,8 @@ export function unloggedOutgoing(rows: any[], projects: any[], opts: { today: st
     const title = words(k.title);
     if (title && near.some((m) => m.completed && (words(m.name) === title || words(m.name).startsWith(title + " ")))) { alreadyLogged++; continue; }
     const row = {
-      project: own ? own.projectNumber : null, projectName: own ? own.name || null : null, projectStatus: own ? own.status || null : null,
-      ...(own ? {} : { sharedFolderOf: owners.map((p) => ({ project: p.projectNumber, name: p.name || null, status: p.status || null })) }),
+      project: own ? own.projectNumber : null, projectName: own ? own.name || null : null, projectStatus: own ? own.status || null : null, projectManager: own ? own.projectManager || null : null,
+      ...(own ? {} : { sharedFolderOf: owners.map((p) => ({ project: p.projectNumber, name: p.name || null, status: p.status || null, projectManager: p.projectManager || null })) }),
       folder: k.folder, date: k.date, files: k.files,
       entry: { name: k.title, date: k.date, notes: `From Outgoing folder: ${k.folder}` },
     };

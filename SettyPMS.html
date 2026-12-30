@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v390-not-reviewed-chip";
+    window.__appVersion = "2026-12-30-pms-v391-placeholder-dates";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -729,6 +729,17 @@ function milestoneStatus(pct) {
 function isMilestoneDone(m) {
   if (!m) return false;
   return m.status === "Completed" || milestoneStatus(m.pctComplete) === "Completed";
+}
+
+// NY office: a milestone's date is real once it is on the NYC Shared Calendar
+// (calendarEventId). Until then it is a placeholder waiting on the client's
+// schedule, so it is never called overdue (Sara, 2026-12-30). Same rule as the
+// connector's scheduleDates.ts. Other offices have no such calendar.
+function isPlaceholderDate(m, team) {
+  return !!m && String(team || "").toUpperCase().trim() === "NY" && !!m.dueDate
+    && !["rfi", "submittal"].includes(m.type) && !m.calendarEventId && !isMilestoneDone(m)
+    // Matched to a calendar event by the connector, and the date is still that one.
+    && !(m.calendarMatch && m.calendarMatch.date === m.dueDate);
 }
 
 // Phase pctComplete is derived from its billable milestones
@@ -31795,7 +31806,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
   // counts and the CA billing window), project status, kind of row, and due.
   const [dashStatusFilter, setDashStatusFilter] = useState("All");
   const [dashTypeFilter, setDashTypeFilter] = useState("All");   // All | milestone | rfi | submittal
-  const [dashDueFilter, setDashDueFilter] = useState("All");     // All | overdue | soon
+  const [dashDueFilter, setDashDueFilter] = useState("All");     // All | overdue | soon | waiting
   // A count pressed in the "Open RFIs and submittals, by Claude review" row:
   // "" or "risk:<level>". Off to start; never a default.
   const [dashRiskFilter, setDashRiskFilter] = useState("");
@@ -31976,7 +31987,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
   const allMilestones = [
     ...active.flatMap(p => (p.milestones || []).filter(m => !m.cancelled).map(m => ({
       ...m,
-      projectName: p.name, projectId: p.id, pm: p.projectManager,
+      projectName: p.name, projectId: p.id, pm: p.projectManager, projectTeam: p.team,
       projectStatus: p.status, contractStatus: p.contractStatus || "",
     }))),
     ...active.flatMap(p => (p.rfis || [])
@@ -32002,7 +32013,8 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
   // RFI/submittal rows above are already pre-filtered to open statuses, so they
   // are never "done" here. Milestones go through the canonical pct-based test.
   const isItemDone = m => ["rfi","submittal"].includes(m.type) ? false : isMilestoneDone(m);
-  const isOverdueItem = m => !!m.dueDate && new Date(m.dueDate) < now && !isItemDone(m);
+  const isWaitingItem = m => isPlaceholderDate(m, m.projectTeam);
+  const isOverdueItem = m => !!m.dueDate && new Date(m.dueDate) < now && !isItemDone(m) && !isWaitingItem(m);
   const isDueSoonItem = m => { const d = new Date(m.dueDate); return d >= now && d <= in14 && !isItemDone(m); };
 
   const inConstructionProjects = active.filter(p => p.status === "In Construction Administration");
@@ -32029,7 +32041,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
     if (dashStatusFilter !== "All" && m.projectStatus !== dashStatusFilter) return false;
     if (dashTypeFilter !== "All" && (isCaRow(m) ? m.type : "milestone") !== dashTypeFilter) return false;
     if (dashDueFilter !== "All" && m.id !== dueEditId && !justCompleted.has(m.id)
-        && !(dashDueFilter === "overdue" ? isOverdueItem(m) : isDueSoonItem(m))) return false;
+        && !(dashDueFilter === "overdue" ? isOverdueItem(m) : dashDueFilter === "waiting" ? isWaitingItem(m) : isDueSoonItem(m))) return false;
     return true;
   };
   // The RFIs and submittals the other filters leave on the list, counted by
@@ -32559,6 +32571,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
               <option value="All">Any date</option>
               <option value="overdue">Overdue</option>
               <option value="soon">Next 14 days</option>
+              <option value="waiting">Waiting on schedule (NY)</option>
             </select>
           </label>
           {dashFiltersOn && (
@@ -32602,7 +32615,8 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
               const mst = milestoneStatus(m.pctComplete);
 	              const projStatus = m.projectStatus || "Not Started";
 	              const projStatusColor = STATUS_COLORS[projStatus] || STATUS_COLORS["Not Started"];
-	              const isOverdue = m.dueDate && new Date(m.dueDate) < now && mst !== "Completed";
+	              const isWaiting = isWaitingItem(m);
+	              const isOverdue = m.dueDate && new Date(m.dueDate) < now && mst !== "Completed" && !isWaiting;
 	              const openActions = openActionItemCount(projectMap[m.projectId] || {});
 
               function updateMilestoneField(field, val, skipPrompt = false) {
@@ -32723,6 +32737,10 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
                         borderColor: isOverdue ? P.red : ["rfi","submittal"].includes(m.type) ? "transparent" : P.border,
                         color: isOverdue ? P.red : P.text,
                         background: ["rfi","submittal"].includes(m.type) ? "transparent" : undefined }} />
+                    {isWaiting && (
+                      <span title="This date is not on the NYC Shared Calendar, so it is a placeholder until the schedule comes in. Set the real date, then press the 📅 button on this row to sync it."
+                        style={{ fontSize: 10, color: P.textDim, border: "1px dashed " + P.border, borderRadius: 6, padding: "1px 5px", whiteSpace: "nowrap", cursor: "help" }}>Placeholder</span>
+                    )}
                     {m.type === "billable" && m.dueDateManual && (
                       <button onClick={() => clearDatePin()}
                         title="Manually scheduled — this due date (and its phase end date, which moves with it) won't be touched by an automatic rebuild. Click to un-pin the pair so it rejoins the auto schedule."

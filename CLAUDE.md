@@ -998,10 +998,18 @@ browser (PMS pages) or from the connector (app permissions).
   Shared Calendar (`calendarEventId`); any other date is a placeholder until
   the schedule comes in (the user, 2026-12-30). The connector never calls a
   placeholder overdue: `scheduleDates.ts`, `list_placeholder_dates`.
+  The Team Dashboard uses the same rule (`isPlaceholderDate`,
+  `dashPlaceholder.test.mjs`): a "Placeholder" tag in place of red, and a
+  "Waiting on schedule (NY)" choice in the Due filter.
+- `sync_milestones_to_calendar` (`calendarSync.ts`) moves NY milestone dates,
+  billable too, to match that calendar (the user, 2026-12-30). It stores
+  `calendarMatch`, not an event id: Outlook search ids are not the ids the page
+  looks events up by, and a wrong one reads as "removed in Outlook".
 - `list_unlogged_outgoing` compares last week's Outgoing folders (SharePoint and
   the N: drive, through `pms_documents`) with the milestones, NY projects only.
-- What the connector adds or renames carries `loggedBy` / `renamedBy`. The
-  Monday "Your week ahead" email lists the past 7 days of both to the project's
+- What the connector adds, renames, completes or moves carries `loggedBy`,
+  `renamedBy`, `completedBy` or `dateSyncedBy`. The
+  Monday "Your week ahead" email lists the past 7 days of them to the project's
   PM (`connectorLog.ts`, `connectorLog.test.mjs`), NY projects only.
 
 ## End-of-day "high risk" email to the PM

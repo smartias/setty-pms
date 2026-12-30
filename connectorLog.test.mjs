@@ -40,3 +40,16 @@ test("the email function reads the team, passes the block, and sends for logged 
   assert.ok(src.includes("connectorLogBlock(logged, PMS_URL)"));
   assert.ok(src.includes("kudos.length === 0 && logged.length === 0"));
 });
+
+test("a date moved to match the calendar is reported with the old date", () => {
+  const p = { ...base, milestones: [{ type: "billable", name: "100% CD", dueDate: "2027-02-20", dateSyncedBy: { via: "connector", by: "Kim Lee", at: ctx.at, from: "2027-02-01" } }] };
+  const [l] = connectorLogByPm([{ team: "NY", project: p }], names, since).get("pat.doe@example.com");
+  assert.equal(l.kind, "moved");
+  assert.match(connectorLogBlock([l], "https://x"), /date moved from 2\/1 to match the NYC calendar/);
+});
+
+test("a milestone it completed is reported with the date it was due", () => {
+  const p = { ...base, milestones: [{ type: "non-billable", name: "Energy analysis", dueDate: "2026-12-17", completedBy: { via: "connector", by: "Kim Lee", at: ctx.at, from: "2026-12-09" } }] };
+  const [l] = connectorLogByPm([{ team: "NY", project: p }], names, since).get("pat.doe@example.com");
+  assert.match(connectorLogBlock([l], "https://x"), /marked complete, was due 12\/9/);
+});
