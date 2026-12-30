@@ -26,3 +26,11 @@ test("the email passes the link through to the line it draws", () => {
   assert.equal(src.split("href: i.href").length - 1, 3);
   assert.ok(src.includes('<a href="${esc(i.href)}"'));
 });
+
+test("upcoming RFIs and submittals go only to their assignees", () => {
+  const src = readFileSync(new URL("./supabase/functions/pms-user-emails/index.ts", import.meta.url), "utf8");
+  assert.ok(src.includes('new Set(["action", "rfi", "submittal"])'));
+  assert.ok(src.includes('type: "rfi", label, dueDate: r.dueDate, href, ownerEmails: assigneeEmails(r.assignedTo)'));
+  assert.ok(src.includes('type: "submittal", label, dueDate: s.dueDate, href, ownerEmails: assigneeEmails(s.assignedTo)'));
+  assert.ok(src.includes("!PERSONAL_TYPES.has(i.type) || !i.ownerEmails?.length || i.ownerEmails.includes(email)"));
+});
