@@ -1435,6 +1435,10 @@ Rules in `scheduleDates.ts`; both tools are read-only.
   `log_completed_milestones`, it is checked to be inside the project and kept on
   the milestone as `sourceFolder {label, drive, path}`, which the Schedule tab
   and Team Dashboard open ("📁 Folder"). SharePoint packages get no link yet.
+- `list_calendar_milestones` lists every on-calendar NY milestone in a window
+  (on-hold projects and pursuits included) to hold against the calendar.
+- `sync_milestones_to_calendar` leaves an on-hold project alone unless
+  `allowOnHold` is passed (a person's yes for that project).
 - `sync_milestones_to_calendar` (`calendarSync.ts`) is the write: the caller reads
   the NYC Shared Calendar and passes event titles and dates, and a milestone the
   title names exactly takes that date. `calendarMatch {date, title, via, by, at}`

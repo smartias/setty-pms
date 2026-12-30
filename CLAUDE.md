@@ -1016,6 +1016,9 @@ browser (PMS pages) or from the connector (app permissions).
   billable too, to match that calendar (the user, 2026-12-30). It stores
   `calendarMatch`, not an event id: Outlook search ids are not the ids the page
   looks events up by, and a wrong one reads as "removed in Outlook".
+- `sync_milestones_to_calendar` refuses an ON-HOLD project unless `allowOnHold`
+  is passed: on-hold dates are stale on purpose (the user, 2026-12-30).
+  `list_calendar_milestones` is the read-only list of on-calendar milestones.
 - `list_unlogged_outgoing` compares last week's Outgoing folders (SharePoint and
   the N: drive, through `pms_documents`) with the milestones, NY projects only.
 - `list_unlogged_site_photos` (`sitePhotoFolders.ts`) does the same for site
