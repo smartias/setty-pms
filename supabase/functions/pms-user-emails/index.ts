@@ -86,6 +86,7 @@ import { type Wall, wallBlock } from "./wallDigest.ts";
 import { connectorLogBlock, connectorLogByPm } from "./connectorLog.ts";
 import { caItemUrl } from "./digestLinks.ts";
 import { onHoldBlock, onHoldByPm, siteVisitReminder } from "./onHold.ts";
+import { isPlaceholderDate, PLACEHOLDER_TAG } from "./placeholderDate.ts";
 import {
   READY_NOTICE_DAILY_MAX, type ReadyItem, readyNoticeInner, readyRecipients, readySkipReason, readySubject,
 } from "./answerReadyNotice.ts";
@@ -294,7 +295,7 @@ function welcomeHtml(p: { email: string; role: string; display_name?: string; ad
 }
 
 // ── /digest ──────────────────────────────────────────────────────────────────
-type Item = { type: string; label: string; dueDate?: string; owner?: string; ownerEmails?: string[]; href?: string };
+type Item = { type: string; label: string; dueDate?: string; owner?: string; ownerEmails?: string[]; href?: string; placeholder?: boolean };
 const PERSONAL_TYPES = new Set(["action", "rfi", "submittal"]);
 type ProjDigest = { projectName: string; projectNumber: string; items: Item[]; undatedActions: Item[]; overdue: Item[] };
 
@@ -335,7 +336,7 @@ const DIGEST_STATUSES = new Set([
 // action_items (see TYPE_LABELS comment above) — plain objects straight off
 // PostgREST, not the Item shape, so the mapping below is this function's job.
 function buildProjectDigest(
-  project: any, today: Date, nameToEmail: Map<string, string>, meetingItems: any[] = [],
+  project: any, today: Date, nameToEmail: Map<string, string>, meetingItems: any[] = [], team = "",
 ): ProjDigest | null {
   if (!project || project.archived || !DIGEST_STATUSES.has(project.status || "")) return null;
   const items: Item[] = [];
@@ -365,7 +366,7 @@ function buildProjectDigest(
   // 2026-08-10: often closed out Monday midday, overdue would be noise).
   for (const m of project.milestones || []) {
     if (!m.cancelled && (m.pctComplete ?? 0) < 100 && inLookahead(m.dueDate, today)) {
-      items.push({ type: "milestone", label: m.name || "(unnamed milestone)", dueDate: m.dueDate });
+      items.push({ type: "milestone", label: m.name || "(unnamed milestone)", dueDate: m.dueDate, placeholder: isPlaceholderDate(m, team) });
     }
   }
   for (const r of project.rfis || []) {
@@ -437,7 +438,7 @@ function buildProjectDigest(
 // projects — week dividers, then a day block per due date (big date numeral in
 // the margin, ruled item lines beside it, project tag on every line). Undated
 // action items land in a pinned "Anytime" tray at the bottom.
-type FlatItem = { date?: string; type: string; label: string; owner?: string; projectName: string; projectNumber: string; href?: string };
+type FlatItem = { date?: string; type: string; label: string; owner?: string; projectName: string; projectNumber: string; href?: string; placeholder?: boolean };
 
 const TYPE_CHIP: Record<string, string> = {
   milestone: "#1F3864", rfi: "#B45309", submittal: "#047857", action: "#7C3AED",
@@ -448,7 +449,7 @@ function itemLine(i: FlatItem, isLast: boolean, dueTag?: string): string {
   return `
     <div style="padding:4px 0;font-size:10pt;color:#222;${isLast ? "" : "border-bottom:1px dotted #e4e4e4"}">
       <span style="color:${TYPE_CHIP[i.type] || "#666"};font-weight:700;font-size:8.5pt;white-space:nowrap">${TYPE_LABELS[i.type] || i.type}</span>
-      &nbsp;${i.href ? `<a href="${esc(i.href)}" style="color:#1F3864">${esc(i.label)}</a>` : esc(i.label)}${i.owner ? ` <span style="color:#888">— ${esc(i.owner)}</span>` : ""}
+      &nbsp;${i.href ? `<a href="${esc(i.href)}" style="color:#1F3864">${esc(i.label)}</a>` : esc(i.label)}${i.owner ? ` <span style="color:#888">— ${esc(i.owner)}</span>` : ""}${i.placeholder ? PLACEHOLDER_TAG : ""}
       <span style="color:#999;font-size:8.5pt;white-space:nowrap"> · ${esc(i.projectNumber || "")}${i.projectNumber && i.projectName ? " " : ""}${esc(i.projectName)}</span>${dueTag ? ` <span style="color:#C00000;font-size:8.5pt;font-weight:700;white-space:nowrap">· was due ${esc(dueTag)}</span>` : ""}
     </div>`;
 }
@@ -485,14 +486,14 @@ function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall
   const overdueFlat: FlatItem[] = [];
   for (const d of digests) {
     for (const i of d.items) {
-      const flat = { date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href };
+      const flat = { date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href, placeholder: i.placeholder };
       if (i.dueDate) dated.push(flat); else undated.push(flat);
     }
     for (const i of d.undatedActions) {
-      undated.push({ type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href });
+      undated.push({ type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href, placeholder: i.placeholder });
     }
     for (const i of d.overdue) {
-      overdueFlat.push({ date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href });
+      overdueFlat.push({ date: i.dueDate, type: i.type, label: i.label, owner: i.owner, projectName: d.projectName, projectNumber: d.projectNumber, href: i.href, placeholder: i.placeholder });
     }
   }
   dated.sort((a, b) => a.date!.localeCompare(b.date!));
@@ -612,7 +613,7 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
   // Build each project's digest once; remember which member emails it maps to.
   const perProject: { digest: ProjDigest; memberEmails: Set<string>; team: string }[] = [];
   for (const row of projectRows) {
-    const digest = buildProjectDigest(row.project, today, nameToEmail, meetingItemsByProject.get(row.project?.projectNumber) || []);
+    const digest = buildProjectDigest(row.project, today, nameToEmail, meetingItemsByProject.get(row.project?.projectNumber) || [], String(row.team || ""));
     if (!digest) continue;
     const memberEmails = new Set<string>();
     for (const tm of row.project.teamMembers || []) {
