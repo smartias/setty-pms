@@ -601,7 +601,7 @@ test("packet: the project thread carries emails, similar items and other-discipl
 test("the thread search stays on this one project and embeds the text once", () => {
   const src = readFileSync(new URL("index.ts", here), "utf8");
   const q = src.slice(src.indexOf("thread: async (query)"), src.indexOf("issuedReturnRows: async"));
-  assert.equal((q.match(/embedText\(/g) || []).length, 1);
+  assert.equal((q.match(/embedTextForPacket\(/g) || []).length, 1);
   assert.match(q, /proj: pid/);
   assert.match(q, /rowIds: \[String\(pid\)\]/);
   assert.equal((q.match(/\.catch\(failed\(/g) || []).length, 2, "a failed search is reported, never returned as an empty list");

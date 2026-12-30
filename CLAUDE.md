@@ -551,6 +551,19 @@ browser (PMS pages) or from the connector (app permissions).
   bump `READINESS_CHECK_VERSION` and the `?v=` in `SettyPMS.html` together).
   It stores nothing. The phase is read from the milestone's NAME, never its
   phase code: PMs rename phases and keep the code ("100% CD" sits on DD).
+- The packet's steps are timed in the connector's log (`packetTiming.ts`,
+  `packetTiming.test.mjs`; since 2026-12-30): `[ca-packet] start <step>` and
+  `end <step> <ms> <MB>`, names only, never a file name or text. A worker the
+  platform kills ("Memory limit exceeded", "CPU Time exceeded": 256 MB and 2 s
+  of CPU) logs nothing itself, so the last `start` with no `end` is the step
+  that was running. That day four reviews started at once and three packet
+  calls were cut off; each kill came 1 to 3 s after the meaning-search model
+  ran. The packet's one embedding therefore runs in its own function,
+  `pms-embed` (`embedTextForPacket`; only the service key may call it), and a
+  failed call means words only plus a line in `coverage.gaps`, never the
+  model in the packet's worker. `CA_PACKET_EMBED=local` (function secret) puts
+  it back. `pms-embed` must name the same model as `CA_EMBED_MODEL`. The other
+  meaning searches still run the model in the connector's worker.
 - `projectThread.openItemsLog` is the project's Open Items & Design
   Assumptions Log (`pickOpenItemsLog`, `openItemsLogStamp`): the newest
   WORKBOOK named like one, read with the same reader as `read_document`. On
@@ -1208,8 +1221,9 @@ browser (PMS pages) or from the connector (app permissions).
   ("Deploy to production") runs on every merge: it applies new files in
   `supabase/migrations/`, then deploys the functions listed in
   `supabase/config.toml` (`pms-mcp`, `proposal-draft`, `pms-user-emails`,
-  `unsubscribe`, and since 2026-12-01 `rfi-submittal-autosync` and
-  `pms-billing-feed`, which were dashboard-only until then). Three unused
+  `unsubscribe`, since 2026-12-01 `rfi-submittal-autosync` and
+  `pms-billing-feed`, which were dashboard-only until then, and since
+  2026-12-30 `pms-embed`). Three unused
   dashboard functions are archived, undeployed, in `supabase/functions-retired/`. PR previews build the same functions (the "Supabase
   Preview" check). Working since 2026-11-20: PR #533 merged at 17:05:31 UTC
   and all four functions redeployed at 17:06:15.
