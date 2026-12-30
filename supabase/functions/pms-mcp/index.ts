@@ -2281,7 +2281,8 @@ mcp.tool("search_projects", {
     "before using one) and `notSetUpInPms` lists office-drive folders that have no PMS record yet. " +
     "Returns compact summaries including ownerAgency and prime. " +
     "Leave query empty to list everything. Excludes archived (closed-out) projects by default; " +
-    "pass includeArchived: true to search the archive too.",
+    "pass includeArchived: true to search the archive too. A project that is not found here is not in the PMS; " +
+    "its folder may still exist on the office drive (see `otherTools` in an empty result).",
   inputSchema: z.object({
     query: z.string().optional().describe("Free text: name, number, status, agency, prime/client firm, project type or city. A description spanning several of these works."),
     includeArchived: z.boolean().optional().describe("Include archived/closed-out projects (default false)"),
@@ -2370,7 +2371,7 @@ mcp.tool("search_projects", {
         } : {}),
         ...(notSetUp.length ? {
           notSetUpInPms: notSetUp,
-          notSetUpNote: "These project folders exist on the office drive but have NO PMS record yet, so no connector tool can read them. Tell the user that; a PMS admin creates the record from the Admin console (Drive discovery).",
+          notSetUpNote: "These project folders exist on the office drive but have NO PMS record yet, so no PMS connector tool can read them. Tell the user that; a PMS admin creates the record from the Admin console (Drive discovery). " + DRIVE_TOOL_HANDOFF,
         } : {}),
       };
       return asText({
@@ -2390,6 +2391,7 @@ mcp.tool("search_projects", {
         ...(looksLikeNumber ? {} : {
           note: "If this is a new job, it may not be set up in the PMS yet; a PMS admin can confirm.",
         }),
+        otherTools: DRIVE_TOOL_HANDOFF,
       });
     }
 
@@ -2835,6 +2837,20 @@ async function driveFolderProjectOf(p: any): Promise<any | null> {
 const withDriveFolderProject = makeWithDriveFolderProject({ resolveProjectId, getProjectById, driveFolderProjectOf });
 const INCLUDE_RELATED = z.boolean().optional()
   .describe("With a project in a Related Projects group: also read its sibling records (default true)");
+// Staff also have IT's "drive connectors" in Claude Desktop, which read the
+// office network drives directly and need no PMS record. A miss here must not
+// read as "the file cannot be reached" (the complaint, 2026-12-30): say that
+// only the PMS has no record, and point at the other tool. This connector
+// cannot see whether one is connected, so the wording is conditional.
+const DRIVE_TOOL_HANDOFF =
+  "This only means the PMS has no record of it; the files may still be on the office network drive. " +
+  "If another connector that reads the office drives directly is available in this chat, look there " +
+  "before telling the user it cannot be reached, and say which tool the answer came from.";
+const PMS_VS_DRIVE_DESC =
+  " WHICH TOOL: use this connector for anything tied to a PMS project record (RFIs, submittals, filed " +
+  "emails, issued drawing sets, reviews, the file index). When another connector that reads the office " +
+  "network drives directly is also available, that one is the better choice for browsing a folder the " +
+  "PMS has no record of; say which tool an answer came from.";
 const RELATED_DESC = " A project in a Related Projects group (phases, sister buildings, task orders) is read together with its siblings by default: ";
 
 // Sibling logs can hold the same item twice (logged on both projects, often
@@ -7131,7 +7147,7 @@ mcp.tool("trace_references", {
 
 mcp.tool("list_project_documents", {
   description:
-    "Browse a project's folders. Regions whose files still live on the office network drive (Azure Files share) are " +
+    "Browse a project's folders (the PMS project's own folders; every result names its `library` or drive)." + PMS_VS_DRIVE_DESC + " Regions whose files still live on the office network drive (Azure Files share) are " +
     "browsed the same way; their ids look like 'az:TEAM.SHARE:path' (a region may have several drives) and open with " +
     "read_document. A SharePoint region with drive annexes reports them as `driveAnnex.folders` in the default result " +
     "(pass a folderId from there to browse legacy documents). " +
@@ -8545,7 +8561,8 @@ mcp.tool("find_document", {
     "filename maps to more than one sheet) or 'unknown' (the register has never seen this file, so " +
     "the hit means 'this document exists here' and nothing more). Results are NOT filtered by status; " +
     "call get_current_set for the authoritative full issued set." +
-    RELATED_DESC + "each sibling's own matches (up to 5) come back under relatedProjects.results, so a document filed under the other phase is still found.",
+    RELATED_DESC + "each sibling's own matches (up to 5) come back under relatedProjects.results, so a document filed under the other phase is still found." +
+    PMS_VS_DRIVE_DESC,
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
     query: z.string().describe("Plain-language description of the document, e.g. 'fire protection narrative'"),
@@ -8559,7 +8576,7 @@ mcp.tool("find_document", {
     const lim = Math.min(Math.max(limit ?? 10, 1), 30);
     const pid = await resolveProjectId(projectNumber);
     if (!pid) {
-      return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm the number with search_projects." });
+      return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm the number with search_projects.", otherTools: DRIVE_TOOL_HANDOFF });
     }
     const p = await getProjectById(pid);
     const project = p?.projectNumber || projectNumber;
@@ -8647,6 +8664,7 @@ mcp.tool("find_document", {
           nextStep: "list_project_documents reads the folders live; use it if the folder was created after that time. " +
             "The index is refreshed about daily, so a new folder shows up here on its own.",
           source: { kind: "pms_documents", indexedAt: table.indexedAt },
+          otherTools: DRIVE_TOOL_HANDOFF,
         });
       }
       return asText({
@@ -8657,6 +8675,7 @@ mcp.tool("find_document", {
             ? "No folder for this project on its region's drive shares (checked the share root, year and entity folders)."
             : "No folder for this project in any SharePoint library — it is most likely not provisioned yet.",
         nextStep: "Confirm with list_project_documents. If the project is new, the folders may not exist yet.",
+        otherTools: DRIVE_TOOL_HANDOFF,
       });
     }
 
