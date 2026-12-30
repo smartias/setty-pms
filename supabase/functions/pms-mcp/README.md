@@ -597,7 +597,7 @@ One shared record (migration `20260907140000_qa_findings_ledger.sql`: `pms_qa_re
 back-check engine serves both. Status contract: `open → ready_to_backcheck → closed`, or
 `dismissed`; terminal states REQUIRE a note; every write stamps the signed-in caller and the
 shared-secret lane is refused (`qaLedgerCaller`). The behavioral rule the tools and the
-qa-coordination-review skill both carry: an automated pass may close internal (`source:'qa'`)
+pms-checker skill both carry: an automated pass may close internal (`source:'qa'`)
 rows with evidence, but external rows stop at `ready_to_backcheck` — a human clicks close,
 because agency backchecks are contractual. `list_qa_findings` defaults to the working set
 (open + ready_to_backcheck), which is exactly what the next bulletin's back-check re-verifies
@@ -775,7 +775,7 @@ that made them safe to reverse.
 
 **QA is design-phase; RFI prevention items (2026-11-16).** QA is proactive:
 it exists to remove the causes of RFIs and change orders before a set goes
-out, through bid. The qa-coordination-review skill no longer runs on
+out, through bid. The pms-checker skill no longer runs on
 construction bulletins or carries post-bid guidance; a bulletin that answers
 an RFI gets its ripple check in submittal-rfi-review, on that RFI. Migration
 `20261116180000_qa_rfi_prevention_items.sql` adds four checklist rows

@@ -109,7 +109,7 @@ test("the tab says what a review does beyond the checklist, in the skill's own o
 });
 
 test("the steps shown are the steps in the QA review skill", () => {
-  const skill = readFileSync(new URL("./.claude/skills/qa-coordination-review/SKILL.md", import.meta.url), "utf8");
+  const skill = readFileSync(new URL("./.claude/skills/pms-checker/SKILL.md", import.meta.url), "utf8");
   const table = skill.slice(skill.indexOf("| # | Step | Output |"), skill.indexOf("A resubmission or a bid addendum"));
   const inSkill = [...table.matchAll(/^\| (\w+) \| \*\*([^*]+)\*\*/gm)].map((m) => [m[1], m[2].trim()]);
   const t = load(ROWS, RFIS);

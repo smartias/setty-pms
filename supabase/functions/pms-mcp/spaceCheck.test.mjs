@@ -178,7 +178,7 @@ test("check_space_fit, the checklist hints and the skill method are in step", ()
   assert.equal(sql.split("check_space_fit").length - 1 >= 4, true);
   assert.equal(sql.split("not like '%check_space_fit%'").length - 1, 2, "running it twice adds the hint once");
   assert.ok(!sql.includes("\r"), "migrations are LF");
-  const skill = readFileSync(new URL("../../../.claude/skills/qa-coordination-review/SKILL.md", import.meta.url), "utf8");
+  const skill = readFileSync(new URL("../../../.claude/skills/pms-checker/SKILL.md", import.meta.url), "utf8");
   assert.ok(skill.includes("`check_space_fit`"));
   for (const k of SPACE_KINDS) assert.ok(skill.includes("`" + k + "`"), `skill does not name the ${k} kind`);
   for (const k of ["beamDepth", "noBeam"]) assert.ok(src.includes(k) && skill.includes("`" + k + "`"), k);

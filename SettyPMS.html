@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v398-ca-log-project";
+    window.__appVersion = "2026-12-30-pms-v399-pms-checker-skill";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -21092,7 +21092,7 @@ function ProjectQAReviewsView({ project, onChange }) {
   const reviewUrl = "https://claude.ai/new?q=" + encodeURIComponent([
     "Run the QA review for " + label + ".",
     "",
-    "Use the Setty PMS connector and the qa-coordination-review skill, in its run order. Open the review in the PMS first with set_qa_review_progress and update it at each step, so this tab shows where the review stands; record with the reviewId it returns.",
+    "Use the Setty PMS connector and the pms-checker skill (PMS Checker; named qa-coordination-review until 2026-12-30), in its run order. Open the review in the PMS first with set_qa_review_progress and update it at each step, so this tab shows where the review stands; record with the reviewId it returns.",
     "Step 0: call find_latest_drawing_sets to find the newest drawings of every discipline (check-set folders, QAQC, Outgoing, SharePoint) and show me what it found before you go on. Review each discipline's newest set; if a discipline is far behind the others or the set is not clear, ask me before reviewing it.",
     "Step 1, always: back-check against those sets every open item on this project and every item the team marked 'Resolved - ready for back-check' (status ready_to_backcheck without an Auto-backcheck note) - internal findings, owner, architect, agency and DrChecks comments, and the QC markups the tool lists. An item the drawings now answer goes to ready_to_backcheck with the evidence as note (sheet, revision, what shows the fix): it then shows here as 'back-checked: picked up' for me to close. Never close one yourself. An item the team marked resolved that the drawings do NOT show goes back to open with a note saying what is missing. An open item still not fixed stays open.",
     "Then the passes - the checklist item by item (get_qa_checklist with the phase derived from the set), the cross-discipline check, the knowledge layer and the project record, and the engineering review - and give me the punch list grouped by discipline. Record everything with record_qa_findings so it shows here for my sign-off: the new findings (each with its discipline), checklistResults (one entry for every checklist item: its result, and what was examined or why it was not; when another discipline's drawings were missing or out of date, start that note with 'Missing background: <discipline>' or 'Stale background: <discipline>'), knowledgeResults, and designNarrative (the skill's brief 'Design as read', Step 5b). Do not write or file a separate report document: the QA Reviews tab is where we read the results.",

@@ -126,7 +126,7 @@ test("the cost sizes have dollar lines, the same in the tools and both skills", 
   assert.match(CA_COST_SIZE_GUIDE, /state the estimate/);
   const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.equal(index.split("CA_COST_SIZE_GUIDE +").length - 1, 2, "save_ca_review and record_qa_findings both read the guide");
-  for (const skill of ["submittal-rfi-review", "qa-coordination-review"]) {
+  for (const skill of ["submittal-rfi-review", "pms-checker"]) {
     const text = flat(readFileSync(new URL("../../../.claude/skills/" + skill + "/SKILL.md", import.meta.url), "utf8"));
     for (const l of lines) assert.ok(text.includes(l), skill + ": " + l);
     assert.ok(text.includes("state the estimate"), skill + " asks for the estimate");

@@ -60,7 +60,7 @@ test("the tool, the migration, the tab and the skill all carry both fields", () 
   const pms = read("../../../SettyPMS.html");
   assert.match(pms, /checklist_results/);
   assert.match(pms, /design_narrative/);
-  const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
+  const skill = read("../../../.claude/skills/pms-checker/SKILL.md");
   assert.match(skill, /checklistResults/);
   assert.match(skill, /designNarrative/);
 });
@@ -174,14 +174,14 @@ test("a full review accounts for lessons, preferences, action items, minutes, em
   assert.match(src, /missingRequiredSources\(/);
   assert.match(src, /recordSourcesMissing/);
   assert.match(src, /Not checked: \$\{sourcesMissing/, "the person running QA sees the gap in doneMessage, not only Claude");
-  const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
+  const skill = read("../../../.claude/skills/pms-checker/SKILL.md");
   assert.match(skill, /recordSourcesMissing/);
 });
 
 test("the skill forbids direct database writes and says how to carry results forward", () => {
   // Review #122 (Skyport, 2026-12-02) wrote its checklist by SQL, skipping the
   // connector's citation and record-source checks.
-  const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
+  const skill = read("../../../.claude/skills/pms-checker/SKILL.md");
   assert.match(skill, /Everything goes through those tools, never around them\./);
   assert.match(skill, /Carried forward from #<review id> \(file unchanged\):/);
   assert.match(skill, /never a reason to write to the database directly/);
@@ -215,7 +215,7 @@ test("get_qa_review reads one review back, filtered by part, item, disposition a
   assert.match(src, /mcp\.tool\("get_qa_review"/);
   const tool = src.slice(src.indexOf('mcp.tool("get_qa_review"'), src.indexOf("mcp.tool(", src.indexOf('mcp.tool("get_qa_review"') + 10));
   assert.ok(!/sbInsert|sbPatch|sbUpsert|sbDelete/.test(tool), "read-only");
-  assert.match(read("../../../.claude/skills/qa-coordination-review/SKILL.md"), /get_qa_review/);
+  assert.match(read("../../../.claude/skills/pms-checker/SKILL.md"), /get_qa_review/);
 });
 
 // ── partial re-send with a reviewId ──────────────────────────────────────────

@@ -2,7 +2,7 @@
 // (record_qa_findings flags the ones that are not; revise_qa_finding_action
 // refuses to store one.) Pure; see qaAction.test.mjs.
 //
-// The standard, from the qa-coordination-review skill: the discipline first,
+// The standard, from the pms-checker skill: the discipline first,
 // an imperative verb, the sheet and item to change, and the value or wording
 // it should read when done. This is a floor under that standard, not the
 // standard: it catches "Coordinate." and "Verify and revise as required", and

@@ -13713,7 +13713,7 @@ mcp.tool("record_qa_findings", {
     "Write the results of a QA coordination review, back-check pass, or ingested external comment log into the " +
     "FINDINGS LEDGER — the standing record of what was found, on which sheets, and what happened to it. Creates " +
     "one review row (project, set, phase, kind, coverage note) plus one row per finding. Use it at the END of a " +
-    "review run (qa-coordination-review skill) so findings persist for back-check on the next bulletin; use " +
+    "review run (pms-checker skill) so findings persist for back-check on the next bulletin; use " +
     "kind:'comment-log' when ingesting a DrChecks/owner/architect comment register — sourceDoc (the log's file " +
     "name) is REQUIRED there so every ingested comment traces back to the log it was pulled from (one finding " +
     "per comment, externalRef = the comment number, source naming the commenter). On SUB-CONSULTANT jobs, " +
@@ -13776,7 +13776,7 @@ mcp.tool("record_qa_findings", {
       disposition: z.string().describe("clean (checked, nothing found), finding, flag (needs a person to confirm), partial, not attempted, or n/a. Never a sign-off."),
       note: z.string().optional().describe("One or two sentences: what was examined (sheets, schedules, search terms), the finding it produced, or why it was not attempted."),
     })).max(QA_CHECKLIST_RESULTS_MAX), z.string()]).optional().describe("The item-by-item result of the checklist pass: one entry for EVERY item get_qa_checklist returned for this phase and role. Shown as a table in the QA Reviews tab."),
-    designNarrative: z.string().max(QA_NARRATIVE_MAX).optional().describe("The 'Design as read' narrative (qa-coordination-review Step 5b): about one page, plain text with blank lines between paragraphs, written only from the drawings of the set reviewed. Shown in the QA Reviews tab under a draft label."),
+    designNarrative: z.string().max(QA_NARRATIVE_MAX).optional().describe("The 'Design as read' narrative (pms-checker Step 5b): about one page, plain text with blank lines between paragraphs, written only from the drawings of the set reviewed. Shown in the QA Reviews tab under a draft label."),
     unreadSheets: z.union([z.array(z.object({
       sheet: z.string().describe("Sheet number of the set under review, e.g. 'EM-601'."),
       what: z.string().optional().describe("The part not read when only part was missed, e.g. 'Panel, voltage drop and fixture schedules'. Omit when the whole sheet was not read."),
@@ -14371,7 +14371,7 @@ const QA_PROGRESS_NOTE_MAX = 400;
 mcp.tool("set_qa_review_progress", {
   description:
     "Tell the PMS where a QA review stands, so the project's QA Reviews tab shows it while it runs. Call it " +
-    "ONCE AT THE START of a qa-coordination-review run, without reviewId: it opens the review row (status " +
+    "ONCE AT THE START of a pms-checker run, without reviewId: it opens the review row (status " +
     "running) and returns the reviewId. Then call it with that reviewId at the start of each step of the run " +
     "order (step: 'Step 1: carry-over', 'Pass 1: checklist', 'Cross-discipline: cellar done, first floor " +
     "next'...), a handful of times in all, not after every tool call. At the end, record_qa_findings with the " +
@@ -18211,7 +18211,7 @@ mcp.tool("file_qa_report", {
     "FILE a QA review report, back-check report, or design narrative into the project's SharePoint record: " +
     "creates a new DATED folder (YYYY-MM-DD_<title>) under the project's 'Design Reports and Narratives' " +
     "folder and uploads the files into it — the same filing convention as Outgoing sets. Use at the END of a " +
-    "qa-coordination-review or design-narrative run, after the user has seen the deliverable, so the report " +
+    "pms-checker or design-narrative run, after the user has seen the deliverable, so the report " +
     "lives in the project record and not just the chat. Files: pass text content directly (markdown/html/csv) " +
     "or base64 for binaries (docx/xlsx/pdf), max 5 files, ~3.5MB each. This is the connector's ONLY SharePoint " +
     "write and it is scoped to that one folder tree — it cannot touch Outgoing, issue transmittals, or modify " +

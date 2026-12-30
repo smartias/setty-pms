@@ -89,7 +89,7 @@ test("the connector registers the tool and the docs name it", () => {
   assert.match(src, /from "\.\/backcheckCandidates\.ts"/);
   assert.match(readFileSync(new URL("README.md", here), "utf8"), /list_backcheck_candidates/);
   assert.match(readFileSync(new URL("../../../SettyAdmin.html", here), "utf8"), /list_backcheck_candidates/);
-  assert.match(readFileSync(new URL("../../../.claude/skills/qa-coordination-review/SKILL.md", here), "utf8"), /list_backcheck_candidates/);
+  assert.match(readFileSync(new URL("../../../.claude/skills/pms-checker/SKILL.md", here), "utf8"), /list_backcheck_candidates/);
 });
 
 test("a full review of the set counts as its back-check (it back-checks every open item first)", () => {

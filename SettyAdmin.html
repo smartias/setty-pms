@@ -276,7 +276,7 @@
 // (Tivoly) hit Graph 403 on the Baltimore site because BT had been saved
 // SharePoint-first by the old default.
 // v26 (17 Sep 2026) — Claude/MCP tab gains a "Skill library sync" card:
-// the three repo skills (qa-coordination-review, submittal-rfi-review,
+// the three repo skills (pms-checker, submittal-rfi-review,
 // design-narrative) with the PMS button that launches each, and the rule
 // that a claude.ai/new chat-button session only loads a skill if it is in
 // the firm's claude.ai skill library, never from this repo. Tracks item 5
@@ -3778,8 +3778,8 @@ function renderMcp() {
         (Organization settings → Capabilities / Skills), like the org-wide connector row below. Item 5 of the QA
         review schedule in <code>pms-mcp/ROADMAP.md</code>.</p>
       <table><thead><tr><th>Skill</th><th>Launched from</th><th>Repo source</th><th>In the library?</th></tr></thead><tbody>
-        <tr><td><code>qa-coordination-review</code></td><td>PMS → project QA tab → <b>Run QA Review</b></td>
-            <td><code>.claude/skills/qa-coordination-review/SKILL.md</code></td>
+        <tr><td><code>pms-checker</code></td><td>PMS → project QA tab → <b>Run QA Review</b></td>
+            <td><code>.claude/skills/pms-checker/SKILL.md</code></td>
             <td><span class="pill warn">Needs Owner</span> <span style="color:var(--muted);font-size:11.5px">upload once, re-upload after every skill PR</span></td></tr>
         <tr><td><code>submittal-rfi-review</code></td><td>PMS → RFI / Submittal modal → <b>Send to Claude for review</b>, <b>Pull reply from email</b>, and the log's <b>Backload from PDF/email</b> links</td>
             <td><code>.claude/skills/submittal-rfi-review/SKILL.md</code></td>

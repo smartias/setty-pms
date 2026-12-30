@@ -39,7 +39,7 @@ test("the tab shows running, stale and stopped, and never trusts an old 'running
 });
 
 test("the skill tells the review to report its step and record on the same review", () => {
-  const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
+  const skill = read("../../../.claude/skills/pms-checker/SKILL.md");
   assert.match(skill, /set_qa_review_progress/);
   assert.match(skill, /status: 'stopped'/);
   assert.match(skill, /Pass the `reviewId` that `set_qa_review_progress` returned/);

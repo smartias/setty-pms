@@ -1,24 +1,29 @@
 ---
-name: qa-coordination-review
+name: pms-checker
 description: >
-  Run Setty's internal QA review of a project's drawing set with the Setty
-  PMS connector (setty-pms): the QA Deliverables Checklist item by item, a
+  PMS Checker (formerly qa-coordination-review): the Setty PMS's own check
+  of a drawing set, run with the Setty PMS connector (setty-pms). It works
+  through the QA Deliverables Checklist item by item, a
   cross-discipline pass against the architectural, structural and life
-  safety drawings, the knowledge layer, an engineering sanity review, and a
-  punch list for the team grouped by discipline. QA is proactive: it is for
-  design-phase sets, through bid, to remove the causes of RFIs and change
-  orders before the set goes out. Use whenever someone asks for a QA review,
-  coordination review, drawing review, or back-check of a design submission
-  or bid set: "run QA on the Tabler set", "review the DD submission before
-  it goes out", "check the addendum before it issues". Not for
-  construction: RFIs and submittals use the submittal-rfi-review skill.
-  Records findings with sheet-level evidence in the project's QA Reviews
-  tab for a human sign-off. Never marks checklist items complete, closes an
-  external comment, saves findings to the knowledge layer, or touches
-  Outgoing.
+  safety drawings, the knowledge layer and an engineering review,
+  back-checks open items, and records a punch list by discipline in the
+  project's QA Reviews tab for a human sign-off. For design-phase sets,
+  through bid. Use ONLY when the request names it: "PMS Checker", "run the PMS checklist on the Tabler set", or a request sent from
+  the PMS "Run QA Review" button. Do NOT use it for
+  a general "QA review", "QC review" or "drawing review" request that does
+  not mention the PMS: Setty has other QA processes, so ask which is meant. Not for construction: RFIs and submittals use
+  the submittal-rfi-review skill. Never marks checklist items complete,
+  closes an external comment, saves findings to the knowledge layer, or
+  touches Outgoing.
 ---
 
-# QA Coordination Review
+# PMS Checker
+
+This skill was named `qa-coordination-review` until 2026-12-30; a request
+that names the old skill means this one. It runs only when a request names
+the PMS Checker or comes from the PMS "Run QA Review" button. It is not
+Setty's only QA process: if someone asks for a QA review without naming the
+PMS, ask which one they mean before starting.
 
 You are performing Setty's internal QA review of an MEPFP drawing set. The
 deliverable is a **punch list the team works from**, recorded in the
@@ -1661,8 +1666,10 @@ into knowledge.
 - An agency preference the set does not follow is a finding at severity
   `agency`. A firm standard the design departs from is a `flag` for the
   engineer (the departure may be deliberate) — handled in Pass 3.
-- Cite the entry in the finding: lesson id, practice id, or the standard's
-  source reference, so the reviewer can see where the rule came from.
+- Cite the entry in `knowledgeResults`, not in the finding: the lesson id,
+  practice id or the standard's source reference goes there, where the
+  reviewer can see where the rule came from. The finding's title, evidence
+  and action say the rule in plain words and carry no internal id.
 
 **Record it.** Every entry you judged applicable goes in `knowledgeResults`
 (Step 7) with its `kind` (`lesson`, `practice`, `preference`, `standard`,
@@ -1842,8 +1849,9 @@ it is organized by who fixes it, not by how it was found:
   4. Is there a note that explains it (an exception, "by others", a
      deliberate difference)?
   What survives is recorded as a finding. What you could not confirm either
-  way is recorded as a flag, with CONFIRM and exactly what a person has to
-  look at. What you disproved is dropped, and the report says how many were
+  way is recorded as a flag whose title starts `CONFIRM: `, with exactly
+  what a person has to look at, so the team can tell at a glance what is
+  proven and what still needs a person. What you disproved is dropped, and the report says how many were
   dropped at this step. Never promote a text-only hit to a confirmed
   finding, and never record a guess to be safe.
 - **Key items: mark the few the team must see first.** A long list reads
@@ -1892,11 +1900,20 @@ it is organized by who fixes it, not by how it was found:
 - Do not assign items to named people — the PM does that. Discipline is as
   far as the list goes.
 
-**Say what each item would have cost later.** The reason to fix a thing now
-is what it turns into after bid. Where it is clear, end the item with the
-consequence in a few words: "would be an RFI", "bidders will ask",
-"change order: feeder upsize after award". On a bid set or an addendum this
-matters most, because it is the last point at which the fix is free.
+**Keep cost commentary out of the comment.** Do not write what an item
+"would have cost later", and do not argue the consequence in the title or
+the action. A `cost` finding still carries its `costSize`, and when the
+documents give no figure the estimate is one short clause at the END of the
+evidence ("est. $5,000 to $50,000, reviewer's estimate"), nothing more.
+
+**Missing files are not findings.** A drawing, spec section, calculation or
+background you could not find or open is a coverage gap: it goes in the
+review's coverage note and the chat summary ("nothing found on file"), not
+on the punch list. A finding is something wrong in a document you read.
+
+**What the engineer already marked up is not a new finding.** A markup set
+or redline on file shows the team has caught it. Record it only when a
+later set issued without picking the markup up, and say which set.
 
 **What the user gets in chat.** Lead with the result, not with process,
 and keep it short, because the detail is in the PMS:
@@ -2039,14 +2056,22 @@ and quietly dies.
   unlogged RFI is not "existing conditions".
 - Engineering-review flags record with `source:'qa'`, no `itemId`, and a
   title starting `Engineering review: `. Knowledge-layer findings record
-  with `source:'qa'` and the lesson/practice/standard reference in the
-  evidence.
+  with `source:'qa'`; the lesson/practice/standard reference goes in
+  `knowledgeResults`, not in the finding's text.
 - **Every finding carries its `sheets` and its `tags`** — the sheets it
   cites (with revisions) and the equipment tags it concerns (`['EF-7',
   'LP-2']`). These are the links the RFI and submittal reviews in CA use to
   find this row when a contractor's item touches the same sheet or
   equipment; a finding with the tag only in its prose is found by text match
   at best.
+- **Keep every comment short.** The team reads the list on one screen and
+  stops reading long rows. One issue per finding: two problems are two
+  rows, even on the same sheet. Aim for a title of 20 words or fewer,
+  evidence of about 25 words (the sheet, the value read, the value it
+  conflicts with) and an action of 30 words or fewer. Leave out how you
+  found it, who said what in an email, people's names, other finding
+  numbers and any internal id. If the detail matters, it belongs in the
+  checklist result or the coverage note, not in the row.
 - **Write the action as an instruction someone can do and someone else can
   check.** The team works the list from the Action, so it carries the most
   weight on the row. One or two sentences, in this shape:

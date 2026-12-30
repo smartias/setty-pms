@@ -1119,6 +1119,18 @@ browser (PMS pages) or from the connector (app permissions).
 - The tests build their own files. Never commit a real `.msg`: project
   correspondence.
 
+## Skills (`.claude/skills/`)
+
+- A skill's `description` may be at most 1,024 characters, or Claude's skill
+  upload refuses it (`skillDescriptions.test.mjs`).
+- The QA review skill is `pms-checker` ("PMS Checker"; `qa-coordination-review`
+  until 2026-12-30). Its description says to use it ONLY when a request names
+  the PMS Checker or comes from the PMS "Run QA Review" button, which names
+  it. Do not widen it back to any "QA review" request: other people at Setty
+  run their own QA process (the user, 2026-12-30), and a broad description
+  made Claude load this skill in place of theirs. The PMS tab and button keep
+  their "QA" labels.
+
 ## Git / PR conventions
 
 - Merge commits (no squash) into `main`; PR titles are short imperative

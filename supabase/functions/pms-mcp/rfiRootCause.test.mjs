@@ -70,7 +70,7 @@ test("the connector saves, back-fills and summarizes root causes", () => {
   assert.match(readFileSync(new URL("README.md", here), "utf8"), /rfi_root_cause_summary/);
   assert.match(readFileSync(new URL("../../../SettyAdmin.html", here), "utf8"), /tag_rfi_root_causes/);
   assert.match(readFileSync(new URL("../../../.claude/skills/submittal-rfi-review/SKILL.md", here), "utf8"), /rootCause/);
-  assert.match(readFileSync(new URL("../../../.claude/skills/qa-coordination-review/SKILL.md", here), "utf8"), /rfi_root_cause_summary/);
+  assert.match(readFileSync(new URL("../../../.claude/skills/pms-checker/SKILL.md", here), "utf8"), /rfi_root_cause_summary/);
 });
 
 test("an RFI number written several ways is one RFI", () => {

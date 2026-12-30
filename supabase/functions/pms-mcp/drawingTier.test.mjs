@@ -47,5 +47,5 @@ test("the index leaves backgrounds out wherever it leaves QA copies out", () => 
   assert.ok(bare.length <= 4, "isPreIssuePath used alone in " + bare.length + " places:\n" + bare.join("\n"));
   assert.match(src, /backgroundsExcluded/);
   assert.match(readFileSync(new URL("README.md", here), "utf8"), /drawingTier\.ts/);
-  assert.match(readFileSync(new URL("../../../.claude/skills/qa-coordination-review/SKILL.md", here), "utf8"), /indexOnly/);
+  assert.match(readFileSync(new URL("../../../.claude/skills/pms-checker/SKILL.md", here), "utf8"), /indexOnly/);
 });
