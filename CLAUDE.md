@@ -1011,6 +1011,10 @@ browser (PMS pages) or from the connector (app permissions).
   looks events up by, and a wrong one reads as "removed in Outlook".
 - `list_unlogged_outgoing` compares last week's Outgoing folders (SharePoint and
   the N: drive, through `pms_documents`) with the milestones, NY projects only.
+- `list_unlogged_site_photos` (`sitePhotoFolders.ts`) does the same for site
+  visit photos saved on the drive in a folder named by date and initials. The
+  file index holds no pictures, so the drive walk keeps one row per DATED
+  picture folder in `pms_drive_photo_folders`. It never logs a visit itself.
 - What the connector adds, renames, completes or moves carries `loggedBy`,
   `renamedBy`, `completedBy` or `dateSyncedBy`. The
   Monday "Your week ahead" email lists the past 7 days of them to the project's

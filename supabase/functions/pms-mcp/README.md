@@ -1425,6 +1425,12 @@ Rules in `scheduleDates.ts`; both tools are read-only.
   milestones within 3 days. It reads the file index by `first_seen_at`, so a
   folder saved up to 14 days late is still caught, and also reads the one
   drive folder named `99-<number>_OUT`. Anything ambiguous is `needsLook`.
+- `list_unlogged_site_photos` (`sitePhotoFolders.ts`) compares dated picture
+  folders on the office drive ("2026-12-22_JT") with the site visits on the
+  schedule. Pictures are not in the file index, so the drive walk keeps one row
+  per dated folder in `pms_drive_photo_folders` (migration 20261230110000).
+  Names come from the staff directory by initials or first name; a name that
+  fits two people is reported, not guessed. Read-only.
 - `sync_milestones_to_calendar` (`calendarSync.ts`) is the write: the caller reads
   the NYC Shared Calendar and passes event titles and dates, and a milestone the
   title names exactly takes that date. `calendarMatch {date, title, via, by, at}`
