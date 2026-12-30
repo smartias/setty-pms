@@ -1160,7 +1160,7 @@ function renderRiskTally(){ const el=document.getElementById("riskTally"); if(!e
   const chip=(k,label,color,n)=>{ const on=FILTER.risk===k;
     return `<button type="button" aria-pressed="${on}" onclick="toggleRisk('${k}')" title="${on?"Showing only these. Press to show all":"Show only the open items at this level"}" style="font-size:11.5px;font-weight:700;padding:3px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;border:1px solid ${color};color:${on?"#fff":color};background:${on?color:"transparent"}">${esc(label)} ${n}</button>`; };
   el.style.display="flex";
-  el.innerHTML=`<span class="muted" style="font-size:12px">Open, by Claude review:</span>`+CA_RISK_ORDER.filter(k=>t[k]>0).map(k=>chip(k,CA_RISK_STYLE[k][0],CA_RISK_STYLE[k][1],t[k])).join("")+(t.none>0?chip("none","No review yet","var(--muted)",t.none):""); }
+  el.innerHTML=`<span class="muted" style="font-size:12px">Open, by Claude review:</span>`+CA_RISK_ORDER.filter(k=>t[k]>0||FILTER.risk===k).map(k=>chip(k,CA_RISK_STYLE[k][0],CA_RISK_STYLE[k][1],t[k])).join("")+(t.none>0||FILTER.risk==="none"?chip("none","No review yet","var(--muted)",t.none):""); }
 // An OPEN item whose saved review is critical: its list row is tinted (class
 // riskhigh) and carries the chip, as in the PMS lists (caRiskRow there).
 // Styling only: it never hides or moves a row.
