@@ -924,6 +924,18 @@ What it returns, for `{projectNumber, type, number}`:
 | `issuedPrecedent` | Submittals only. Up to 6 returns Setty issued on OTHER projects for the same spec section, found on the office drive by file name (`<section>-<n>-<rev> Response MMDDYYYY.pdf`), newest first, at most two per project, only projects the caller may see. The first 3 carry the text of their first two pages (the form with the action and the comments); each has an `itemId` for `read_document`. A lead on what the office usually checks, never the answer: another job, spec and contractor. |
 | `coverage` | `included` and, above all, `gaps`: what could not be gathered and why. |
 
+**When a packet call is cut off.** Each worker has 256 MB of memory and 2 s of
+CPU; over either, the platform ends it and the caller sees a dropped
+connection, with nothing in the log from the worker itself. So each packet
+step logs `[ca-packet] start <step> <MB>` and `[ca-packet] end <step> <ms>
+<MB>` (`packetTiming.ts`; step names only). In the function's logs, the last
+`start` with no `end` before a "Memory limit exceeded" or "CPU Time exceeded"
+line is the step that was running. The packet's one embedding runs in the
+`pms-embed` function (its own worker; POST `{text}` with the service key,
+GET answers `{ok, build, model}`), with a 12 s limit; when it fails the thread
+is matched on words only and `coverage.gaps` says so. The function secret
+`CA_PACKET_EMBED=local` runs the model in the connector's worker again.
+
 Rules worth knowing before changing it:
 
 - **It marks the review started** (`aiReviewStarted`, the same write as

@@ -203,6 +203,7 @@ import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZE
 import { termContractContacts, termContractParties, termContractSearchText } from "./termContractShape.ts";
 import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
 import { planScopeRecord, compsRow, compsMatch, compsView, hasScope, SERVICE_TYPES, SCOPE_CONFIDENCE, SCOPE_RECORD_REFUSED_STATUSES, type ScopeRecordPlan } from "./scopeRecord.ts";
+import { timedDeps, workerMemMb } from "./packetTiming.ts";
 import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, PacketListingDenied, type PacketListing, type PacketFile, type FileText, type SheetToken } from "./caReviewPacket.ts";
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
@@ -5006,6 +5007,28 @@ async function embedText(text: string): Promise<number[]> {
   return Array.from(out as ArrayLike<number>, (x) => Number(x));
 }
 
+// The review packet's one embedding runs in the pms-embed function, not here:
+// the packet reads PDFs in this worker, and the model on top of that got the
+// worker killed for memory and CPU (2026-12-30). A slow or failed call throws,
+// and the packet then matches by words only and says so; it never falls back
+// to the model in this worker, which is the thing being avoided. The function
+// secret CA_PACKET_EMBED=local puts the model back here without a redeploy.
+const CA_PACKET_EMBED_LOCAL = Deno.env.get("CA_PACKET_EMBED") === "local";
+const CA_PACKET_EMBED_TIMEOUT_MS = 12000;
+async function embedTextForPacket(text: string): Promise<number[]> {
+  if (CA_PACKET_EMBED_LOCAL) return embedText(text);
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/pms-embed`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${SERVICE_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ text: String(text ?? "") }),
+    signal: AbortSignal.timeout(CA_PACKET_EMBED_TIMEOUT_MS),
+  });
+  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error(`the embedding function answered ${res.status}`); }
+  const out = (await res.json())?.embedding;
+  if (!isEmbedding(out)) throw new Error("the embedding function returned an unexpected shape");
+  return Array.from(out as ArrayLike<number>, (x) => Number(x));
+}
+
 mcp.tool("search_rfis_submittals", {
   description:
     "Search Construction Administration RFIs and submittals (including historical / Newforma- " +
@@ -5593,7 +5616,7 @@ mcp.tool("get_ca_review_packet", {
     // Zips among the item's files (a portal's "download all") are opened once
     // here: the files inside are listed after the zip and read like the rest.
     const zipOpened = new Map<string, Uint8Array>();
-    const packet = await buildCaReviewPacket({
+    const packet = await buildCaReviewPacket(timedDeps({
       markStarted: async () => {
         const who = qaLedgerCaller();
         if (!who.ok) throw new Error("sign-in required to mark a review started (the service lane cannot)");
@@ -5758,13 +5781,15 @@ mcp.tool("get_ca_review_packet", {
       // with the words as a tie-in. A failed embedding falls back to words.
       thread: async (query) => {
         let embedding: number[] | null = null;
-        try { embedding = await embedText(query); } catch (e) { console.warn("[ca-packet] thread embedding failed, words only:", String((e as any)?.message ?? e)); }
+        let embedError = "";
+        try { embedding = await embedTextForPacket(query); } catch (e) { embedError = String((e as any)?.message ?? e); console.warn("[ca-packet] thread embedding failed, words only:", embedError); }
         const emailArgs: Record<string, unknown> = { q: query, proj: pid, lim: 12 };
         if (embedding) { emailArgs.p_embedding = vectorLiteral(embedding); emailArgs.p_min_similarity = EMAIL_MIN_SIMILARITY; }
         const { args, mode } = buildCaSearchArgs({ query, rowIds: [String(pid)], type: null, limit: 14, embedding });
         // One search failing must not cost the other, and must not read as
         // "nothing found": each failure is named for coverage.gaps.
         const errors: string[] = [];
+        if (embedError) errors.push("the meaning search was unavailable, so this project's emails and log items were matched on the item's words only (" + embedError.slice(0, 120) + ")");
         const failed = (what: string) => (e: unknown) => { const m = String((e as any)?.message ?? e); console.warn("[ca-packet] thread " + what + ":", m); errors.push(what + ": " + m); return []; };
         const [emails, items] = await Promise.all([
           sbRpc("search_project_emails", emailArgs).catch(failed("this project's filed emails")),
@@ -5824,7 +5849,7 @@ mcp.tool("get_ca_review_packet", {
           matchedOn: r.matchedOn,
         }));
       },
-    }, { project: p, projectNumber: project, type, item, itemView, itemTexts, markStarted: markStarted !== false });
+    }, { log: (line) => console.log(line), mem: workerMemMb }), { project: p, projectNumber: project, type, item, itemView, itemTexts, markStarted: markStarted !== false });
     if (packet.qaLedger) (packet.qaLedger as any).note = QA_LEDGER_CA_NOTE;
     const fieldPhotos = await taggedPhotosForItem(String(pid), [item.title, question, item.specSection, item.notes].filter(Boolean).join("\n"));
     if (fieldPhotos) (packet as any).fieldPhotos = fieldPhotos;

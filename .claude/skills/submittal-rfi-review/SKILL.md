@@ -154,6 +154,14 @@ response wording on any contested RFI or rejected submittal.
      `trace_references` or `read_email` for material it returned.
    - If it answers that the item is not logged, carry on to step 2 and call it
      again right after `backload_ca_item`.
+   - If the call FAILS with a dropped connection ("connection closed", a
+     proxy or network error, a timeout), that is the connector's worker being
+     restarted, not an answer. Wait about 20 seconds and call it ONCE more.
+     Only if the second call also fails, go to step 1 and gather the pieces
+     with the individual calls, and say in `coverage` that the packet was
+     unavailable, so the project thread, the default notes and the issued
+     returns were not read. When reviewing several items, call the packet for
+     one item at a time, never several at the same moment.
 1. Only if `get_ca_review_packet` is not among your tools (an older
    connector): **`mark_ca_review_started`** first, then
    `read_rfi_submittal` (project + type + number) for the full text: the

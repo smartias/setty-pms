@@ -69,3 +69,10 @@ verify_jwt = true
 # POST /pms-billing-feed/v1/pms/timesheet-hours, same token.
 [functions.pms-billing-feed]
 verify_jwt = false
+
+# One text in, one embedding out, for the connector's review packet (since
+# 2026-12-30), so the model runs in a worker of its own and cannot get the
+# packet's worker killed for memory or CPU. JWT gate off because the function
+# checks the caller itself: only this project's service key is accepted.
+[functions.pms-embed]
+verify_jwt = false
