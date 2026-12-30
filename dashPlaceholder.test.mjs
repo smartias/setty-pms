@@ -22,7 +22,7 @@ test("only an open, dated NY milestone that is not on the calendar is a placehol
 });
 
 test("the page and the connector agree", () => {
-  for (const x of [m, { ...m, calendarEventId: "x" }, { ...m, dueDate: "" }])
+  for (const x of [m, { ...m, calendarMatch: { date: m.dueDate } }, { ...m, calendarMatch: { date: "2026-11-01" } }, { ...m, calendarEventId: "x" }, { ...m, dueDate: "" }])
     for (const team of ["NY", "DC"])
       assert.equal(isPlaceholderDate(x, team), dateStatus(x, team) === "placeholder");
 });

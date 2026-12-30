@@ -737,7 +737,9 @@ function isMilestoneDone(m) {
 // connector's scheduleDates.ts. Other offices have no such calendar.
 function isPlaceholderDate(m, team) {
   return !!m && String(team || "").toUpperCase().trim() === "NY" && !!m.dueDate
-    && !["rfi", "submittal"].includes(m.type) && !m.calendarEventId && !isMilestoneDone(m);
+    && !["rfi", "submittal"].includes(m.type) && !m.calendarEventId && !isMilestoneDone(m)
+    // Matched to a calendar event by the connector, and the date is still that one.
+    && !(m.calendarMatch && m.calendarMatch.date === m.dueDate);
 }
 
 // Phase pctComplete is derived from its billable milestones

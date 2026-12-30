@@ -213,6 +213,7 @@ import {
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
+import { planCalendarSync, SYNC_EVENTS_MAX, type SyncPlan } from "./calendarSync.ts";
 import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogPlan } from "./nonBillableLog.ts";
 // Real dates against placeholders, and Outgoing packages not on the schedule. Pure; see its tests.
 import { CALENDAR_TEAM, addDays as plusDays, dateStatus, nyToday, placeholderReport, unloggedOutgoing } from "./scheduleDates.ts";
@@ -4834,6 +4835,68 @@ mcp.tool("list_unlogged_outgoing", {
     }
     const r = unloggedOutgoing(rows, await getProjects(), { today, since });
     return asText({ team: CALENDAR_TEAM, since, today, ...r });
+  },
+});
+
+// NY milestone dates made to match the NYC Shared Calendar, which the caller has
+// read (Sara, 2026-12-30). Rules in calendarSync.ts.
+mcp.tool("sync_milestones_to_calendar", {
+  description:
+    "WRITE: make a NEW YORK project's milestone dates match the NYC Shared Calendar, billable and non-billable. NY only: " +
+    "that calendar is the source of the real date. Read the calendar first (Microsoft 365 calendar search, calendarName " +
+    "'NYC Shared Calendar'), then pass each milestone event's title and START date exactly as they appear there, one " +
+    "project per call. This tool cannot see the calendar, so never pass a date from an email or a guess. When the title " +
+    "names the project and ends with an open milestone's name, that milestone takes the event's date; if the dates " +
+    "already agree it is marked as confirmed on the calendar and stops being a placeholder. Moving a billable milestone " +
+    "also moves its phase end and the phase's other open billable milestones (alsoMoved). Never changes a fee, a percent " +
+    "or finished work. add:true creates an open non-billable milestone for an upcoming DEADLINE or SUBMISSION the PMS " +
+    "does not have (not meetings, site visits, time off or proposals). Anything unclear comes back under " +
+    "needsConfirmation and is not changed: ask the user, and only after their yes send it again with confirmed:true. An " +
+    "automated run never sets confirmed. It does not change the calendar. Needs a signed-in caller with the edit-project permission.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name."),
+    events: z.array(z.object({
+      eventTitle: z.string().max(400).describe("The event's title, exactly as on the calendar."),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("The event's start date, YYYY-MM-DD."),
+      milestone: z.string().max(300).optional().describe("The milestone's current name in the PMS, when the title words it differently."),
+      add: z.boolean().optional().describe("Create the milestone when the project has none with this name."),
+      confirmed: z.boolean().optional().describe("Only after the user said this event is this milestone and the calendar date is right."),
+    })).min(1).max(SYNC_EVENTS_MAX),
+  }),
+  handler: async ({ projectNumber, events }) => {
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Changing milestone dates needs a signed-in Setty user behind it.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
+    }
+    const pid = await resolveProjectId(projectNumber);
+    const p = pid ? await getProjectById(pid) : null;
+    if (!pid || !p) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const pn = p.projectNumber || null;
+    const team = (await getProjects()).find((x: any) => x.id === pid)?.team ?? null;
+    if (team !== CALENDAR_TEAM) return asText({ error: "This is not a New York project, and only NY uses the NYC Shared Calendar. Nothing was changed." });
+    const caps = await resolveCaps();
+    if (!capFor(caps, "projects.edit", pn)) {
+      return asText({ error: "Your PMS role cannot edit this project. Nothing was changed.", nextStep: "A PMS admin can grant the edit-project permission." });
+    }
+    let plan: SyncPlan | null = null;
+    try {
+      await updateProjectRecord(pid, (proj) => {
+        const made = planCalendarSync(proj, events, { today: nyToday(), at: new Date().toISOString(), by: c.name || c.email || "", newId: () => crypto.randomUUID() });
+        plan = made;
+        return made.ok ? made.project : proj;
+      });
+    } catch (e) {
+      return asText({ error: `Could not save the dates: ${String((e as any)?.message ?? e)}`, nextStep: "Nothing was saved. Run it again." });
+    }
+    const done = plan as SyncPlan | null;
+    const project = { number: pn, name: p.name || null };
+    if (!done) return asText({ project, error: "Could not read the project record. Nothing was changed." });
+    if (!done.ok) return asText({ project, written: false, errors: done.errors, note: "Nothing was written." });
+    const { ok: _ok, changed, project: _p, ...lists } = done;
+    return asText({
+      project, written: changed, ...lists,
+      note: changed ? "Saved. Anyone with this project open in the PMS should refresh it before editing." : "Nothing needed changing.",
+    });
   },
 });
 
