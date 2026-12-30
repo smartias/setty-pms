@@ -133,7 +133,7 @@ test("the tool is registered, read-only, and the review skill starts with it", (
   assert.ok(src.includes('"get_qa_review_packet"]);'), "classified as a one-record tool, so a full packet is not logged as empty");
   assert.match(readFileSync(new URL("../../../SettyAdmin.html", here), "utf8"), /get_qa_review_packet/);
   assert.match(readFileSync(new URL("./README.md", here), "utf8"), /get_qa_review_packet/);
-  const skill = readFileSync(new URL("../../../.claude/skills/qa-coordination-review/SKILL.md", here), "utf8");
+  const skill = readFileSync(new URL("../../../.claude/skills/pms-checker/SKILL.md", here), "utf8");
   assert.ok(skill.includes("**Start with `get_qa_review_packet`.**"));
 });
 

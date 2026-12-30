@@ -105,7 +105,7 @@ test("check_schedule_arithmetic, qa-638 and the skill method are in step", () =>
   assert.ok(sql.includes("('qa-638','deliverable-qa','RFI History',1880,"));
   assert.ok(sql.includes("check_schedule_arithmetic") && sql.includes("on conflict (item_id) do nothing;"));
   assert.ok(/\n 'auto',\n/.test(sql));
-  const skill = readFileSync(new URL("../../../.claude/skills/qa-coordination-review/SKILL.md", import.meta.url), "utf8");
+  const skill = readFileSync(new URL("../../../.claude/skills/pms-checker/SKILL.md", import.meta.url), "utf8");
   assert.ok(skill.includes("**qa-638 ") && skill.includes("`check_schedule_arithmetic`"));
   for (const k of ROW_KINDS) assert.ok(src.includes('"' + k + '"') || src.includes("ROW_KINDS"), k);
 });

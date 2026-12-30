@@ -138,7 +138,7 @@ test("the tool reads the check-set folders live and the skill calls it in Step 0
   assert.match(src, /newestDatedFolders\(/);
   assert.match(src, /for \(const want of \[CHECK_SET_FOLDER_RE, MARKUP_FOLDER_RE\]\)/, "03-MARKUPS is read live too");
   assert.match(src, /markupsSinceIssue: d\.markupsSinceIssue\.map\(setOut\)/);
-  const skill = read("../../../.claude/skills/qa-coordination-review/SKILL.md");
+  const skill = read("../../../.claude/skills/pms-checker/SKILL.md");
   assert.match(skill, /find_latest_drawing_sets/);
   assert.match(skill, /`markupsSinceIssue`/);
 });

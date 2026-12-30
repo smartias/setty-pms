@@ -49,7 +49,7 @@ Three rules, same as every QA skill here:
 ## Step 0: Resolve the project, the role, and the log
 
 1. `get_project` for the project. Establish **prime vs sub** the way the
-   qa-coordination-review skill does: a job contracted directly with the
+   pms-checker skill does: a job contracted directly with the
    owner agency with subconsultants under Setty is PRIME. It changes what a
    response can say (below).
 2. `list_qa_findings` with `needsResponse:true`. That is the work list:

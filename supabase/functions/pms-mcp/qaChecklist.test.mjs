@@ -81,7 +81,7 @@ for (const hint of autoHints) {
   assert.equal(details.length, 4);
   for (const d of details) assert.ok(Array.isArray(d) && d.length >= 3);
   // The skill carries the method for each, and says where QA stops.
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   for (const id of ["qa-600", "qa-601", "qa-602", "qa-603"]) assert.ok(skill.includes(`**${id} `), `skill has no method for ${id}`);
   assert.ok(skill.includes("## What QA is for — and where it stops"));
   assert.ok(!/post-bid cost posture/i.test(skill), "the QA skill carries construction-phase guidance again");
@@ -98,7 +98,7 @@ for (const hint of autoHints) {
   const details = [...x.matchAll(/\n '(\[.*\])'::jsonb,\n 'assisted'/g)].map((m) => JSON.parse(m[1].replace(/''/g, "'")));
   assert.equal(details.length, 7);
   for (const d of details) assert.ok(Array.isArray(d) && d.length >= 3);
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   for (const id of ids) assert.ok(skill.includes("`" + id + "`"), `skill does not map ${id}`);
   assert.ok(skill.includes("revise_qa_finding_action"));
 }
@@ -114,7 +114,7 @@ for (const hint of autoHints) {
   const details = [...b.matchAll(/\n '(\[.*\])'::jsonb,\n 'assisted'/g)].map((m) => JSON.parse(m[1].replace(/''/g, "'")));
   assert.equal(details.length, 5);
   for (const d of details) assert.ok(Array.isArray(d) && d.length >= 4);
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   for (const id of ids) assert.ok(skill.includes(`**${id} `), `skill has no method for ${id}`);
   assert.ok(skill.includes("Try to disprove each finding before it goes on the list"));
 }
@@ -133,7 +133,7 @@ for (const hint of autoHints) {
   const phases = [...b.matchAll(/\n '(\[[^\n]*\])'::jsonb,'rfi-lesson'/g)].map((m) => JSON.parse(m[1]));
   assert.equal(phases.length, 5);
   for (const ph of phases) for (const x of ph) assert.ok(["DD", "CD", "Permit", "Bid", "Addendum"].includes(x), `unknown phase ${x}`);
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   for (const id of ids) assert.ok(skill.includes(`**${id} `), `skill has no method for ${id}`);
 }
 
@@ -153,7 +153,7 @@ for (const hint of autoHints) {
   for (const ph of phases) for (const x of ph) assert.ok(["DD", "CD", "Permit", "Bid", "Addendum"].includes(x), `unknown phase ${x}`);
   // Sorts after the qa-630 series (1800 to 1840) in the same section.
   assert.deepEqual([...b.matchAll(/'RFI History',(\d+),/g)].map((m) => Number(m[1])), [1850, 1860, 1870]);
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   for (const id of ids) assert.ok(skill.includes(`**${id} `), `skill has no method for ${id}`);
 }
 
@@ -173,7 +173,7 @@ for (const hint of autoHints) {
   assert.equal(phases.length, 1);
   for (const x of phases[0]) assert.ok(["DD", "CD", "Permit", "Bid", "Addendum"].includes(x), `unknown phase ${x}`);
   assert.ok(!b.includes("\r"), "migrations are LF");
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   assert.ok(skill.includes("**qa-639 "), "skill has no method for qa-639");
   assert.equal(skill.split("**qa-638 ").length - 1, 1, "one method for qa-638, the schedule arithmetic one");
 }
@@ -184,7 +184,7 @@ for (const hint of autoHints) {
 // is written unless asked for. The design-narrative skill must not take the
 // QA narrative for an engineer's prior narrative.
 {
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   assert.ok(skill.includes("## Step 5b — Design narrative as read from the drawings"));
   assert.ok(skill.includes("not stated on the drawings"));
   assert.ok(skill.includes("## Step 7 — Record in the PMS"));
@@ -215,7 +215,7 @@ console.log("qaChecklist.test.mjs: all assertions passed");
   const details = [...h.matchAll(/\n '(\[.*\])'::jsonb,\n 'assisted'/g)].map((m) => JSON.parse(m[1].replace(/''/g, "'")));
   assert.equal(details.length, 3);
   for (const d of details) assert.ok(Array.isArray(d) && d.length >= 4);
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   for (const id of ["qa-604", "qa-605", "qa-625"]) assert.ok(skill.includes(`**${id} `), `skill has no method for ${id}`);
   assert.ok(skill.includes("the six **RFI prevention checks**"));
   assert.ok(skill.includes("Run the six checklist items"));
@@ -236,7 +236,7 @@ console.log("qaChecklist.test.mjs: all assertions passed");
   assert.equal((nyc.match(/,false\)/g) || []).length, ids.length, "every NYC item is inserted with enabled = false");
   assert.ok(nyc.includes("on conflict (item_id) do nothing"), "re-running the migration never overwrites an admin's edit");
   assert.ok(!/in force (?:since|from) \d{4}/i.test(nyc), "items do not hardcode which edition is in force");
-  const skill = readFileSync(join(here, "../../../.claude/skills/qa-coordination-review/SKILL.md"), "utf8");
+  const skill = readFileSync(join(here, "../../../.claude/skills/pms-checker/SKILL.md"), "utf8");
   assert.ok(skill.includes("Codes & Local Laws (NYC)"), "the skill explains how the NYC section is applied");
 }
 console.log("qaChecklist.test.mjs: NYC codes draft assertions passed");
