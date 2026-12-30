@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, normalizeDisposition, checklistCountsLine, QA_RESULT_NOTE_MAX, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries, mergeChecklistResults, mergeKnowledgeResults } from "./qaChecklistResults.ts";
 
 const here = new URL(".", import.meta.url);
 const read = (p) => readFileSync(new URL(p, here), "utf8");
@@ -216,4 +216,34 @@ test("get_qa_review reads one review back, filtered by part, item, disposition a
   const tool = src.slice(src.indexOf('mcp.tool("get_qa_review"'), src.indexOf("mcp.tool(", src.indexOf('mcp.tool("get_qa_review"') + 10));
   assert.ok(!/sbInsert|sbPatch|sbUpsert|sbDelete/.test(tool), "read-only");
   assert.match(read("../../../.claude/skills/qa-coordination-review/SKILL.md"), /get_qa_review/);
+});
+
+// ── partial re-send with a reviewId ──────────────────────────────────────────
+
+test("re-sending some checklist entries keeps the rest", () => {
+  const stored = Array.from({ length: 134 }, (_, n) => ({ itemId: `qa-${n}`, disposition: "clean", note: `n${n}` }));
+  const { results, counts } = mergeChecklistResults(stored, [
+    { itemId: "qa-5", disposition: "finding", note: "#712" },
+    { itemId: "qa-new", disposition: "flag" },
+  ]);
+  assert.equal(results.length, 135);
+  assert.deepEqual(results[5], { itemId: "qa-5", disposition: "finding", note: "#712" });
+  assert.deepEqual(results[133], stored[133]);
+  assert.deepEqual(counts, { clean: 133, finding: 1, flag: 1 });
+  assert.equal(mergeChecklistResults(null, stored).results.length, 134);
+});
+
+test("re-sending some knowledge entries keeps the rest", () => {
+  const stored = [
+    { kind: "lesson", ref: "lesson:1", title: "A", disposition: "clean" },
+    { kind: "action", ref: "action:2", title: "B", disposition: "flag" },
+  ];
+  const { results } = mergeKnowledgeResults(stored, [{ kind: "action", ref: "action:2", title: "B", disposition: "clean" }]);
+  assert.deepEqual(results.map((r) => [r.ref, r.disposition]), [["lesson:1", "clean"], ["action:2", "clean"]]);
+});
+
+test("the tool merges into the stored review", () => {
+  const index = read("./index.ts");
+  assert.match(index, /mergeChecklistResults\(review\.checklist_results/);
+  assert.match(index, /mergeKnowledgeResults\(priorKnowledge/);
 });

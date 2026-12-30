@@ -97,7 +97,7 @@ import { buildLedgerMatcher, sheetKey, normalizeTag, scheduleRowsForTag } from "
 import { issuedSets, backcheckStatus } from "./backcheckCandidates.ts";
 // The floor under the QA action standard: flags "Coordinate." and the like. Pure; see its tests.
 import { actionProblem, ACTION_STANDARD } from "./qaAction.ts";
-import { cleanChecklistResults, checklistCountsLine, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries, missingRequiredSources, shapeQaReview, QA_REVIEW_PARTS, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX, QA_KNOWLEDGE_RESULTS_MAX, QA_KNOWLEDGE_KINDS } from "./qaChecklistResults.ts";
+import { cleanChecklistResults, mergeChecklistResults, mergeKnowledgeResults, checklistCountsLine, cleanUnreadSheets, cleanKnowledgeResults, uncitedFindingEntries, missingRequiredSources, shapeQaReview, QA_REVIEW_PARTS, QA_CHECKLIST_RESULTS_MAX, QA_NARRATIVE_MAX, QA_UNREAD_SHEETS_MAX, QA_KNOWLEDGE_RESULTS_MAX, QA_KNOWLEDGE_KINDS } from "./qaChecklistResults.ts";
 // Other disciplines' drawings in the index, kept apart from what Setty issued. Pure; see its tests.
 import { isBackgroundPath, BACKGROUND_NOTE } from "./drawingTier.ts";
 // Reading a large PDF in byte ranges instead of downloading it whole. See its tests.
@@ -13738,7 +13738,8 @@ mcp.tool("record_qa_findings", {
     "checklistResults (one entry per checklist item worked: itemId, disposition, and what was examined or why " +
     "not) and designNarrative (the brief 'Design as read' text): both are stored on the review row and shown " +
     "in the tab, which is where the team reads them. No report file is needed for either. To add them, or more " +
-    "findings, to a review that already exists, pass its reviewId. A review opened at its start with " +
+    "findings, to a review that already exists, pass its reviewId: checklistResults and knowledgeResults sent " +
+    "that way are merged into the stored lists, so send only the new or corrected entries. A review opened at its start with " +
     "set_qa_review_progress MUST be recorded with that reviewId, so the tab shows one review that went from " +
     "running to complete and not two. Pass unreadSheets for every sheet or schedule of the set that could not " +
     "be read (render failed, not zoomed, textless, not opened): the tab shows them in a red box at the top of " +
@@ -13789,7 +13790,7 @@ mcp.tool("record_qa_findings", {
       note: z.string().optional().describe("What was compared and on which sheets, the finding id it produced, or why not checked."),
       source: z.string().optional().describe("Where it came from when ref does not say: file name, sender and date."),
     })).max(QA_KNOWLEDGE_RESULTS_MAX), z.string()]).optional().describe("What the set was checked against besides the checklist, one entry each: applicable knowledge-layer entries (Pass 2) and the project record (decisions in emails and meeting minutes, and the scope of work). Shown in the QA Reviews tab under Knowledge & project record."),
-    reviewId: z.union([z.number(), z.string()]).optional().describe("Add to an EXISTING review row of this project instead of opening a new one: more findings (a punch list over 50 items), or the checklistResults / designNarrative of a review recorded earlier. Fields given replace what the row holds; fields omitted are left alone."),
+    reviewId: z.union([z.number(), z.string()]).optional().describe("Add to an EXISTING review row of this project instead of opening a new one: more findings (a punch list over 50 items), or the checklistResults / designNarrative of a review recorded earlier. checklistResults and knowledgeResults are merged into the stored lists (an entry for the same checklist item, or the same kind and ref, replaces the old one; the rest are kept). Other fields given replace what the row holds; fields omitted are left alone."),
   }),
   handler: async ({ projectNumber, setName, phase, kind, sourceDoc, coverage, findings, allowDuplicates, checklistResults, designNarrative, unreadSheets, knowledgeResults, reviewId }) => {
     const who = qaLedgerCaller();
@@ -13813,7 +13814,7 @@ mcp.tool("record_qa_findings", {
     if (checklistResults !== undefined && !Array.isArray(checklistIn)) {
       return asText({ error: "checklistResults must be a list of { itemId, disposition, note } entries (or that list as JSON text)." });
     }
-    const cleaned = checklistIn ? cleanChecklistResults(checklistIn) : null;
+    let cleaned = checklistIn ? cleanChecklistResults(checklistIn) : null;
     const narrative = designNarrative?.trim() ? designNarrative.trim() : null;
     const unreadIn = qaLooseList(unreadSheets);
     if (unreadSheets !== undefined && !Array.isArray(unreadIn)) {
@@ -13829,7 +13830,10 @@ mcp.tool("record_qa_findings", {
     }
     // Same posture as unreadSheets: its own request after the row is written,
     // so a database without 20261202120000 still records everything else.
-    const knowledge = knowledgeIn ? cleanKnowledgeResults(knowledgeIn) : null;
+    let knowledge = knowledgeIn ? cleanKnowledgeResults(knowledgeIn) : null;
+    // What an existing review already holds (reviewId), so a partial re-send
+    // is judged, and saved, against the whole record.
+    let priorKnowledge: any[] | null = null;
     const extraCols: Record<string, unknown> = {
       ...(cleaned && cleaned.results.length ? { checklist_results: cleaned.results } : {}),
       ...(narrative ? { design_narrative: narrative } : {}),
@@ -13842,7 +13846,7 @@ mcp.tool("record_qa_findings", {
       const rid = Math.round(reviewIdNum);
       let existing: any[] = [];
       try {
-        existing = await sbGetAll(`pms_qa_reviews?select=id,project&id=eq.${rid}&project=eq.${encodeURIComponent(project)}`);
+        existing = await sbGetAll(`pms_qa_reviews?select=*&id=eq.${rid}&project=eq.${encodeURIComponent(project)}`);
       } catch (e) {
         return asText({ error: `Could not read review ${rid}: ${String((e as any)?.message ?? e).slice(0, 200)}` });
       }
@@ -13850,6 +13854,16 @@ mcp.tool("record_qa_findings", {
         return asText({ error: `No review ${rid} on project ${project}.`, nextStep: "Omit reviewId to open a new review, or check the id returned by the earlier record_qa_findings call." });
       }
       review = existing[0];
+      // The entries sent are added to the stored ones, never written alone.
+      if (cleaned && cleaned.results.length) {
+        const merged = mergeChecklistResults(review.checklist_results, cleaned.results);
+        cleaned = { ...merged, dropped: cleaned.dropped };
+        extraCols.checklist_results = merged.results;
+      }
+      if (Array.isArray(review.knowledge_results)) priorKnowledge = review.knowledge_results;
+      if (knowledge && knowledge.results.length) {
+        knowledge = { ...mergeKnowledgeResults(priorKnowledge, knowledge.results), dropped: knowledge.dropped };
+      }
       const patch: Record<string, unknown> = {
         ...(coverage !== undefined ? { coverage } : {}),
         ...(setName !== undefined ? { set_name: setName } : {}),
@@ -13988,7 +14002,7 @@ mcp.tool("record_qa_findings", {
     // the final record of a review (checklist or knowledge results sent), not
     // on a call that only adds findings. Advisory, like the citation check.
     const sourcesMissing = (kind ?? "review") === "review" && !knowledgeNotStored && (knowledge || (cleaned && !extrasNotStored))
-      ? missingRequiredSources(knowledge ? knowledge.results : null) : [];
+      ? missingRequiredSources(knowledge ? knowledge.results : priorKnowledge as any) : [];
     // The line the person who ran the review sees first. A review takes an
     // hour or more and people step away; "did it finish?" must be answered at
     // the top of the chat, not inferred from a summary (Skyport, 2026-12-02).
@@ -14013,7 +14027,7 @@ mcp.tool("record_qa_findings", {
       } : {}),
       ...(sourcesMissing.length ? {
         recordSourcesMissing: sourcesMissing,
-        recordSourcesMissingNote: `This review has not accounted for ${sourcesMissing.map((m) => m.label).join("; ")}. Run each check now and send the FULL knowledgeResults list again with reviewId: ${review.id}. When a check finds nothing on file or cannot be run, record one entry for it with disposition n/a or not attempted and the reason in note (where you looked, what the tool answered): the QA Reviews tab shows that entry, so the team can see the check was considered. Do not report the review finished until this list is empty.`,
+        recordSourcesMissingNote: `This review has not accounted for ${sourcesMissing.map((m) => m.label).join("; ")}. Run each check now and send its knowledgeResults entries with reviewId: ${review.id}. When a check finds nothing on file or cannot be run, record one entry for it with disposition n/a or not attempted and the reason in note (where you looked, what the tool answered): the QA Reviews tab shows that entry, so the team can see the check was considered. Do not report the review finished until this list is empty.`,
       } : {}),
       ...(knowledge && !knowledgeNotStored ? {
         knowledgeResultsStored: knowledge.results.length,
