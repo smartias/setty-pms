@@ -214,6 +214,8 @@ import {
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
 import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogPlan } from "./nonBillableLog.ts";
+// Real dates against placeholders, and Outgoing packages not on the schedule. Pure; see its tests.
+import { CALENDAR_TEAM, addDays as plusDays, dateStatus, nyToday, placeholderReport, unloggedOutgoing } from "./scheduleDates.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
 import {
   MEETING_ITEM_TYPES, MEETING_KINDS, MEETING_NOTE_CATEGORY, isIsoDate, cleanMinutesItems,
@@ -1885,7 +1887,14 @@ function summarizeProject(p: any): Record<string, unknown> {
     // pipeline job is often known by its prime rather than by its own name.
     prime: p.prime || null,
     nextMilestone: next ? { name: next.name, due: next.dueDate } : null,
-    overdueCount: overdue.length, openActionItems: openActionItems(p).length,
+    overdueCount: overdue.length,
+    // NY only: a date is real once it is on the NYC calendar (scheduleDates.ts).
+    ...(p.team === CALENDAR_TEAM ? {
+      overdueOnCalendar: overdue.filter((m: any) => dateStatus(m, p.team) === "on calendar").length,
+      placeholderDatesPassed: overdue.filter((m: any) => dateStatus(m, p.team) === "placeholder").length,
+      ...(next ? { nextMilestoneDateStatus: dateStatus(next, p.team) } : {}),
+    } : {}),
+    openActionItems: openActionItems(p).length,
     archived: !!p.archived,
     // Only present once a project is tagged; keeps team scoping debuggable
     // without cluttering the untagged portfolio.
@@ -4015,6 +4024,8 @@ const HOW_TO_USE_TOPICS: Record<string, { title: string; summary: string; prompt
     { ask: "Catch me up on SAPX256014.00", note: "One call: the record, latest meeting minutes, open items, recent email, what is due next." },
     { ask: "What is due in the next two weeks on the Tabler project?", note: "Milestones with pinned dates first." },
     { ask: "Which of my projects have overdue milestones or open action items?", note: "Across everything your role can see." },
+    { ask: "Which NY dates are still placeholders waiting on a schedule?", note: "NY only: dates not yet on the NYC Shared Calendar, by project manager." },
+    { ask: "What went out this week on NY projects that is not logged in the PMS?", note: "NY only: Outgoing folders against the non-billable milestones." },
   ]},
   documents: { title: "Documents and folders", summary: "Describe the document; you do not need to know where it lives.", prompts: [
     { ask: "Find the current fire protection narrative for SIPX252003.00", note: "Ranked by filename, the Outgoing folder and recency, with a link." },
@@ -4734,7 +4745,9 @@ mcp.tool("list_milestones", {
   description:
     "List a project's milestones — both billable (phase deliverables, with fee and % complete) " +
     "and non-billable. Shows phase, start/due dates, status, % complete, and whether a due date " +
-    "is pinned (hand-set). Use for schedule and deadline questions." +
+    "is pinned (hand-set). Use for schedule and deadline questions. On NY projects each open milestone carries " +
+    "dateStatus: 'on calendar' (synced to the NYC Shared Calendar, a real date) or 'placeholder' (waiting for the " +
+    "schedule). Never call a placeholder overdue or late; say it is waiting on a schedule." +
     RELATED_DESC + "each sibling's own milestones come back under relatedProjects.results.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name. Pipeline projects (proposals and pursuits) have no number until the job is won, so use the name for those."),
@@ -4761,10 +4774,67 @@ mcp.tool("list_milestones", {
               : (m.pctComplete || 0) > 0 ? "In Progress"
               : (m.status || "Not Started"),
         ...(m.type === "billable" ? { fee: m.fee } : {}), datePinned: !!m.dueDateManual,
+        ...(dateStatus(m, p?.team) ? { dateStatus: dateStatus(m, p?.team) } : {}),
         ...((m.links ?? []).length ? { links: outgoingLinks(p, m) } : {}),
       })),
     });
   }, { what: "milestones" }),
+});
+
+// Dates still waiting for a schedule, so a placeholder is neither reported as
+// late nor forgotten (Sara, 2026-12-30). NY only. Rules in scheduleDates.ts.
+mcp.tool("list_placeholder_dates", {
+  description:
+    "NY projects only. Open milestones whose due date is a PLACEHOLDER: not synced to the NYC Shared Calendar, so the " +
+    "date is a guess until the client's schedule arrives. Lists the ones already passed or coming up, by project " +
+    "manager, with the project's next date that IS on the calendar, and separately the milestones that are truly " +
+    "overdue (on the calendar and passed). Use for 'which dates are we waiting on', 'what schedules do we need', and " +
+    "any NY overdue question. Never describe a placeholder as late. Read-only: a person sets the real date and syncs " +
+    "it to the calendar in the PMS, and it then leaves this list. A milestone can have a real date nobody synced, so " +
+    "say 'not on the calendar', not 'no date exists'.",
+  inputSchema: z.object({
+    withinDays: z.number().int().min(0).max(365).optional().describe("Include placeholders due within this many days, as well as passed ones (default 30)."),
+    projectManager: z.string().optional().describe("Only this project manager's projects (part of the name)."),
+  }),
+  handler: async ({ withinDays, projectManager }) => {
+    const today = nyToday();
+    const r = placeholderReport(await getProjects(), { today, withinDays: withinDays ?? 30, projectManager });
+    return asText({
+      today, team: CALENDAR_TEAM, projectsWaiting: r.waiting.length, waiting: r.waiting,
+      overdueOnCalendarCount: r.overdue.length, overdueOnCalendar: r.overdue,
+      note: "waiting = not on the NYC Shared Calendar. laterPlaceholders counts the project's further-out placeholders. On-hold projects and proposals are left out.",
+    });
+  },
+});
+
+// What went out against what is on the schedule, from the file index, so the
+// whole office is one read. NY only. Rules in scheduleDates.ts.
+mcp.tool("list_unlogged_outgoing", {
+  description:
+    "NY projects only. Dated packages filed in a project's Outgoing folder (SharePoint and the office drive) in the " +
+    "last days, against the project's non-billable milestones. notLogged = nothing on the schedule near that date: when " +
+    "the user asked for Outgoing to be logged, pass `entry` to log_completed_milestones (one call per project). " +
+    "needsLook = possibly already logged under another name, a folder several projects share, a site visit, or a project " +
+    "that is not active; `reasons` says which. Compare the names, and never log one of these without the user. " +
+    "Read-only. The file index is refreshed about daily, so a package filed today can be missing until tomorrow. A " +
+    "folder shows a package was filed, not that it was sent.",
+  inputSchema: z.object({
+    days: z.number().int().min(1).max(31).optional().describe("How many days back to look (default 7)."),
+  }),
+  handler: async ({ days }) => {
+    const today = nyToday(), since = plusDays(today, -(days ?? 7));
+    let rows: any[];
+    try {
+      // By when the file was first seen, so a folder saved late is not missed.
+      // first_seen_at leads the order: item_id alone makes the read walk the whole index.
+      rows = await sbGetAll("pms_documents?select=folder_path,project_prefix&deleted_at=is.null&project_prefix=like.sap*" +
+        "&first_seen_at=gte." + since + "&or=(area.eq.Outgoing,folder_path.ilike.99-*_OUT/*)&order=first_seen_at,item_id");
+    } catch (e) {
+      return asText({ error: `Could not read the file index: ${String((e as any)?.message ?? e)}`, nextStep: "Try again in a minute. Do not report that nothing went out." });
+    }
+    const r = unloggedOutgoing(rows, await getProjects(), { today, since });
+    return asText({ team: CALENDAR_TEAM, since, today, ...r });
+  },
 });
 
 // Completed non-billable work (site visits with who went, finished non-billable

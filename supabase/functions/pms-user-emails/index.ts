@@ -83,6 +83,7 @@
 // Supabase REST with the service-role key.
 
 import { type Wall, wallBlock } from "./wallDigest.ts";
+import { connectorLogBlock, connectorLogByPm } from "./connectorLog.ts";
 import {
   READY_NOTICE_DAILY_MAX, type ReadyItem, readyNoticeInner, readyRecipients, readySkipReason, readySubject,
 } from "./answerReadyNotice.ts";
@@ -473,7 +474,7 @@ function kudosBlock(kudos: Kudo[]): string {
     </div>`;
 }
 
-function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall = ""): string {
+function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall = "", logged = ""): string {
   const dated: FlatItem[] = [];
   const undated: FlatItem[] = [];
   const overdueFlat: FlatItem[] = [];
@@ -555,6 +556,7 @@ function digestHtml(digests: ProjDigest[], today: Date, kudos: Kudo[] = [], wall
     <div style="font-size:11pt;color:#666;margin-top:6px">${total} item${total !== 1 ? "s" : ""} across ${projCount} project${projCount !== 1 ? "s" : ""} · ${range}${overdueFlat.length ? ` · <span style="color:#C00000;font-weight:700">${overdueFlat.length} overdue</span>` : ""}</div>
     ${kudosBlock(kudos)}
     ${overdueBlock}
+    ${logged}
     ${body}
     ${undatedBlock}
     ${wall}
@@ -569,13 +571,16 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
   if (opts.only) recipients = recipients.filter(r => r.email === opts.only!.toLowerCase());
   if (recipients.length === 0) return { runAt: today.toISOString(), recipients: 0, note: "nobody opted in" };
 
-  const projectRows = await svcAll("/pms_projects?select=id,project");
+  const projectRows = await svcAll("/pms_projects?select=id,team,project");
   const metaRows = await svcAll("/pms_meta?select=id,data");
   const staff: any[] = metaRows.flatMap((r: any) => r?.data?.staff || []).filter(Boolean);
   const nameToEmail = new Map<string, string>();
   for (const s of staff) {
     if (s?.name && s?.email) nameToEmail.set(s.name.toLowerCase().trim(), s.email.toLowerCase().trim());
   }
+
+  // What the Claude connector logged on each NY PM's projects this past week.
+  const loggedByPm = connectorLogByPm(projectRows, nameToEmail, new Date(today.getTime() - KUDOS_DAYS * 86400000).toISOString());
 
   // Confirmed, current meeting-minutes items (issue #291), portfolio-wide in
   // one query, grouped by project below. Excludes Setty-owned action_items —
@@ -651,7 +656,7 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
   const sent: string[] = [];
   const skipped: string[] = [];
   const failed: { email: string; error: string }[] = [];
-  const preview: Record<string, { projects: number; items: number; kudos: number; wall: boolean }> = {};
+  const preview: Record<string, { projects: number; items: number; kudos: number; logged: number; wall: boolean }> = {};
 
   // Action items are personal: one with an owner we can resolve to a staff
   // email goes only to that person's digest. Unowned (or unresolvable-owner)
@@ -672,9 +677,11 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
       .map(p => forRecipient(p.digest, r.email))
       .filter((d): d is ProjDigest => d !== null);
     const kudos = kudosByEmail.get(r.email) || [];
-    if (digests.length === 0 && kudos.length === 0) { skipped.push(r.email); continue; }
+    const logged = loggedByPm.get(r.email) || [];
+    if (digests.length === 0 && kudos.length === 0 && logged.length === 0) { skipped.push(r.email); continue; }
     preview[r.email] = {
       kudos: kudos.length,
+      logged: logged.length,
       wall: !!wall,
       projects: digests.length,
       items: digests.reduce((a, d) => a + d.items.length + d.undatedActions.length + d.overdue.length, 0),
@@ -682,7 +689,7 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
     if (opts.dryRun) continue;
     const subject = `Your week ahead — ${today.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
     try {
-      await sendEmail(r.email, subject, digestHtml(digests, today, kudos, wall ? wallBlock(wall, r.email, ACCOLADES_URL) : ""));
+      await sendEmail(r.email, subject, digestHtml(digests, today, kudos, wall ? wallBlock(wall, r.email, ACCOLADES_URL) : "", connectorLogBlock(logged, PMS_URL)));
       sent.push(r.email);
     } catch (e: any) {
       failed.push({ email: r.email, error: e?.message || String(e) });
@@ -690,7 +697,7 @@ async function runDigest(opts: { dryRun: boolean; only: string | null }) {
   }
   return {
     runAt: today.toISOString(), dryRun: opts.dryRun, recipients: recipients.length,
-    preview, sent, skipped, skippedReason: "no items in window and no kudos", failed,
+    preview, sent, skipped, skippedReason: "no items in window, no kudos and nothing logged", failed,
   };
 }
 
