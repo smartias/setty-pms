@@ -1328,6 +1328,28 @@ are congested routes that need a person; the rest are sums nobody did.
   does not find congested routes. The table values are the model code's: the
   adopted edition and local amendments are the engineer's to confirm.
 
+## Scope reconstructed from the records (`save_scope_record`)
+
+Most records brought in from the drives have no scope (496 of 608 on
+2026-12-30). Three tools let a Claude run fill them in from what is filed
+(`scopeRecord.ts`, `scopeRecord.test.mjs`; migration 20261230100000):
+
+- `list_projects_missing_scope {team?}`: projects with an empty, unlocked
+  scope, through `pms_projects_missing_scope()` (one unpack per project
+  document). Leaves out proposals being written and projects a run marked
+  `insufficient`.
+- `save_scope_record`: writes the description to the Project Description box,
+  opening with a line that says it was reconstructed by Claude and is not the
+  contract scope, and locks the scope (one `locked` entry in the scope audit
+  log). Refused over a person's scope, a lock, a finalized proposal or a
+  "Proposal Due" record. Included Services stays empty. It writes NO fee
+  field: square footage and construction cost go in the text and the comps
+  row only. `insufficient: true` leaves the record alone and marks the project.
+  Signed-in caller with `projects.edit`, through `updateProjectRecord`.
+- `search_project_comps`: filters `pms_project_comps` (one row per project:
+  type of work, facility, size, agency, systems, construction cost, location,
+  dates, what is worth telling, sources) to projects the caller may see.
+
 ## A read of an email's attachments (`save_email_read`)
 
 The Outlook pane's "Have Claude read the attachments" ends with Claude saving

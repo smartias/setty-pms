@@ -1157,6 +1157,22 @@ browser (PMS pages) or from the connector (app permissions).
   direct SQL edit must bump `version` and the user must refresh open PMS
   tabs afterward or they'll hit save conflicts.
 
+## Scope reconstructed from the records (connector)
+
+- A record with no scope can get one from a Claude run: the connector's
+  `save_scope_record` (`scopeRecord.ts`, `scopeRecord.test.mjs`; since
+  2026-12-30) writes a description to the Project Description box and locks
+  the scope. The text opens by saying it was reconstructed and is NOT the
+  contract scope; keep that line, because the add-service review reads
+  `scopeContent` as the scope. Included Services stays empty.
+- It never replaces a person's scope and writes no fee field. Square footage
+  and construction cost live in the text and in `pms_project_comps` (one row
+  per project, read by `search_project_comps`), not in the Fee Calculator,
+  where they would move a calculated fee and the cost-growth check.
+- The audit entry's action is `locked`: the Scope tab's audit table shows any
+  action it does not know as "Unlocked". `project.scopeReconstructed
+  {at, by, via}` marks such a record.
+
 ## Edge function deploys
 
 - **A merge to `main` deploys to production.** Supabase's GitHub integration
