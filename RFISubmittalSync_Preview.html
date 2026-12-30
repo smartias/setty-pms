@@ -248,6 +248,7 @@
 <script src="setty-auth.js"></script>
 <!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with SettyPMS.html. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
 <script src="caReviewEmail.js?v=2026-12-28a"></script>
+<script src="caRiskProvisional.js?v=2026-12-30a"></script>
 <!-- Microsoft sign-in library (same version and hash as SettyPMS.html): only used to put the assignment email in Outlook Drafts with its formatting. -->
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.23.0/lib/msal-browser.min.js" integrity="sha384-leLuz4IOcklwCqvHdLBqO4nJyhJRCq7ZMxv0Pxa8U91EHPzte5Z4l9cCIZDQ9PnN" crossorigin="anonymous"></script>
 <script>
@@ -950,7 +951,7 @@ function renderSection(kind, title, logged, inbox){
         /* Never sent, still open: the Send to Claude link. The press records the request, so the row redraws with the marker above in its place. */
         :OPEN_STATUSES.includes(r.status||"")?` <a class="aisend" href="${esc(caReviewSeatUrl(kind, r, CURRENT.allMode?(r.__projName||""):(r.__projName||CURRENT.proj.name||""), r.__projNum||((CURRENT.proj&&CURRENT.proj.number)||"")))}" target="_blank" rel="noreferrer" title="Opens your Claude seat. It reviews this item against the current set and specs and saves a suggestion here for your sign-off. Nothing is sent or stamped." onclick='event.stopPropagation();markReviewRequested("${kind}",${esc(JSON.stringify(r.id))})'>🤖 Send to Claude</a>`:"";
       const ds=dueState(kind,r); const lateRow=ds&&ds.cls==="late"?" late":"";
-      const riskRow=caRiskRowHigh(r)?" riskhigh":""; const riskChip=caRiskChipHtml(r.aiReview)?" "+caRiskChipHtml(r.aiReview):""; /* every colour shows; only an open critical one tints the row */
+      const riskRow=caRiskRowHigh(r)?" riskhigh":""; const riskChip=caRiskChipHtml(r.aiReview)?" "+caRiskChipHtml(r.aiReview):(caProvisionalChipHtml(kind,r)?" "+caProvisionalChipHtml(kind,r):""); /* every colour shows; only an open critical one tints the row */
       const c = kind==="rfi"
         ? `<td class="num">${numBtn}</td><td class="title">${esc(r.title||r.description||"—")}${aiMark}${riskChip}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${esc(r.from||"")}${viaLine(r,false)}</td><td>${asgBtn}${emailedMark(kind,r)}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`
         : `<td class="num">${numBtn}</td><td class="title">${esc(r.description||r.title||"—")}${aiMark}${riskChip}<div class="muted" style="font-size:11px">${esc(r.specSection||"")}</div>${viaLine(r,true)}</td><td>${r.discipline?esc(r.discipline):'<span class="muted">not set</span>'}</td><td>${asgBtn}${emailedMark(kind,r)}</td><td>${esc(r.stamp&&r.stamp!=="—"?r.stamp:"")}</td>${dateCell(r.dateReceived)}${dueIn}<td>${stSel}${unrevBadge(r)}${readyBadge(r)}</td>`;
@@ -1144,6 +1145,12 @@ function caRiskChipHtml(ai){ const r=ai&&ai.risk, st=r&&CA_RISK_STYLE[r.level]; 
   const why=(Array.isArray(r.reasons)?r.reasons:[]).map(x=>String(x||"")).filter(Boolean).join("; ");
   const high=!!st[2];
   return `<span title="${esc(st[0]+(why?": "+why:""))}" style="font-size:${high?"11.5":"10"}px;font-weight:${high?800:700};text-transform:uppercase;letter-spacing:.04em;padding:${high?"2px 9px":"1px 6px"};border-radius:999px;border:1px solid ${st[1]};color:${high?"#fff":st[1]};background:${high?st[1]:"transparent"};white-space:nowrap">${high?"⚠ ":""}${st[0]}</span>`; }
+// An OPEN item with no saved level: a PROVISIONAL colour from the item's own
+// words (caRiskProvisional.js; the user, 2026-12-30). Teal or green only,
+// dashed and marked "?", never stored or counted with the reviewed levels.
+function caProvisionalChipHtml(kind,r){ if(!r||!window.CaRiskProvisional||!OPEN_STATUSES.includes(r.status||"")||caRiskKey(r)!=="none") return "";
+  const pr=window.CaRiskProvisional.of(r,kind==="rfi"), st=pr&&CA_RISK_STYLE[pr.level]; if(!st) return "";
+  return `<span title="${esc(pr.why)}" data-provisional="${pr.level}" style="font-size:10px;font-weight:600;letter-spacing:.04em;padding:1px 6px;border-radius:999px;border:1px dashed ${st[1]};color:${st[1]};opacity:.85;white-space:nowrap">${st[0]}?</span>`; }
 // The OPEN items on screen counted by the colour of their saved review (the
 // user, 2026-12-29), as the PMS tabs' CaRiskTally. "none" = no review, or one
 // saved before the levels. A count is a filter the person presses (FILTER.risk);
