@@ -664,7 +664,9 @@ browser (PMS pages) or from the connector (app permissions).
   service in Claude" (`draftPrompt` with `leads`; the chat saves once with
   `fromPossible` + `alsoFromPossible`) or "Start one add service"
   (`startFromLeads`). Every ticked one is marked started and points at the
-  one draft, which carries `leadIds`. Nothing combines without the ticks. `CO-n` is the PMS's own count; the number on the
+  one draft, which carries `leadIds`. Nothing combines without the ticks.
+  The Add Services page lists them under one heading per project, with "Tick all"
+  and the combine buttons in the heading (since 2026-12-30). `CO-n` is the PMS's own count; the number on the
   agreement lives in the title ("ASR 3 - ...").
 - The connector's `get_project_billing` (`billingView.ts`) reports add services
   by the page's stages (`stageOf`; `billingView.test.mjs` compares the two): a

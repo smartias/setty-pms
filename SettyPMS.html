@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v397-ca-log-project";
+    window.__appVersion = "2026-12-30-pms-v398-ca-log-project";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -23979,35 +23979,66 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
     setPick({ projId: "", ids: [] });
     onUpdateProject(r.project);
   }
+  // On the Add Services page the rows sit under one heading per project, the
+  // project with the newest line first (rows arrive newest first). On a
+  // project's own tab there is one project, so no headings.
+  const groups = [];
+  rows.forEach(row => {
+    let g = groups.find(x => x.proj.id === row.proj.id);
+    if (!g) { g = { proj: row.proj, rows: [] }; groups.push(g); }
+    g.rows.push(row);
+  });
+  const combineMax = AS.COMBINE_LEADS_MAX || 10;
+  const cols = 5 + (canCombine ? 1 : 0);
+  const combineButtons = (
+    <React.Fragment>
+      <span style={{ color: P.text, fontWeight: 600 }}>{picked.length} ticked:</span>
+      <Btn small onClick={() => { claudeAddService(AS.draftPrompt(picked[0].proj, { leads: picked.map(x => x.lead) })); setChatSent(true); }}
+        title="Opens a Claude chat that writes ONE agreement covering the ticked items, then saves it here as one draft. Nothing is sent.">✨ Create one add service in Claude</Btn>
+      <Btn small variant="ghost" onClick={combineByHand} title="Make one draft add service from the ticked items, to fill in by hand. Nothing is sent.">Start one add service</Btn>
+      <Btn small variant="ghost" onClick={() => setPick({ projId: "", ids: [] })}>Clear</Btn>
+    </React.Fragment>
+  );
   return (
     <React.Fragment>
     {chatSent && <ClaudeRefreshNote what="draft" onHide={() => setChatSent(false)} />}
     {canCombine && (
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, color: P.textMuted, marginBottom: 8 }}>
-        {picked.length < 2 ? (
-          <span>To make ONE add service from several of these, tick them{showProject ? " (same project)" : ""}.{picked.length === 1 ? " 1 ticked: tick at least one more." : ""}</span>
-        ) : (
-          <React.Fragment>
-            <span style={{ color: P.text, fontWeight: 600 }}>{picked.length} ticked{showProject ? " on " + (picked[0].proj.projectNumber || picked[0].proj.name) : ""}:</span>
-            <Btn small onClick={() => { claudeAddService(AS.draftPrompt(picked[0].proj, { leads: picked.map(x => x.lead) })); setChatSent(true); }}
-              title="Opens a Claude chat that writes ONE agreement covering the ticked items, then saves it here as one draft. Nothing is sent.">✨ Create one add service in Claude</Btn>
-            <Btn small variant="ghost" onClick={combineByHand} title="Make one draft add service from the ticked items, to fill in by hand. Nothing is sent.">Start one add service</Btn>
-            <Btn small variant="ghost" onClick={() => setPick({ projId: "", ids: [] })}>Clear</Btn>
-          </React.Fragment>
-        )}
+        {picked.length < 2 || showProject
+          ? <span>To make ONE add service from several of these, tick them{showProject ? " under the same project" : ""}.{picked.length === 1 ? " 1 ticked: tick at least one more." : ""}</span>
+          : combineButtons}
       </div>
     )}
     <table style={{ marginBottom: 28 }}>
       <thead>
         <tr>
           {canCombine && <th scope="col" style={{ width: 28 }}><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Combine</span></th>}
-          {showProject && <th scope="col">Project</th>}
           <th scope="col">What was noticed</th><th scope="col">From</th><th scope="col">Rough fee</th><th scope="col">Flagged</th>
           <th scope="col"><span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Actions</span></th>
         </tr>
       </thead>
       <tbody>
-        {rows.map(({ lead, proj }) => (
+        {groups.map(g => (
+          <React.Fragment key={g.proj.id}>
+          {showProject && (
+            <tr data-lead-project={g.proj.id} style={{ background: P.surface }}>
+              <th scope="colgroup" colSpan={cols} style={{ textAlign: "left", textTransform: "none", letterSpacing: 0, padding: "9px 12px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12, fontWeight: 400, color: P.textMuted }}>
+                  <button onClick={() => onNavigateToProject(g.proj.id)}
+                    style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13.5, padding: 0, fontWeight: 700, textAlign: "left" }}>
+                    {g.proj.projectNumber ? `[${g.proj.projectNumber}] ` : ""}{g.proj.name}
+                  </button>
+                  <span>{g.rows.length} possible</span>
+                  {canCombine && g.rows.length > 1 && g.rows.length <= combineMax && !(pick.projId === g.proj.id && picked.length === g.rows.length) && (
+                    <Btn small variant="ghost" onClick={() => setPick({ projId: g.proj.id, ids: g.rows.map(x => x.lead.id) })}
+                      title="Tick every line under this project, to make one add service of them">Tick all {g.rows.length}</Btn>
+                  )}
+                  {pick.projId === g.proj.id && picked.length > 1 && combineButtons}
+                </div>
+              </th>
+            </tr>
+          )}
+          {g.rows.map(({ lead, proj }) => (
           <tr key={lead.id}>
             {canCombine && (
               <td>
@@ -24017,15 +24048,7 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
                 )}
               </td>
             )}
-            {showProject && (
-              <td>
-                <button onClick={() => onNavigateToProject(proj.id)}
-                  style={{ background: "none", border: "none", color: P.accentLight, cursor: "pointer", fontSize: 13, padding: 0, fontWeight: 500, textAlign: "left" }}>
-                  {proj.projectNumber ? `[${proj.projectNumber}] ` : ""}{proj.name}
-                </button>
-              </td>
-            )}
-            <td style={{ maxWidth: 360 }}>
+            <td style={{ maxWidth: showProject ? 520 : 360 }}>
               <div style={{ fontWeight: 500 }}>{lead.title}</div>
               {lead.note && <div style={{ color: P.textDim, fontSize: 12, marginTop: 2, whiteSpace: "pre-wrap" }}>{lead.note.length > 220 ? lead.note.slice(0, 220) + "…" : lead.note}</div>}
             </td>
@@ -24043,6 +24066,8 @@ function AddServiceLeadRows({ rows, showProject, onNavigateToProject, onUpdatePr
               </div>
             </td>
           </tr>
+          ))}
+          </React.Fragment>
         ))}
       </tbody>
     </table>
