@@ -91,7 +91,7 @@ test("logs a complete RFI and submittal with the prime's next numbers, marked Un
   assert.equal(sub.resubNumber, 1);
   assert.equal(sub.status, "Received");
   assert.equal(sub.dateReceived, "2026-11-02");
-  assert.equal(sub.dueDate, "2026-11-16", "10 working days from the file date when no date is asked for");
+  assert.equal(sub.dueDate, "2026-11-09", "a resubmittal (Rev 1) gets 5 working days from the file date when no date is asked for");
   assert.equal(s.items.length, 2);
 });
 

@@ -983,6 +983,17 @@ browser (PMS pages) or from the connector (app permissions).
   OLD nightly function and not merged (closed PR #710). If the connector
   intake's rules miss too much, port that idea to `caIntake.js`.
 
+## Resubmittals (since 2026-12-30)
+
+- A submittal with `resubNumber` > 0 gets `project.resubmittalDueDays` (default
+  5) working days: the portal intake, the Outlook pane and the PMS item window
+  (which only OFFERS the date; a due date may be one agreed with the owner).
+  `addWD` does not skip holidays.
+- The review packet's `resubmittal` block names the earlier rounds, including
+  ones on Related Projects, matched by spec section + sequence
+  (`caSpecSeqKeys`), because a portal row can be "SUB-203" with the spec number
+  in its subject. The review lists each earlier comment as addressed or not.
+
 ## "Answer ready" email to the CA group
 
 - "Answer ready - hand to CA" (PMS item window) and "Ready to issue" (Tracker)
