@@ -4,13 +4,14 @@
 // nonBillableLog.test.mjs. The row has the shape the PMS "+ Non-Billable
 // Milestone" dialog makes (AddNonBillableModal in SettyPMS.html), at 100%.
 //
-// It only ever adds a non-billable row or renames one: a billable milestone
+// It only ever adds a non-billable row, renames one, or completes an open one
+// on the day it was really done: a billable milestone
 // (fees, invoices, percent) is never read as a match and never changed.
 
 export const LOG_ENTRIES_MAX = 25;
 export const LOG_NAME_MAX = 200;
 
-export type LogEntry = { name: string; date: string; notes?: string; renameFrom?: string; allowSameDay?: boolean };
+export type LogEntry = { name: string; date: string; notes?: string; renameFrom?: string; completes?: string; allowSameDay?: boolean };
 export type LogContext = { today: string; at: string; by: string; newId: () => string };
 export type LogPlan =
   | { ok: false; errors: string[] }
@@ -18,6 +19,7 @@ export type LogPlan =
     ok: true; changed: boolean; project: any;
     added: Array<{ name: string; date: string }>;
     renamed: Array<{ from: string; to: string; date: string }>;
+    completed: Array<{ name: string; date: string; wasDue: string | null }>;
     alreadyLogged: Array<{ name: string; date: string }>;
     needsConfirmation: Array<{ name: string; date: string; onThatDay: string[] }>;
   };
@@ -45,7 +47,7 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
   if (!list.length) errors.push("No entries were given.");
   if (list.length > LOG_ENTRIES_MAX) errors.push(`At most ${LOG_ENTRIES_MAX} entries per call.`);
   let milestones: any[] = Array.isArray(project?.milestones) ? [...project.milestones] : [];
-  const added: any[] = [], renamed: any[] = [], alreadyLogged: any[] = [], needsConfirmation: any[] = [];
+  const added: any[] = [], renamed: any[] = [], completed: any[] = [], alreadyLogged: any[] = [], needsConfirmation: any[] = [];
 
   for (const e of list) {
     const name = clean(e?.name), date = String(e?.date ?? ""), notes = clean(e?.notes);
@@ -54,6 +56,26 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
     if (name.length > LOG_NAME_MAX) { errors.push(`${label}: the name is over ${LOG_NAME_MAX} characters.`); continue; }
     if (!isRealDate(date)) { errors.push(`${label}: the date must be a real date as YYYY-MM-DD.`); continue; }
     if (date > ctx.today) { errors.push(`${label}: the date is in the future, so it cannot be logged as completed.`); continue; }
+
+    if (e.completes !== undefined) {
+      const named = milestones.filter((m) => isOpenNonBillable(m) && [key(e.completes), key(name)].includes(key(m.name)));
+      const open = named.filter((m) => !isDone(m));
+      if (!open.length && named.some((m) => dayOf(m) === date)) { alreadyLogged.push({ name, date }); continue; }
+      if (open.length !== 1) {
+        errors.push(`${label}: ${open.length ? "more than one" : "no"} open non-billable milestone named "${clean(e.completes)}".`);
+        continue;
+      }
+      const m = open[0], from = dayOf(m) || null;
+      milestones = milestones.map((x) => x === m ? {
+        ...m, name, dueDate: date, pctComplete: 100, status: "Completed",
+        ...(notes ? { notes: [clean(m.notes), notes].filter(Boolean).join(" | ") } : {}),
+        // The calendar keeps the planned day: do not ask to move this back to it.
+        ...(from && from !== date && m.calendarEventId ? { outlookDateAck: from } : {}),
+        completedBy: { via: "connector", by: ctx.by, at: ctx.at, from },
+      } : x);
+      completed.push({ name, date, wasDue: from });
+      continue;
+    }
 
     const sameDay = milestones.filter((m) => isOpenNonBillable(m) && dayOf(m) === date);
     const same = sameDay.find((m) => key(m.name) === key(name));
@@ -76,7 +98,7 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
 
     if (same) {
       if (isDone(same)) alreadyLogged.push({ name: same.name, date });
-      else errors.push(`${label}: already on the schedule but not completed; a person marks it complete in the PMS.`);
+      else errors.push(`${label}: already on the schedule but not completed. To mark it complete on that date, send its name in completes.`);
       continue;
     }
     // Another entry on that day is often the same visit under another name.
@@ -93,6 +115,6 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
   }
 
   if (errors.length) return { ok: false, errors };
-  const changed = added.length + renamed.length > 0;
-  return { ok: true, changed, project: changed ? { ...project, milestones } : project, added, renamed, alreadyLogged, needsConfirmation };
+  const changed = added.length + renamed.length + completed.length > 0;
+  return { ok: true, changed, project: changed ? { ...project, milestones } : project, added, renamed, completed, alreadyLogged, needsConfirmation };
 }

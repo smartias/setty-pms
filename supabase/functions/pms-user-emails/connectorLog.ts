@@ -3,13 +3,13 @@
 // so a wrong entry gets caught (Sara, 2026-12-30). NY projects only.
 //
 // The connector stamps its own rows (nonBillableLog.ts in pms-mcp): loggedBy
-// on one it added, renamedBy on one it renamed, dateSyncedBy on one whose date it
+// on one it added, renamedBy on one it renamed, completedBy on an open one it finished, dateSyncedBy on one whose date it
 // matched to the NYC calendar. Nothing else is reported here.
 //
 // Pure: no fetch, no Deno. runDigest (index.ts) reads the rows and sends;
 // connectorLog.test.mjs (repo root) checks the choices and the HTML.
 
-export type LogLine = { kind: "added" | "renamed" | "moved"; name: string; from?: string; date: string; by: string; projectName: string; projectNumber: string };
+export type LogLine = { kind: "added" | "completed" | "renamed" | "moved"; name: string; from?: string; date: string; by: string; projectName: string; projectNumber: string };
 
 const lc = (s: unknown) => String(s ?? "").toLowerCase().trim();
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -25,12 +25,13 @@ export function connectorLogByPm(rows: any[], nameToEmail: Map<string, string>, 
     for (const m of p.milestones ?? []) {
       if (!m || m.cancelled) continue;
       const recent = (x: any) => x?.via === "connector" && Date.parse(x.at) >= since;
-      const added = recent(m.loggedBy), moved = !added && recent(m.dateSyncedBy), renamed = !added && !moved && recent(m.renamedBy);
-      if (!added && !renamed && !moved) continue;
+      const kind: LogLine["kind"] | null = recent(m.loggedBy) ? "added" : recent(m.completedBy) ? "completed" : recent(m.dateSyncedBy) ? "moved" : recent(m.renamedBy) ? "renamed" : null;
+      if (!kind) continue;
+      const stamp = { added: m.loggedBy, completed: m.completedBy, moved: m.dateSyncedBy, renamed: m.renamedBy }[kind];
       const line: LogLine = {
-        kind: added ? "added" : moved ? "moved" : "renamed", name: String(m.name ?? ""), date: String(m.dueDate ?? "").slice(0, 10),
-        ...(renamed ? { from: String(m.renamedBy.from ?? "") } : moved ? { from: String(m.dateSyncedBy.from ?? "") } : {}),
-        by: String((added ? m.loggedBy : moved ? m.dateSyncedBy : m.renamedBy).by ?? ""),
+        kind, name: String(m.name ?? ""), date: String(m.dueDate ?? "").slice(0, 10),
+        ...(kind === "added" ? {} : { from: String(stamp.from ?? "") }),
+        by: String(stamp.by ?? ""),
         projectName: String(p.name ?? ""), projectNumber: String(p.projectNumber ?? ""),
       };
       out.set(pm, [...(out.get(pm) ?? []), line]);
@@ -50,7 +51,7 @@ export function connectorLogBlock(lines: LogLine[], pmsUrl: string): string {
       <div style="font-size:9pt;color:#666;margin-bottom:4px">Claude logged or updated these milestones on your projects. Please fix any that are wrong in the <a href="${esc(pmsUrl)}" style="color:#1F3864">PMS</a>.</div>
       ${lines.map((l) => `
       <div style="padding:4px 0;font-size:10pt;color:#222">
-        <b>${esc(shortDate(l.date))}</b> &nbsp;${esc(l.name)}${l.kind === "renamed" ? ` <span style="color:#888">(renamed from "${esc(l.from)}")</span>` : l.kind === "moved" ? ` <span style="color:#888">(date moved${shortDate(l.from || "") ? ` from ${esc(shortDate(l.from || ""))}` : ""} to match the NYC calendar)</span>` : ""}
+        <b>${esc(shortDate(l.date))}</b> &nbsp;${esc(l.name)}${l.kind === "renamed" ? ` <span style="color:#888">(renamed from "${esc(l.from)}")</span>` : l.kind === "moved" ? ` <span style="color:#888">(date moved${shortDate(l.from || "") ? ` from ${esc(shortDate(l.from || ""))}` : ""} to match the NYC calendar)</span>` : l.kind === "completed" ? ` <span style="color:#888">(marked complete${shortDate(l.from || "") ? `, was due ${esc(shortDate(l.from || ""))}` : ""})</span>` : ""}
         <span style="color:#999;font-size:8.5pt"> · ${esc(l.projectNumber)} ${esc(l.projectName)}${l.by ? ` · for ${esc(l.by)}` : ""}</span>
       </div>`).join("")}
     </div>`;

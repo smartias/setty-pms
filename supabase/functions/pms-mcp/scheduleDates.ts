@@ -138,8 +138,8 @@ export function unloggedOutgoing(rows: any[], projects: any[], opts: { today: st
     const title = words(k.title);
     if (title && near.some((m) => m.completed && (words(m.name) === title || words(m.name).startsWith(title + " ")))) { alreadyLogged++; continue; }
     const row = {
-      project: own ? own.projectNumber : null, projectName: own ? own.name || null : null, projectStatus: own ? own.status || null : null,
-      ...(own ? {} : { sharedFolderOf: owners.map((p) => ({ project: p.projectNumber, name: p.name || null, status: p.status || null })) }),
+      project: own ? own.projectNumber : null, projectName: own ? own.name || null : null, projectStatus: own ? own.status || null : null, projectManager: own ? own.projectManager || null : null,
+      ...(own ? {} : { sharedFolderOf: owners.map((p) => ({ project: p.projectNumber, name: p.name || null, status: p.status || null, projectManager: p.projectManager || null })) }),
       folder: k.folder, date: k.date, files: k.files,
       entry: { name: k.title, date: k.date, notes: `From Outgoing folder: ${k.folder}` },
     };

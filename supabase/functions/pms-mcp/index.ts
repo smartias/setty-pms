@@ -551,7 +551,8 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     "driveNumber:project->>driveNumber," +
     // Secondary search fields (projectSearch.ts): folded into `searchExtras`
     // text below and not kept. The directory is ~1 MB across the portfolio,
-    // against ~9 MB for the rest of this projection.
+    // against ~9 MB for the rest of this projection. projectManager is also
+    // kept: the NY date and Outgoing lists are read by project manager.
     "projectAddress:project->>projectAddress,projectManager:project->>projectManager," +
     "deputyProjectManager:project->>deputyProjectManager,drivePath:project->createdFrom->>drivePath," +
     "directory:project->directory,teamMembers:project->teamMembers," +
@@ -580,7 +581,7 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     primeProjectNumber: r.primeProjectNumber, driveNumber: r.driveNumber || "",
     isTaskOrder: r.isTaskOrder === true, taskOrderTermContractId: r.taskOrderTermContractId,
     relatedGroup: r.relatedGroup, relatedRole: r.relatedRole,
-    team: r.team ?? null,
+    team: r.team ?? null, projectManager: r.projectManager || null,
     milestones: r.milestones ?? [], rfis: r.rfis ?? [], submittals: r.submittals ?? [], notes: r.notes ?? [],
     changeOrders: r.changeOrders ?? [],
   }, r)).filter((p: any) => p.id || p.projectNumber || p.name);
@@ -4902,7 +4903,7 @@ mcp.tool("sync_milestones_to_calendar", {
 
 // Completed non-billable work (site visits with who went, finished non-billable
 // deliverables) logged from a chat, so nobody retypes a list (Sara, 2026-12-30).
-// Rules in nonBillableLog.ts: it adds or renames a non-billable row only, never
+// Rules in nonBillableLog.ts: it adds, renames or completes a non-billable row only, never
 // a billable milestone. Same save guard as set_project_fee (updateProjectRecord).
 mcp.tool("log_completed_milestones", {
   description:
@@ -4911,10 +4912,11 @@ mcp.tool("log_completed_milestones", {
     "when the user asks to log, record or add them. Log ONLY what the user confirmed happened: a calendar entry or an " +
     "email shows who was scheduled, not who went, so show the user the project, dates and names first. Name a visit " +
     "'Site Visit- <names>'. To add names to a completed entry already on record, pass its current name in renameFrom " +
-    "with the same date. One project per call. An entry already on record is left alone and reported. If a DIFFERENT " +
+    "with the same date. To finish an OPEN non-billable milestone already on the schedule, pass its current name in completes and " +
+    "the day it was really done as date: it goes to 100% on that day, in place of its planned date. One project per call. An entry already on record is left alone and reported. If a DIFFERENT " +
     "non-billable entry sits on the same date, that entry comes back under needsConfirmation and is not added: ask the " +
     "user whether it is the same visit (rename it) or a second one (send it again with allowSameDay). One invalid entry " +
-    "writes nothing. Never for a billable milestone, a future date or an open item: a person does those in the PMS. It " +
+    "writes nothing. Never for a billable milestone, or a future date: a person does those in the PMS. It " +
     "does not add to the NYC calendar. Needs a signed-in caller with the edit-project permission.",
   inputSchema: z.object({
     projectNumber: z.string().describe("Project number OR project name."),
@@ -4923,6 +4925,7 @@ mcp.tool("log_completed_milestones", {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("The day it happened, YYYY-MM-DD. Not in the future."),
       notes: z.string().max(1000).optional().describe("Optional note kept on the milestone (new entries only)."),
       renameFrom: z.string().max(LOG_NAME_MAX).optional().describe("Current name of a completed non-billable entry on that date to RENAME instead of adding one."),
+      completes: z.string().max(300).optional().describe("Current name of an OPEN non-billable milestone to mark complete on this date, instead of adding one."),
       allowSameDay: z.boolean().optional().describe("Add it although another non-billable entry is on that date. Only after the user said it is a separate one."),
     })).min(1).max(LOG_ENTRIES_MAX),
   }),
@@ -4958,7 +4961,7 @@ mcp.tool("log_completed_milestones", {
     if (!done) return asText({ project, error: "Could not log the milestones: the project record could not be read." });
     if (!done.ok) return asText({ project, written: false, errors: done.errors, note: "Nothing was written." });
     return asText({
-      project, written: done.changed, added: done.added, renamed: done.renamed,
+      project, written: done.changed, added: done.added, renamed: done.renamed, completed: done.completed,
       ...(done.alreadyLogged.length ? { alreadyLogged: done.alreadyLogged } : {}),
       ...(done.needsConfirmation.length ? { needsConfirmation: done.needsConfirmation, needsConfirmationNote: "NOT added: another entry is on that date. Ask the user whether it is the same visit or a second one." } : {}),
       note: done.changed

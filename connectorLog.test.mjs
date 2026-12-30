@@ -47,3 +47,9 @@ test("a date moved to match the calendar is reported with the old date", () => {
   assert.equal(l.kind, "moved");
   assert.match(connectorLogBlock([l], "https://x"), /date moved from 2\/1 to match the NYC calendar/);
 });
+
+test("a milestone it completed is reported with the date it was due", () => {
+  const p = { ...base, milestones: [{ type: "non-billable", name: "Energy analysis", dueDate: "2026-12-17", completedBy: { via: "connector", by: "Kim Lee", at: ctx.at, from: "2026-12-09" } }] };
+  const [l] = connectorLogByPm([{ team: "NY", project: p }], names, since).get("pat.doe@example.com");
+  assert.match(connectorLogBlock([l], "https://x"), /marked complete, was due 12\/9/);
+});

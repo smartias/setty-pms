@@ -86,3 +86,9 @@ test("both tools are read-only and read projects through the visibility gate", (
     assert.ok(!/updateProjectRecord|sbInsert|sbUpsert|getProjectsUnfiltered/.test(tool));
   }
 });
+
+test("the portfolio read keeps the project manager these lists are sorted by", () => {
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const read = src.slice(src.indexOf('sbGetAllRpcOr("pms_projects_slim"'), src.indexOf("_projCache = { at: now, data }"));
+  assert.match(read, /projectManager: r\.projectManager/);
+});
