@@ -109,6 +109,25 @@ export function placeholderReport(projects: any[], opts: { today: string; within
   return { waiting, overdue, construction };
 }
 
+// Every NY milestone that is on the calendar and dated inside a window, done or
+// not, on-hold projects and pursuits included: the list a reader holds against
+// the NYC Shared Calendar to find one the calendar no longer shows.
+export const isOnHold = (status: unknown) => /\bhold\b/i.test(String(status ?? ""));
+export function calendarMilestones(projects: any[], opts: { from: string; to: string }) {
+  const out: Array<{ project: string | null; name: string | null; projectStatus: string | null; onHold: boolean;
+    projectManager: string | null; milestone: string; type: string; due: string; complete: boolean }> = [];
+  for (const p of projects ?? []) {
+    if (p?.team !== CALENDAR_TEAM || p.archived) continue;
+    for (const m of p.milestones ?? []) {
+      const due = day(m?.dueDate);
+      if (!m || m.cancelled || !isDay(due) || due < opts.from || due > opts.to || !onCalendar(m)) continue;
+      out.push({ project: p.projectNumber || null, name: p.name || null, projectStatus: p.status || null, onHold: isOnHold(p.status),
+        projectManager: p.projectManager || p.deputyProjectManager || null, milestone: String(m.name ?? ""), type: String(m.type ?? ""), due, complete: done(m) });
+    }
+  }
+  return out.sort((a, b) => a.due.localeCompare(b.due) || String(a.project).localeCompare(String(b.project)));
+}
+
 // ── Outgoing packages against the schedule ─────────────────────────────────
 // Folder names are typed by hand: "2026-12-23_Updated Filing Set",
 // "2026_12_22 Draft Field Report", "2026-12-3 Updated Drawings".

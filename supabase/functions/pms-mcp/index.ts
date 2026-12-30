@@ -218,7 +218,7 @@ import { planCalendarSync, SYNC_EVENTS_MAX, type SyncPlan } from "./calendarSync
 import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogEntry, type LogPlan } from "./nonBillableLog.ts";
 // Real dates against placeholders, and Outgoing packages not on the schedule. Pure; see its tests.
 import { pictureFolderCounts, unloggedSitePhotos } from "./sitePhotoFolders.ts";
-import { CALENDAR_TEAM, addDays as plusDays, dateStatus, nyToday, placeholderReport, unloggedOutgoing } from "./scheduleDates.ts";
+import { CALENDAR_TEAM, addDays as plusDays, calendarMilestones, isOnHold, dateStatus, nyToday, placeholderReport, unloggedOutgoing } from "./scheduleDates.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
 import {
   MEETING_ITEM_TYPES, MEETING_KINDS, MEETING_NOTE_CATEGORY, isIsoDate, cleanMinutesItems,
@@ -4814,6 +4814,25 @@ mcp.tool("list_placeholder_dates", {
   },
 });
 
+// The PMS side of a calendar comparison in one read (the Monday run could only
+// compare each project's next milestone). NY only. Rule in scheduleDates.ts.
+mcp.tool("list_calendar_milestones", {
+  description:
+    "NY projects only. Every milestone the PMS marks as on the NYC Shared Calendar and dated inside a window, complete " +
+    "or not, with its project's status, whether the project is on hold, and its project manager. Includes on-hold " +
+    "projects and pursuits. Use it to hold the PMS against the calendar: one listed here that the calendar no longer " +
+    "shows was moved or removed there, so report it and change nothing. Read-only.",
+  inputSchema: z.object({
+    daysBack: z.number().int().min(0).max(60).optional().describe("Days before today to include (default 7)."),
+    daysAhead: z.number().int().min(0).max(120).optional().describe("Days after today to include (default 14)."),
+  }),
+  handler: async ({ daysBack, daysAhead }) => {
+    const today = nyToday(), from = plusDays(today, -(daysBack ?? 7)), to = plusDays(today, daysAhead ?? 14);
+    const milestones = calendarMilestones(await getProjects(), { from, to });
+    return asText({ team: CALENDAR_TEAM, today, from, to, count: milestones.length, milestones });
+  },
+});
+
 // What went out against what is on the schedule, from the file index, so the
 // whole office is one read. NY only. Rules in scheduleDates.ts.
 mcp.tool("list_unlogged_outgoing", {
@@ -4897,8 +4916,9 @@ mcp.tool("sync_milestones_to_calendar", {
       add: z.boolean().optional().describe("Create the milestone when the project has none with this name."),
       confirmed: z.boolean().optional().describe("Only after the user said this event is this milestone and the calendar date is right."),
     })).min(1).max(SYNC_EVENTS_MAX),
+    allowOnHold: z.boolean().optional().describe("Change an ON-HOLD project's dates. Only after the user said so for this project; an automated run never sets it."),
   }),
-  handler: async ({ projectNumber, events }) => {
+  handler: async ({ projectNumber, events, allowOnHold }) => {
     const c = currentCaller();
     if (c.kind !== "user" || !c.email) {
       return asText({ error: "Changing milestone dates needs a signed-in Setty user behind it.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
@@ -4909,6 +4929,11 @@ mcp.tool("sync_milestones_to_calendar", {
     const pn = p.projectNumber || null;
     const team = (await getProjects()).find((x: any) => x.id === pid)?.team ?? null;
     if (team !== CALENDAR_TEAM) return asText({ error: "This is not a New York project, and only NY uses the NYC Shared Calendar. Nothing was changed." });
+    // A project on hold keeps stale dates on purpose (Sara, 2026-12-30).
+    if (isOnHold(p.status) && !allowOnHold) {
+      return asText({ project: { number: pn, name: p.name || null, status: p.status }, written: false, onHold: true,
+        note: "This project is on hold, so its dates were not changed. Report the difference; a person decides." });
+    }
     const caps = await resolveCaps();
     if (!capFor(caps, "projects.edit", pn)) {
       return asText({ error: "Your PMS role cannot edit this project. Nothing was changed.", nextStep: "A PMS admin can grant the edit-project permission." });
@@ -4924,7 +4949,7 @@ mcp.tool("sync_milestones_to_calendar", {
       return asText({ error: `Could not save the dates: ${String((e as any)?.message ?? e)}`, nextStep: "Nothing was saved. Run it again." });
     }
     const done = plan as SyncPlan | null;
-    const project = { number: pn, name: p.name || null };
+    const project = { number: pn, name: p.name || null, status: p.status || null, projectManager: p.projectManager || null };
     if (!done) return asText({ project, error: "Could not read the project record. Nothing was changed." });
     if (!done.ok) return asText({ project, written: false, errors: done.errors, note: "Nothing was written." });
     const { ok: _ok, changed, project: _p, ...lists } = done;

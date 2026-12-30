@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dateStatus, placeholderReport, parsePackageName, packageOf, unloggedOutgoing, driveFolderId } from "./scheduleDates.ts";
+import { dateStatus, placeholderReport, parsePackageName, packageOf, unloggedOutgoing, driveFolderId, calendarMilestones, isOnHold } from "./scheduleDates.ts";
 
 const today = "2026-12-30";
 const ms = (name, dueDate, o = {}) => ({ name, type: "billable", dueDate, pctComplete: 0, ...o });
@@ -112,4 +112,28 @@ test("the portfolio read keeps the project manager these lists are sorted by", (
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   const read = src.slice(src.indexOf('sbGetAllRpcOr("pms_projects_slim"'), src.indexOf("_projCache = { at: now, data }"));
   assert.match(read, /projectManager: r\.projectManager/);
+});
+
+test("calendarMilestones lists every on-calendar NY milestone in the window, on-hold and done included", () => {
+  const ms = [
+    { name: "A", type: "billable", dueDate: "2026-12-28", calendarEventId: "e1", pctComplete: 100 },
+    { name: "B", type: "non-billable", dueDate: "2027-01-05", calendarMatch: { date: "2027-01-05" } },
+    { name: "Placeholder", type: "billable", dueDate: "2027-01-05" },
+    { name: "Far", type: "billable", dueDate: "2027-03-01", calendarEventId: "e2" },
+    { name: "Gone", type: "billable", dueDate: "2027-01-06", calendarEventId: "e3", cancelled: true },
+  ];
+  const mk = (o) => ({ projectNumber: "SAPX260001.00", name: "Job", team: "NY", status: "In Progress", projectManager: "Pat Doe", milestones: ms, ...o });
+  const r = calendarMilestones([mk({}), mk({ projectNumber: "SAPX260002.00", status: "On Hold" }), mk({ team: "DC" }), mk({ archived: true })], { from: "2026-12-23", to: "2027-01-13" });
+  assert.deepEqual(r.map((x) => [x.project, x.milestone, x.complete, x.onHold]), [
+    ["SAPX260001.00", "A", true, false], ["SAPX260002.00", "A", true, true],
+    ["SAPX260001.00", "B", false, false], ["SAPX260002.00", "B", false, true]]);
+  assert.equal(isOnHold("On Hold"), true); assert.equal(isOnHold("In Progress"), false);
+});
+
+test("index.ts: the sync refuses an on-hold project unless told, before any write", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const tool = src.slice(src.indexOf('mcp.tool("sync_milestones_to_calendar"'));
+  assert.ok(tool.indexOf("isOnHold(p.status) && !allowOnHold") > 0);
+  assert.ok(tool.indexOf("isOnHold(p.status) && !allowOnHold") < tool.indexOf("updateProjectRecord("));
 });
