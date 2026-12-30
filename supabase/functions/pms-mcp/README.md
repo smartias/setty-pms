@@ -1354,6 +1354,23 @@ written through `updateProjectRecord`. The field rules are
 `intakeFieldRules` in `proposalIntake.js`, a byte-identical copy of the
 repo-root file (`proposalIntakeDrift.test.mjs`).
 
+## Logging completed non-billable work (`log_completed_milestones`)
+
+Adds site visits (named with who went) and other finished non-billable
+deliverables to a project's schedule at 100%, so a confirmed list does not have
+to be retyped. Rules in `nonBillableLog.ts`:
+
+- Adds or renames a **non-billable** row only. A billable milestone is never
+  matched or changed.
+- Past or today only (New York date), and one invalid entry writes nothing.
+- The same name on the same date is reported, not added again. A different
+  entry on that date comes back under `needsConfirmation` until the user says
+  it is a second one (`allowSameDay`).
+- `renameFrom` changes the name of one completed entry, for adding names.
+- New rows carry `loggedBy {via: "connector", by, at}`. No calendar event is made.
+
+Signed-in callers with `projects.edit`, saved through `updateProjectRecord`.
+
 ## Fee Calculator write (`set_project_fee`, 1.25.0; inputs 1.26.0)
 
 When a PM tells Claude a fee, this puts it in the PMS so nobody retypes it. It
