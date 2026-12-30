@@ -4,7 +4,7 @@
 // "2026-08-26 Shari and Arjun site visit" (Sara, 2026-12-30). Pure rules for
 // the drive walk (which folders to remember) and list_unlogged_site_photos;
 // tested in sitePhotoFolders.test.mjs.
-import { ACTIVE_STATUSES, CALENDAR_TEAM, LATE_FILING_DAYS, NEAR_DAYS, addDays, daysBetween, parsePackageName } from "./scheduleDates.ts";
+import { ACTIVE_STATUSES, CALENDAR_TEAM, LATE_FILING_DAYS, NEAR_DAYS, addDays, daysBetween, driveFolderId, parsePackageName } from "./scheduleDates.ts";
 
 const PHOTO_EXT = new Set(["jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp"]);
 
@@ -23,14 +23,16 @@ export function photoFolderOf(folderPath: string): { path: string; folder: strin
 }
 
 // What the walk keeps from the pictures it otherwise drops: drive files only.
-export function pictureFolderCounts(files: Array<{ itemId?: string; ext?: string; folderPath?: string }>): Array<{ folder_path: string; pictures: number }> {
-  const n = new Map<string, number>();
+export function pictureFolderCounts(files: Array<{ itemId?: string; ext?: string; folderPath?: string }>): Array<{ folder_path: string; pictures: number; folder_id: string | null }> {
+  const n = new Map<string, number>(), ids = new Map<string, string | null>();
   for (const f of files ?? []) {
     if (!String(f?.itemId ?? "").startsWith("az:") || !PHOTO_EXT.has(String(f?.ext ?? "").toLowerCase())) continue;
     const at = photoFolderOf(String(f.folderPath ?? ""));
-    if (at) n.set(at.path, (n.get(at.path) ?? 0) + 1);
+    if (!at) continue;
+    n.set(at.path, (n.get(at.path) ?? 0) + 1);
+    if (!ids.get(at.path)) ids.set(at.path, driveFolderId(f.itemId, at.path));
   }
-  return [...n].map(([folder_path, pictures]) => ({ folder_path, pictures }));
+  return [...n].map(([folder_path, pictures]) => ({ folder_path, pictures, folder_id: ids.get(folder_path) ?? null }));
 }
 
 const NOT_A_NAME = new Set(["site", "visit", "visits", "walk", "walkthrough", "survey", "photos", "photo", "pics", "pictures", "from", "field", "and", "the", "of", "svr", "notes", "progress", "mech", "elec", "plumbing"]);
@@ -95,7 +97,7 @@ export function unloggedSitePhotos(rows: any[], projects: any[], staff: any[], o
     if (sameDay) {
       // On record. Worth a line only when the entry names nobody and the folder does.
       if (clear && /^site\s*visit\s*$/i.test(sameDay.name.trim())) {
-        namesMissing.push({ ...row, logged: sameDay, entry: { name: "Site Visit- " + firstNames(who.people), date: at.date, renameFrom: sameDay.name } });
+        namesMissing.push({ ...row, logged: sameDay, entry: { name: "Site Visit- " + firstNames(who.people), date: at.date, renameFrom: sameDay.name, ...(r.folder_id ? { folderId: r.folder_id } : {}) } });
       } else alreadyLogged++;
       continue;
     }
@@ -107,7 +109,8 @@ export function unloggedSitePhotos(rows: any[], projects: any[], staff: any[], o
     ];
     notLogged.push({
       ...row,
-      ...(clear ? { entry: { name: "Site Visit- " + firstNames(who.people), date: at.date, notes: `From drive photos folder: ${at.folder}` } } : {}),
+      ...(clear ? { entry: { name: "Site Visit- " + firstNames(who.people), date: at.date, notes: `From drive photos folder: ${at.folder}`, ...(r.folder_id ? { folderId: r.folder_id } : {}) } } : {}),
+      ...(!clear && r.folder_id ? { folderId: r.folder_id } : {}),
       ...(reasons.length ? { reasons } : {}),
       ...(visits.length ? { loggedNearby: visits } : {}),
     });

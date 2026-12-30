@@ -1015,6 +1015,10 @@ browser (PMS pages) or from the connector (app permissions).
   visit photos saved on the drive in a folder named by date and initials. The
   file index holds no pictures, so the drive walk keeps one row per DATED
   picture folder in `pms_drive_photo_folders`. It never logs a visit itself.
+- A milestone the connector logs from a drive folder keeps it as
+  `sourceFolder {label, drive, path}` (`log_completed_milestones` `folderId`,
+  checked by `docLinksForProject`). `MilestoneFolderLink` in `SettyPMS.html`
+  opens it through drive-browse. Never render it any other way.
 - What the connector adds, renames, completes or moves carries `loggedBy`,
   `renamedBy`, `completedBy` or `dateSyncedBy`. The
   Monday "Your week ahead" email lists the past 7 days of them to the project's

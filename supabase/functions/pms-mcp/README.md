@@ -1431,6 +1431,10 @@ Rules in `scheduleDates.ts`; both tools are read-only.
   per dated folder in `pms_drive_photo_folders` (migration 20261230110000).
   Names come from the staff directory by initials or first name; a name that
   fits two people is reported, not guessed. Read-only.
+- Both list tools give a drive package's `folderId`. Passed to
+  `log_completed_milestones`, it is checked to be inside the project and kept on
+  the milestone as `sourceFolder {label, drive, path}`, which the Schedule tab
+  and Team Dashboard open ("📁 Folder"). SharePoint packages get no link yet.
 - `sync_milestones_to_calendar` (`calendarSync.ts`) is the write: the caller reads
   the NYC Shared Calendar and passes event titles and dates, and a milestone the
   title names exactly takes that date. `calendarMatch {date, title, via, by, at}`

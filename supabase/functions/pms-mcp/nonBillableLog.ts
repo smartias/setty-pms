@@ -11,7 +11,9 @@
 export const LOG_ENTRIES_MAX = 25;
 export const LOG_NAME_MAX = 200;
 
-export type LogEntry = { name: string; date: string; notes?: string; renameFrom?: string; completes?: string; allowSameDay?: boolean };
+// `folder` is a link the caller already checked is inside the project:
+// { label, drive, path } on the office drive, or { label, url }.
+export type LogEntry = { name: string; date: string; notes?: string; renameFrom?: string; completes?: string; allowSameDay?: boolean; folder?: Record<string, unknown> };
 export type LogContext = { today: string; at: string; by: string; newId: () => string };
 export type LogPlan =
   | { ok: false; errors: string[] }
@@ -71,6 +73,7 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
         ...(notes ? { notes: [clean(m.notes), notes].filter(Boolean).join(" | ") } : {}),
         // The calendar keeps the planned day: do not ask to move this back to it.
         ...(from && from !== date && m.calendarEventId ? { outlookDateAck: from } : {}),
+        ...(e.folder && !m.sourceFolder ? { sourceFolder: e.folder } : {}),
         completedBy: { via: "connector", by: ctx.by, at: ctx.at, from },
       } : x);
       completed.push({ name, date, wasDue: from });
@@ -91,7 +94,7 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
       if (!isDone(hits[0])) { errors.push(`${label}: "${hits[0].name}" is not completed; a person changes it in the PMS.`); continue; }
       if (clean(hits[0].name) === name) { alreadyLogged.push({ name, date }); continue; }
       milestones = milestones.map((m) => m === hits[0]
-        ? { ...m, name, renamedBy: { via: "connector", by: ctx.by, at: ctx.at, from: clean(hits[0].name) } } : m);
+        ? { ...m, name, ...(e.folder && !m.sourceFolder ? { sourceFolder: e.folder } : {}), renamedBy: { via: "connector", by: ctx.by, at: ctx.at, from: clean(hits[0].name) } } : m);
       renamed.push({ from: hits[0].name, to: name, date });
       continue;
     }
@@ -109,6 +112,7 @@ export function planCompletedMilestones(project: any, entries: LogEntry[], ctx: 
     milestones.push({
       id: ctx.newId(), type: "non-billable", phase: "NB", name, fee: 0,
       startDate: date, dueDate: date, pctComplete: 100, status: "Completed", notes,
+      ...(e.folder ? { sourceFolder: e.folder } : {}),
       loggedBy: { via: "connector", by: ctx.by, at: ctx.at },
     });
     added.push({ name, date });

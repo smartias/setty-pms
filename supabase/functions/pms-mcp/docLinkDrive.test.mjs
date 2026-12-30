@@ -88,7 +88,8 @@ test("the note names every refused link, or is null", () => {
 });
 
 test("both save tools use the rule and check the project before keeping a drive link", () => {
-  assert.equal((index.match(/await docLinksForProject\(/g) || []).length, 2);
+  // The two review tools, and log_completed_milestones for a milestone's folder link.
+  assert.equal((index.match(/await docLinksForProject\(/g) || []).length, 3);
   const fn = index.slice(index.indexOf("async function docLinksForProject"), index.indexOf("// A SharePoint composite id"));
   assert.match(fn, /azurePathProject\(team, d\.path\)/);
   assert.match(fn, /sameProjectNumber\(gate\.projectNumber, p\?\.projectNumber\)/);
