@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v394-add-service-keeps-billing";
+    window.__appVersion = "2026-12-30-pms-v395-staff-directory-a-to-z";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -42878,7 +42878,8 @@ function StaffDirectoryView({ staff, onUpdateStaff, projects = [], onNavigateToP
   const filtered = staff.filter(s =>
     (showInactive || !s.inactive) &&
     (!search || s.name.toLowerCase().includes(search.toLowerCase()) || (s.email || "").toLowerCase().includes(search.toLowerCase()) || (s.role || "").toLowerCase().includes(search.toLowerCase()))
-  );
+  // A to Z by name as shown. filter() made a copy, so the saved list keeps its order.
+  ).sort((a, b) => String(a.name || "").trim().localeCompare(String(b.name || "").trim(), undefined, { sensitivity: "base" }));
 
   function toggleInactive(s) {
     onUpdateStaff(staff.map(x => x.id === s.id ? Object.assign({}, x, { inactive: !x.inactive }) : x));
