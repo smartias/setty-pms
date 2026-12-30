@@ -11,11 +11,10 @@ description: >
   sign-off. It stops at drafts: the Comments & Responses register is built
   only when asked, from the responses a person accepted. Use whenever
   someone asks to respond to, answer, or draft responses for review
-  comments, DrChecks, owner or agency comments, a comment log, or says "the
-  comments came back", "respond to the SUCF comments", "what do we say to
-  comment 14". Also ingests a comment log not in the ledger yet, including
-  a marked-up drawing set (Bluebeam clouds, callouts, strikeouts). Drafts
-  only: never sends anything, never writes the human response, never closes
+  comments, DrChecks or a comment log, or says "the
+  comments came back", "respond to the SUCF comments". Also ingests a comment log not in the ledger yet, including
+  a marked-up drawing set. Never
+  sends anything, never writes the human response, never closes
   an external comment.
 ---
 
