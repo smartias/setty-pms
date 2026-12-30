@@ -211,6 +211,8 @@ import {
   SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, matchDriveCandidates, projectNameAliases,
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
+// log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
+import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogPlan } from "./nonBillableLog.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
 import {
   MEETING_ITEM_TYPES, MEETING_KINDS, MEETING_NOTE_CATEGORY, isIsoDate, cleanMinutesItems,
@@ -4762,6 +4764,74 @@ mcp.tool("list_milestones", {
       })),
     });
   }, { what: "milestones" }),
+});
+
+// Completed non-billable work (site visits with who went, finished non-billable
+// deliverables) logged from a chat, so nobody retypes a list (Sara, 2026-12-30).
+// Rules in nonBillableLog.ts: it adds or renames a non-billable row only, never
+// a billable milestone. Same save guard as set_project_fee (updateProjectRecord).
+mcp.tool("log_completed_milestones", {
+  description:
+    "WRITE completed NON-BILLABLE milestones to a project's PMS schedule: site visits, with the names of the people who " +
+    "went, and other non-billable deliverables already done. Each entry is saved at 100% (Completed) on its date. Use " +
+    "when the user asks to log, record or add them. Log ONLY what the user confirmed happened: a calendar entry or an " +
+    "email shows who was scheduled, not who went, so show the user the project, dates and names first. Name a visit " +
+    "'Site Visit- <names>'. To add names to a completed entry already on record, pass its current name in renameFrom " +
+    "with the same date. One project per call. An entry already on record is left alone and reported. If a DIFFERENT " +
+    "non-billable entry sits on the same date, that entry comes back under needsConfirmation and is not added: ask the " +
+    "user whether it is the same visit (rename it) or a second one (send it again with allowSameDay). One invalid entry " +
+    "writes nothing. Never for a billable milestone, a future date or an open item: a person does those in the PMS. It " +
+    "does not add to the NYC calendar. Needs a signed-in caller with the edit-project permission.",
+  inputSchema: z.object({
+    projectNumber: z.string().describe("Project number OR project name."),
+    entries: z.array(z.object({
+      name: z.string().max(LOG_NAME_MAX).describe("As it should read on the schedule, e.g. 'Site Visit- Kevin and Rafi'."),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("The day it happened, YYYY-MM-DD. Not in the future."),
+      notes: z.string().max(1000).optional().describe("Optional note kept on the milestone (new entries only)."),
+      renameFrom: z.string().max(LOG_NAME_MAX).optional().describe("Current name of a completed non-billable entry on that date to RENAME instead of adding one."),
+      allowSameDay: z.boolean().optional().describe("Add it although another non-billable entry is on that date. Only after the user said it is a separate one."),
+    })).min(1).max(LOG_ENTRIES_MAX),
+  }),
+  handler: async ({ projectNumber, entries }) => {
+    const c = currentCaller();
+    if (c.kind !== "user" || !c.email) {
+      return asText({ error: "Logging milestones needs a signed-in Setty user behind it.", nextStep: "Connect the connector with your Microsoft sign-in and try again." });
+    }
+    const pid = await resolveProjectId(projectNumber);
+    const p = pid ? await getProjectById(pid) : null;
+    if (!pid || !p) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
+    const pn = p.projectNumber || null;
+    const caps = await resolveCaps();
+    if (!capFor(caps, "projects.edit", pn)) {
+      return asText({ error: "Your PMS role cannot edit this project. Nothing was logged.", nextStep: "A PMS admin can grant the edit-project permission." });
+    }
+    let plan: LogPlan | null = null;
+    try {
+      await updateProjectRecord(pid, (proj) => {
+        const now = new Date();
+        plan = planCompletedMilestones(proj, entries, {
+          today: new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(now),
+          at: now.toISOString(), by: c.name || c.email!, newId: () => crypto.randomUUID().slice(0, 8),
+        });
+        // Returning the same reference tells updateProjectRecord to write nothing.
+        return plan.ok ? plan.project : proj;
+      });
+    } catch (e) {
+      return asText({ error: `Could not log the milestones: ${String((e as any)?.message ?? e)}`, nextStep: "Check list_milestones before calling the tool again. A repeat does not add an entry twice." });
+    }
+    const done = plan as LogPlan | null;
+    const project = { number: pn, name: p.name || null };
+    if (!done) return asText({ project, error: "Could not log the milestones: the project record could not be read." });
+    if (!done.ok) return asText({ project, written: false, errors: done.errors, note: "Nothing was written." });
+    return asText({
+      project, written: done.changed, added: done.added, renamed: done.renamed,
+      ...(done.alreadyLogged.length ? { alreadyLogged: done.alreadyLogged } : {}),
+      ...(done.needsConfirmation.length ? { needsConfirmation: done.needsConfirmation, needsConfirmationNote: "NOT added: another entry is on that date. Ask the user whether it is the same visit or a second one." } : {}),
+      note: done.changed
+        ? "Saved as completed non-billable milestones on the Schedule tab. Anyone with this project open in the PMS should refresh the tab before editing."
+        : "Nothing was written.",
+    });
+  },
 });
 
 // ── CA items filed on a drive (1.18.0) ───────────────────────────────────────
