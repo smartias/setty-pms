@@ -217,6 +217,7 @@ import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 import { planCalendarSync, SYNC_EVENTS_MAX, type SyncPlan } from "./calendarSync.ts";
 import { planCompletedMilestones, LOG_ENTRIES_MAX, LOG_NAME_MAX, type LogPlan } from "./nonBillableLog.ts";
 // Real dates against placeholders, and Outgoing packages not on the schedule. Pure; see its tests.
+import { pictureFolderCounts, unloggedSitePhotos } from "./sitePhotoFolders.ts";
 import { CALENDAR_TEAM, addDays as plusDays, dateStatus, nyToday, placeholderReport, unloggedOutgoing } from "./scheduleDates.ts";
 // file_meeting_minutes: validation, owner resolution and the note text. Pure; see its tests.
 import {
@@ -4839,6 +4840,35 @@ mcp.tool("list_unlogged_outgoing", {
       return asText({ error: `Could not read the file index: ${String((e as any)?.message ?? e)}`, nextStep: "Try again in a minute. Do not report that nothing went out." });
     }
     const r = unloggedOutgoing(rows, await getProjects(), { today, since });
+    return asText({ team: CALENDAR_TEAM, since, today, ...r });
+  },
+});
+
+// Site visit photos filed on the office drive against the site visits on the
+// schedule (Sara, 2026-12-30). NY only. Rules in sitePhotoFolders.ts.
+mcp.tool("list_unlogged_site_photos", {
+  description:
+    "NY projects only. Dated picture folders people saved under a project's photos folder on the office drive in the " +
+    "last days (for example '2026-12-22_JT' or '2026-12-22 Shari and Arjun'), against the site visits on the project's " +
+    "schedule. notLogged = no site visit entry on that date; `people` are the staff the folder's name or initials point " +
+    "to, and `entry` is ready for log_completed_milestones when the name is clear. namesMissing = a visit is logged that " +
+    "day with no names and the folder gives them (`entry` renames it). A folder shows that pictures were filed under a " +
+    "date and a name, not everyone who went: show the user the project, date and names and log only what they confirm. " +
+    "Anything with `reasons` needs a person. Read-only. Folders are picked up by the daily drive scan, so one saved " +
+    "today can be missing until tomorrow, and a folder with no date in its name is not seen.",
+  inputSchema: z.object({
+    days: z.number().int().min(1).max(31).optional().describe("How many days back to look (default 7)."),
+  }),
+  handler: async ({ days }) => {
+    const today = nyToday(), since = plusDays(today, -(days ?? 7));
+    let rows: any[];
+    try {
+      rows = await sbGetAll("pms_drive_photo_folders?select=project_prefix,folder_path,pictures&project_prefix=like.sap*" +
+        "&first_seen_at=gte." + since + "&order=first_seen_at,project_prefix,folder_path");
+    } catch (e) {
+      return asText({ error: `Could not read the photo folders: ${String((e as any)?.message ?? e)}`, nextStep: "Try again in a minute. Do not report that no photos were filed." });
+    }
+    const r = unloggedSitePhotos(rows, await getProjects(), staffOf(await getAppMeta()), { today, since });
     return asText({ team: CALENDAR_TEAM, since, today, ...r });
   },
 });
@@ -20369,6 +20399,15 @@ async function syncProjectDocuments(p: any): Promise<DocsScopeResult> {
       }) as unknown as Record<string, unknown>);
     }
     await upsertDocumentRows(rows);
+    // Dated picture folders on the drive (pictures themselves are not indexed):
+    // list_unlogged_site_photos reads them. Never fails the sync.
+    try {
+      const pics = pictureFolderCounts(seg.files as unknown as DocFile[]);
+      await sbUpsert("pms_drive_photo_folders", "project_prefix,folder_path",
+        pics.map((x) => ({ project_prefix: azPrefix, ...x, last_seen_at: now })));
+    } catch (e) {
+      console.warn("[documents-sync] photo folders not stored for", scope, String((e as any)?.message ?? e).slice(0, 200));
+    }
 
     // The segment is stored. Go on next run, or end the pass.
     const next = advanceWalkCursor(cursor, seg, { files: rows.length, skippedImages });
