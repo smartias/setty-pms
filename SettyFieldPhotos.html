@@ -7,7 +7,7 @@
      PWA needs a per-app manifest + PNG icon set + a network-first service worker —
      the old root manifest.webmanifest/sw.js were unwired (and sw.js cache-first on
      the shell = stale-code trap), so they were removed rather than half-shipped. -->
-<link rel="apple-touch-icon" href="setty-logo.png"/>
+<link rel="apple-touch-icon" href="brand/apple-touch-icon.png"/>
 <!-- Cache-bust: tell the browser to always revalidate this HTML on each visit
      so a freshly-deployed file shows up immediately, not after the next cache
      expiry. Without this, users would run stale code for hours/days after
@@ -16,6 +16,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <title>SETTY Field Photos</title>
+<link rel="icon" type="image/png" href="brand/favicon.png"/>
 <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
 <script src="errorReport.js"></script>
 <script>

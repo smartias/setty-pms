@@ -7,11 +7,13 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>
   <meta http-equiv="Pragma" content="no-cache"/>
   <meta http-equiv="Expires" content="0"/>
-  <title>Setty PMS</title>
+  <title>Setty PMS: Project Intelligence Suite</title>
+  <link rel="icon" type="image/png" href="brand/favicon.png"/>
+  <link rel="apple-touch-icon" href="brand/apple-touch-icon.png"/>
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v401-hardest-call";
+    window.__appVersion = "2026-12-31-pms-v402-suite-brand";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -228,6 +230,14 @@
       --pickerFilter:invert(0.7) sepia(1) saturate(2) hue-rotate(190deg);
       --c-14532d:#14532d;--c-1a1a1a:#1a1a1a;--c-1a1a2a:#1a1a2a;--c-1a1a2e:#1a1a2e;--c-1a1e1a:#1a1e1a;--c-1a2220:#1a2220;--c-1a2a1a:#1a2a1a;--c-1a3020:#1a3020;--c-1c1917:#1c1917;--c-1e1e2a:#1e1e2a;--c-27272a:#27272a;--c-2a1a1a:#2a1a1a;--c-3b1d6e:#3b1d6e;--c-4b5563:#4b5563;--c-6b7280:#6b7280;--c-94a3b8:#94a3b8;--c-a1a1aa:#a1a1aa;--c-a8a29e:#a8a29e;
       --c-052e16:#052e16;--c-0f2a17:#0f2a17;--c-0f3b21:#0f3b21;--c-123226:#123226;--c-151828:#151828;--c-181c2e:#181c2e;--c-1a0505:#1a0505;--c-1a0a00:#1a0a00;--c-1a1400:#1a1400;--c-1a1f35:#1a1f35;--c-1a2040:#1a2040;--c-1a2233:#1a2233;--c-1a2500:#1a2500;--c-1a2535:#1a2535;--c-1a2a3a:#1a2a3a;--c-1a3a2a:#1a3a2a;--c-1a3a3a:#1a3a3a;--c-1d4ed8:#1d4ed8;--c-1e3a5f:#1e3a5f;--c-22d3ee:#22d3ee;--c-2563eb:#2563eb;--c-2a1a00:#2a1a00;--c-2a1a3a:#2a1a3a;--c-2a1a3b:#2a1a3b;--c-2a1a3f:#2a1a3f;--c-2a1f08:#2a1f08;--c-33270a:#33270a;--c-34d399:#34d399;--c-3a0000:#3a0000;--c-3a1a1a:#3a1a1a;--c-3a2410:#3a2410;--c-3a2a1a:#3a2a1a;--c-3a2e10:#3a2e10;--c-3b0a0a:#3b0a0a;--c-3b1a1a:#3b1a1a;--c-3b2a1a:#3b2a1a;--c-3b82f6:#3b82f6;--c-3fb950:#3fb950;--c-451a03:#451a03;--c-4ade80:#4ade80;--c-4da6ff:#4da6ff;--c-500724:#500724;--c-58a6ff:#58a6ff;--c-5eead4:#5eead4;--c-60a5fa:#60a5fa;--c-60b4ff:#60b4ff;--c-6bd4ff:#6bd4ff;--c-7c3aed:#7c3aed;--c-7dd3fc:#7dd3fc;--c-86d9a8:#86d9a8;--c-86efac:#86efac;--c-8957e5:#8957e5;--c-8a2be2:#8a2be2;--c-8b5cf6:#8b5cf6;--c-90caf9:#90caf9;--c-93c5fd:#93c5fd;--c-a78bfa:#a78bfa;--c-b592f0:#b592f0;--c-bbdefb:#bbdefb;--c-c084fc:#c084fc;--c-c4b5fd:#c4b5fd;--c-d4a72c:#d4a72c;--c-db2777:#db2777;--c-dc2626:#dc2626;--c-e5534b:#e5534b;--c-e8a03c:#e8a03c;--c-eab308:#eab308;--c-ef4444:#ef4444;--c-f472b6:#f472b6;--c-f59e0b:#f59e0b;--c-f87171:#f87171;--c-facc15:#facc15;--c-fbbf24:#fbbf24;--c-fcd34d:#fcd34d;--c-fda4af:#fda4af;--c-ff3a7a:#ff3a7a;--c-ff6b9d:#ff6b9d;--c-ff7518:#ff7518;--c-ffb3c6:#ffb3c6;--c-ffd700:#ffd700;
+    }
+    /* Suite logo: the white-letter copy on the dark theme, the navy copy on the light one. */
+    .pms-brand-light{display:none}
+    :root[data-theme="light"] .pms-brand-light{display:inline-block}
+    :root[data-theme="light"] .pms-brand-dark{display:none}
+    @media (prefers-color-scheme: light){
+      :root:not([data-theme="dark"]) .pms-brand-light{display:inline-block}
+      :root:not([data-theme="dark"]) .pms-brand-dark{display:none}
     }
     @media (prefers-color-scheme: light){
       :root:not([data-theme="dark"]){
@@ -32396,7 +32406,7 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
           </button>
         </div>
       </div>
-      <div style={{ color: P.textMuted, fontSize: 13, marginBottom: 20 }}>Setty & Associates, LTD, PC – Project Management System</div>
+      <div style={{ color: P.textMuted, fontSize: 13, marginBottom: 20 }}>Setty & Associates, LTD, PC – Project Intelligence Suite</div>
 
       <TermContractsDashCard termContracts={termContracts} projects={allProjects} regionFilter={regionFilter} onOpen={onOpenTermContract} />
 
@@ -44311,6 +44321,20 @@ function pmsStashTabLink(link) {
   window.__pmsOpenTab = { projectId: link.projectId, tab: link.tab };
   if (link.log) window.__pmsOpenQaLog = { projectId: link.projectId, reviewId: link.log };
 }
+// The suite logo (brand/). Two copies, one per theme; the CSS at the top of the
+// page shows the one that fits. `tagline` adds "Project Intelligence Suite".
+function PmsBrand(props) {
+  const base = "brand/setty-pms-" + (props.tagline ? "logo" : "mark");
+  const st = { height: props.height, width: "auto", maxWidth: "100%", objectFit: "contain", verticalAlign: "middle" };
+  const alt = "Setty PMS: Project Intelligence Suite";
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", maxWidth: "100%" }}>
+      <img className="pms-brand-dark" src={base + "-reversed.png"} alt={alt} style={st} />
+      <img className="pms-brand-light" src={base + ".png"} alt={alt} style={st} />
+    </span>
+  );
+}
+
 function App() {
   const [projects, setProjects] = useState([]);
   const [termContracts, setTermContracts] = useState([]);
@@ -45440,9 +45464,8 @@ function renameCompanyAcrossProjects(oldName, newName) {
     return (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100vh", background: P.bg, gap: 16, padding: 24 }}>
         <style>{CSS}</style>
-        <div style={{ fontWeight: 800, fontSize: 22, letterSpacing: "-.02em" }}>
-          <span style={{ color: P.accent }}>SETTY</span>
-          <span style={{ color: P.textMuted, fontWeight: 400 }}> · PMS</span>
+        <div style={{ marginBottom: 4 }}>
+          <PmsBrand tagline height={64} />
         </div>
         {isMigrating ? (
           <div style={{ background: P.card, border: `2px solid ${P.accent}`, borderRadius: 12, padding: 24, maxWidth: 540, textAlign: "center" }}>
@@ -45497,9 +45520,8 @@ function renameCompanyAcrossProjects(oldName, newName) {
       {!settyAuth.isSignedIn() && (appStatus === "error" || (appStatus === "idle" && projects.length === 0)) && (
         <div style={{ position: "fixed", inset: 0, zIndex: 5000, background: P.bg, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
           <div style={{ background: P.card, border: `1px solid ${P.border}`, borderRadius: 16, padding: "40px 44px", maxWidth: 460, textAlign: "center", boxShadow: "0 20px 60px rgba(0,0,0,.5)" }}>
-            <div style={{ fontWeight: 800, fontSize: 22, letterSpacing: "-.02em", marginBottom: 6 }}>
-              <span style={{ color: P.accent }}>SETTY</span>
-              <span style={{ color: P.textMuted, fontWeight: 400 }}> · PMS</span>
+            <div style={{ marginBottom: 18 }}>
+              <PmsBrand tagline height={64} />
             </div>
             <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 10 }}>🔐 The PMS now requires sign-in</div>
             <div style={{ color: P.textMuted, fontSize: 13, lineHeight: 1.6, marginBottom: 20 }}>
@@ -45522,9 +45544,8 @@ function renameCompanyAcrossProjects(oldName, newName) {
         <h1
           onClick={handlePmsLogoClick}
           title={"v" + (window.__appVersion || "")}
-          style={{ fontWeight: 800, fontSize: 16, letterSpacing: "-.02em", cursor: "pointer", userSelect: "none" }}>
-          <span style={{ color: P.accent }}>SETTY</span>
-          <span style={{ color: P.textMuted, fontWeight: 400 }}> · PMS</span>
+          style={{ margin: 0, lineHeight: 0, cursor: "pointer", userSelect: "none", flexShrink: 0 }}>
+          <PmsBrand height={18} />
         </h1>
         {/* Phase 5 slice 5: persistent pill for read-only roles, so the state
             is announced up front rather than discovered at the first blocked
