@@ -23,12 +23,34 @@ test("moving a view changed where its button is, not its key or its permission",
     assert.ok(page.includes(k === "archive" ? '(view === "list" || view === "archive") && (' : `{view === "${k}" && <`), k + " still renders");
     assert.ok(new RegExp(`\\[[^\\]]*"${k}"[^\\]]*\\]\\.includes\\(hash\\)`).test(page), "#" + k + " still opens it");
   }
-  assert.match(menu, /\{ label: "Team WBS", key: "teamwbs", cap: "staffing\.view" \}/);
-  assert.match(menu, /\{ label: "Staff", key: "staff", cap: "staffing\.view" \}/);
+  assert.match(menu, /label: "Team WBS", key: "teamwbs", cap: "staffing\.view"/);
+  assert.match(menu, /label: "Staff", key: "staff", cap: "staffing\.view"/);
   assert.match(menu, /NAV_TOOLS_VIEWS\.filter\(v => !v\.cap \|\| pmsCan\(v\.cap\)\)/);
-  assert.match(nav, /<NavToolsMenu view=\{view\} onGo=\{setView\} \/>/);
+  assert.match(nav, /<NavToolsMenu view=\{view\} onGo=\{setView\} onExport=\{exportCSV\} \/>/);
 });
 
 test("the Tools button says which of its views is open", () => {
   assert.match(menu, /here \? "Tools · " \+ here\.label : "Tools"/);
+});
+
+test("the CSV export is in the Tools menu, once, and not a button in the bar", () => {
+  assert.equal(nav.includes("exportCSV}>"), false);
+  assert.match(menu, /onExport\(\);[\s\S]{0,200}"Export projects \(CSV\)"/);
+});
+
+test("every row of the Tools menu has an icon and a line saying what it is", () => {
+  const rows = [...menu.matchAll(/\{ (?:icon: "[^"]+", )?label: "[^"]+",[^\n]*\}/g)].map((m) => m[0]);
+  assert.ok(rows.length >= 9, String(rows.length));
+  for (const r of rows) assert.match(r, /icon: "[^"]+"[\s\S]*note: "[^"]+"|note: "[^"]+"[\s\S]*icon: "[^"]+"/, r);
+});
+
+test("tips: enough of them, none repeated, none naming something that left the bar", () => {
+  const at = page.indexOf("const PMS_TIPS = [");
+  const tips = [...page.slice(at, page.indexOf("];", at)).matchAll(/^\s*"((?:[^"\\]|\\.)*)",\s*$/gm)].map((m) => m[1]);
+  assert.ok(tips.length >= 25, String(tips.length));
+  assert.equal(new Set(tips).size, tips.length);
+  for (const tip of tips) {
+    assert.ok(tip.length <= 260, tip);
+    assert.equal(/links in the nav|Cash Flow tab/.test(tip), false, tip);
+  }
 });
