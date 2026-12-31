@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "2";
+  var CA_REVIEW_LOOPS_VERSION = "5";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -125,6 +125,139 @@
     return h + (h === 1 ? " hour" : " hours");
   }
 
-  root.CaReviewLoops = { VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
+  // ── What a review uses, as a rough range ──
+  // Reviews run in a Claude chat on a seat, so there is NO charge per review
+  // and the PMS cannot see the chat's real token count. What it can see is
+  // the connector's side: each call and how much it sent back
+  // (pms_ca_review_usage). These figures turn that into tokens and into what
+  // the same work would cost at API list prices, as a low and a high. Every
+  // number here is an assumption; change one and the page changes with it.
+  var USAGE = {
+    pricesAsOf: "2026-12-10",       // list prices, US$ per million tokens
+    charsPerToken: 4,               // English text and JSON, roughly
+    imageTokens: 1500,              // one drawing or photo view, roughly
+    outputFactor: 3,                // words written in the chat per character of saved review
+    outputTokensPerCall: 150,       // the request the chat writes for each call
+    // Low: the smaller model, and the chat loads only the skill each step.
+    // High: the larger model, and the chat also carries every tool description.
+    low: { model: "Sonnet 5.6", input: 2, output: 10, cacheRead: 0.10, fixedTokensPerStep: 11000 },
+    high: { model: "Opus 5.6", input: 4, output: 20, cacheRead: 0.20, fixedTokensPerStep: 58000 },
+  };
+  function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+  // One review's estimate, or null when a call in its window has no size on
+  // record (calls made before 2026-12-31 have none).
+  function usageOf(r) {
+    var calls = num(r && r.calls);
+    if (!calls || num(r.sized_calls) < calls) return null;
+    var answers = num(r.chars) / USAGE.charsPerToken + num(r.images) * USAGE.imageTokens;
+    var reread = num(r.reread_chars) / USAGE.charsPerToken + num(r.reread_images) * USAGE.imageTokens;
+    var output = num(r.review_chars) / USAGE.charsPerToken * USAGE.outputFactor + calls * USAGE.outputTokensPerCall;
+    function side(s) {
+      var fixed = calls * s.fixedTokensPerStep;
+      return {
+        tokens: Math.round(answers + reread + fixed + output),
+        dollars: (answers * s.input + (reread + fixed) * s.cacheRead + output * s.output) / 1e6,
+      };
+    }
+    return { calls: calls, answerTokens: Math.round(answers), low: side(USAGE.low), high: side(USAGE.high) };
+  }
+  // The card's numbers. Reviews that shared their window with another review
+  // on the same project are counted (shared) and left out of the medians.
+  function usageReport(rows) {
+    var list = Array.isArray(rows) ? rows : [];
+    var own = list.filter(function (r) { return !r.shared_window; });
+    var est = own.map(usageOf).filter(Boolean);
+    function col(f) { return est.map(f); }
+    function money(v) { return v == null ? null : Math.round(v * 100) / 100; }
+    return {
+      reviews: list.length,
+      shared: list.length - own.length,
+      callsMedian: own.length ? Math.round(median(own.map(function (r) { return num(r.calls); }))) : null,
+      callsP90: own.length ? Math.round(percentile(own.map(function (r) { return num(r.calls); }), 0.9)) : null,
+      sized: est.length,
+      answerTokensMedian: est.length ? Math.round(median(col(function (e) { return e.answerTokens; }))) : null,
+      tokensLowMedian: est.length ? Math.round(median(col(function (e) { return e.low.tokens; }))) : null,
+      tokensHighMedian: est.length ? Math.round(median(col(function (e) { return e.high.tokens; }))) : null,
+      dollarsLowMedian: est.length ? money(median(col(function (e) { return e.low.dollars; }))) : null,
+      dollarsHighMedian: est.length ? money(median(col(function (e) { return e.high.dollars; }))) : null,
+      dollarsLowP90: est.length ? money(percentile(col(function (e) { return e.low.dollars; }), 0.9)) : null,
+      dollarsHighP90: est.length ? money(percentile(col(function (e) { return e.high.dollars; }), 0.9)) : null,
+    };
+  }
+
+  // ── The call log by tool (pms_mcp_tool_usage) ──
+  // What to look at first: a tool that fails, one that often finds nothing,
+  // one that is slow, and the ones that send the most text. The lines are
+  // deliberately high so the table is not a wall of warnings.
+  var TOOL_FLAGS = { fails: "Fails", empty: "Often empty", slow: "Slow", repeated: "Asked twice" };
+  var TOOL_LIMITS = { failRate: 0.05, failMin: 3, emptyRate: 0.3, emptyMin: 5, slowMs: 8000, repeatRate: 0.2, repeatMin: 5 };
+  function toolFlags(r) {
+    var calls = num(r && r.calls), out = [];
+    if (!calls) return out;
+    if (num(r.failed) >= TOOL_LIMITS.failMin && num(r.failed) / calls >= TOOL_LIMITS.failRate) out.push("fails");
+    if (num(r.empty) >= TOOL_LIMITS.emptyMin && num(r.empty) / calls >= TOOL_LIMITS.emptyRate) out.push("empty");
+    if (num(r.ms_p90) >= TOOL_LIMITS.slowMs) out.push("slow");
+    if (num(r.repeated) >= TOOL_LIMITS.repeatMin && num(r.repeated) / calls >= TOOL_LIMITS.repeatRate) out.push("repeated");
+    return out;
+  }
+  // Rows in the order worth reading: most text sent first once sizes are on
+  // record, most calls first until then. `share` is a tool's part of all the
+  // text sent in the period.
+  function toolReport(rows) {
+    var list = (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.tool; });
+    var total = list.reduce(function (s, r) { return s + num(r.chars_total); }, 0);
+    var out = list.map(function (r) {
+      return { row: r, flags: toolFlags(r), share: total ? num(r.chars_total) / total : null };
+    });
+    out.sort(function (a, b) {
+      return num(b.row.chars_total) - num(a.row.chars_total) || num(b.row.calls) - num(a.row.calls) || String(a.row.tool).localeCompare(String(b.row.tool));
+    });
+    return {
+      tools: out, sized: total > 0,
+      calls: list.reduce(function (s, r) { return s + num(r.calls); }, 0),
+      failed: list.reduce(function (s, r) { return s + num(r.failed); }, 0),
+      empty: list.reduce(function (s, r) { return s + num(r.empty); }, 0),
+      flagged: out.filter(function (o) { return o.flags.length; }).length,
+    };
+  }
+
+  // ── Which skills are used, as far as the connector can tell ──
+  // The connector is never told which skill a chat loaded. Some skills have a
+  // tool only they use (the review packet, the save), so calls of that tool
+  // stand in for the skill. `start` is the tool a run opens with, `save` the
+  // one it ends with. A skill with no tool of its own cannot be counted and
+  // is listed under UNSEEN_SKILLS so the card says so.
+  var WORK = [
+    { skill: "submittal-rfi-review", label: "RFI and submittal review", start: "get_ca_review_packet", save: "save_ca_review" },
+    { skill: "pms-checker", label: "PMS Checker (QA review)", start: "get_qa_review_packet", save: "record_qa_findings" },
+    { skill: "cost-estimate-review", label: "Cost estimate review", start: "get_cost_estimate_packet", save: "save_cost_estimate_review" },
+    { skill: "review-comment-responses", label: "Review comment responses", save: "save_comment_responses" },
+    { skill: "meeting-minutes", label: "Meeting minutes", save: "file_meeting_minutes" },
+    { skill: null, label: "Proposal set-up from the request", save: "save_proposal_intake" },
+    { skill: null, label: "Add service drafted in Claude", start: "get_add_service_template", save: "log_add_service_draft" },
+    { skill: null, label: "Photo tagging through a chat", start: "photo_tagging_plan", save: "save_photo_tags" },
+    { skill: null, label: "Scope reconstructed from the records", save: "save_scope_record" },
+  ];
+  var UNSEEN_SKILLS = ["invoice-tracking", "design-narrative", "project-risk-review"];
+  function skillReport(rows) {
+    var by = {};
+    (Array.isArray(rows) ? rows : []).forEach(function (r) { if (r && r.tool) by[r.tool] = r; });
+    function pick(tool) {
+      var r = tool && by[tool];
+      return r ? { tool: tool, calls: num(r.calls), sessions: num(r.sessions), people: num(r.people) } : null;
+    }
+    var out = WORK.map(function (w) {
+      var start = pick(w.start), save = pick(w.save);
+      var main = save || start;
+      return { skill: w.skill, label: w.label, start: start, save: save,
+        sessions: Math.max(start ? start.sessions : 0, save ? save.sessions : 0),
+        people: Math.max(start ? start.people : 0, save ? save.people : 0),
+        used: !!main };
+    });
+    out.sort(function (a, b) { return b.sessions - a.sessions || String(a.label).localeCompare(String(b.label)); });
+    return out;
+  }
+
+  root.CaReviewLoops = { WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);

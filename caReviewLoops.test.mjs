@@ -2,7 +2,7 @@
 // Admin console tab that shows it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 globalThis.window = globalThis;
 await import("./caReviewLoops.js");
@@ -95,4 +95,101 @@ test("RFIs and submittals are both in the report, and can be read one kind at a 
   const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
   assert.ok(page.includes("L.ofType(state.reviewLoop, kind)"), "the tab filters through the shared rule");
   assert.ok(page.includes(`caReviewLoops.js?v=${L.VERSION}"`), "the page loads this version");
+});
+
+test("usage: a review's calls become a low and a high, and unsized or shared reviews stay out", () => {
+  const U = L.USAGE;
+  const r = { calls: 2, sized_calls: 2, chars: 8000, images: 1, reread_chars: 4000, reread_images: 0, review_chars: 4000 };
+  const e = L.usageOf(r);
+  // answers: 8000/4 + 1 picture; read again: 4000/4; written: 4000/4 x 3 + 2 x 150
+  const answers = 2000 + U.imageTokens, reread = 1000, out = 3000 + 300;
+  assert.equal(e.answerTokens, answers);
+  assert.equal(e.low.tokens, answers + reread + 2 * U.low.fixedTokensPerStep + out);
+  const want = (s) => (answers * s.input + (reread + 2 * s.fixedTokensPerStep) * s.cacheRead + out * s.output) / 1e6;
+  assert.ok(Math.abs(e.low.dollars - want(U.low)) < 1e-9);
+  assert.ok(Math.abs(e.high.dollars - want(U.high)) < 1e-9);
+  assert.ok(e.high.dollars > e.low.dollars);
+  // A call with no size on record: counted, never priced.
+  assert.equal(L.usageOf({ calls: 3, sized_calls: 2, chars: 100 }), null);
+  assert.equal(L.usageOf({ calls: 0, sized_calls: 0 }), null);
+  const rep = L.usageReport([r, { ...r, calls: 40, sized_calls: 0 }, { ...r, shared_window: true, calls: 500, sized_calls: 500 }]);
+  assert.equal(rep.reviews, 3);
+  assert.equal(rep.shared, 1);
+  assert.equal(rep.sized, 1);
+  assert.equal(rep.callsMedian, 21, "the shared review's 500 calls are not in the median");
+  assert.equal(rep.dollarsLowMedian, Math.round(want(U.low) * 100) / 100);
+  const none = L.usageReport([{ calls: 40, sized_calls: 0 }]);
+  assert.equal(none.callsMedian, 40);
+  assert.equal(none.dollarsLowMedian, null, "no size on record means no cost shown");
+});
+
+test("usage: the function reads, stores nothing, and the tab says it is an estimate", () => {
+  const sql = readFileSync(new URL("./supabase/migrations/20261231120000_ca_review_usage.sql", import.meta.url), "utf8");
+  assert.match(sql, /security invoker/);
+  assert.equal(/\b(insert|update|delete)\s/i.test(sql.replace(/^--.*$/gm, "")), false);
+  assert.equal((sql.match(/as materialized/g) || []).length, 3);
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("/rest/v1/rpc/pms_ca_review_usage"));
+  assert.ok(page.includes("an estimate, not a bill"));
+  assert.ok(page.includes("L.usageReport(L.ofType(state.reviewUsage, kind))"));
+});
+
+test("tools: the ones that send the most text come first, and only real problems are marked", () => {
+  const rows = [
+    { tool: "quiet", calls: 100, failed: 1, empty: 2, repeated: 1, ms_median: 300, ms_p90: 900, sized: 100, chars_avg: 500, chars_max: 900, chars_total: 50000, images: 0 },
+    { tool: "big", calls: 10, failed: 0, empty: 0, repeated: 0, ms_median: 2000, ms_p90: 9000, sized: 10, chars_avg: 15000, chars_max: 40000, chars_total: 150000, images: 4 },
+    { tool: "broken", calls: 40, failed: 4, empty: 20, repeated: 12, ms_median: 200, ms_p90: 400, sized: 0, chars_avg: null, chars_max: null, chars_total: null, images: 0 },
+    { tool: "rare", calls: 2, failed: 2, empty: 0, repeated: 0, ms_median: 100, ms_p90: 100, sized: 0, chars_total: null },
+  ];
+  const rep = L.toolReport(rows);
+  assert.deepEqual(rep.tools.map((o) => o.row.tool), ["big", "quiet", "broken", "rare"]);
+  assert.equal(rep.tools[0].share, 0.75);
+  assert.deepEqual(rep.tools[0].flags, ["slow"]);
+  assert.deepEqual(rep.tools[1].flags, [], "1 failure in 100 is not marked");
+  assert.deepEqual(rep.tools[2].flags, ["fails", "empty", "repeated"]);
+  assert.deepEqual(rep.tools[3].flags, [], "two calls are too few to mark");
+  assert.equal(rep.calls, 152); assert.equal(rep.failed, 7); assert.equal(rep.flagged, 2); assert.equal(rep.sized, true);
+  const unsized = L.toolReport([{ tool: "a", calls: 3 }, { tool: "b", calls: 9 }]);
+  assert.deepEqual(unsized.tools.map((o) => o.row.tool), ["b", "a"], "by calls until sizes are on record");
+  assert.equal(unsized.sized, false); assert.equal(unsized.tools[0].share, null);
+  for (const f of Object.keys(L.TOOL_FLAGS)) assert.ok(L.TOOL_FLAGS[f]);
+});
+
+test("tools: the function returns counts only", () => {
+  const sql = readFileSync(new URL("./supabase/migrations/20261231130000_mcp_tool_usage.sql", import.meta.url), "utf8");
+  const code = sql.replace(/^--.*$/gm, "");
+  assert.match(code, /security invoker/);
+  const cols = /returns table \(([\s\S]*?)\)\s*language/.exec(code)[1];
+  assert.equal(/email|project|query|detail/.test(cols), false, "no person, project or question in what it returns");
+  assert.equal(/\b(insert|update|delete)\s/i.test(code), false);
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("/rest/v1/rpc/pms_mcp_tool_usage"));
+  assert.ok(page.includes("L.toolReport(state.toolUsage)"));
+});
+
+test("skills: counted by the tool only they use, never guessed", () => {
+  const rows = [
+    { tool: "get_ca_review_packet", calls: 225, sessions: 64, people: 15 },
+    { tool: "save_ca_review", calls: 137, sessions: 34, people: 5 },
+    { tool: "file_meeting_minutes", calls: 3, sessions: 3, people: 2 },
+    { tool: "find_document", calls: 975, sessions: 300, people: 20 },
+  ];
+  const rep = L.skillReport(rows);
+  assert.equal(rep[0].skill, "submittal-rfi-review");
+  assert.equal(rep[0].sessions, 64); assert.equal(rep[0].people, 15);
+  assert.equal(rep[0].start.calls, 225); assert.equal(rep[0].save.calls, 137);
+  assert.equal(rep[1].skill, "meeting-minutes");
+  const qa = rep.find((s) => s.skill === "pms-checker");
+  assert.equal(qa.used, false, "no calls of its tools means not used, not a guess");
+  // Every skill in the repo is either counted by its own tool or named as not countable.
+  const dirs = readdirSync(new URL("./.claude/skills/", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  const known = new Set([...L.WORK.map((w) => w.skill).filter(Boolean), ...L.UNSEEN_SKILLS]);
+  for (const d of dirs) assert.ok(known.has(d), d + " is in WORK or UNSEEN_SKILLS");
+  // A marker tool belongs to one line only, and exists in the connector.
+  const index = readFileSync(new URL("./supabase/functions/pms-mcp/index.ts", import.meta.url), "utf8");
+  const tools = L.WORK.flatMap((w) => [w.start, w.save].filter(Boolean));
+  assert.equal(new Set(tools).size, tools.length);
+  for (const t of tools) assert.ok(index.includes(`"${t}"`), t + " is a connector tool");
+  const sql = readFileSync(new URL("./supabase/migrations/20261231130000_mcp_tool_usage.sql", import.meta.url), "utf8");
+  assert.match(sql, /people integer, sessions integer/);
 });

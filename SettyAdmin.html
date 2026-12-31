@@ -160,7 +160,7 @@
 <script src="timesheetImport.js"></script>
 <script src="driveMapping.js?v=1"></script>
 <!-- The review loop read off each RFI and submittal record. Bump ?v= with CA_REVIEW_LOOPS_VERSION. -->
-<script src="caReviewLoops.js?v=2"></script>
+<script src="caReviewLoops.js?v=5"></script>
 <script type="module">import * as Onboarding from "./onboarding.js"; window.Onboarding = Onboarding;</script>
 <script>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2080,6 +2080,13 @@ async function renderReviewLoop() {
     v.innerHTML = '<div class="empty">Reading the RFI and submittal records…</div>';
     try { state.reviewLoop = await sb("POST", "/rest/v1/rpc/pms_ca_review_loops", { p_days: days }) || []; state.reviewLoopFor = days; }
     catch (e) { v.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
+    // What the reviews asked of the connector. A separate read: if it fails
+    // (the function is newer than the tab) the rest of the tab still shows.
+    try { state.reviewUsage = await sb("POST", "/rest/v1/rpc/pms_ca_review_usage", { p_days: days }) || []; }
+    catch (e) { state.reviewUsage = null; state.reviewUsageError = e.message; }
+    // The call log by tool: every use of the connector, not only reviews.
+    try { state.toolUsage = await sb("POST", "/rest/v1/rpc/pms_mcp_tool_usage", { p_days: days }) || []; }
+    catch (e) { state.toolUsage = null; state.toolUsageError = e.message; }
     if (state.tab !== "reviewloop") return;
   }
   const L = window.CaReviewLoops;
@@ -2095,6 +2102,90 @@ async function renderReviewLoop() {
       <td style="font-size:12px;color:var(--dim)">${[r.started_at && "started " + d(r.started_at), r.saved_at && "saved " + d(r.saved_at), r.emailed_at && "emailed " + d(r.emailed_at), r.ready_at && "handed to CA " + d(r.ready_at)].filter(Boolean).join(" · ")}</td>
     </tr>`; }).join("");
   const opt = (n) => `<option value="${n}" ${days === n ? "selected" : ""}>Last ${n} days</option>`;
+  const use = state.reviewUsage ? L.usageReport(L.ofType(state.reviewUsage, kind)) : null;
+  const U = L.USAGE;
+  const k = (n) => n == null ? null : n >= 1e6 ? (Math.round(n / 1e5) / 10) + "M" : Math.round(n / 1000) + "k";
+  const usd = (n) => n == null ? null : "$" + n.toFixed(2);
+  const span = (a, b, f) => a == null ? null : f(a) + " to " + f(b);
+  const tools = state.toolUsage ? L.toolReport(state.toolUsage) : null;
+  const tok = (n) => n < 1000 ? "about " + Math.max(10, Math.round(n / 10) * 10) : k(n);
+  const secs = (msv) => msv == null ? "" : msv >= 1000 ? (Math.round(msv / 100) / 10) + " s" : msv + " ms";
+  const pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "";
+  const toolShown = tools ? (state.toolUsageAll ? tools.tools : tools.tools.slice(0, 20)) : [];
+  const toolRows = toolShown.map((o) => { const r = o.row; return `<tr>
+      <td><b>${esc(r.tool)}</b>${o.flags.map((f) => ` <span class="pill ${f === "fails" ? "bad" : "warn"}">${esc(L.TOOL_FLAGS[f])}</span>`).join("")}</td>
+      <td style="text-align:right">${Number(r.calls).toLocaleString()}</td>
+      <td style="text-align:right;font-size:12px">${r.sized ? `${tok(r.chars_avg / U.charsPerToken)} tokens typical${o.share != null ? `<div style="color:var(--muted)">${Math.round(o.share * 100)}% of all text sent · largest ${Number(r.chars_max).toLocaleString()} characters${r.images ? ` · ${r.images} pictures` : ""}</div>` : ""}` : '<span style="color:var(--muted)">no size yet</span>'}</td>
+      <td style="text-align:right;font-size:12px">${secs(r.ms_median)}<div style="color:var(--muted)">9 in 10 within ${secs(r.ms_p90)}</div></td>
+      <td style="text-align:right;font-size:12px">${r.failed ? `${r.failed} <span style="color:var(--muted)">(${pct(r.failed, r.calls)})</span>` : ""}</td>
+      <td style="text-align:right;font-size:12px">${r.empty ? `${r.empty} <span style="color:var(--muted)">(${pct(r.empty, r.calls)})</span>` : ""}</td>
+      <td style="text-align:right;font-size:12px">${r.repeated ? `${r.repeated} <span style="color:var(--muted)">(${pct(r.repeated, r.calls)})</span>` : ""}</td>
+    </tr>`; }).join("");
+  const toolCard = !tools ? `<div class="card"><h3 style="margin:0 0 8px">Connector calls by tool</h3><div class="empty">Could not load: ${esc(state.toolUsageError || "no answer")}</div></div>` : `
+    <div class="card">
+      <h3 style="margin:0 0 4px">Connector calls by tool</h3>
+      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+        Every call the connector answered in this period, for any work (reviews, the PMS Checker, proposals, questions), grouped by tool.
+        The tools that send the most text are first: those are the answers worth shortening. Counts only: no person, project or question is shown.
+      </div>
+      ${stat(tools.calls.toLocaleString(), "calls")}
+      ${stat(tools.tools.length, "tools used")}
+      ${stat(tools.failed ? tools.failed + " (" + pct(tools.failed, tools.calls) + ")" : "0", "failed")}
+      ${stat(tools.empty ? tools.empty + " (" + pct(tools.empty, tools.calls) + ")" : "0", "came back with nothing")}
+      ${stat(tools.flagged, "tools to look at")}
+      ${tools.tools.length ? `<div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>Tool</th><th style="text-align:right">Calls</th><th style="text-align:right">Answer size</th><th style="text-align:right">Typical time</th><th style="text-align:right">Failed</th><th style="text-align:right">Empty</th><th style="text-align:right">Asked twice</th></tr></thead><tbody>${toolRows}</tbody></table></div>
+        ${tools.tools.length > 20 ? `<button class="btn" style="margin-top:8px" onclick="state.toolUsageAll=!state.toolUsageAll;render()">${state.toolUsageAll ? "Show the first 20" : "Show all " + tools.tools.length}</button>` : ""}` : '<div class="empty">No connector calls in this period.</div>'}
+      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+        ${tools.sized ? "" : "Answer sizes are recorded from 2026-12-31, so until calls are made after that date the table is in order of calls. "}
+        A tool is marked Fails at ${Math.round(L.TOOL_LIMITS.failRate * 100)}% of calls or more, Often empty at ${Math.round(L.TOOL_LIMITS.emptyRate * 100)}%, Slow when 1 call in 10 takes over ${L.TOOL_LIMITS.slowMs / 1000} seconds, and Asked twice when ${Math.round(L.TOOL_LIMITS.repeatRate * 100)}% of its calls repeat a question the same person asked on the same project within the hour.
+        An empty answer is not always a fault: a search can rightly find nothing.
+      </div>
+    </div>`;
+  const skills = state.toolUsage ? L.skillReport(state.toolUsage) : null;
+  const skillCard = !skills ? "" : `
+    <div class="card">
+      <h3 style="margin:0 0 4px">Skills and Claude work <span style="font-weight:400;color:var(--muted);font-size:12.5px">as far as the connector can tell</span></h3>
+      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+        The connector is not told which skill a chat loaded. A skill is counted by the tool only it uses: the one a run opens with and the one it saves with.
+        A session is one person working on one project on one day, so several reviews on the same job in a day count once.
+      </div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Work</th><th style="text-align:right">Sessions</th><th style="text-align:right">People</th><th style="text-align:right">Started</th><th style="text-align:right">Saved</th></tr></thead><tbody>
+      ${skills.map((s) => `<tr${s.used ? "" : ' style="color:var(--muted)"'}>
+        <td><b>${esc(s.label)}</b>${s.skill ? `<div style="color:var(--muted);font-size:12px">skill: ${esc(s.skill)}</div>` : '<div style="color:var(--muted);font-size:12px">a PMS button, no skill</div>'}</td>
+        <td style="text-align:right">${s.used ? s.sessions : "not used"}</td>
+        <td style="text-align:right">${s.used ? s.people : ""}</td>
+        <td style="text-align:right;font-size:12px">${s.start ? `${s.start.calls} calls<div style="color:var(--muted)">${esc(s.start.tool)}</div>` : ""}</td>
+        <td style="text-align:right;font-size:12px">${s.save ? `${s.save.calls} calls<div style="color:var(--muted)">${esc(s.save.tool)}</div>` : ""}</td>
+      </tr>`).join("")}
+      </tbody></table></div>
+      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+        Not countable: ${L.UNSEEN_SKILLS.map(esc).join(", ")}. They use only tools other work uses too, so the connector cannot tell them apart.
+        Skills that never call the connector (writing style, email replies) are not seen at all. Many more started than saved means runs that were abandoned or failed before the save.
+      </div>
+    </div>`;
+  const usageCard = !use ? `<div class="card"><h3 style="margin:0 0 8px">What a review uses</h3><div class="empty">Could not load: ${esc(state.reviewUsageError || "no answer")}</div></div>` : `
+    <div class="card">
+      <h3 style="margin:0 0 4px">What a review uses <span style="font-weight:400;color:var(--muted);font-size:12.5px">an estimate, not a bill</span></h3>
+      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+        Reviews run in a Claude chat on a seat, so nothing is charged per review and the PMS cannot see the chat's own token count.
+        It can see its own side: every connector call a review made and how much each sent back. The range below is what that
+        work would cost at API list prices.
+      </div>
+      ${stat(use.callsMedian, "connector calls per review (median)")}
+      ${stat(use.callsP90, "9 in 10 reviews make at most")}
+      ${stat(k(use.answerTokensMedian), "tokens sent back by the connector (median)")}
+      ${stat(span(use.tokensLowMedian, use.tokensHighMedian, k), "tokens the chat reads and writes (median)")}
+      ${stat(span(use.dollarsLowMedian, use.dollarsHighMedian, usd), "rough cost per review (median)")}
+      ${stat(span(use.dollarsLowP90, use.dollarsHighP90, usd), "rough cost, 9 in 10 at most")}
+      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+        ${use.sized ? `Tokens and cost are from ${use.sized} review${use.sized === 1 ? "" : "s"} whose calls all have a size on record.` : "No tokens or cost yet: answer sizes are recorded from 2026-12-31, and no review in this period has run since. The call counts are real."}
+        ${use.shared ? ` ${use.shared} review${use.shared === 1 ? "" : "s"} ran at the same time as another on the same project and ${use.shared === 1 ? "is" : "are"} left out, because their calls cannot be told apart.` : ""}
+        <br>How the range is made: ${U.charsPerToken} characters to a token; ${U.imageTokens.toLocaleString()} tokens a picture; a chat reads every earlier answer again on each step, at the cached price.
+        Low is ${esc(U.low.model)} ($${U.low.input} in, $${U.low.output} out, $${U.low.cacheRead.toFixed(2)} cached, per million) with the skill loaded on each step.
+        High is ${esc(U.high.model)} ($${U.high.input}, $${U.high.output}, $${U.high.cacheRead.toFixed(2)}) carrying every tool description as well. List prices as of ${esc(U.pricesAsOf)}.
+        What the chat thinks and the person types are not counted.
+      </div>
+    </div>`;
   v.innerHTML = `
     <div class="card">
       <h3 style="margin:0 0 4px">Review loop</h3>
@@ -2109,7 +2200,7 @@ async function renderReviewLoop() {
       <div class="row" style="gap:10px;align-items:center;margin-bottom:10px">
         <select onchange="state.reviewLoopDays=Number(this.value);render()">${opt(30)}${opt(60)}${opt(180)}</select>
         <select onchange="state.reviewLoopType=this.value;render()" title="Show RFIs, submittals or both">${Object.keys(L.TYPES).map((k) => `<option value="${k}" ${kind === k ? "selected" : ""}>${esc(L.TYPES[k])} (${kindCounts[k]})</option>`).join("")}</select>
-        <button class="btn" onclick="state.reviewLoop=null;render()">Refresh</button>
+        <button class="btn" onclick="state.reviewLoop=null;state.reviewUsage=null;state.toolUsage=null;render()">Refresh</button>
       </div>
       ${stat(rep.reviewed, "reviews saved")}
       ${stat(rep.runMedianMin == null ? null : rep.runMedianMin + " min", "typical review (median of " + rep.timed + ")")}
@@ -2119,6 +2210,9 @@ async function renderReviewLoop() {
       ${stat(rep.reviewCharsMedian == null ? null : Math.round(rep.reviewCharsMedian / 1000) + "k", "characters saved per review")}
       <div style="color:var(--muted);font-size:12px;margin-top:8px">A review left open and saved more than three hours later is not counted as a duration. Reviews run in a Claude chat on a seat, so there is no charge per review to show; the size saved is the nearest measure of how heavy one was.</div>
     </div>
+    ${usageCard}
+    ${skillCard}
+    ${toolCard}
     <div class="card">
       <h3 style="margin:0 0 8px">Open loops (${rep.open.length})</h3>
       ${rep.open.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Where it stopped</th><th>Item</th><th>Status</th><th>Stamps</th></tr></thead><tbody>${rows}</tbody></table></div>`

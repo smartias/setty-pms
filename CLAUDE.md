@@ -1056,6 +1056,24 @@ browser (PMS pages) or from the connector (app permissions).
   A chat re-reads every earlier answer on each step, so calls x size is the
   cost; that day a review made about 42 calls (median). Do not add a SECOND
   write per call, and never store an answer's text there.
+  The tab's "What a review uses" card turns that into a rough range
+  (`pms_ca_review_usage`, migration 20261231120000; `USAGE`, `usageOf`,
+  `usageReport` in `caReviewLoops.js`): calls per review, tokens, and what the
+  same work would cost at API list prices, low (Sonnet, skill only) to high
+  (Opus, every tool description too). Every figure in `USAGE` is an
+  assumption shown on the card, with the date of the prices: update them
+  there, never in the page. It is not a bill. A review whose window overlaps
+  another on the same project is left out (calls are matched by project and
+  time), and one with an unsized call is counted but not priced.
+  "Connector calls by tool" on the same tab (`pms_mcp_tool_usage`, migration
+  20261231130000; `toolReport`, `toolFlags`, `TOOL_LIMITS`) lists every tool:
+  calls, answer size, time, failed, empty and asked twice. It returns counts
+  only: do not add a person, a project or a question's text to it.
+  "Skills and Claude work" above it reads the same rows (`WORK`,
+  `UNSEEN_SKILLS`, `skillReport`): the connector is never told which skill a
+  chat loaded, so a skill is counted by the tool only it uses. A new skill
+  with its own save tool gets a line in `WORK`; one without goes in
+  `UNSEEN_SKILLS`, never guessed from shared tools.
 - Check 6 of `pms_cron_problems()` emails `CRON_ALERT_TO` when three or more
   reviews started in a day and never saved (key `ca-reviews-stalled`). One
   abandoned chat is normal and is only on the tab.
