@@ -193,3 +193,29 @@ test("skills: counted by the tool only they use, never guessed", () => {
   const sql = readFileSync(new URL("./supabase/migrations/20261231130000_mcp_tool_usage.sql", import.meta.url), "utf8");
   assert.match(sql, /people integer, sessions integer/);
 });
+
+test("add-in: actions in plain words, busiest first, an unknown one kept", () => {
+  const rows = [
+    { operation: "rfi-new", uses: 12, people: 3, failed: 0, partial: 1, ms_median: 6500, ms_p90: 7700, newest_version: "2026-12-23-a" },
+    { operation: "email-autolog", uses: 3327, people: 29, failed: 26, partial: 0, ms_median: 885, ms_p90: 2963, newest_version: "2026-12-30-b" },
+    { operation: "attachment-backfill", uses: 98, people: 36, failed: 1, partial: 0, ms_median: 1060, ms_p90: 60296, newest_version: "2026-12-30-b" },
+    { operation: "email-sp", uses: 62, people: 5, failed: 4, partial: 4, ms_median: 6120, ms_p90: 12992 },
+    { operation: "something-new", uses: 2, people: 1, failed: 2 },
+  ];
+  const rep = L.addinReport(rows);
+  assert.deepEqual(rep.ops.map((o) => o.row.operation), ["email-autolog", "attachment-backfill", "email-sp", "rfi-new", "something-new"]);
+  assert.equal(rep.ops[0].label, "Email filed to a project automatically");
+  assert.deepEqual(rep.ops[0].flags, [], "26 of 3,327 is under the line");
+  assert.deepEqual(rep.ops[1].flags, ["slow"]);
+  assert.deepEqual(rep.ops[2].flags, ["fails"]);
+  assert.equal(rep.ops[4].label, "something-new");
+  assert.deepEqual(rep.ops[4].flags, [], "two uses are too few to mark");
+  assert.equal(rep.uses, 3501); assert.equal(rep.failed, 33); assert.equal(rep.people, 36);
+  assert.equal(rep.newestVersion, "2026-12-30-b");
+  const sql = readFileSync(new URL("./supabase/migrations/20261231140000_addin_usage.sql", import.meta.url), "utf8").replace(/^--.*$/gm, "");
+  assert.match(sql, /security invoker/);
+  const cols = /returns table \(([\s\S]*?)\)\s*language/.exec(sql)[1];
+  assert.equal(/email|project|msg|detail|error/.test(cols), false, "counts only");
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("/rest/v1/rpc/pms_addin_usage") && page.includes("L.addinReport(state.addinUsage)"));
+});

@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "5";
+  var CA_REVIEW_LOOPS_VERSION = "6";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -258,6 +258,48 @@
     return out;
   }
 
-  root.CaReviewLoops = { WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
+  // ── The Outlook pane's own log (pms_addin_usage) ──
+  // What each recorded action is, in the words the pane uses. An action the
+  // list does not know is shown under its own name, never dropped.
+  var ADDIN_OPS = {
+    "email-autolog": "Email filed to a project automatically",
+    "email-record": "Email filed to a project by hand",
+    "email-sp": "Email and attachments saved to SharePoint",
+    "email-backfill-sent": "Sent email picked up later",
+    "attachment-backfill": "Attachments added to an email already filed",
+    "attachment-descriptions": "Attachment descriptions saved",
+    "proposal-attachments": "Request attachments saved for a proposal",
+    "rfi-new": "RFI logged from an email",
+    "rfi-existing": "Email added to an RFI already logged",
+    "rfi-response": "RFI response filed",
+    "sub-new": "Submittal logged from an email",
+    "sub-existing": "Email added to a submittal already logged",
+    "sub-response": "Submittal return filed",
+    "new-opportunity": "New opportunity created",
+  };
+  var ADDIN_LIMITS = { failRate: 0.05, failMin: 3, slowMs: 30000 };
+  function addinFlags(r) {
+    var uses = num(r && r.uses), out = [];
+    if (!uses) return out;
+    if (num(r.failed) >= ADDIN_LIMITS.failMin && num(r.failed) / uses >= ADDIN_LIMITS.failRate) out.push("fails");
+    if (num(r.ms_p90) >= ADDIN_LIMITS.slowMs) out.push("slow");
+    return out;
+  }
+  function addinReport(rows) {
+    var list = (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.operation; });
+    var out = list.map(function (r) { return { row: r, label: ADDIN_OPS[r.operation] || String(r.operation), flags: addinFlags(r) }; });
+    out.sort(function (a, b) { return num(b.row.uses) - num(a.row.uses) || String(a.label).localeCompare(String(b.label)); });
+    var newest = list.map(function (r) { return String(r.newest_version || ""); }).sort().pop() || null;
+    return {
+      ops: out, newestVersion: newest,
+      uses: list.reduce(function (s, r) { return s + num(r.uses); }, 0),
+      failed: list.reduce(function (s, r) { return s + num(r.failed); }, 0),
+      // Everyone files email, so the busiest action's people is the nearest
+      // count of people using the pane; the function gives no overall figure.
+      people: list.reduce(function (m, r) { return Math.max(m, num(r.people)); }, 0),
+    };
+  }
+
+  root.CaReviewLoops = { ADDIN_OPS: ADDIN_OPS, ADDIN_LIMITS: ADDIN_LIMITS, addinFlags: addinFlags, addinReport: addinReport, WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);

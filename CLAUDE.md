@@ -1074,6 +1074,10 @@ browser (PMS pages) or from the connector (app permissions).
   chat loaded, so a skill is counted by the tool only it uses. A new skill
   with its own save tool gets a line in `WORK`; one without goes in
   `UNSEEN_SKILLS`, never guessed from shared tools.
+  "Outlook add-in" below them is the pane's own log by action
+  (`pms_addin_usage`, migration 20261231140000; `ADDIN_OPS`, `addinReport`):
+  times, people, failed, partly done. A new `operation` the pane records gets
+  a label in `ADDIN_OPS`; without one it shows under its own name.
 - Check 6 of `pms_cron_problems()` emails `CRON_ALERT_TO` when three or more
   reviews started in a day and never saved (key `ca-reviews-stalled`). One
   abandoned chat is normal and is only on the tab.
