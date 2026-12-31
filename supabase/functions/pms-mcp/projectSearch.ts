@@ -276,6 +276,29 @@ export function searchProjectPool(pool: any[], terms: string[], aliasOf?: (p: an
 // carries the project number in the query, or every term at the start of a
 // word of its number or names.
 export const DRIVE_CANDIDATE_MAX = 5;
+// A tool was asked for ONE project by number and the PMS has no record of it.
+// When the office drive has a folder under that number (a row of
+// pms_project_candidates nobody has made a project of), say so: on
+// 2026-12-31, 39 of Charlottesville's folders had no record, and every tool
+// but search_projects answered only "No project matching", which read as a
+// broken connector. It confirms the number the caller typed and the office
+// whose drive holds it, never the folder's name. A reference with no number in
+// it (a name) gets nothing: search_projects handles names.
+// A number with no ".NN" suffix matches a folder with any suffix.
+export function driveFolderForMissingNumber(rows: any[], ref: string): { projectNumber: string; team?: string } | null {
+  const want = String(ref ?? "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!/^[A-Z]{0,6}\d{4,}[A-Z0-9]*(\.\d{1,3})?$/.test(want)) return null;
+  const list = Array.isArray(rows) ? rows : [];
+  const num = (r: any) => String(r?.project_number || "").trim().toUpperCase();
+  const hit = list.find((r) => num(r) === want) ?? (want.includes(".") ? undefined : list.find((r) => num(r).startsWith(want + ".")));
+  if (!hit) return null;
+  return { projectNumber: num(hit), ...(hit.team ? { team: String(hit.team) } : {}) };
+}
+export const DRIVE_FOLDER_NO_RECORD_NOTE =
+  "The office drive has a folder under this number, but it has NO PMS project record yet, so no PMS connector tool can read it. " +
+  "Tell the user exactly that (the connector is working; this job was never set up in the PMS). " +
+  "A PMS admin creates the record from the Admin console (Drive discovery).";
+
 export function matchDriveCandidates(rows: any[], terms: string[], numberToken: string | null): any[] {
   if (!terms.length && !numberToken) return [];
   const num = (numberToken || "").toLowerCase();

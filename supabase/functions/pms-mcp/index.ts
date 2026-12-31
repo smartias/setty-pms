@@ -216,7 +216,7 @@ import {
 import { trimProjectDetail } from "./projectDetailTrim.ts";
 import { MSG_MAX_BYTES, MSG_PICTURE_EXTS, MSG_PICTURE_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles, msgPicturesToShow } from "./msgFile.ts";
 import {
-  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, matchDriveCandidates, projectNameAliases, projectAka,
+  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, driveFolderForMissingNumber, DRIVE_FOLDER_NO_RECORD_NOTE, matchDriveCandidates, projectNameAliases, projectAka,
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
@@ -2225,6 +2225,19 @@ const _rawTool = mcp.tool.bind(mcp);
             if (payload && typeof payload === "object" && /^No project matching/i.test(String(payload.error || ""))) res = ambiguityResponse(a);
           }
         } catch { /* never fail a call over a follow-up */ }
+        // "No project matching <number>" for a job that has a folder on the
+        // office drive and no record: say so, for every tool at once
+        // (driveFolderForMissingNumber). Only for callers who may see projects.
+        try {
+          const singleText = Array.isArray(res?.content) && res.content.length === 1 && res.content[0]?.type === "text";
+          const payload = singleText ? JSON.parse(res?.content?.[0]?.text ?? "null") : null;
+          const m = payload && typeof payload === "object" && !payload.driveFolderNoRecord
+            ? /^No project matching \\?"([^"\\]+)/i.exec(String(payload.error || "")) : null;
+          if (m && capFor(await resolveCaps(), "projects.view")) {
+            const folder = driveFolderForMissingNumber(await getDriveCandidates(), m[1]);
+            if (folder) res = asText({ ...payload, driveFolderNoRecord: folder, driveFolderNote: DRIVE_FOLDER_NO_RECORD_NOTE + " " + DRIVE_TOOL_HANDOFF });
+          }
+        } catch { /* a note is never worth failing a call over */ }
         // Measured last, on what the caller is actually sent (after redaction
         // and the tip).
         size = answerSize(res);
