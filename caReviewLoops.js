@@ -1,0 +1,114 @@
+// The review loop of an RFI or submittal, read off its own record: received,
+// Claude's review started and saved, emailed to the reviewers, response
+// written, handed to CA, closed. Nothing here is stored: every time comes from
+// a stamp the item already carries (aiReviewStarted, aiReview.at,
+// assignEmailed, answerReady, the dates), so there is no second record to
+// reconcile. The Admin console's "Review loop" tab reads the rows from
+// pms_ca_review_loops() and this file says how long each stage took and where
+// a loop is open. A plain <script src> (window.CaReviewLoops). Tests:
+// caReviewLoops.test.mjs. Bump CA_REVIEW_LOOPS_VERSION and the ?v= in
+// SettyAdmin.html together.
+//
+// The PMS sees its own stamps only. On a job that issues through Procore or
+// Newforma it does not see the send, so "response written, still open" can be
+// an item that went out and was never closed here.
+(function (root) {
+  "use strict";
+  var CA_REVIEW_LOOPS_VERSION = "1";
+  var HOUR = 3600000, DAY = 24 * HOUR;
+  // A review that takes longer than this was not one sitting: the chat was
+  // left and picked up later, so it is not counted as a duration.
+  var RUN_MAX_MS = 3 * HOUR;
+  var STALLED_AFTER_MS = 2 * HOUR;
+  var NOT_SENT_AFTER_MS = DAY;
+  var NO_RESPONSE_AFTER_MS = 7 * DAY;
+  var NOT_CLOSED_AFTER_MS = 3 * DAY;
+
+  function ms(v) { var t = v ? Date.parse(v) : NaN; return isNaN(t) ? null : t; }
+
+  // The open loops, in the order a reviewer would work them.
+  var KINDS = {
+    "stalled": "Review started, never saved",
+    "not-sent": "Review saved, not sent to a reviewer",
+    "no-response": "With the reviewer, no response yet",
+    "not-closed": "Response written, still open",
+    "ready-not-closed": "Handed to CA, still open",
+  };
+
+  // Only a review that never saved is shown as a failure; the rest are waits.
+  var PILL = { "stalled": "bad", "not-sent": "warn", "no-response": "warn", "not-closed": "warn", "ready-not-closed": "warn" };
+
+  // One row from pms_ca_review_loops() -> { runMs, kind, since }.
+  // kind is null when the loop is closed or still inside its normal time.
+  function classify(r, nowMs) {
+    var now = nowMs == null ? Date.now() : nowMs;
+    var started = ms(r.started_at), saved = ms(r.saved_at), emailed = ms(r.emailed_at), ready = ms(r.ready_at);
+    var runMs = started != null && saved != null && saved > started && saved - started <= RUN_MAX_MS ? saved - started : null;
+    var kind = null, since = null;
+    // A start with no save after it. A re-review counts: the start is newer
+    // than the review on the item.
+    if (started != null && (saved == null || started > saved)) {
+      if (now - started > STALLED_AFTER_MS) { kind = "stalled"; since = started; }
+    } else if (saved != null && r.is_open) {
+      if (ready != null) { if (now - ready > NOT_CLOSED_AFTER_MS) { kind = "ready-not-closed"; since = ready; } }
+      else if (r.has_response) { if (now - saved > NOT_CLOSED_AFTER_MS) { kind = "not-closed"; since = saved; } }
+      else if (emailed == null) { if (now - saved > NOT_SENT_AFTER_MS) { kind = "not-sent"; since = saved; } }
+      else if (now - Math.max(saved, emailed) > NO_RESPONSE_AFTER_MS) { kind = "no-response"; since = Math.max(saved, emailed); }
+    }
+    return { runMs: runMs, kind: kind, since: since };
+  }
+
+  function median(list) {
+    var a = list.filter(function (x) { return x != null && !isNaN(x); }).sort(function (x, y) { return x - y; });
+    if (!a.length) return null;
+    var m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  }
+  function percentile(list, p) {
+    var a = list.filter(function (x) { return x != null && !isNaN(x); }).sort(function (x, y) { return x - y; });
+    if (!a.length) return null;
+    return a[Math.min(a.length - 1, Math.ceil(p * a.length) - 1)];
+  }
+
+  // The whole report: how long the stages take, and the open loops.
+  function report(rows, nowMs) {
+    var list = Array.isArray(rows) ? rows : [];
+    var runs = [], toEmail = [], toClose = [], chars = [], open = [];
+    list.forEach(function (r) {
+      var c = classify(r, nowMs);
+      var saved = ms(r.saved_at), emailed = ms(r.emailed_at), closed = ms(r.date_closed);
+      if (c.runMs != null) runs.push(c.runMs);
+      if (saved != null && emailed != null && emailed > saved) toEmail.push(emailed - saved);
+      if (saved != null && closed != null && !r.is_open && closed + DAY > saved) toClose.push(Math.max(0, closed + DAY - saved));
+      if (saved != null && r.review_chars) chars.push(Number(r.review_chars));
+      if (c.kind) open.push({ row: r, kind: c.kind, since: c.since });
+    });
+    var order = Object.keys(KINDS);
+    open.sort(function (a, b) { return order.indexOf(a.kind) - order.indexOf(b.kind) || a.since - b.since; });
+    var counts = {};
+    order.forEach(function (k) { counts[k] = open.filter(function (o) { return o.kind === k; }).length; });
+    return {
+      items: list.length,
+      reviewed: list.filter(function (r) { return ms(r.saved_at) != null; }).length,
+      timed: runs.length,
+      runMedianMin: runs.length ? Math.round(median(runs) / 60000) : null,
+      runP90Min: runs.length ? Math.round(percentile(runs, 0.9) / 60000) : null,
+      saveToEmailMedianHours: toEmail.length ? Math.round(median(toEmail) / HOUR * 10) / 10 : null,
+      saveToCloseMedianDays: toClose.length ? Math.round(median(toClose) / DAY * 10) / 10 : null,
+      reviewCharsMedian: chars.length ? Math.round(median(chars)) : null,
+      open: open, counts: counts,
+    };
+  }
+
+  // "3 days", "5 hours": how long a loop has been open.
+  function ago(sinceMs, nowMs) {
+    var d = (nowMs == null ? Date.now() : nowMs) - sinceMs;
+    if (d >= 2 * DAY) return Math.floor(d / DAY) + " days";
+    if (d >= DAY) return "1 day";
+    var h = Math.max(1, Math.floor(d / HOUR));
+    return h + (h === 1 ? " hour" : " hours");
+  }
+
+  root.CaReviewLoops = { VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, median: median, percentile: percentile,
+    STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
+})(typeof window !== "undefined" ? window : globalThis);

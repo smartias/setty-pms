@@ -1007,6 +1007,29 @@ browser (PMS pages) or from the connector (app permissions).
   OLD nightly function and not merged (closed PR #710). If the connector
   intake's rules miss too much, port that idea to `caIntake.js`.
 
+## The review loop, read off the record (since 2026-12-31)
+
+- Every stage of a Claude review already stamps the item: `aiReviewStarted`,
+  `aiReview.at`, `assignEmailed`, `answerReady`, the dates. So timing and
+  "where did it stop" are READ from `pms_ca_items`, never logged somewhere
+  else: `pms_ca_review_loops(days)` (migration 20261231100000, SECURITY
+  INVOKER, 150 ms) and the rules in `caReviewLoops.js`
+  (`caReviewLoops.test.mjs`; bump `CA_REVIEW_LOOPS_VERSION` and the `?v=` in
+  `SettyAdmin.html` together). The Admin console's "Review loop" tab shows
+  the medians and the open loops (started and never saved; saved and not
+  sent; with the reviewer; response written or handed to CA and still open).
+  Do not add a table of review runs: a second record has to be reconciled
+  with the log, which is what the PMS exists to avoid. On 2026-12-31, 111
+  reviews had a start and a save: median 6 minutes, 9 in 10 within 16.
+- There is no cost per review to show: reviews run in a chat on a seat. The
+  size of the saved review is the nearest measure. Do not log every
+  connector call to count them (the 2026-12-23 overload).
+- Check 6 of `pms_cron_problems()` emails `CRON_ALERT_TO` when three or more
+  reviews started in a day and never saved (key `ca-reviews-stalled`). One
+  abandoned chat is normal and is only on the tab.
+- The PMS does not see a send on a Procore or Newforma job, so "response
+  written, still open" can be an item that went out and was never closed.
+
 ## Resubmittals (since 2026-12-30)
 
 - A submittal with `resubNumber` > 0 gets `project.resubmittalDueDays` (default
