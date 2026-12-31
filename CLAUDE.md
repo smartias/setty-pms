@@ -1055,11 +1055,15 @@ browser (PMS pages) or from the connector (app permissions).
 
 ## The review loop, read off the record (since 2026-12-31)
 
-- The Admin console's tab is labelled "Telemetry" (key `reviewloop`, do not
-  rename it); "Review loop" is its first card, and "Usage & audit" (moved from
-  the Claude / MCP tab) is on it too. Its 7-day totals come from
-  `pms_mcp_audit_summary` (migration 20261231180000): never add them up from
-  fetched rows, the API returns at most 1,000.
+- The Admin console's first tab is "Telemetry" (key `reviewloop`, do not
+  rename it), in five sections (`TELEMETRY_VIEWS`): Overview (headline numbers
+  and "Needs a look"), RFI & submittal reviews, Claude usage, Outlook & filing
+  (the add-in's actions and the Filing Log) and People (Sign-ins). Filing Log
+  and Sign-ins are no longer tabs of their own. Every read is made once per
+  period and fails on its own; a new measure goes in the section it belongs to,
+  with its explanation folded under a `<details>`. The usage card's 7-day
+  totals come from `pms_mcp_audit_summary` (migration 20261231180000): never
+  add them up from fetched rows, the API returns at most 1,000.
 
 - Every stage of a Claude review already stamps the item: `aiReviewStarted`,
   `aiReview.at`, `assignEmailed`, `answerReady`, the dates. So timing and
