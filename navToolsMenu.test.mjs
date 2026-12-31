@@ -19,7 +19,8 @@ test("the bar keeps six tabs; the other four views are in the Tools menu", () =>
 
 test("moving a view changed where its button is, not its key or its permission", () => {
   for (const k of ["clients", "teamwbs", "staff", "archive"]) {
-    assert.ok(page.includes(`{view === "${k}" && <`), k + " still renders");
+    // Archive shares the Projects list; the others have a view of their own.
+    assert.ok(page.includes(k === "archive" ? '(view === "list" || view === "archive") && (' : `{view === "${k}" && <`), k + " still renders");
     assert.ok(new RegExp(`\\[[^\\]]*"${k}"[^\\]]*\\]\\.includes\\(hash\\)`).test(page), "#" + k + " still opens it");
   }
   assert.match(menu, /\{ label: "Team WBS", key: "teamwbs", cap: "staffing\.view" \}/);
