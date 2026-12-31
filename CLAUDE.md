@@ -1459,6 +1459,13 @@ browser (PMS pages) or from the connector (app permissions).
   read of every project document to the connector: on 2026-12-23 several
   Claude reviews at once ran the old read 468 times in ten minutes, the
   database restarted and PMS saves failed while it did.
+- `get_project` answers with the scope ONCE, as its words (`projectDetailTrim.ts`,
+  `projectDetailTrim.test.mjs`; since 2026-12-31): the stored scope is page
+  markup (43,000 characters on average, 8,400 as words) and `scopeContent` is
+  the six scope boxes joined, so the boxes are left out when it is present.
+  `feeAuditLog`, `scopeAuditLog`, `costDocFlags` and `shortcutsFingerprint`
+  are left out too; `_shaped` names what was. A tool that needs the markup or
+  a box reads the record itself (`getProjectById`), not this answer.
 - Do NOT edit `BUILD` in `pms-mcp/index.ts`. Since 2026-11-25 it names itself
   from the deployment (`deploy-<n>`, `buildLabel.ts`), because a hand-bumped
   string made every two changes in flight conflict on that one line. To tell
