@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v402-suite-brand";
+    window.__appVersion = "2026-12-31-pms-v403-nav-fits";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3019,7 +3019,8 @@ const CSS = `
      squashing its labels onto two lines and running off the page. */
   .pms-nav{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
   .pms-nav::-webkit-scrollbar{display:none;}
-  .pms-nav > *{flex-shrink:0;white-space:nowrap;}
+  .pms-nav > *,.pms-nav-top > *{flex-shrink:0;white-space:nowrap;}
+  .pms-tools-link:hover{background:${P.cardHover};}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;}}
 `;
 
@@ -32805,16 +32806,16 @@ function Dashboard({ projects, termContracts, allProjects, onOpenTermContract, r
           onQuick={q => setDashRiskFilter(dashRiskFilter === q ? "" : q)} />
         <table>
           <thead>
-            <tr style={{ position: "sticky", top: 54, zIndex: 50 }}>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>Project</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>PM</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>Milestone</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>Type</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>Due</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>Progress</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>Notes</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50 }}>Project Status</th>
-              <th scope="col" style={{ position: "sticky", top: 54, zIndex: 50, width: 44 }}>📅</th>
+            <tr style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>Project</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>PM</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>Milestone</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>Type</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>Due</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>Progress</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>Notes</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50 }}>Project Status</th>
+              <th scope="col" style={{ position: "sticky", top: NAV_HEIGHT, zIndex: 50, width: 44 }}>📅</th>
             </tr>
           </thead>
           <tbody>
@@ -44335,6 +44336,52 @@ function PmsBrand(props) {
   );
 }
 
+// The top bar is two rows tall (42 + 35 + the border).
+const NAV_HEIGHT = 78;
+
+// "Tools" in the top bar: the pages that open in their own tab. They used to
+// sit in the bar as five links and pushed it off the right of the window.
+function NavToolsMenu() {
+  const [open, setOpen] = useState(false);
+  const boxRef = React.useRef(null);
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const base = "https://smartias.github.io/setty-pms/";
+  const links = [
+    { label: "Site Reports", href: base + "SiteReport.html", title: "Open Site Reports tool (separate page)" },
+    { label: "Field Photos", href: base + "SettyFieldPhotos.html", title: "Open Field Photos uploader (separate page)" },
+    { label: "RFI / Submittal Tracker", href: base + "RFISubmittalSync_Preview.html", title: "Open RFI / Submittal Tracker (separate page)" },
+    { label: "Accolade-O-Meter", href: "Accolades.html", title: "Open the Accolade-O-Meter: kudos wall, daily guess and season race (separate page)" },
+    ...(pmsCan("heatmap.view") ? [{ label: "Heat Map", href: base + "SettyIntelligence.html?tab=heatmap", title: "Open the Setty Intelligence portfolio Heat Map (separate page)" }] : []),
+  ];
+  return (
+    <div ref={boxRef} style={{ position: "relative" }}>
+      <button onClick={() => setOpen(o => !o)} aria-haspopup="true" aria-expanded={open}
+        title="Site Reports, Field Photos, the RFI / Submittal Tracker and the other pages"
+        style={{ background: open ? P.accentDim : "none", border: `1px solid ${P.border}`, color: P.textMuted, borderRadius: 999, padding: "4px 12px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
+        Tools <span aria-hidden="true" style={{ fontSize: 9 }}>▾</span>
+      </button>
+      {open && (
+        <div style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", minWidth: 220, background: P.card, border: `1px solid ${P.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(0,0,0,.35)", padding: 6, zIndex: 200 }}>
+          {links.map(l => (
+            <a key={l.label} href={l.href} target="_blank" rel="noreferrer" title={l.title} onClick={() => setOpen(false)}
+              className="pms-tools-link"
+              style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, color: P.text, fontSize: 13, textDecoration: "none", padding: "8px 10px", borderRadius: 6 }}>
+              <span>{l.label}</span><span aria-hidden="true" style={{ fontSize: 10, color: P.textDim }}>↗</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [projects, setProjects] = useState([]);
   const [termContracts, setTermContracts] = useState([]);
@@ -45540,7 +45587,11 @@ function renameCompanyAcrossProjects(oldName, newName) {
       )}
 
       {/* ── Nav bar ── */}
-      <nav aria-label="Primary" className="pms-nav" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, padding: "0 32px", display: "flex", alignItems: "center", gap: 24, height: 54, position: "sticky", top: 0, zIndex: 100 }}>
+      {/* ── Nav bar: two rows, so it fits the window. Top: logo, the links to the
+          other pages (Tools) and the page controls. Below: the views. NAV_HEIGHT
+          is both rows; a sticky table header under the bar uses it. ── */}
+      <nav aria-label="Primary" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, position: "sticky", top: 0, zIndex: 100, height: NAV_HEIGHT, boxSizing: "border-box" }}>
+        <div className="pms-nav-top" style={{ display: "flex", alignItems: "center", gap: 12, height: 42, padding: "0 32px" }}>
         <h1
           onClick={handlePmsLogoClick}
           title={"v" + (window.__appVersion || "")}
@@ -45556,6 +45607,14 @@ function renameCompanyAcrossProjects(oldName, newName) {
             🔒 Read-only
           </span>
         )}
+        <div style={{ flex: 1, minWidth: 0 }} />
+        <NavToolsMenu />
+        <ThemeToggle />
+        <SaveBadge status={appStatus} lastSaved={lastSaved} onRetry={manualRetry} errorDetail={saveErrorDetail} />
+        <Btn small variant="ghost" onClick={exportCSV}><span aria-hidden="true">⬇</span> CSV</Btn>
+        <Btn small onClick={addProject}>+ New Project</Btn>
+        </div>
+        <div className="pms-nav" style={{ display: "flex", alignItems: "center", gap: 24, height: 35, padding: "0 32px" }}>
         {/* Staff + Team WBS are Operations-facing (staffing.view capability,
             managed in the Admin Console); everyone gets My Projects instead. */}
         {[{ label: "Dashboard", key: "dashboard" }, { label: "My Projects", key: "myprojects" }, { label: "Pipeline", key: "pipeline" }, { label: "Projects", key: "list" }, { label: "Term Contracts", key: "termcontracts" },
@@ -45579,46 +45638,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
           </button>
           )
         ))}
-        {/* Site Reports + Field Photos live in their own pages — open in a
-            new tab. Visually distinguished from the SPA tabs with the ↗ glyph. */}
-        <a href="https://smartias.github.io/setty-pms/SiteReport.html"
-          target="_blank" rel="noreferrer"
-          title="Open Site Reports tool (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          📋 Site Reports <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        <a href="https://smartias.github.io/setty-pms/SettyFieldPhotos.html"
-          target="_blank" rel="noreferrer"
-          title="Open Field Photos uploader (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          📸 Field Photos <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        <a href="https://smartias.github.io/setty-pms/RFISubmittalSync_Preview.html"
-          target="_blank" rel="noreferrer"
-          title="Open RFI / Submittal Tracker (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          📑 RFI / Submittal Tracker <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        <a href="Accolades.html"
-          target="_blank" rel="noreferrer"
-          title="Open the Accolade-O-Meter: kudos wall, daily guess and season race (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          🏆 Accolade-O-Meter <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        {/* Ops-facing portfolio view — heatmap.view capability (Operations + admin) */}
-        {pmsCan("heatmap.view") && (
-          <a href="https://smartias.github.io/setty-pms/SettyIntelligence.html?tab=heatmap"
-            target="_blank" rel="noreferrer"
-            title="Open the Setty Intelligence portfolio Heat Map (separate page)"
-            style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-            🔥 Heat Map <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-          </a>
-        )}
-        <div style={{ flex: 1 }} />
-        <ThemeToggle />
-        <SaveBadge status={appStatus} lastSaved={lastSaved} onRetry={manualRetry} errorDetail={saveErrorDetail} />
-        <Btn small variant="ghost" onClick={exportCSV}><span aria-hidden="true">⬇</span> CSV</Btn>
-        <Btn small onClick={addProject}>+ New Project</Btn>
+        </div>
       </nav>
 
       <main id="pms-main">
