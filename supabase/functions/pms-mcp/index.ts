@@ -12952,7 +12952,18 @@ mcp.tool("read_drawing_schedule", {
         items = orientSheetItems(textRuns);
         if (typeof pg.cleanup === "function") pg.cleanup();
       } catch (e) {
-        return asText({ ...source, error: `Could not read the page: ${String((e as any)?.message ?? e).slice(0, 200)}` });
+        const why = String((e as any)?.message ?? e);
+        // The index still names a file that has since been moved, renamed or
+        // deleted (Graph 404, 2026-12-27). That is not a fault of the read:
+        // say so and point at the search that finds the sheet's file today.
+        if (/\b404\b|itemNotFound/i.test(why)) {
+          return asText({
+            ...source, found: false, count: 0,
+            reason: "The file this sheet was indexed from is no longer where it was: it has been moved, renamed or deleted since the index read it.",
+            nextStep: "Call search_drawings or get_current_set for this sheet number to find the file it is in now, then call this tool again.",
+          });
+        }
+        return asText({ ...source, error: `Could not read the page: ${why.slice(0, 200)}` });
       }
       // Schedules pasted as pictures, transcribed (readPictureTables). A failed
       // transcription is NOT saved, so the next read tries again instead of
