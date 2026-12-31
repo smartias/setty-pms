@@ -168,7 +168,7 @@ import {
 // the RFI/submittal arrays) through the search_ca_items RPC; the query
 // classifier, RPC arguments and row mapping are pure. See caItems.ts.
 import {
-  buildCaSearchArgs, caRowToItem, caTotalOf, caMeaningOnlyNote, clampCaLimit, summarizeReconcile,
+  buildCaSearchArgs, caRowToItem, trimCaSearchRows, caTotalOf, caMeaningOnlyNote, clampCaLimit, summarizeReconcile,
   CA_EMBED_MODEL, isEmbedding, vectorLiteral, runEmbedPass, emailEmbedStoreRow, emailEmbedLabel,
 } from "./caItems.ts";
 
@@ -5229,7 +5229,7 @@ mcp.tool("search_rfis_submittals", {
     "different words (a \"radiator hookup\" question finds the FTR connection RFI); such a row " +
     "carries its similarity, and keywordHit:false when none of its words matched. When no row " +
     "matched the words the answer says so, and the rows are only the closest by meaning. Returns compact " +
-    "rows with a snippet — call read_rfi_submittal for the full text. With " +
+    "rows with a snippet (shorter when no query was given; a field with no value is left out) — call read_rfi_submittal for the full text. With " +
     "no project, searches firm-wide. A project in a Related Projects group (phases, sister buildings) " +
     "is searched together with its siblings by default; each row's `project` says which log it came " +
     "from, and an item logged on two siblings is flagged `possibleDuplicate`. With a project, an RFI that looks logged twice in the SAME log " +
@@ -5351,9 +5351,12 @@ mcp.tool("search_rfis_submittals", {
     }
     // `count` is every match (the RPC's window total on the table path, the
     // full scan's length in memory); `returned` is what this answer holds.
+    // Said once, and a plain list carries a short snippet (trimCaSearchRows).
+    const shown = trimCaSearchRows(
+      flagSameProjectDuplicates(withSiblings ? flagCrossProjectDuplicates(out.slice(0, lim)) : out.slice(0, lim), pid ? projects : []), !q);
     return asText({
       count: total ?? out.length, returned: Math.min(out.length, lim),
-      items: flagSameProjectDuplicates(withSiblings ? flagCrossProjectDuplicates(out.slice(0, lim)) : out.slice(0, lim), pid ? projects : []), source,
+      items: shown.items, ...(shown.linkNote ? { linkNote: shown.linkNote } : {}), source,
       ...(searchMode && searchMode !== "list" ? { searchMode } : {}),
       ...(tableNote || keywordNote ? { note: tableNote ?? keywordNote } : {}),
       ...(semanticNote ? { semanticNote } : {}),

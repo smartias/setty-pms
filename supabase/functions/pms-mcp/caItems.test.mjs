@@ -5,7 +5,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
-  classifyCaQuery, buildCaSearchArgs, caRowToItem, caTotalOf, caMeaningOnlyNote, CA_MEANING_ONLY_NOTE, clampCaLimit, summarizeReconcile,
+  classifyCaQuery, buildCaSearchArgs, caRowToItem, trimCaSearchRows, CA_LIST_SNIPPET, CA_LINK_NOTE, caTotalOf, caMeaningOnlyNote, CA_MEANING_ONLY_NOTE, clampCaLimit, summarizeReconcile,
   vectorLiteral, isEmbedding, summarizeEmbedRun, runEmbedPass, emailEmbedStoreRow, emailEmbedLabel,
   CA_SEARCH_DEFAULT_LIMIT, CA_SEARCH_MAX_LIMIT, CA_EMBED_DIMS, CA_MIN_SIMILARITY,
 } from "./caItems.ts";
@@ -318,4 +318,29 @@ test("the meaning cut-off sits between the measured off-topic and on-topic score
   assert.ok(offTopicBest.every((x) => x < CA_MIN_SIMILARITY), "off-topic questions return nothing by meaning");
   assert.ok(onTopicSixth.every((x) => x >= CA_MIN_SIMILARITY), "real questions keep their rows");
   assert.equal(buildCaSearchArgs({ query: "radiator hookup question", rowIds: ["r"], embedding: new Array(CA_EMBED_DIMS).fill(0.1) }).args.p_min_similarity, 0.82);
+});
+
+test("the search answer says each thing once, and a plain list carries a short snippet", () => {
+  const long = "The contractor asks whether the fire smoke damper at the corridor wall may be relocated. ".repeat(4);
+  const row = caRowToItem({ ...ROW, date_closed: null, due_date: null, snippet: long }, true);
+  const plain = caRowToItem({ ...ROW, link_count: 0, has_ai_review: false, discipline: null, snippet: "Short" }, false);
+  const asked = trimCaSearchRows([row, plain], false);
+  assert.equal(asked.linkNote, CA_LINK_NOTE, "the note about linked items is said once");
+  assert.equal("linkNote" in asked.items[0], false);
+  assert.equal(asked.items[0].linkCount, 1, "the row still says it has links");
+  assert.equal("closed" in asked.items[0], false, "a field with no value is left out");
+  assert.equal("dueDate" in asked.items[0], false);
+  assert.equal("specSection" in asked.items[0], false);
+  assert.equal(asked.items[0].snippet, long.slice(0, 300), "a row found by a question keeps its whole snippet");
+  assert.equal(asked.items[0].rank, 0.123);
+  assert.equal(asked.items[0].aiReviewed, true);
+  assert.deepEqual(Object.keys(asked.items[1]), ["project", "type", "number", "subject", "status", "dueDate", "received", "closed", "snippet"]);
+  const listed = trimCaSearchRows([row, plain], true);
+  assert.equal(listed.items[0].snippet, long.slice(0, CA_LIST_SNIPPET).trimEnd() + "…");
+  assert.equal(listed.items[1].snippet, "Short");
+  assert.equal("linkNote" in trimCaSearchRows([plain], true), false, "no note when no row has links");
+  assert.deepEqual(trimCaSearchRows([{ type: "rfi", possibleDuplicateOf: "RFI-2", keywordHit: false }], false).items[0],
+    { type: "rfi", possibleDuplicateOf: "RFI-2", keywordHit: false }, "flags, false included, are kept");
+  const before = JSON.stringify([row, row, plain]).length, after = JSON.stringify(listed).length + JSON.stringify(trimCaSearchRows([row], true).items[0]).length;
+  assert.ok(after < before * 0.7, "a list is at least 30% smaller");
 });
