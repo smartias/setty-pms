@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v403-nav-fits";
+    window.__appVersion = "2026-12-31-pms-v404-nav-tabs";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3021,6 +3021,15 @@ const CSS = `
   .pms-nav::-webkit-scrollbar{display:none;}
   .pms-nav > *,.pms-nav-top > *{flex-shrink:0;white-space:nowrap;}
   .pms-tools-link:hover{background:${P.cardHover};}
+  /* The six main tabs: semi-bold, with a brand-coloured bar under the open
+     one (the blue-to-teal of the logo). The bar grows in on hover. */
+  .pms-tab{position:relative;background:none;border:none;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:600;letter-spacing:.01em;color:${P.text};opacity:.78;padding:6px 2px 9px;transition:opacity .15s,color .15s;}
+  .pms-tab::after{content:"";position:absolute;left:0;right:0;bottom:1px;height:3px;border-radius:3px;background:linear-gradient(90deg,#2563eb,#14b8a6);transform:scaleX(0);transform-origin:left;transition:transform .18s ease;}
+  .pms-tab:hover{opacity:1;}
+  .pms-tab:hover::after{transform:scaleX(.45);}
+  .pms-tab.on{opacity:1;font-weight:700;color:${P.accentLight};}
+  .pms-tab.on::after{transform:scaleX(1);}
+  .pms-tools-head{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${P.textDim};padding:8px 10px 4px;}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;}}
 `;
 
@@ -44339,9 +44348,18 @@ function PmsBrand(props) {
 // The top bar is two rows tall (42 + 35 + the border).
 const NAV_HEIGHT = 78;
 
-// "Tools" in the top bar: the pages that open in their own tab. They used to
-// sit in the bar as five links and pushed it off the right of the window.
-function NavToolsMenu() {
+// "Tools" in the top bar: the PMS views few people open every day (Global
+// Directory, Team WBS, Staff, Archive; since 2026-12-31) and the pages that
+// open in their own tab. The view keys are unchanged (deep links such as
+// #archive still work); only where the button sits moved. Team WBS and Staff
+// still need the staffing.view capability.
+const NAV_TOOLS_VIEWS = [
+  { label: "Global Directory", key: "clients" },
+  { label: "Team WBS", key: "teamwbs", cap: "staffing.view" },
+  { label: "Staff", key: "staff", cap: "staffing.view" },
+  { label: "Archive", key: "archive" },
+];
+function NavToolsMenu({ view, onGo }) {
   const [open, setOpen] = useState(false);
   const boxRef = React.useRef(null);
   React.useEffect(() => {
@@ -44360,15 +44378,28 @@ function NavToolsMenu() {
     { label: "Accolade-O-Meter", href: "Accolades.html", title: "Open the Accolade-O-Meter: kudos wall, daily guess and season race (separate page)" },
     ...(pmsCan("heatmap.view") ? [{ label: "Heat Map", href: base + "SettyIntelligence.html?tab=heatmap", title: "Open the Setty Intelligence portfolio Heat Map (separate page)" }] : []),
   ];
+  const views = NAV_TOOLS_VIEWS.filter(v => !v.cap || pmsCan(v.cap));
+  // The button says which of its views is open, so the person is never on a
+  // page with nothing lit in the bar.
+  const here = views.find(v => v.key === view);
+  const rowStyle = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, width: "100%", textAlign: "left", background: "none", border: 0, fontFamily: "inherit", color: P.text, fontSize: 13, textDecoration: "none", padding: "8px 10px", borderRadius: 6, cursor: "pointer" };
   return (
     <div ref={boxRef} style={{ position: "relative" }}>
       <button onClick={() => setOpen(o => !o)} aria-haspopup="true" aria-expanded={open}
-        title="Site Reports, Field Photos, the RFI / Submittal Tracker and the other pages"
-        style={{ background: open ? P.accentDim : "none", border: `1px solid ${P.border}`, color: P.textMuted, borderRadius: 999, padding: "4px 12px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
-        Tools <span aria-hidden="true" style={{ fontSize: 9 }}>▾</span>
+        title="Global Directory, Team WBS, Staff, Archive, and the other pages (Site Reports, Field Photos, the RFI / Submittal Tracker)"
+        style={{ background: open || here ? P.accentDim : "none", border: `1px solid ${here ? P.accent : P.border}`, color: here ? P.accentLight : P.textMuted, fontWeight: here ? 700 : 400, borderRadius: 999, padding: "4px 12px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
+        {here ? "Tools · " + here.label : "Tools"} <span aria-hidden="true" style={{ fontSize: 9 }}>▾</span>
       </button>
       {open && (
-        <div style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", minWidth: 220, background: P.card, border: `1px solid ${P.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(0,0,0,.35)", padding: 6, zIndex: 200 }}>
+        <div style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", minWidth: 230, background: P.card, border: `1px solid ${P.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(0,0,0,.35)", padding: 6, zIndex: 200 }}>
+          <div className="pms-tools-head">In the PMS</div>
+          {views.map(v => (
+            <button key={v.key} type="button" className="pms-tools-link" onClick={() => { setOpen(false); onGo(v.key); }}
+              style={{ ...rowStyle, color: v.key === view ? P.accentLight : P.text, fontWeight: v.key === view ? 700 : 400 }}>
+              <span>{v.label}</span>
+            </button>
+          ))}
+          <div className="pms-tools-head" style={{ borderTop: `1px solid ${P.border}`, marginTop: 6, paddingTop: 10 }}>Other pages</div>
           {links.map(l => (
             <a key={l.label} href={l.href} target="_blank" rel="noreferrer" title={l.title} onClick={() => setOpen(false)}
               className="pms-tools-link"
@@ -45608,22 +45639,19 @@ function renameCompanyAcrossProjects(oldName, newName) {
           </span>
         )}
         <div style={{ flex: 1, minWidth: 0 }} />
-        <NavToolsMenu />
+        <NavToolsMenu view={view} onGo={setView} />
         <ThemeToggle />
         <SaveBadge status={appStatus} lastSaved={lastSaved} onRetry={manualRetry} errorDetail={saveErrorDetail} />
         <Btn small variant="ghost" onClick={exportCSV}><span aria-hidden="true">⬇</span> CSV</Btn>
         <Btn small onClick={addProject}>+ New Project</Btn>
         </div>
-        <div className="pms-nav" style={{ display: "flex", alignItems: "center", gap: 24, height: 35, padding: "0 32px" }}>
-        {/* Staff + Team WBS are Operations-facing (staffing.view capability,
-            managed in the Admin Console); everyone gets My Projects instead. */}
+        <div className="pms-nav" style={{ display: "flex", alignItems: "center", gap: 26, height: 35, padding: "0 32px" }}>
+        {/* The six views people open every day. Global Directory, Team WBS,
+            Staff and Archive are in the Tools menu (NAV_TOOLS_VIEWS). */}
         {[{ label: "Dashboard", key: "dashboard" }, { label: "My Projects", key: "myprojects" }, { label: "Pipeline", key: "pipeline" }, { label: "Projects", key: "list" }, { label: "Term Contracts", key: "termcontracts" },
-          ...(pmsCan("staffing.view") ? [{ label: "Team WBS", key: "teamwbs" }] : []),
-          { label: "Add Services", key: "pendingcos" },
-          ...(pmsCan("staffing.view") ? [{ label: "Staff", key: "staff" }] : []),
-          { label: "Global Directory", key: "clients" }, { label: "Archive", key: "archive" }].map(({ label, key }) => (
+          { label: "Add Services", key: "pendingcos" }].map(({ label, key }) => (
           // My Projects is everyone's home base — render it as a filled pill so
-          // it reads as the primary tab; the rest keep the quiet underline style.
+          // it reads as the primary tab; the rest are bold with the brand bar.
           key === "myprojects" ? (
             <button key={key} onClick={() => setView(key)}
               style={{ background: view === key ? "#2563eb" : P.accentDim, border: "1px solid " + (view === key ? P.accentLight : P.accent),
@@ -45632,8 +45660,8 @@ function renameCompanyAcrossProjects(oldName, newName) {
               ★ {label}
             </button>
           ) : (
-          <button key={key} onClick={() => setView(key)}
-            style={{ background: "none", border: "none", cursor: "pointer", color: (view === key || (view.startsWith("project:") && key === "list")) ? P.accentLight : P.textMuted, fontWeight: view === key ? 600 : 400, fontSize: 13, padding: "4px 0", borderBottom: view === key ? `2px solid ${P.accentLight}` : "2px solid transparent" }}>
+          <button key={key} onClick={() => setView(key)} aria-current={view === key ? "page" : undefined}
+            className={"pms-tab" + ((view === key || (view.startsWith("project:") && key === "list")) ? " on" : "")}>
             {label}
           </button>
           )
