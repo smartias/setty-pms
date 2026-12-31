@@ -160,7 +160,7 @@
 <script src="timesheetImport.js"></script>
 <script src="driveMapping.js?v=1"></script>
 <!-- The review loop read off each RFI and submittal record. Bump ?v= with CA_REVIEW_LOOPS_VERSION. -->
-<script src="caReviewLoops.js?v=6"></script>
+<script src="caReviewLoops.js?v=7"></script>
 <script type="module">import * as Onboarding from "./onboarding.js"; window.Onboarding = Onboarding;</script>
 <script>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2109,6 +2109,9 @@ async function renderReviewLoop() {
   const U = L.USAGE;
   const k = (n) => n == null ? null : n >= 1e6 ? (Math.round(n / 1e5) / 10) + "M" : Math.round(n / 1000) + "k";
   const usd = (n) => n == null ? null : "$" + n.toFixed(2);
+  // A small amount: under a dollar in cents, under a cent as "under 1¢".
+  const coin = (n) => n >= 1 ? "$" + n.toFixed(2) : n >= 0.01 ? Math.round(n * 100) + "¢" : "under 1¢";
+  const coins = (a, b) => coin(a) === coin(b) ? coin(a) : coin(a) + " to " + coin(b);
   const span = (a, b, f) => a == null ? null : f(a) + " to " + f(b);
   const tools = state.toolUsage ? L.toolReport(state.toolUsage) : null;
   const tok = (n) => n < 1000 ? "about " + Math.max(10, Math.round(n / 10) * 10) : k(n);
@@ -2118,7 +2121,8 @@ async function renderReviewLoop() {
   const toolRows = toolShown.map((o) => { const r = o.row; return `<tr>
       <td><b>${esc(r.tool)}</b>${o.flags.map((f) => ` <span class="pill ${f === "fails" ? "bad" : "warn"}">${esc(L.TOOL_FLAGS[f])}</span>`).join("")}</td>
       <td style="text-align:right">${Number(r.calls).toLocaleString()}</td>
-      <td style="text-align:right;font-size:12px">${r.sized ? `${tok(r.chars_avg / U.charsPerToken)} tokens typical${o.share != null ? `<div style="color:var(--muted)">${Math.round(o.share * 100)}% of all text sent · largest ${Number(r.chars_max).toLocaleString()} characters${r.images ? ` · ${r.images} pictures` : ""}</div>` : ""}` : '<span style="color:var(--muted)">no size yet</span>'}</td>
+      <td style="text-align:right;font-size:12px">${r.sized ? `${tok(o.cost.tokens)} tokens typical${o.share != null ? `<div style="color:var(--muted)">${Math.round(o.share * 100)}% of all text sent · largest ${Number(r.chars_max).toLocaleString()} characters${r.images ? ` · ${r.images} pictures` : ""}</div>` : ""}` : '<span style="color:var(--muted)">no size yet</span>'}</td>
+      <td style="text-align:right;font-size:12px">${o.cost ? `${coins(o.cost.low, o.cost.high)} a call<div style="color:var(--muted)">${coins(o.cost.periodLow, o.cost.periodHigh)} for all ${Number(r.calls).toLocaleString()}</div>` : '<span style="color:var(--muted)">no size yet</span>'}</td>
       <td style="text-align:right;font-size:12px">${secs(r.ms_median)}<div style="color:var(--muted)">9 in 10 within ${secs(r.ms_p90)}</div></td>
       <td style="text-align:right;font-size:12px">${r.failed ? `${r.failed} <span style="color:var(--muted)">(${pct(r.failed, r.calls)})</span>` : ""}</td>
       <td style="text-align:right;font-size:12px">${r.empty ? `${r.empty} <span style="color:var(--muted)">(${pct(r.empty, r.calls)})</span>` : ""}</td>
@@ -2136,10 +2140,13 @@ async function renderReviewLoop() {
       ${stat(tools.failed ? tools.failed + " (" + pct(tools.failed, tools.calls) + ")" : "0", "failed")}
       ${stat(tools.empty ? tools.empty + " (" + pct(tools.empty, tools.calls) + ")" : "0", "came back with nothing")}
       ${stat(tools.flagged, "tools to look at")}
-      ${tools.tools.length ? `<div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>Tool</th><th style="text-align:right">Calls</th><th style="text-align:right">Answer size</th><th style="text-align:right">Typical time</th><th style="text-align:right">Failed</th><th style="text-align:right">Empty</th><th style="text-align:right">Asked twice</th></tr></thead><tbody>${toolRows}</tbody></table></div>
+      ${tools.tools.length ? `<div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>Tool</th><th style="text-align:right">Calls</th><th style="text-align:right">Answer size</th><th style="text-align:right">Rough cost</th><th style="text-align:right">Typical time</th><th style="text-align:right">Failed</th><th style="text-align:right">Empty</th><th style="text-align:right">Asked twice</th></tr></thead><tbody>${toolRows}</tbody></table></div>
         ${tools.tools.length > 20 ? `<button class="btn" style="margin-top:8px" onclick="state.toolUsageAll=!state.toolUsageAll;render()">${state.toolUsageAll ? "Show the first 20" : "Show all " + tools.tools.length}</button>` : ""}` : '<div class="empty">No connector calls in this period.</div>'}
       <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
         ${tools.sized ? "" : "Answer sizes are recorded from 2026-12-31, so until calls are made after that date the table is in order of calls. "}
+        Rough cost is what one typical answer adds to a chat at API list prices (${esc(U.pricesAsOf)}): read once as new text, then again on each later step.
+        Low is ${esc(U.low.model)} with ${U.rereadStepsLow} steps after it, high is ${esc(U.high.model)} with ${U.rereadStepsHigh}; a picture counts as ${U.imageTokens.toLocaleString()} tokens.
+        The second line is that range times the calls in the period, as if every call were typical. It is not a bill: on a seat nothing is charged per call.
         A tool is marked Fails at ${Math.round(L.TOOL_LIMITS.failRate * 100)}% of calls or more, Often empty at ${Math.round(L.TOOL_LIMITS.emptyRate * 100)}%, Slow when 1 call in 10 takes over ${L.TOOL_LIMITS.slowMs / 1000} seconds, and Asked twice when ${Math.round(L.TOOL_LIMITS.repeatRate * 100)}% of its calls repeat a question the same person asked on the same project within the hour.
         An empty answer is not always a fault: a search can rightly find nothing.
       </div>

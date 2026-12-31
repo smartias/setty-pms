@@ -219,3 +219,21 @@ test("add-in: actions in plain words, busiest first, an unknown one kept", () =>
   const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
   assert.ok(page.includes("/rest/v1/rpc/pms_addin_usage") && page.includes("L.addinReport(state.addinUsage)"));
 });
+
+test("tool cost: one typical answer, low to high, and times the calls", () => {
+  const U = L.USAGE;
+  assert.equal(L.toolCost({ tool: "a", calls: 9 }), null);
+  const c = L.toolCost({ tool: "read_document", calls: 100, sized: 10, chars_avg: 20000, images: 5 });
+  const tokens = 20000 / U.charsPerToken + 0.5 * U.imageTokens;
+  assert.equal(c.tokens, Math.round(tokens));
+  assert.ok(Math.abs(c.low - tokens * (U.low.input + U.rereadStepsLow * U.low.cacheRead) / 1e6) < 1e-12);
+  assert.ok(Math.abs(c.high - tokens * (U.high.input + U.rereadStepsHigh * U.high.cacheRead) / 1e6) < 1e-12);
+  assert.ok(c.low < c.high);
+  assert.ok(Math.abs(c.periodHigh - c.high * 100) < 1e-9);
+  const rep = L.toolReport([{ tool: "a", calls: 3 }, { tool: "b", calls: 2, sized: 2, chars_avg: 400, chars_total: 800 }]);
+  assert.equal(rep.tools[0].row.tool, "b");
+  assert.ok(rep.tools[0].cost && rep.tools[1].cost === null);
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.match(page, /Rough cost<\/th>/);
+  assert.match(page, /It is not a bill/);
+});
