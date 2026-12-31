@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v402-suite-brand";
+    window.__appVersion = "2026-12-31-pms-v403-top-menu-fits";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3015,11 +3015,17 @@ const CSS = `
   label:has(> input:focus-visible){outline:2px solid ${P.accentLight};outline-offset:2px;}
   .pms-skip-link{position:absolute;left:-9999px;top:0;z-index:10000;background:${P.card};color:${P.accentLight};padding:10px 16px;border-radius:0 0 8px 0;font-size:13px;font-weight:600;}
   .pms-skip-link:focus{left:0;}
-  /* Primary nav: on a narrow screen the bar scrolls sideways instead of
-     squashing its labels onto two lines and running off the page. */
-  .pms-nav{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
-  .pms-nav::-webkit-scrollbar{display:none;}
+  /* Primary nav: everything stays on the screen. The links to the other
+     pages sit in the Tools menu (NavMenu); the gaps tighten on a narrower
+     window; and when the bar still does not fit, whole items drop to a
+     second line. It used to scroll sideways with the scrollbar hidden, so on
+     a laptop the right-hand half (New Project included) was out of sight. A
+     label never breaks in two. */
+  .pms-nav{display:flex;flex-wrap:wrap;align-items:center;column-gap:20px;row-gap:4px;min-height:54px;padding:6px 24px;}
   .pms-nav > *{flex-shrink:0;white-space:nowrap;}
+  .pms-nav-spacer{flex:1 1 0;min-width:0;}
+  @media (max-width:1560px){.pms-nav{column-gap:14px;padding:6px 16px;}}
+  @media (max-width:1400px){.pms-nav{column-gap:11px;padding:6px 12px;}}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;}}
 `;
 
@@ -3360,6 +3366,71 @@ function Btn({ onClick, children, variant = "primary", small, disabled, title, s
 // and Claude groups): items are { label, hint?, onClick? | href?, title?,
 // disabled? }; null items are skipped. Opens upward (the footers it lives in
 // sit at the bottom of a scrolling modal); Escape or a click elsewhere closes it.
+// A menu in the top bar (Tools: the other pages, and the CSV export). Items
+// are { label, hint?, href? | onClick? }; null items are skipped. The list is
+// placed with position: fixed from the button's own place on screen, so it
+// opens downward and is never cut off by the bar. Escape, a click elsewhere,
+// a scroll or a window resize closes it.
+function NavMenu({ label, items, title }) {
+  const [at, setAt] = React.useState(null);
+  const ref = React.useRef(null);
+  const open = !!at;
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setAt(null);
+    const onDoc = e => { if (ref.current && !ref.current.contains(e.target)) close(); };
+    const onKey = e => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [open]);
+  const list = (items || []).filter(Boolean);
+  if (list.length === 0) return null;
+  const WIDTH = 260;
+  const toggle = e => {
+    if (open) { setAt(null); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    setAt({ top: Math.round(r.bottom + 6), left: Math.max(8, Math.min(Math.round(r.left), window.innerWidth - WIDTH - 8)) });
+  };
+  const itemStyle = { display: "block", width: "100%", textAlign: "left", background: "none", border: 0, borderRadius: 6,
+    padding: "8px 10px", color: P.text, fontFamily: "inherit", fontSize: 13, fontWeight: 500, textDecoration: "none", cursor: "pointer", whiteSpace: "normal" };
+  const hover = e => { e.currentTarget.style.background = P.bg; };
+  const unhover = e => { e.currentTarget.style.background = "none"; };
+  return (
+    <span ref={ref} style={{ display: "inline-block" }}>
+      <button type="button" aria-haspopup="menu" aria-expanded={open} title={title} onClick={toggle}
+        style={{ background: "none", border: "none", cursor: "pointer", color: open ? P.accentLight : P.textMuted, fontFamily: "inherit", fontSize: 13, padding: "4px 0" }}>
+        {label} <span aria-hidden="true" style={{ fontSize: 10, opacity: 0.7 }}>▾</span>
+      </button>
+      {open && (
+        <div role="menu" style={{ position: "fixed", top: at.top, left: at.left, width: WIDTH, zIndex: 200,
+          background: P.card, border: `1px solid ${P.border}`, borderRadius: 10, padding: 6, boxShadow: "0 10px 30px rgba(0,0,0,.45)" }}>
+          {list.map((it, i) => {
+            const body = (
+              <span>
+                {it.label}
+                {it.hint && <span style={{ display: "block", fontSize: 11, color: P.textDim, fontWeight: 400, marginTop: 1 }}>{it.hint}</span>}
+              </span>
+            );
+            return it.href
+              ? <a key={i} role="menuitem" href={it.href} target="_blank" rel="noreferrer" style={itemStyle}
+                  onMouseEnter={hover} onMouseLeave={unhover} onClick={() => setAt(null)}>{body}</a>
+              : <button key={i} type="button" role="menuitem" style={itemStyle}
+                  onMouseEnter={hover} onMouseLeave={unhover} onClick={() => { setAt(null); if (it.onClick) it.onClick(); }}>{body}</button>;
+          })}
+        </div>
+      )}
+    </span>
+  );
+}
+
 function DropMenu({ label, items, title }) {
   const [open, setOpen] = React.useState(false);
   const ref = React.useRef(null);
@@ -45540,7 +45611,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       )}
 
       {/* ── Nav bar ── */}
-      <nav aria-label="Primary" className="pms-nav" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, padding: "0 32px", display: "flex", alignItems: "center", gap: 24, height: 54, position: "sticky", top: 0, zIndex: 100 }}>
+      <nav aria-label="Primary" className="pms-nav" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, position: "sticky", top: 0, zIndex: 100 }}>
         <h1
           onClick={handlePmsLogoClick}
           title={"v" + (window.__appVersion || "")}
@@ -45579,45 +45650,22 @@ function renameCompanyAcrossProjects(oldName, newName) {
           </button>
           )
         ))}
-        {/* Site Reports + Field Photos live in their own pages — open in a
-            new tab. Visually distinguished from the SPA tabs with the ↗ glyph. */}
-        <a href="https://smartias.github.io/setty-pms/SiteReport.html"
-          target="_blank" rel="noreferrer"
-          title="Open Site Reports tool (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          📋 Site Reports <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        <a href="https://smartias.github.io/setty-pms/SettyFieldPhotos.html"
-          target="_blank" rel="noreferrer"
-          title="Open Field Photos uploader (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          📸 Field Photos <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        <a href="https://smartias.github.io/setty-pms/RFISubmittalSync_Preview.html"
-          target="_blank" rel="noreferrer"
-          title="Open RFI / Submittal Tracker (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          📑 RFI / Submittal Tracker <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        <a href="Accolades.html"
-          target="_blank" rel="noreferrer"
-          title="Open the Accolade-O-Meter: kudos wall, daily guess and season race (separate page)"
-          style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-          🏆 Accolade-O-Meter <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-        </a>
-        {/* Ops-facing portfolio view — heatmap.view capability (Operations + admin) */}
-        {pmsCan("heatmap.view") && (
-          <a href="https://smartias.github.io/setty-pms/SettyIntelligence.html?tab=heatmap"
-            target="_blank" rel="noreferrer"
-            title="Open the Setty Intelligence portfolio Heat Map (separate page)"
-            style={{ color: P.textMuted, fontSize: 13, textDecoration: "none", padding: "4px 0" }}>
-            🔥 Heat Map <span style={{ fontSize: 10, opacity: 0.7 }}>↗</span>
-          </a>
-        )}
-        <div style={{ flex: 1 }} />
+        {/* The other pages (each opens in a new tab) and the CSV export sit in
+            one menu, so the bar fits a laptop screen. Until 2026-12-31 they
+            were five links in the bar itself, which then ran off the right
+            edge. Heat Map needs the heatmap.view capability. */}
+        <NavMenu label="Tools" title="The other PMS pages, and the CSV export"
+          items={[
+            { label: "📋 Site Reports", hint: "Opens in a new tab", href: "https://smartias.github.io/setty-pms/SiteReport.html" },
+            { label: "📸 Field Photos", hint: "Opens in a new tab", href: "https://smartias.github.io/setty-pms/SettyFieldPhotos.html" },
+            { label: "📑 RFI / Submittal Tracker", hint: "Opens in a new tab", href: "https://smartias.github.io/setty-pms/RFISubmittalSync_Preview.html" },
+            { label: "🏆 Accolade-O-Meter", hint: "Kudos wall, daily guess and season race", href: "Accolades.html" },
+            pmsCan("heatmap.view") ? { label: "🔥 Heat Map", hint: "Setty Intelligence portfolio view", href: "https://smartias.github.io/setty-pms/SettyIntelligence.html?tab=heatmap" } : null,
+            { label: "⬇ Export projects (CSV)", hint: "Downloads the project list", onClick: exportCSV },
+          ]} />
+        <div className="pms-nav-spacer" />
         <ThemeToggle />
         <SaveBadge status={appStatus} lastSaved={lastSaved} onRetry={manualRetry} errorDetail={saveErrorDetail} />
-        <Btn small variant="ghost" onClick={exportCSV}><span aria-hidden="true">⬇</span> CSV</Btn>
         <Btn small onClick={addProject}>+ New Project</Btn>
       </nav>
 
