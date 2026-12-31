@@ -1022,8 +1022,14 @@ browser (PMS pages) or from the connector (app permissions).
   with the log, which is what the PMS exists to avoid. On 2026-12-31, 111
   reviews had a start and a save: median 6 minutes, 9 in 10 within 16.
 - There is no cost per review to show: reviews run in a chat on a seat. The
-  size of the saved review is the nearest measure. Do not log every
-  connector call to count them (the 2026-12-23 overload).
+  nearest measure is the connector's own call log, `pms_mcp_telemetry` (one
+  row per tool call since 2026-08, written in the background by the tool
+  wrapper). Since 2026-12-31 a row also carries `result_chars` and
+  `result_images` (`answerSize.ts`, `answerSize.test.mjs`; migration
+  20261231110000 has the two queries): the size of the answer, numbers only.
+  A chat re-reads every earlier answer on each step, so calls x size is the
+  cost; that day a review made about 42 calls (median). Do not add a SECOND
+  write per call, and never store an answer's text there.
 - Check 6 of `pms_cron_problems()` emails `CRON_ALERT_TO` when three or more
   reviews started in a day and never saved (key `ca-reviews-stalled`). One
   abandoned chat is normal and is only on the tab.
