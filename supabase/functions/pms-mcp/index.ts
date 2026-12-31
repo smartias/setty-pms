@@ -212,6 +212,7 @@ import { buildCaReviewPacket, isSubmittalStandardsFolder, listPacketFiles, Packe
 import {
   ZIP_MAX_BYTES, parseZipMemberId, memberRootId, listZipEntries, pickZipEntry, readZipEntry, zipListing, zipPacketFiles,
 } from "./zipMembers.ts";
+import { trimProjectDetail } from "./projectDetailTrim.ts";
 import { MSG_MAX_BYTES, MSG_PICTURE_EXTS, MSG_PICTURE_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles, msgPicturesToShow } from "./msgFile.ts";
 import {
   SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, matchDriveCandidates, projectNameAliases, projectAka,
@@ -2960,7 +2961,8 @@ function slimProjectForDetail(p: any) {
   if (Array.isArray(p.emails) && p.emails.length) {
     out.emails = { count: p.emails.length, note: "Summarized — use search_emails / summarize_project_emails." };
   }
-  return out;
+  // The scope once, as words, and no page bookkeeping (projectDetailTrim.ts).
+  return trimProjectDetail(out);
 }
 
 // The Proposal folder a project's record links (proposalFolder.ts): the RFP and
@@ -2997,7 +2999,7 @@ mcp.tool("get_project", {
     "<project>' or anything like it, call project_briefing instead — it returns this record PLUS " +
     "the meeting minutes and review comments that actually say what is happening. " +
     "AUTHORITATIVE HERE — do NOT infer these from documents: `scopeContent` is the project's SCOPE as " +
-    "maintained in PMS, and `directory` / `projectContacts` / `clientContact` / `teamMembers` are the " +
+    "maintained in PMS (its words, page markup removed), and `directory` / `projectContacts` / `clientContact` / `teamMembers` are the " +
     "PROJECT DIRECTORY. Prefer these over anything found in a contract, proposal, or other document. " +
     "`proposalFolder` is where the RFP / RFQ and Setty's own proposal are filed: list_project_documents lists it. " +
     "If the project belongs to a Related Projects group, `relatedProjects` lists its sibling PMS " +
