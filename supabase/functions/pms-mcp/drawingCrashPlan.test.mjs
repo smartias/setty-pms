@@ -59,5 +59,5 @@ test("notes keep the skipped pages, finished or not", () => {
 
 test("index.ts uses these rules and leaves crashed files to the sweep", () => {
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  for (const s of ["crashPlan(prev)", "plan.skipped.includes(i)", "!crashPlan(k).careful", "pagesNotRead"]) assert.ok(src.includes(s), s);
+  for (const s of ["crashPlan(prev)", "plan.skipped.includes(i)", "!crashPlan(k).careful", "safeToRead = subfolder ? pending :", "pagesNotRead"]) assert.ok(src.includes(s), s);
 });

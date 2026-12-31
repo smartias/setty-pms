@@ -447,7 +447,8 @@ A page heavy enough to pass the 2 s CPU limit kills the worker. A file that has
 died once is read one page at a time, with the page written to the row before it
 is read; a page that kills two runs is skipped (at most 10 a file) and named in
 `coverage.pagesNotRead`. `search_drawings` leaves such a file to the background
-sweep, so a person's search does not die with it. A file that dies while being
+sweep, so a person's search does not die with it, unless the search names a
+`subfolder`: the sweep never reads a folder outside its default list. A file that dies while being
 opened still gets three attempts and is then left alone.
 
 ### Background sweep (`POST /pms-mcp/admin/drawings-index`)

@@ -10940,8 +10940,10 @@ mcp.tool("search_drawings", {
 
     // ── 3. Index a few, time-boxed ────────────────────────────────────────────
     // A file that has cut off a worker is read by the background sweep only:
-    // reading it here could take this answer down with it.
-    const safeToRead = pending.filter((f) => {
+    // reading it here could take this answer down with it. Not when a folder
+    // was asked for: the sweep reads the default list, so a combined book or a
+    // folder outside it would then never be read by anything.
+    const safeToRead = subfolder ? pending : pending.filter((f) => {
       const k = knownById.get(f.itemId);
       return !k || !crashPlan(k).careful;
     });
