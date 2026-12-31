@@ -8,6 +8,7 @@
 // The functions are COPIES (index.ts boots a server at import); drift checks
 // at the bottom compare them against the shipped bodies.
 
+import { isNotFoundMessage } from "./caLookup.ts";
 let total = 0, failures = 0;
 const check = (ok, label) => { total++; if (!ok) { failures++; console.error("✗ " + label); } };
 
@@ -44,6 +45,7 @@ function relatedResultCount(payload) {
 function classifyResult(payload, recordTool = false) {
   if (!payload || typeof payload !== "object") return { outcome: "hit", resultCount: null, detail: null };
   if (payload.error) {
+    if (isNotFoundMessage(payload.error)) return { outcome: "empty", resultCount: 0, detail: String(payload.error).slice(0, 300) };
     return { outcome: "error", resultCount: null, detail: String(payload.error).slice(0, 300) };
   }
   let count = typeof payload.count === "number" ? payload.count : null;
@@ -75,6 +77,8 @@ check(classifyResult({ findings: [{ title: "a" }] }).resultCount === 1, "finding
 check(classifyResult({ documents: [1, 2] }).resultCount === 2, "documents array counted");
 check(classifyResult({ error: "boom", nextStep: "x" }).outcome === "error", "payload.error is an error");
 check(classifyResult({ error: "boom" }).detail === "boom", "error detail carried");
+check(classifyResult({ error: 'No submittal "230713-001-0" on project X.' }).outcome === "empty", "an item not in the log is empty, not an error");
+check(classifyResult({ error: 'No project matching "Old Westbury".' }).resultCount === 0, "a project that matches nothing is empty");
 check(classifyResult({ count: 0, reason: "no folder" }).detail === "no folder", "empty reason carried");
 // A one-record tool (get_project): the record's own empty lists are not the result.
 check(classifyResult({ name: "Tabler", emails: [], notes: [] }, true).outcome === "hit" &&
