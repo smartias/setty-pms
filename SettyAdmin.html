@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Setty — Admin Console</title>
+<title>Admin Console · Setty PMS</title>
 <link rel="icon" type="image/png" href="brand/favicon.png"/>
 <link rel="apple-touch-icon" href="brand/apple-touch-icon.png"/>
 <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
@@ -112,11 +112,14 @@
   #status.error { color: var(--red); } #status.success { color: var(--green); }
   @media (max-width: 720px) { body { padding: 12px 12px 60px; } .stat { margin-right: 16px; } }
 </style>
+<!-- The suite logo in the header (suiteBrand.js). -->
+<script src="suiteBrand.js?v=2026-12-31-1"></script>
 </head>
 <body>
   <div class="header-bar">
     <div>
-      <h1>🛠️ Setty Admin Console</h1>
+      <a class="suite-brand" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img class="sb-white" src="brand/setty-pms-mark-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img class="sb-navy" src="brand/setty-pms-mark.png" alt=""></a>
+      <h1>Admin Console</h1>
       <div class="header-sub">Sign-ins · users &amp; roles · backups · filing log · integration · system guide · Claude/MCP ·
         <a href="https://smartias.github.io/setty-pms/SettyPMS.html">← Back to PMS</a></div>
     </div>

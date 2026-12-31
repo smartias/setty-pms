@@ -7,7 +7,7 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>
   <meta http-equiv="Pragma" content="no-cache"/>
   <meta http-equiv="Expires" content="0"/>
-  <title>Setty — Sheet List & Transmittal Generator</title>
+  <title>Sheet List &amp; Transmittal Generator · Setty PMS</title>
   <link rel="icon" type="image/png" href="brand/favicon.png"/>
   <link rel="apple-touch-icon" href="brand/apple-touch-icon.png"/>
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
@@ -477,6 +477,8 @@
     .set-card-sub { font-size: 13px; font-weight: 600; margin-top: 4px; }
     .set-card-what { font-size: 12px; color: var(--muted); line-height: 1.5; margin-top: 6px; }
   </style>
+<!-- The suite logo in the header (suiteBrand.js). -->
+<script src="suiteBrand.js?v=2026-12-31-1"></script>
 </head>
 <body>
 
@@ -485,7 +487,7 @@
 <!-- Sign-in overlay -->
 <div id="signInOverlay" role="dialog" aria-modal="true" aria-labelledby="signInTitle">
   <div class="sign-in-card">
-    <div class="sign-in-logo" aria-hidden="true">SETTY</div>
+    <a class="suite-brand sb-lg" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img class="sb-white" src="brand/setty-pms-logo-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img class="sb-navy" src="brand/setty-pms-logo.png" alt=""></a>
     <div class="sign-in-sub" id="signInTitle">Sheet List &amp; Transmittal Generator<br/>Sign in with your Setty Microsoft 365 account</div>
     <button class="sign-in-btn" id="signInBtn">🔐 Sign in with Microsoft</button>
     <div id="signInError"></div>
@@ -496,7 +498,8 @@
 <header class="app-header" inert>
   <div class="app-header-left">
     <div>
-      <h1 class="app-title">SETTY — Sheet List &amp; Transmittal Generator</h1>
+      <a class="suite-brand" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img class="sb-white" src="brand/setty-pms-mark-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img class="sb-navy" src="brand/setty-pms-mark.png" alt=""></a>
+      <h1 class="app-title">Sheet List &amp; Transmittal Generator</h1>
       <div class="app-subtitle" id="headerUser">Not signed in</div>
     </div>
   </div>

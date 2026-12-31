@@ -87,6 +87,24 @@ browser (PMS pages) or from the connector (app permissions).
   migration that creates it carries the queries to run first. Rows are kept
   30 days (`pms-client-errors-prune`).
 
+## Suite name and logo (all pages)
+
+- The software is "Setty PMS: Project Intelligence Suite" (since 2026-12-31).
+  Its logo is the Setty wordmark in navy with "PMS" in a blue-to-teal italic;
+  the files are in `brand/` (`-logo` has the tagline, `-mark` does not, and
+  `-reversed` is the white-letter copy for dark backgrounds), with the tab and
+  phone icons.
+- `SettyPMS.html` draws it with `PmsBrand` (CSS picks the copy by theme). Every
+  other page puts `<a class="suite-brand">` with BOTH copies above its heading
+  and loads `suiteBrand.js` in `<head>` (`suiteBrand.test.mjs`; bump
+  `SUITE_BRAND_VERSION` and the `?v=` on every page together). The script
+  reads the background the browser painted and shows the copy that fits,
+  because the pages do not share one theme switch. It is hidden in print.
+- The RED Setty logo (`setty-logo.png`) is the firm's, and stays on everything
+  a client sees: proposals, transmittals, site reports, the RFI and submittal
+  forms. Do not swap it for the suite logo. The connector is still named
+  "Setty PMS connector" in the Claude requests; that is its real name.
+
 ## CDN libraries (all pages)
 
 - Every `<script src>` from jsdelivr, cdnjs or unpkg names an exact version
