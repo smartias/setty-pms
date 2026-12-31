@@ -154,6 +154,8 @@
 <script src="setty-auth.js"></script>
 <script src="timesheetImport.js"></script>
 <script src="driveMapping.js?v=1"></script>
+<!-- The review loop read off each RFI and submittal record. Bump ?v= with CA_REVIEW_LOOPS_VERSION. -->
+<script src="caReviewLoops.js?v=1"></script>
 <script type="module">import * as Onboarding from "./onboarding.js"; window.Onboarding = Onboarding;</script>
 <script>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -394,6 +396,7 @@ const TABS = [
   { key: "regions", label: "🌎 Regions" },
   { key: "discovery", label: "📥 Drive discovery" },
   { key: "drivemap", label: "🗂 Drive folders" },
+  { key: "reviewloop", label: "🔁 Review loop" },
   { key: "library", label: "📚 Proposal Library" },
   { key: "accolades", label: "🏆 Accolades" },
   { key: "qachecklist", label: "✅ QA Checklist" },
@@ -638,7 +641,7 @@ function render() {
   $("tabs").innerHTML = TABS.map(t =>
     `<button type="button" class="tab ${state.tab === t.key ? "active" : ""}" onclick="setTab('${t.key}')">${t.label}</button>`).join("");
   ({ signins: renderSignins, roles: renderRoles, backups: renderBackups, filing: renderFiling, integration: renderIntegration,
-     regions: renderRegions, discovery: renderDiscovery, drivemap: renderDriveMap, library: renderLibrary, accolades: renderAccolades, qachecklist: renderQaChecklist, guide: renderGuide, mcp: renderMcp })[state.tab]();
+     regions: renderRegions, discovery: renderDiscovery, drivemap: renderDriveMap, reviewloop: renderReviewLoop, library: renderLibrary, accolades: renderAccolades, qachecklist: renderQaChecklist, guide: renderGuide, mcp: renderMcp })[state.tab]();
   // Restore focus/caret if the focused element was rebuilt (cached renderers
   // set #view synchronously, so the replacement element exists by now).
   if (_focusId) {
@@ -2061,6 +2064,59 @@ function driveMapDetail(r) {
     + (r.hide_unlogged ? " Folders not in its log are hidden." : "")
     + (r.drive_number && r.own_files ? ` <span style="color:var(--amber)">Its own number also has files on the drive, which are not shown while this is set.</span>` : "");
 }
+// ── Review loop ─────────────────────────────────────────────────────────────
+// How long Claude's reviews of RFIs and submittals take, and where a review
+// has stopped, read off each item's own stamps (pms_ca_review_loops; rules in
+// caReviewLoops.js). Nothing is stored and nothing here changes an item.
+async function renderReviewLoop() {
+  const v = $("view");
+  const days = state.reviewLoopDays || 60;
+  if (!state.reviewLoop || state.reviewLoopFor !== days) {
+    v.innerHTML = '<div class="empty">Reading the RFI and submittal records…</div>';
+    try { state.reviewLoop = await sb("POST", "/rest/v1/rpc/pms_ca_review_loops", { p_days: days }) || []; state.reviewLoopFor = days; }
+    catch (e) { v.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
+    if (state.tab !== "reviewloop") return;
+  }
+  const L = window.CaReviewLoops, rep = L.report(state.reviewLoop);
+  const stat = (n, label) => `<div class="stat"><b>${n == null ? "–" : esc(String(n))}</b><span>${label}</span></div>`;
+  const d = (x) => x ? esc(String(x).slice(0, 10)) : "";
+  const rows = rep.open.map((o) => { const r = o.row; return `<tr>
+      <td><span class="pill ${L.PILL[o.kind] || "warn"}">${esc(L.KINDS[o.kind])}</span><div style="font-size:11px;color:var(--muted);margin-top:3px">for ${esc(L.ago(o.since))}</div></td>
+      <td><b>${esc(r.project_number || "")}</b> · ${esc(r.item_type === "rfi" ? "RFI" : "Submittal")} ${esc(r.number || "")}<div style="font-size:12px">${esc(r.subject || "")}</div></td>
+      <td style="font-size:12px">${esc(r.status || "")}${r.due_date ? `<div style="color:var(--muted)">due ${d(r.due_date)}</div>` : ""}</td>
+      <td style="font-size:12px;color:var(--dim)">${[r.started_at && "started " + d(r.started_at), r.saved_at && "saved " + d(r.saved_at), r.emailed_at && "emailed " + d(r.emailed_at), r.ready_at && "handed to CA " + d(r.ready_at)].filter(Boolean).join(" · ")}</td>
+    </tr>`; }).join("");
+  const opt = (n) => `<option value="${n}" ${days === n ? "selected" : ""}>Last ${n} days</option>`;
+  v.innerHTML = `
+    <div class="card">
+      <h3 style="margin:0 0 4px">Review loop</h3>
+      <div style="color:var(--dim);font-size:12.5px;line-height:1.5">
+        Each RFI and submittal already records when Claude's review started and was saved, when it was emailed to the reviewers, when the
+        answer was handed to CA and when the item closed. This reads those stamps: how long reviews take, and where one has stopped.
+        Nothing is stored and nothing here changes an item. The PMS sees its own stamps only: on a job that issues through Procore or
+        Newforma it does not see the send, so "Response written, still open" can be an item that went out and was never closed here.
+      </div>
+    </div>
+    <div class="card">
+      <div class="row" style="gap:10px;align-items:center;margin-bottom:10px">
+        <select onchange="state.reviewLoopDays=Number(this.value);render()">${opt(30)}${opt(60)}${opt(180)}</select>
+        <button class="btn" onclick="state.reviewLoop=null;render()">Refresh</button>
+      </div>
+      ${stat(rep.reviewed, "reviews saved")}
+      ${stat(rep.runMedianMin == null ? null : rep.runMedianMin + " min", "typical review (median of " + rep.timed + ")")}
+      ${stat(rep.runP90Min == null ? null : rep.runP90Min + " min", "9 in 10 finish within")}
+      ${stat(rep.saveToEmailMedianHours == null ? null : rep.saveToEmailMedianHours + " h", "saved to emailed (median)")}
+      ${stat(rep.saveToCloseMedianDays == null ? null : rep.saveToCloseMedianDays + " d", "saved to closed (median)")}
+      ${stat(rep.reviewCharsMedian == null ? null : Math.round(rep.reviewCharsMedian / 1000) + "k", "characters saved per review")}
+      <div style="color:var(--muted);font-size:12px;margin-top:8px">A review left open and saved more than three hours later is not counted as a duration. Reviews run in a Claude chat on a seat, so there is no charge per review to show; the size saved is the nearest measure of how heavy one was.</div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 8px">Open loops (${rep.open.length})</h3>
+      ${rep.open.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Where it stopped</th><th>Item</th><th>Status</th><th>Stamps</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : '<div class="empty">Every review in this period was saved, sent and answered or closed.</div>'}
+    </div>`;
+}
+
 async function renderDriveMap() {
   const v = $("view");
   if (!state.driveMap) {
