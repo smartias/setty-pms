@@ -226,7 +226,7 @@ export async function buildQaReviewPacket(deps: QaPacketDeps, a: QaPacketArgs): 
     pages: done.reduce((n: number, f: any) => n + (Number(f.pages) || 0), 0),
     ...(textless.length ? { textlessFiles: textless.slice(0, 20).map((f: any) => f.file_name), textlessNote: "Scanned or flattened PDFs: invisible to every text search. Read them with view_drawing and list them in the report as not machine-reviewed." } : {}),
     ...(scoped.length - done.length > 0 || !scoped.length
-      ? { nextStep: "Index before searching: search_drawings {indexOnly: true" + (a.set ? ", subfolder" : "") + "} until coverage.currentSets.complete." } : {}),
+      ? { nextStep: "Index before searching: search_drawings {indexOnly: true" + (a.set ? ", subfolder" : "") + "} until coverage.currentSets.complete (stop if it says coverage.nothingToRead)." } : {}),
   };
 
   // ── Notes worth chasing ────────────────────────────────────────────────────
