@@ -194,6 +194,7 @@ import {
   otherDriveNumber, unownedDriveNumber, driveFilesToAdd, liveRecordForNumber, linkedFolderIsFree,
 } from "./documentSearch.ts";
 import { crashPlan, doneNoteFor, progressNoteFor, skippedPagesOf } from "./drawingCrashPlan.ts";
+import { makeWithUnreadDrawings } from "./unreadDrawings.ts";
 import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
 import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
 // Outgoing follow-ups (pms_followups): kinds, cadence and due rules. Pure; see its tests.
@@ -2908,6 +2909,12 @@ async function drawingSiblingsOf(p: any): Promise<any[]> {
   return host && host.id !== p.id && !sibs.some((s: any) => s.id === host.id) ? [...sibs, host] : sibs;
 }
 const withRelatedDrawings = makeWithRelated({ resolveProjectId, getProjectById, siblingProjectsOf: drawingSiblingsOf, asText });
+// Every answer from the drawing index names the drawings it could not read.
+// The limits are read when a tool runs: they are declared further down.
+const withUnreadDrawings = (handler: (args: any) => Promise<any>) => (args: any) => makeWithUnreadDrawings({
+  resolveProjectId, getProjectById, read: (q: string) => sbGetAll(q),
+  maxAttempts: DRAWING_INDEX_MAX_ATTEMPTS, maxBytes: DRAWING_INDEX_RANGED_MAX_BYTES,
+})(handler)(args);
 // The tools that answer for ONE project (current set, sheet index, a sheet's
 // schedules): when the named project has nothing, the project whose drive
 // folder it is filed in answers instead, marked as that project's answer.
@@ -10926,7 +10933,7 @@ mcp.tool("search_drawings", {
     indexOnly: z.boolean().optional().describe("Only fill the index, do not search. Use it to pre-load a project before a run of questions."),
     includeRelated: INCLUDE_RELATED,
   }),
-  handler: withRelatedDrawings(async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
+  handler: withRelatedDrawings(withUnreadDrawings(async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
     const t0 = Date.now();
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -11184,7 +11191,7 @@ mcp.tool("search_drawings", {
         ? "No indexed sheet carries this text. The index covers every PDF in scope, so this is a real miss on the text layer (graphics-only content, or a scanned sheet, would not be found)."
         : "No hit YET — the index is incomplete, see coverage.nextStep.",
     });
-  }, {
+  }), {
     what: "drawing hits",
     siblingArgs: (a: any) => (a?.subfolder || a?.indexOnly ? null : { ...a, maxFilesToIndex: 0 }),
     skipReason: (a: any) => (a?.indexOnly ? "indexOnly fills the index of the named project only" : "subfolder names a folder of the named project"),
@@ -12974,7 +12981,7 @@ mcp.tool("read_drawing_schedule", {
     refresh: z.boolean().optional().describe("Parse the PDF again even if this page's schedules are already saved. Use when a value looks wrong and the sheet may have been re-plotted."),
     readPictures: z.boolean().optional().describe("Default true: schedules pasted on the sheet as pictures are attached as cropped images for you to read. false reads the text layer only (smaller answer)."),
   }),
-  handler: withDriveFolderProject(async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
+  handler: withDriveFolderProject(withUnreadDrawings(async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
     let fileId = "", pageInFile = 1;
     let source: Record<string, unknown> = {};
     let indexRow: any | null = null; // the drawing-index row in sheet mode: what the cache row is labelled with
@@ -13107,7 +13114,7 @@ mcp.tool("read_drawing_schedule", {
     });
     if (!pictureImages.length) return answer;
     return { content: [...answer.content, ...pictureImages.map((im) => ({ type: "image" as const, data: im.b64, mimeType: im.mimeType }))] };
-  }, { what: "drawing schedule for that sheet" }),
+  }), { what: "drawing schedule for that sheet" }),
 });
 
 // ── find_equipment: the equipment tag registry (derived, never stored) ───────
@@ -13151,7 +13158,7 @@ mcp.tool("find_equipment", {
     subfolder: z.string().optional().describe("Limit to ONE set folder, spelled as list_project_documents reports it, e.g. '09 ✅ QAQC/2026-11-10_100% CD QAQC' or 'Outgoing/2026-04-17_Bulletin #13'. Required to see a pre-issuance QA set; omit for the issued drawings."),
     includeRelated: INCLUDE_RELATED,
   }),
-  handler: withRelatedDrawings(async ({ projectNumber, tag, minHits, subfolder }) => {
+  handler: withRelatedDrawings(withUnreadDrawings(async ({ projectNumber, tag, minHits, subfolder }) => {
     const folder = subfolder?.trim() ? subfolder.trim().replace(/^\/+|\/+$/g, "") : null;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -13274,7 +13281,7 @@ mcp.tool("find_equipment", {
       } : {}),
       note: "Schedule-flagged sheets first: read_drawing_schedule reads the scheduled capacities there; view_drawing shows the unit in place; read_rfi_submittal opens a CA item in full.",
     });
-  }, {
+  }), {
     what: "answer for the tag",
     siblingArgs: (a: any) => (a?.tag && !a?.subfolder ? a : null),
     skipReason: (a: any) => (a?.subfolder ? "subfolder names a folder of the named project" : "enumerating every tag is done one project at a time"),
@@ -17782,7 +17789,7 @@ mcp.tool("check_tag_schedule_coverage", {
     scheduleSheets: z.array(z.string()).max(60).optional().describe("Sheets that carry schedules although their title does not say SCHEDULE, e.g. ['E-201', 'M-701']."),
     families: z.array(z.string()).max(40).optional().describe("Only these tag prefixes, e.g. ['UH', 'EF']. Omit for every family."),
   }),
-  handler: async ({ projectNumber, subfolder, scheduleSheets, families }) => {
+  handler: withUnreadDrawings(async ({ projectNumber, subfolder, scheduleSheets, families }) => {
     const folder = subfolder?.trim() ? subfolder.trim().replace(/^\/+|\/+$/g, "") : null;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -17820,7 +17827,7 @@ mcp.tool("check_tag_schedule_coverage", {
         "Check scheduleSheets first: a schedule on a sheet not listed there makes its tags look unscheduled (pass it in scheduleSheets and run again). " +
         "Confirm each result on the sheet before recording it under qa-622. Hyphenated tags only: untagged devices, lighting type letters and tags written without a hyphen are not covered, and say so in the coverage.",
     });
-  },
+  }),
 });
 
 // ─── DEFERRED DECISIONS: check_deferred_decisions (QA item qa-637) ───────────
@@ -17854,7 +17861,7 @@ mcp.tool("check_deferred_decisions", {
     specItemIds: z.array(z.string()).max(DEFERRED_SPEC_FILES_MAX).optional().describe("Specification PDFs to read as well: 'driveId|itemId' from list_project_documents."),
     drawings: z.boolean().optional().describe("false to skip the drawings and read only specItemIds. Default true."),
   }),
-  handler: async ({ projectNumber, subfolder, specItemIds, drawings }) => {
+  handler: withUnreadDrawings(async ({ projectNumber, subfolder, specItemIds, drawings }) => {
     const folder = subfolder?.trim() ? subfolder.trim().replace(/^\/+|\/+$/g, "") : null;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -17912,7 +17919,7 @@ mcp.tool("check_deferred_decisions", {
         (specItemIds?.length ? "" : "Specifications were NOT searched: pass their PDFs in specItemIds, or say so in the coverage. ") +
         "Bare 'as required' is not searched.",
     });
-  },
+  }),
 });
 
 // ─── CONTROLS COVERAGE: check_controls_coverage (QA item qa-633) ─────────────
@@ -17950,7 +17957,7 @@ mcp.tool("check_controls_coverage", {
     families: z.array(z.string()).max(40).optional().describe("Only these tag prefixes, e.g. ['EUH', 'FCU']."),
     ignore: z.array(z.string()).max(40).optional().describe("Tag prefixes nothing controls on this project, to leave out."),
   }),
-  handler: async ({ projectNumber, subfolder, controlsSheets, families, ignore }) => {
+  handler: withUnreadDrawings(async ({ projectNumber, subfolder, controlsSheets, families, ignore }) => {
     const folder = subfolder?.trim() ? subfolder.trim().replace(/^\/+|\/+$/g, "") : null;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -17990,7 +17997,7 @@ mcp.tool("check_controls_coverage", {
         (bmsConditional.length ? `${bmsConditional.length} place(s) hedge on the BMS: each is a finding unless the set says elsewhere whether there is one. ` : "") +
         "This reads text: it cannot see whether a thermostat is drawn, and it does not cover untagged dampers, detectors or the controls specification. Say so in the coverage.",
     });
-  },
+  }),
 });
 
 // ─── REVISION CARRIED: check_revision_carried (QA item qa-634) ───────────────
@@ -18020,7 +18027,7 @@ mcp.tool("check_revision_carried", {
     projectNumber: z.string().describe("Project number OR project name."),
     subfolder: z.string().describe("The revision's folder, spelled as list_project_documents reports it, e.g. 'Outgoing/2026-04-17_Bulletin #13'."),
   }),
-  handler: async ({ projectNumber, subfolder }) => {
+  handler: withUnreadDrawings(async ({ projectNumber, subfolder }) => {
     const folder = String(subfolder || "").trim().replace(/^\/+|\/+$/g, "");
     if (!folder) return asText({ error: "Pass the revision's folder as subfolder.", nextStep: "list_project_documents shows the set folders under Outgoing." });
     if (!/\d{4}[-_]\d{2}[-_]\d{2}/.test(folder)) {
@@ -18057,7 +18064,7 @@ mcp.tool("check_revision_carried", {
         (!r.sheetsWithTagChanges ? "No tag was added or removed on any sheet, which does NOT mean nothing changed: " : "This covers tags only: ") +
         "changed notes, sizes, quantities, grid and room names, details and specification sections are not seen here and are still checked by hand. Say so in the coverage.",
     });
-  },
+  }),
 });
 
 // ─── SPACE FIT: check_space_fit (QA items qa-614 and qa-070) ─────────────────

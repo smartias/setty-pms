@@ -199,7 +199,16 @@ export function makeWithDriveFolderProject(deps: DriveFolderDeps) {
         if (!host || !host.id || host.id === proj.id) return primary;
         const other = await handler({ ...args, [projectArg]: String(host.id) }, ...rest);
         const theirs = firstJsonItem(other);
-        if (!theirs || isMiss(theirs.body)) return primary;
+        if (!theirs) return primary;
+        if (isMiss(theirs.body)) {
+          // What could not be read over there may be why both came up empty.
+          const unread = theirs.body.unreadDrawings;
+          if (!unread) return primary;
+          const content = [...(primary as ToolResult).content];
+          content[mine.at] = { type: "text", text: JSON.stringify({ ...mine.body,
+            driveFolderProjectUnreadDrawings: { project: host.projectNumber || host.name || String(host.id), ...(unread as object) } }, null, 2) };
+          return { ...(primary as any), content };
+        }
         const label = siblingLabel(host);
         const marked = {
           driveFolderProject: {
