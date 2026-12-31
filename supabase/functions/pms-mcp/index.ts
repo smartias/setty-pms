@@ -10900,7 +10900,7 @@ mcp.tool("search_drawings", {
     indexOnly: z.boolean().optional().describe("Only fill the index, do not search. Use it to pre-load a project before a run of questions."),
     includeRelated: INCLUDE_RELATED,
   }),
-  handler: withUnreadDrawings(withRelatedDrawings(async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
+  handler: withRelatedDrawings(withUnreadDrawings(async ({ projectNumber, query, subfolder, maxFilesToIndex, indexOnly }) => {
     const t0 = Date.now();
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -11158,11 +11158,11 @@ mcp.tool("search_drawings", {
         ? "No indexed sheet carries this text. The index covers every PDF in scope, so this is a real miss on the text layer (graphics-only content, or a scanned sheet, would not be found)."
         : "No hit YET — the index is incomplete, see coverage.nextStep.",
     });
-  }, {
+  }), {
     what: "drawing hits",
     siblingArgs: (a: any) => (a?.subfolder || a?.indexOnly ? null : { ...a, maxFilesToIndex: 0 }),
     skipReason: (a: any) => (a?.indexOnly ? "indexOnly fills the index of the named project only" : "subfolder names a folder of the named project"),
-  })),
+  }),
 });
 
 // A drive-only (or drive-fallback) region — DC, BT — has no Supabase index
@@ -12948,7 +12948,7 @@ mcp.tool("read_drawing_schedule", {
     refresh: z.boolean().optional().describe("Parse the PDF again even if this page's schedules are already saved. Use when a value looks wrong and the sheet may have been re-plotted."),
     readPictures: z.boolean().optional().describe("Default true: schedules pasted on the sheet as pictures are attached as cropped images for you to read. false reads the text layer only (smaller answer)."),
   }),
-  handler: withUnreadDrawings(withDriveFolderProject(async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
+  handler: withDriveFolderProject(withUnreadDrawings(async ({ projectNumber, sheet, revision, set, match, itemId, page, refresh, readPictures }) => {
     let fileId = "", pageInFile = 1;
     let source: Record<string, unknown> = {};
     let indexRow: any | null = null; // the drawing-index row in sheet mode: what the cache row is labelled with
@@ -13081,7 +13081,7 @@ mcp.tool("read_drawing_schedule", {
     });
     if (!pictureImages.length) return answer;
     return { content: [...answer.content, ...pictureImages.map((im) => ({ type: "image" as const, data: im.b64, mimeType: im.mimeType }))] };
-  }, { what: "drawing schedule for that sheet" })),
+  }), { what: "drawing schedule for that sheet" }),
 });
 
 // ── find_equipment: the equipment tag registry (derived, never stored) ───────
@@ -13125,7 +13125,7 @@ mcp.tool("find_equipment", {
     subfolder: z.string().optional().describe("Limit to ONE set folder, spelled as list_project_documents reports it, e.g. '09 ✅ QAQC/2026-11-10_100% CD QAQC' or 'Outgoing/2026-04-17_Bulletin #13'. Required to see a pre-issuance QA set; omit for the issued drawings."),
     includeRelated: INCLUDE_RELATED,
   }),
-  handler: withUnreadDrawings(withRelatedDrawings(async ({ projectNumber, tag, minHits, subfolder }) => {
+  handler: withRelatedDrawings(withUnreadDrawings(async ({ projectNumber, tag, minHits, subfolder }) => {
     const folder = subfolder?.trim() ? subfolder.trim().replace(/^\/+|\/+$/g, "") : null;
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
@@ -13248,11 +13248,11 @@ mcp.tool("find_equipment", {
       } : {}),
       note: "Schedule-flagged sheets first: read_drawing_schedule reads the scheduled capacities there; view_drawing shows the unit in place; read_rfi_submittal opens a CA item in full.",
     });
-  }, {
+  }), {
     what: "answer for the tag",
     siblingArgs: (a: any) => (a?.tag && !a?.subfolder ? a : null),
     skipReason: (a: any) => (a?.subfolder ? "subfolder names a folder of the named project" : "enumerating every tag is done one project at a time"),
-  })),
+  }),
 });
 
 // ── find_related: everything recorded about one sheet, tag or spec section ───

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unreadDrawingsOf, makeWithUnreadDrawings, unreadQuery } from "./unreadDrawings.ts";
+import { makeWithRelated, makeWithDriveFolderProject } from "./relatedSearch.ts";
 
 const row = (o) => ({ file_name: "A.pdf", folder_path: "Outgoing/x", status: "done", attempts: 0, size_bytes: 10, error: null, ...o });
 const of = (rows) => unreadDrawingsOf(rows, 3, 100);
@@ -44,7 +45,8 @@ test("every tool that answers from the drawing index says what was not read", ()
   for (const name of ["search_drawings", "find_equipment", "read_drawing_schedule", "check_tag_schedule_coverage", "check_deferred_decisions", "check_controls_coverage", "check_revision_carried"]) {
     const at = index.indexOf(`mcp.tool("${name}", {`);
     const next = index.indexOf("mcp.tool(", at + 10);
-    assert.match(index.slice(at, next), /handler: withUnreadDrawings\(/, name);
+    // Inside the related / drive-folder wrappers, so each project searched says its own.
+    assert.match(index.slice(at, next), /handler: (with(RelatedDrawings|DriveFolderProject)\()?withUnreadDrawings\(/, name);
   }
 });
 
@@ -59,4 +61,31 @@ test("the PMS list asks by the same rule, behind the project's view permission",
   const page = readFileSync(new URL("../../../SettyPMS.html", import.meta.url), "utf8");
   assert.ok(page.includes("/rest/v1/rpc/pms_project_unread_drawings"));
   assert.ok(page.includes("<UnreadDrawingsField "));
+});
+
+// Project 1 asks; project 2 is its sibling and drive-folder host. Each has its own unread file.
+const asText = (d) => ({ content: [{ type: "text", text: JSON.stringify(d) }] });
+const projects = { 1: { id: "1", projectNumber: "A.00" }, 2: { id: "2", projectNumber: "B.00" } };
+const lookups = { resolveProjectId: async (x) => String(x), getProjectById: async (id) => projects[id] };
+const unreadWrap = makeWithUnreadDrawings({ ...lookups, maxAttempts: 3, maxBytes: 100,
+  read: async (q) => [row({ file_name: q.includes("eq.a.00") ? "a.pdf" : "b.pdf", status: "failed", attempts: 3 })] });
+const parsed = (r) => JSON.parse(r.content[0].text);
+
+test("a related project's unread files are named under its own answer", async () => {
+  const wrap = makeWithRelated({ ...lookups, asText, siblingProjectsOf: async () => [projects[2]] });
+  const run = wrap(unreadWrap(async (a) => asText({ project: a.projectNumber, matches: [] })), { what: "hits" });
+  const out = parsed(await run({ projectNumber: "1" }));
+  assert.equal(out.unreadDrawings.files[0].file, "a.pdf");
+  assert.equal(out.relatedProjects.results[0].unreadDrawings.files[0].file, "b.pdf");
+});
+
+test("a sheet not found still says what was not read, here and in the drive folder's project", async () => {
+  const wrap = makeWithDriveFolderProject({ ...lookups, driveFolderProjectOf: async () => projects[2] });
+  const miss = wrap(unreadWrap(async (a) => asText({ project: a.projectNumber, error: "No sheet" })), { what: "sheet" });
+  const out = parsed(await miss({ projectNumber: "1" }));
+  assert.equal(out.unreadDrawings.files[0].file, "a.pdf");
+  assert.equal(out.driveFolderProjectUnreadDrawings.project, "B.00");
+  assert.equal(out.driveFolderProjectUnreadDrawings.files[0].file, "b.pdf");
+  const found = wrap(unreadWrap(async (a) => asText(a.projectNumber === "1" ? { project: "A.00", error: "No sheet" } : { project: "B.00", sheet: "E1" })), { what: "sheet" });
+  assert.equal(parsed(await found({ projectNumber: "1" })).unreadDrawings.files[0].file, "b.pdf");
 });

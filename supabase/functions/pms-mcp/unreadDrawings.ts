@@ -59,8 +59,10 @@ export function makeWithUnreadDrawings(deps: Deps) {
       const block = result?.content?.find((c: any) => c?.type === "text");
       if (!block) return result;
       const data = JSON.parse(block.text);
-      // An error answer includes "no such project" and "you may not see it".
-      if (!data || Array.isArray(data) || typeof data !== "object" || data.error || result.isError) return result;
+      // An error that names its project ("no such sheet") is when the warning
+      // matters most. One that does not may be "no such project" or "you may
+      // not see it", so nothing is added to it.
+      if (!data || Array.isArray(data) || typeof data !== "object" || (data.error && !data.project) || result.isError) return result;
       const pid = await deps.resolveProjectId(args?.projectNumber);
       const project = pid ? await deps.getProjectById(pid) : null;
       const numPrefix = String(project?.projectNumber || "").toLowerCase().trim();
