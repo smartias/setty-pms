@@ -441,6 +441,15 @@ Not covered: sheets no file of the project lists, and scanned pages with no text
 node --test supabase/functions/pms-mcp/sheetFromDrawingList.test.mjs
 ```
 
+### A PDF that cuts off the worker (`drawingCrashPlan.ts`)
+
+A page heavy enough to pass the 2 s CPU limit kills the worker. A file that has
+died once is read one page at a time, with the page written to the row before it
+is read; a page that kills two runs is skipped (at most 10 a file) and named in
+`coverage.pagesNotRead`. `search_drawings` leaves such a file to the background
+sweep, so a person's search does not die with it. A file that dies while being
+opened still gets three attempts and is then left alone.
+
 ### Background sweep (`POST /pms-mcp/admin/drawings-index`)
 
 The lazy index is what made `search_drawings` sit at 7-14 s per call: each call
