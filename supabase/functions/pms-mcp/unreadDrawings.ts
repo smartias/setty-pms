@@ -6,7 +6,7 @@
 // drawing index is wrapped so the answer names what was not read.
 //
 // The PMS project page lists the same files through
-// pms_project_unread_drawings (migration 20261231190000): keep the two rules
+// pms_project_unread_drawings (migration 20261231200000): keep the two rules
 // the same.
 import { skippedPagesOf } from "./drawingCrashPlan.ts";
 

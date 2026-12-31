@@ -51,7 +51,7 @@ test("every tool that answers from the drawing index says what was not read", ()
 });
 
 test("the PMS list asks by the same rule, behind the project's view permission", () => {
-  const sql = readFileSync(new URL("../../migrations/20261231190000_project_unread_drawings.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../../migrations/20261231200000_project_unread_drawings.sql", import.meta.url), "utf8");
   assert.match(sql, /security definer/);
   assert.match(sql, /pms_has_cap\('projects\.view', p_project_number\)/);
   assert.match(sql, /attempts >= 3/);

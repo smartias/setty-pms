@@ -659,7 +659,7 @@ browser (PMS pages) or from the connector (app permissions).
   `pms_drawing_index_files` / `pms_drawing_text` is wrapped too (the test
   lists them). Keep it INSIDE `withRelatedDrawings` /
   `withDriveFolderProject`, so each project searched names its own. The Overview tab lists the same files (`UnreadDrawingsField`,
-  `pms_project_unread_drawings`, migration 20261231190000): one rule, in both.
+  `pms_project_unread_drawings`, migration 20261231200000): one rule, in both.
 
 ## Add services (Setty's own fee with the client)
 
