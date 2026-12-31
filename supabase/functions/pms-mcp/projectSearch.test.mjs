@@ -8,7 +8,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 
 import {
-  searchTerms as termsOf, projectHaystack, projectSearchExtras, matchProject, searchProjectPool,
+  searchTerms as termsOf, projectHaystack, projectAka, projectSearchExtras, matchProject, searchProjectPool,
   matchDriveCandidates, wordStartMatch, CLOSE_MATCH_MAX, projectNameAliases,
 } from "./projectSearch.ts";
 import { companyPhrases, companyAliasLookup, searchProjectPool as poolSearch } from "./projectSearch.ts";
@@ -303,4 +303,17 @@ test("the tool searches the phrase first and falls back to the words", async () 
   const src = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   assert.match(src, /const phrased = companyPhrases\(raw, clients\);/);
   assert.match(src, /if \(asPhrase\.full\.length\) \{ found = asPhrase; terms = phrased\.terms; \}/);
+});
+
+test("a project is found by a short name on its record (project.aka)", () => {
+  const pool = [
+    { id: "a", name: "Data Science and Artificial Intelligence Building", projectNumber: "SAPX256001.00", aka: ["DSAI", " dsai ", "", 7] },
+    { id: "b", name: "Science Hall Renovation", projectNumber: "SAPX256002.00" },
+  ];
+  assert.deepEqual(projectAka(pool[0].aka), ["DSAI"]);
+  assert.deepEqual(projectAka("DSAI"), []);
+  assert.deepEqual(projectAka(undefined), []);
+  const found = searchProjectPool(pool, termsOf("dsai"));
+  assert.deepEqual(found.full.map((r) => r.project.id), ["a"]);
+  assert.equal(searchProjectPool(pool, termsOf("scic")).full.length, 0);
 });

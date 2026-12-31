@@ -9,7 +9,9 @@ import { readFileSync, readdirSync } from "node:fs";
 const here = new URL(".", import.meta.url);
 const index = readFileSync(new URL("index.ts", here), "utf8");
 const migDir = new URL("../../migrations/", here);
-const migName = readdirSync(migDir).find((f) => f.endsWith("_pms_projects_slim_read.sql"));
+// The newest migration that defines the wide read (a new column means a new file).
+const migName = readdirSync(migDir).sort().filter((f) =>
+  /function public\.pms_projects_slim\(\)\s*\n?returns table/.test(readFileSync(new URL(f, migDir), "utf8"))).at(-1);
 const sql = readFileSync(new URL(migName, migDir), "utf8");
 
 const returnsOf = (fn) => {

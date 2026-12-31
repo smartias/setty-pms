@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v405-suite-colours";
+    window.__appVersion = "2026-12-31-pms-v406-project-aka";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -415,6 +415,34 @@ function otherAgenciesOf(project) {
     seen.add(k);
     return true;
   });
+}
+
+// The short names people use for one project (project.aka: "DSAI", "SCIC"),
+// typed on the Overview tab as "Also known as". A list of texts; blanks and
+// repeats are dropped, at most 12 of 80 characters. The connector's project
+// search reads the same list (projectAka in pms-mcp/projectSearch.ts).
+function projectAkaOf(project) {
+  const list = project && Array.isArray(project.aka) ? project.aka : [];
+  const seen = new Set();
+  const out = [];
+  for (const x of list) {
+    const s = typeof x === "string" ? x.trim().slice(0, 80) : "";
+    const k = s.toLowerCase();
+    if (!s || seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+    if (out.length === 12) break;
+  }
+  return out;
+}
+// What a person typed in the box: names split on a comma, a semicolon or a new line.
+function projectAkaFromText(text) {
+  return projectAkaOf({ aka: String(text || "").split(/[,;\n]+/) });
+}
+// The text a project search on the page reads: number, name and short names.
+function projectSearchText(project) {
+  const p = project || {};
+  return [p.projectNumber, p.name].concat(projectAkaOf(p)).filter(Boolean).join(" ").toLowerCase();
 }
 
 // The outside company whose people fill the PM / Proposal / Contract /
@@ -7951,7 +7979,7 @@ function AddNonBillableModal({ fixedProject, projects, getLatestProject, savePro
   const q = search.trim().toLowerCase();
   const matches = !fixedProject && q && !projectId
     ? (projects || []).filter(p =>
-        (p.name || "").toLowerCase().includes(q) || (p.projectNumber || "").toLowerCase().includes(q)).slice(0, 50)
+        projectSearchText(p).includes(q)).slice(0, 50)
     : [];
   const willSync = form.syncCal && !!form.dueDate;
 
@@ -23903,7 +23931,7 @@ function FlagAddServiceDialog({ projects, project, initial, onSave, onClose }) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
     return (projects || []).filter(p => !p.archived).filter(p => {
-      const hay = ((p.projectNumber || "") + " " + (p.name || "")).toLowerCase();
+      const hay = projectSearchText(p);
       return words.every(w => hay.includes(w));
     }).slice(0, 40);
   }, [projects, q, project]);
@@ -29042,6 +29070,12 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             </Field>
             <Field label="City"><CommitInput onlyIfChanged value={project.projectCity || ""} onCommit={v => updateField("projectCity", v)} inputProps={{ style: { width: "100%" } }} /></Field>
             <Field label="State"><CommitInput onlyIfChanged value={project.projectState || ""} onCommit={v => updateField("projectState", v)} inputProps={{ style: { width: "100%" }, placeholder: "e.g. VA" }} /></Field>
+            <Field label="Also known as" style={{ gridColumn: "1 / -1" }}>
+              <CommitInput onlyIfChanged value={projectAkaOf(project).join(", ")}
+                onCommit={v => { const next = projectAkaFromText(v); if (next.join("|") !== projectAkaOf(project).join("|")) updateField("aka", next); }}
+                inputProps={{ style: { width: "100%" }, placeholder: "Short names people use for this job, separated by commas (DSAI, Red Hall)", "aria-label": "Also known as" }} />
+              <div style={{ fontSize: 11, color: P.textDim, marginTop: 4 }}>Search here and in Claude finds the project by these names too.</div>
+            </Field>
 
             <OverviewSection title="Contracting chain" hint={isPipeline(project) ? "Owner → Prime → Client → Setty. The Client is whoever hires Setty; usually the Prime." : "Owner → Prime → (possible intermediate sub) → Setty"} />
             <Field label="Owner / Agency">
@@ -45493,7 +45527,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       // supposed to guarantee that, but guard here too in case a Lost project
       // ever reaches the list unarchived.
       if (!archived && p.status === "Lost") return false;
-      if (search && !p.name.toLowerCase().includes(search.toLowerCase()) && !(p.projectNumber || "").toLowerCase().includes(search.toLowerCase())) return false;
+      if (search && !projectSearchText(p).includes(search.toLowerCase())) return false;
       if (filterPM === NO_PM_FILTER) { if ((p.projectManager || "").trim()) return false; }
       else if (filterPM !== "All" && p.projectManager !== filterPM) return false;
       if (filterQAQC !== "All" && !(p.teamMembers || []).some(m => m.isQAQC && m.name === filterQAQC)) return false;
