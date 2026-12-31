@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v403-nav-fits";
+    window.__appVersion = "2026-12-31-pms-v404-suite-colours";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -221,12 +221,12 @@
   <style>
     :root{
       color-scheme:dark;
-      --bg:#0f1117;--card:#1a1d2e;--cardHover:#1e2238;--border:#2a2d45;
-      --accent:#3b82f6;--accentLight:#60a5fa;--accentDim:#1e3a5f;
+      --bg:#0a1020;--card:#111a33;--cardHover:#16213f;--border:#24325a;
+      --accent:#2b7de9;--accentLight:#6cb6ff;--accentDim:#12305c;
       --green:#10b981;--greenDim:#064e3b;--yellow:#f59e0b;--yellowDim:#451a03;
       --red:#ef4444;--redDim:#450a0a;--purple:#8b5cf6;--purpleDim:#2e1065;
       --text:#e2e8f0;--textMuted:#94a3b8;--textDim:#8b98ab;
-      --page:#0d0f1a;--scrollTrack:#151929;--scrollThumb:#2d3452;
+      --page:#080d1a;--scrollTrack:#0d1529;--scrollThumb:#2c3b66;
       --pickerFilter:invert(0.7) sepia(1) saturate(2) hue-rotate(190deg);
       --c-14532d:#14532d;--c-1a1a1a:#1a1a1a;--c-1a1a2a:#1a1a2a;--c-1a1a2e:#1a1a2e;--c-1a1e1a:#1a1e1a;--c-1a2220:#1a2220;--c-1a2a1a:#1a2a1a;--c-1a3020:#1a3020;--c-1c1917:#1c1917;--c-1e1e2a:#1e1e2a;--c-27272a:#27272a;--c-2a1a1a:#2a1a1a;--c-3b1d6e:#3b1d6e;--c-4b5563:#4b5563;--c-6b7280:#6b7280;--c-94a3b8:#94a3b8;--c-a1a1aa:#a1a1aa;--c-a8a29e:#a8a29e;
       --c-052e16:#052e16;--c-0f2a17:#0f2a17;--c-0f3b21:#0f3b21;--c-123226:#123226;--c-151828:#151828;--c-181c2e:#181c2e;--c-1a0505:#1a0505;--c-1a0a00:#1a0a00;--c-1a1400:#1a1400;--c-1a1f35:#1a1f35;--c-1a2040:#1a2040;--c-1a2233:#1a2233;--c-1a2500:#1a2500;--c-1a2535:#1a2535;--c-1a2a3a:#1a2a3a;--c-1a3a2a:#1a3a2a;--c-1a3a3a:#1a3a3a;--c-1d4ed8:#1d4ed8;--c-1e3a5f:#1e3a5f;--c-22d3ee:#22d3ee;--c-2563eb:#2563eb;--c-2a1a00:#2a1a00;--c-2a1a3a:#2a1a3a;--c-2a1a3b:#2a1a3b;--c-2a1a3f:#2a1a3f;--c-2a1f08:#2a1f08;--c-33270a:#33270a;--c-34d399:#34d399;--c-3a0000:#3a0000;--c-3a1a1a:#3a1a1a;--c-3a2410:#3a2410;--c-3a2a1a:#3a2a1a;--c-3a2e10:#3a2e10;--c-3b0a0a:#3b0a0a;--c-3b1a1a:#3b1a1a;--c-3b2a1a:#3b2a1a;--c-3b82f6:#3b82f6;--c-3fb950:#3fb950;--c-451a03:#451a03;--c-4ade80:#4ade80;--c-4da6ff:#4da6ff;--c-500724:#500724;--c-58a6ff:#58a6ff;--c-5eead4:#5eead4;--c-60a5fa:#60a5fa;--c-60b4ff:#60b4ff;--c-6bd4ff:#6bd4ff;--c-7c3aed:#7c3aed;--c-7dd3fc:#7dd3fc;--c-86d9a8:#86d9a8;--c-86efac:#86efac;--c-8957e5:#8957e5;--c-8a2be2:#8a2be2;--c-8b5cf6:#8b5cf6;--c-90caf9:#90caf9;--c-93c5fd:#93c5fd;--c-a78bfa:#a78bfa;--c-b592f0:#b592f0;--c-bbdefb:#bbdefb;--c-c084fc:#c084fc;--c-c4b5fd:#c4b5fd;--c-d4a72c:#d4a72c;--c-db2777:#db2777;--c-dc2626:#dc2626;--c-e5534b:#e5534b;--c-e8a03c:#e8a03c;--c-eab308:#eab308;--c-ef4444:#ef4444;--c-f472b6:#f472b6;--c-f59e0b:#f59e0b;--c-f87171:#f87171;--c-facc15:#facc15;--c-fbbf24:#fbbf24;--c-fcd34d:#fcd34d;--c-fda4af:#fda4af;--c-ff3a7a:#ff3a7a;--c-ff6b9d:#ff6b9d;--c-ff7518:#ff7518;--c-ffb3c6:#ffb3c6;--c-ffd700:#ffd700;
@@ -242,8 +242,8 @@
     @media (prefers-color-scheme: light){
       :root:not([data-theme="dark"]){
         color-scheme:light;
-        --bg:#f3f5f9;--card:#ffffff;--cardHover:#eef2f8;--border:#d3dae6;
-        --accent:#2563eb;--accentLight:#1d4ed8;--accentDim:#dbeafe;
+        --bg:#f3f6fa;--card:#ffffff;--cardHover:#edf3fa;--border:#d3dbe8;
+        --accent:#0a6bd6;--accentLight:#0857b0;--accentDim:#dcebfb;
         --green:#059669;--greenDim:#d1fae5;--yellow:#b45309;--yellowDim:#fef3c7;
         --red:#dc2626;--redDim:#fee2e2;--purple:#7c3aed;--purpleDim:#ede9fe;
         --text:#1e293b;--textMuted:#475569;--textDim:#64748b;
@@ -255,8 +255,8 @@
     }
     :root[data-theme="light"]{
       color-scheme:light;
-      --bg:#f3f5f9;--card:#ffffff;--cardHover:#eef2f8;--border:#d3dae6;
-      --accent:#2563eb;--accentLight:#1d4ed8;--accentDim:#dbeafe;
+      --bg:#f3f6fa;--card:#ffffff;--cardHover:#edf3fa;--border:#d3dbe8;
+      --accent:#0a6bd6;--accentLight:#0857b0;--accentDim:#dcebfb;
       --green:#059669;--greenDim:#d1fae5;--yellow:#b45309;--yellowDim:#fef3c7;
       --red:#dc2626;--redDim:#fee2e2;--purple:#7c3aed;--purpleDim:#ede9fe;
       --text:#1e293b;--textMuted:#475569;--textDim:#64748b;
@@ -3342,7 +3342,7 @@ function projectActionStyle(primary) {
 
 function Btn({ onClick, children, variant = "primary", small, disabled, title, style: s = {}, "aria-label": ariaLabel }) {
   const styles = {
-    primary: { background: "#2563eb", color: "#fff" },
+    primary: { background: "#0a6bd6", color: "#fff" },
     ghost: { background: "transparent", color: P.textMuted, border: `1px solid ${P.border}` },
     danger: { background: P.redDim, color: "var(--c-f87171)", border: `1px solid ${P.red}` },
     success: { background: P.greenDim, color: "var(--c-34d399)", border: `1px solid ${P.green}` },
@@ -45576,7 +45576,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
               Microsoft account: one click, no separate password, and you won't be asked again on this device.
             </div>
             <button onClick={() => settyAuth.signInWithMicrosoft()}
-              style={{ background: "#2563eb", border: "none", borderRadius: 10, color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 14, padding: "12px 28px", width: "100%" }}>
+              style={{ background: "#0a6bd6", border: "none", borderRadius: 10, color: "#fff", cursor: "pointer", fontWeight: 700, fontSize: 14, padding: "12px 28px", width: "100%" }}>
               Sign in with Microsoft
             </button>
             <div style={{ color: P.textDim, fontSize: 11.5, marginTop: 14 }}>
@@ -45590,7 +45590,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
       {/* ── Nav bar: two rows, so it fits the window. Top: logo, the links to the
           other pages (Tools) and the page controls. Below: the views. NAV_HEIGHT
           is both rows; a sticky table header under the bar uses it. ── */}
-      <nav aria-label="Primary" style={{ background: P.card, borderBottom: `1px solid ${P.border}`, position: "sticky", top: 0, zIndex: 100, height: NAV_HEIGHT, boxSizing: "border-box" }}>
+      <nav aria-label="Primary" style={{ background: P.card, borderBottom: "2px solid", borderImage: "linear-gradient(90deg, #0a6bd6, #10b5a0) 1", position: "sticky", top: 0, zIndex: 100, height: NAV_HEIGHT, boxSizing: "border-box" }}>
         <div className="pms-nav-top" style={{ display: "flex", alignItems: "center", gap: 12, height: 42, padding: "0 32px" }}>
         <h1
           onClick={handlePmsLogoClick}
@@ -45626,7 +45626,7 @@ function renameCompanyAcrossProjects(oldName, newName) {
           // it reads as the primary tab; the rest keep the quiet underline style.
           key === "myprojects" ? (
             <button key={key} onClick={() => setView(key)}
-              style={{ background: view === key ? "#2563eb" : P.accentDim, border: "1px solid " + (view === key ? P.accentLight : P.accent),
+              style={{ background: view === key ? "#0a6bd6" : P.accentDim, border: "1px solid " + (view === key ? P.accentLight : P.accent),
                 cursor: "pointer", color: view === key ? "#fff" : P.accentLight, fontWeight: 700, fontSize: 13,
                 padding: "5px 14px", borderRadius: 999, boxShadow: view === key ? "0 0 10px rgba(59,130,246,.35)" : "none" }}>
               ★ {label}
