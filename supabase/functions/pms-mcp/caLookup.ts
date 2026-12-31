@@ -127,7 +127,10 @@ export function similarNumbers(list: any[], asked: string, type: CaType): string
 // failed 16% of the time (35 of its 36 errors in 30 days were these).
 export function isNotFoundMessage(msg: unknown): boolean {
   const s = String(msg ?? "");
-  return /^No (rfi|submittal) "/.test(s) || /^"[^"]*" fits \d+ (rfi|submittal)s /.test(s) || /^No project matching /.test(s);
+  return /^No (rfi|submittal) "/.test(s) || /^"[^"]*" fits \d+ (rfi|submittal)s /.test(s) || /^No project matching /.test(s)
+    // view_drawing and read_drawing_schedule: the sheet asked for is not in
+    // the drawing index (35 "errors" in the 60 days to 2026-12-31).
+    || /^No indexed page carries that sheet number/.test(s);
 }
 
 // The message for a lookup that found no single item. `tail` is the tool's own
