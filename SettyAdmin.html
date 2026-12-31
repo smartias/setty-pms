@@ -2498,6 +2498,18 @@ async function renderDiscovery() {
         the share through the connector — this page never holds a drive credential — and lists the misses below. Nothing is created until
         you click <b>Create project</b>; a project already in the PMS keeps its PMS name even when the drive folder says otherwise.
       </div>
+      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px;border-left:3px solid var(--accent);padding-left:10px">
+        <b>What someone sees when they ask Claude about a folder on this list</b> (since 31 Dec 2026). The PMS connector no longer answers
+        only "No project matching". It says the office drive has a folder under that number, that the job was never set up in the PMS
+        (the connector is working), and that a PMS admin creates the record here. It then points the person to the drive: the files open
+        through the office drive connector if their chat has one, or by uploading them.
+        <br><b>Still works from the drive files, result in the chat only:</b> submittal and RFI review, meeting minutes, design narrative,
+        review comment responses, cost estimate review.
+        <br><b>Does not work until the record exists:</b> anything saved to or read from the PMS: no saved review, risk level, RFI or
+        submittal log entry, assignment email, filed minutes or QA findings, and no invoice tracking, project risk review or PMS Checker.
+        <br>The answer confirms the number the person typed and the office; it never gives the folder's name. To make a job fully usable,
+        create or link its record below.
+      </div>
       <div style="overflow-x:auto"><table><thead><tr><th>Region</th><th>Drive</th><th>From year</th><th></th><th>Last scan</th></tr></thead>
       <tbody>${shareRows.join("") || '<tr><td colspan="5" class="empty">No drive shares are registered — add them on the Regions tab.</td></tr>'}</tbody></table></div>
     </div>
