@@ -188,6 +188,14 @@ browser (PMS pages) or from the connector (app permissions).
   `otherAgenciesOf` (`otherAgencies.test.mjs`); never put two agencies in
   `owner`, which is matched to the directory as one name. The connector and
   the Marketing Suite read `owner` only.
+- A project's short names ("DSAI", "Red Hall") are `project.aka`, a list of
+  texts typed on the Overview tab as "Also known as" (since 2026-12-31;
+  `projectAkaOf`, `projectAkaFromText`, `projectAka.test.mjs`). Every project
+  search on the page reads `projectSearchText(p)` (number, name, short names);
+  a new project search uses it too. The connector's `search_projects` reads
+  the same list (`projectAka` in `projectSearch.ts`, column `aka` of
+  `pms_projects_slim`, migration 20261231150000) and returns it as
+  `alsoKnownAs`. The Outlook pane's project picker does not read it yet.
 - The Overview tab is grouped under `OverviewSection` headings (Project,
   Contracting chain, Contract & fee, Contacts, Files & links; Teams, OneNote &
   templates is an `OverviewFold`, shut by default). Put a

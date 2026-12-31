@@ -214,7 +214,7 @@ import {
 } from "./zipMembers.ts";
 import { MSG_MAX_BYTES, MSG_PICTURE_EXTS, MSG_PICTURE_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles, msgPicturesToShow } from "./msgFile.ts";
 import {
-  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, matchDriveCandidates, projectNameAliases,
+  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, matchDriveCandidates, projectNameAliases, projectAka,
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
@@ -555,6 +555,9 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     // The number the project's folder carries on the network drive when it is
     // not its own (drive-browse gate; migration 20261222150000).
     "driveNumber:project->>driveNumber," +
+    // The short names people use for the project (the Overview tab's Also known as
+    // box); the project search reads them (migration 20261231150000).
+    "aka:project->aka," +
     // Secondary search fields (projectSearch.ts): folded into `searchExtras`
     // text below and not kept. The directory is ~1 MB across the portfolio,
     // against ~9 MB for the rest of this projection. projectManager is also
@@ -585,6 +588,7 @@ async function getProjectsUnfiltered(): Promise<any[]> {
     projectCity: r.projectCity, projectState: r.projectState,
     buildingCategory: r.buildingCategory, contractNumber: r.contractNumber,
     primeProjectNumber: r.primeProjectNumber, driveNumber: r.driveNumber || "",
+    aka: projectAka(r.aka),
     isTaskOrder: r.isTaskOrder === true, taskOrderTermContractId: r.taskOrderTermContractId,
     relatedGroup: r.relatedGroup, relatedRole: r.relatedRole,
     team: r.team ?? null, projectManager: r.projectManager || null,
@@ -1894,6 +1898,7 @@ function summarizeProject(p: any): Record<string, unknown> {
     // Returned so a caller can see WHY a description matched, and because a
     // pipeline job is often known by its prime rather than by its own name.
     prime: p.prime || null,
+    ...(Array.isArray(p.aka) && p.aka.length ? { alsoKnownAs: p.aka } : {}),
     nextMilestone: next ? { name: next.name, due: next.dueDate } : null,
     overdueCount: overdue.length,
     // NY only: a date is real once it is on the NYC calendar (scheduleDates.ts).
@@ -2297,7 +2302,8 @@ mcp.tool("search_projects", {
   description:
     "Find PMS projects by anything that identifies them: name, project number, status, owner " +
     "agency (DASNY, SCA, CUNY, NYC DDC, SUNY...), the PRIME or client firm, project type, or " +
-    "city. Terms may span several of those, so a plain description works: 'feasibility study " +
+    "city, or a short name the office uses for it (`alsoKnownAs`, set on the project's Overview tab). " +
+    "Terms may span several of those, so a plain description works: 'feasibility study " +
     "with SCA for Morphosis' finds the right job even though none of those words is its name. " +
     "Agency acronyms are understood, and so is any LEGAL NAME or AKA the Global Directory holds " +
     "for a project's owner, prime or client ('SCA', 'Perkins and Will' for a record that says " +

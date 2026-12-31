@@ -82,11 +82,29 @@ export function searchTerms(raw: unknown): string[] {
     .filter((t) => t && t.length > 1 && !SEARCH_STOPWORDS.has(t));
 }
 
+// The short names people use for one project (project.aka, the Overview tab's
+// "Also known as" box, since 2026-12-31): "DSAI", "SCIC". A list of texts;
+// blanks and repeats are dropped, at most 12 of 80 characters each.
+export function projectAka(v: unknown): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const x of Array.isArray(v) ? v : []) {
+    const s = typeof x === "string" ? x.trim().slice(0, 80) : "";
+    const k = s.toLowerCase();
+    if (!s || seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+    if (out.length === 12) break;
+  }
+  return out;
+}
+
 export function projectHaystack(p: any): string {
   return [
     p.name, p.projectNumber, p.status, p.owner, p.prime, p.clientName,
     p.projectType, p.projectCity, p.projectState, p.buildingCategory,
     p.contractNumber, p.primeProjectNumber, projectNameAliases(p.name),
+    ...projectAka(p.aka),
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
