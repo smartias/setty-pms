@@ -539,6 +539,14 @@ browser (PMS pages) or from the connector (app permissions).
   assignment email carries one summary line and an outside forward nothing
   (`complianceMatrixPages.test.mjs`). It rates nothing and picks no stamp;
   a stamp that disagrees with it only gets a `complianceWarning` back.
+- A review also saves the ONE call it was least sure of, argued the other
+  way: `aiReview.hardestCall {call, counter, held, change}`
+  (`caHardestCall.ts`, `hardestCall.test.mjs`; since 2026-12-31), RFIs and
+  submittals. It is the same model checking itself, NOT a second model or a
+  second reviewer (the connector holds no key to call one): the panels
+  (`CaHardestCall`, the Tracker) and the internal email say "Claude checking
+  its own review", and the test fails wording that calls it a second opinion.
+  Do not relabel it.
 - The reviewer's assignment email is built in ONE place, `caReviewEmail.js`
   (`assignEmail`, `caReviewEmail.test.mjs`; a plain `<script src>`, bump
   `CA_REVIEW_EMAIL_VERSION` and the `?v=` in `SettyPMS.html` and the Tracker

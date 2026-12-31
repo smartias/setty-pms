@@ -201,6 +201,7 @@ import {
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
 import { cleanComplianceRows, complianceCounts, complianceStampWarning, CA_COMPLIANCE_STATUSES, CA_COMPLIANCE_EARLIER, CA_COMPLIANCE_MAX, CA_COMPLIANCE_ASK } from "./caCompliance.ts";
+import { cleanHardestCall, CA_HARDEST_CALL_ASK } from "./caHardestCall.ts";
 import { termContractContacts, termContractParties, termContractSearchText } from "./termContractShape.ts";
 import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
 import { planScopeRecord, compsRow, compsMatch, compsView, hasScope, SERVICE_TYPES, SCOPE_CONFIDENCE, SCOPE_RECORD_REFUSED_STATUSES, type ScopeRecordPlan } from "./scopeRecord.ts";
@@ -15395,6 +15396,12 @@ mcp.tool("save_ca_review", {
       note: z.string().optional().describe("One line: why, or what would settle it."),
       earlier: z.enum(CA_COMPLIANCE_EARLIER).optional().describe("Resubmittals only: this row was open on the earlier round (the packet's resubmittal.rounds[].openRequirements) and is now 'resolved' or 'still-open'."),
     })).max(CA_COMPLIANCE_MAX).optional().describe("SUBMITTALS ONLY. The requirement-by-requirement check against the governing spec section, saved on the item and read back by the next round. " + CA_COMPLIANCE_ASK),
+    hardestCall: z.object({
+      call: z.string().describe("The one call you were least sure of, as you decided it (e.g. 'Revise and Resubmit rather than Approved as Noted')."),
+      counter: z.string().describe("The strongest case AGAINST that call, with its evidence (sheet, spec paragraph, earlier return)."),
+      held: z.boolean().describe("true if your call stood after arguing the other side; false if you changed the review."),
+      change: z.string().optional().describe("When held is false: what you changed in the review."),
+    }).optional().describe(CA_HARDEST_CALL_ASK),
     markedSelection: z.object({
       confirmed: z.boolean().describe("true only if ONE selection was legibly identified on the submitted cut sheet. false when nothing is marked, several options are marked, or the page is a scan the render can't resolve — each of which is itself a flag."),
       product: z.string().optional().describe("What the item is, e.g. 'VAV terminal unit', 'centrifugal pump'."),
@@ -15429,7 +15436,7 @@ mcp.tool("save_ca_review", {
     rootCause: z.object(ROOT_CAUSE_SHAPE).optional().describe("RFIs: why this RFI was asked and which QA check would have caught it. Pass it on EVERY RFI review: it is how the RFI log feeds the next project's QA review. Internal; never shown to the contractor."),
     merge: z.boolean().optional().describe("MERGE into the item's existing aiReview instead of replacing it: fields you pass overwrite their counterparts; everything else (markedSelection, redFlags, docLinks, coverage, the ledger backlink) is PRESERVED, and the QA ledger is left untouched unless you also pass redFlags. Use for pull-reply capture and other partial updates — a full re-review omits this so stale flags get superseded."),
   }),
-  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, reviewerQuestions, compliance, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
+  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, reviewerQuestions, compliance, hardestCall, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
     const who = qaLedgerCaller();
     if (!who.ok) return who.response;
     if (type === "rfi" && suggestedStamp) return asText({ error: "suggestedStamp applies to submittals only — RFIs have no stamp." });
@@ -15450,6 +15457,8 @@ mcp.tool("save_ca_review", {
     // The requirement-by-requirement check (caCompliance.ts), kept on the item so
     // the next round of this submittal starts from its open rows.
     const matrix = cleanComplianceRows(compliance);
+    // The call the review was least sure of, argued the other way (caHardestCall.ts).
+    const hardest = cleanHardestCall(hardestCall);
     const fullBlock = {
       by: who.email, at: now,
       reviewedAgainstSet: reviewedAgainstSet ?? null,
@@ -15461,6 +15470,7 @@ mcp.tool("save_ca_review", {
       internalNotes: internalNotes ?? null,
       ...(questions.length ? { reviewerQuestions: questions } : {}),
       ...(matrix.length ? { compliance: matrix } : {}),
+      ...(hardest ? { hardestCall: hardest } : {}),
       redFlags: flags,
       ...(links.length ? { docLinks: links } : {}),
     };
@@ -15476,6 +15486,7 @@ mcp.tool("save_ca_review", {
     if (internalNotes !== undefined) providedOnly.internalNotes = internalNotes;
     if (reviewerQuestions !== undefined) providedOnly.reviewerQuestions = questions;
     if (compliance !== undefined) providedOnly.compliance = matrix;
+    if (hardestCall !== undefined) providedOnly.hardestCall = hardest;
     if (redFlags !== undefined) providedOnly.redFlags = flags;
     if (docLinks !== undefined) providedOnly.docLinks = links;
 
@@ -15652,6 +15663,7 @@ mcp.tool("save_ca_review", {
       redFlags: flags.length, ledger,
       ...(matrix.length ? { compliance: complianceCounts(matrix) } : (type === "submittal" && !merge ? { complianceHint: "No compliance rows passed. " + CA_COMPLIANCE_ASK } : {})),
       ...(matrix.length && complianceStampWarning(matrix, suggestedStamp) ? { complianceWarning: complianceStampWarning(matrix, suggestedStamp) } : {}),
+      ...(hardest ? { hardestCall: { held: hardest.held } } : (!merge ? { hardestCallHint: "No hardestCall passed. " + CA_HARDEST_CALL_ASK } : {})),
       ...(savedRisk ? { risk: { level: savedRisk.level, reasons: savedRisk.reasons } } : {}),
       ...(rootCauseResult ? { rootCause: rootCauseResult } : (type === "rfi" ? { rootCauseHint: "No rootCause passed. Tag why this RFI was asked (rootCause, or tag_rfi_root_causes) so the log feeds the next project's QA review." } : {})),
       ...(refs ? { links: refs } : { linksHint: "Pass sheets and equipmentTags so this review's basis is findable later (find_related)." }),

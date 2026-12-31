@@ -247,7 +247,7 @@
 </script>
 <script src="setty-auth.js"></script>
 <!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with SettyPMS.html. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
-<script src="caReviewEmail.js?v=2026-12-31a"></script>
+<script src="caReviewEmail.js?v=2026-12-31b"></script>
 <script src="caRiskProvisional.js?v=2026-12-30b"></script>
 <!-- Microsoft sign-in library (same version and hash as SettyPMS.html): only used to put the assignment email in Outlook Drafts with its formatting. -->
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.23.0/lib/msal-browser.min.js" integrity="sha384-leLuz4IOcklwCqvHdLBqO4nJyhJRCq7ZMxv0Pxa8U91EHPzte5Z4l9cCIZDQ9PnN" crossorigin="anonymous"></script>
@@ -1202,6 +1202,8 @@ function caAiPanelHtml(rec, kind){
     if(qs.length) h+=`<div style="border:1px solid var(--new);border-radius:6px;background:var(--card);padding:8px 11px;margin-bottom:10px"><div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Questions for the reviewer — answer before this goes back</div><ol style="margin:0;padding-left:20px;font-size:12.5px;line-height:1.5">${qs.map(q=>`<li style="margin-bottom:3px">${esc(q)}</li>`).join("")}</ol></div>`; }
   { const spec=window.CaReviewEmail&&window.CaReviewEmail.complianceHtml?window.CaReviewEmail.complianceHtml(ai):""; /* the spec check, requirement by requirement (same table as the PMS) */
     if(spec) h+=`<div style="border:1px solid var(--line);border-radius:6px;background:var(--card);padding:7px 10px;margin-bottom:10px"><div class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Spec check, requirement by requirement</div>${spec}</div>`; }
+  { const hard=window.CaReviewEmail&&window.CaReviewEmail.hardestCallHtml?window.CaReviewEmail.hardestCallHtml(ai):""; /* the call Claude was least sure of, argued the other way */
+    if(hard) h+=`<div style="border:1px solid var(--line);border-radius:6px;background:var(--card);padding:7px 10px;margin-bottom:10px"><div class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">${window.CaReviewEmail.HARDEST_CALL_LABEL}</div>${hard}</div>`; }
   if(ai.markedSelection){ const m=ai.markedSelection;
     h+=`<div style="border:1px solid ${m.confirmed?"var(--line)":"var(--new)"};border-radius:6px;background:var(--card);padding:7px 10px;margin-bottom:10px">`+
        `<div class="muted" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px">Marked selection on the cut sheet${m.confirmed?"":" — needs your eyes"}</div>`;

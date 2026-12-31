@@ -27,6 +27,7 @@ export interface PacketFile {
 }
 
 import { caRiskSignals, caRiskItemText, CA_RISK_NOTE } from "./caRisk.ts";
+import { CA_HARDEST_CALL_ASK } from "./caHardestCall.ts";
 import { openComplianceRows, CA_COMPLIANCE_ASK, CA_COMPLIANCE_CARRY_NOTE } from "./caCompliance.ts";
 
 export interface FileText {
@@ -1078,6 +1079,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
             : "Reconcile the submitted model, size and options against the schedule (read_drawing_schedule) and the spec text above." + (defaultResponse ? " Start the suggested response from defaultResponse, keeping only the lines that apply." : ""),
       ...(projectThread ? ["Read projectThread before writing: open any email or item that looks like it settled this, and look at the other disciplines' sheets it lists."] : []),
       ...(isRFI ? [] : [CA_COMPLIANCE_ASK]),
+      CA_HARDEST_CALL_ASK,
       "Carry every line of coverage.gaps into the review's coverage note, then finish with save_ca_review (reviewedAgainstSet above), with risk {level, why}.",
       "The reviewing engineer usually never sees this chat (the chat is typically the person who logged the item): they read only what save_ca_review stores, in the PMS item window and the assignment email. Put every question the reviewer has to answer in save_ca_review's reviewerQuestions, not only in your chat reply.",
     ],
