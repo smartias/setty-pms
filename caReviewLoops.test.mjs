@@ -2,7 +2,7 @@
 // Admin console tab that shows it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 globalThis.window = globalThis;
 await import("./caReviewLoops.js");
@@ -165,4 +165,31 @@ test("tools: the function returns counts only", () => {
   const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
   assert.ok(page.includes("/rest/v1/rpc/pms_mcp_tool_usage"));
   assert.ok(page.includes("L.toolReport(state.toolUsage)"));
+});
+
+test("skills: counted by the tool only they use, never guessed", () => {
+  const rows = [
+    { tool: "get_ca_review_packet", calls: 225, sessions: 64, people: 15 },
+    { tool: "save_ca_review", calls: 137, sessions: 34, people: 5 },
+    { tool: "file_meeting_minutes", calls: 3, sessions: 3, people: 2 },
+    { tool: "find_document", calls: 975, sessions: 300, people: 20 },
+  ];
+  const rep = L.skillReport(rows);
+  assert.equal(rep[0].skill, "submittal-rfi-review");
+  assert.equal(rep[0].sessions, 64); assert.equal(rep[0].people, 15);
+  assert.equal(rep[0].start.calls, 225); assert.equal(rep[0].save.calls, 137);
+  assert.equal(rep[1].skill, "meeting-minutes");
+  const qa = rep.find((s) => s.skill === "pms-checker");
+  assert.equal(qa.used, false, "no calls of its tools means not used, not a guess");
+  // Every skill in the repo is either counted by its own tool or named as not countable.
+  const dirs = readdirSync(new URL("./.claude/skills/", import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  const known = new Set([...L.WORK.map((w) => w.skill).filter(Boolean), ...L.UNSEEN_SKILLS]);
+  for (const d of dirs) assert.ok(known.has(d), d + " is in WORK or UNSEEN_SKILLS");
+  // A marker tool belongs to one line only, and exists in the connector.
+  const index = readFileSync(new URL("./supabase/functions/pms-mcp/index.ts", import.meta.url), "utf8");
+  const tools = L.WORK.flatMap((w) => [w.start, w.save].filter(Boolean));
+  assert.equal(new Set(tools).size, tools.length);
+  for (const t of tools) assert.ok(index.includes(`"${t}"`), t + " is a connector tool");
+  const sql = readFileSync(new URL("./supabase/migrations/20261231130000_mcp_tool_usage.sql", import.meta.url), "utf8");
+  assert.match(sql, /people integer, sessions integer/);
 });

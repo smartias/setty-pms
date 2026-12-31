@@ -160,7 +160,7 @@
 <script src="timesheetImport.js"></script>
 <script src="driveMapping.js?v=1"></script>
 <!-- The review loop read off each RFI and submittal record. Bump ?v= with CA_REVIEW_LOOPS_VERSION. -->
-<script src="caReviewLoops.js?v=4"></script>
+<script src="caReviewLoops.js?v=5"></script>
 <script type="module">import * as Onboarding from "./onboarding.js"; window.Onboarding = Onboarding;</script>
 <script>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2141,6 +2141,28 @@ async function renderReviewLoop() {
         An empty answer is not always a fault: a search can rightly find nothing.
       </div>
     </div>`;
+  const skills = state.toolUsage ? L.skillReport(state.toolUsage) : null;
+  const skillCard = !skills ? "" : `
+    <div class="card">
+      <h3 style="margin:0 0 4px">Skills and Claude work <span style="font-weight:400;color:var(--muted);font-size:12.5px">as far as the connector can tell</span></h3>
+      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+        The connector is not told which skill a chat loaded. A skill is counted by the tool only it uses: the one a run opens with and the one it saves with.
+        A session is one person working on one project on one day, so several reviews on the same job in a day count once.
+      </div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Work</th><th style="text-align:right">Sessions</th><th style="text-align:right">People</th><th style="text-align:right">Started</th><th style="text-align:right">Saved</th></tr></thead><tbody>
+      ${skills.map((s) => `<tr${s.used ? "" : ' style="color:var(--muted)"'}>
+        <td><b>${esc(s.label)}</b>${s.skill ? `<div style="color:var(--muted);font-size:12px">skill: ${esc(s.skill)}</div>` : '<div style="color:var(--muted);font-size:12px">a PMS button, no skill</div>'}</td>
+        <td style="text-align:right">${s.used ? s.sessions : "not used"}</td>
+        <td style="text-align:right">${s.used ? s.people : ""}</td>
+        <td style="text-align:right;font-size:12px">${s.start ? `${s.start.calls} calls<div style="color:var(--muted)">${esc(s.start.tool)}</div>` : ""}</td>
+        <td style="text-align:right;font-size:12px">${s.save ? `${s.save.calls} calls<div style="color:var(--muted)">${esc(s.save.tool)}</div>` : ""}</td>
+      </tr>`).join("")}
+      </tbody></table></div>
+      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+        Not countable: ${L.UNSEEN_SKILLS.map(esc).join(", ")}. They use only tools other work uses too, so the connector cannot tell them apart.
+        Skills that never call the connector (writing style, email replies) are not seen at all. Many more started than saved means runs that were abandoned or failed before the save.
+      </div>
+    </div>`;
   const usageCard = !use ? `<div class="card"><h3 style="margin:0 0 8px">What a review uses</h3><div class="empty">Could not load: ${esc(state.reviewUsageError || "no answer")}</div></div>` : `
     <div class="card">
       <h3 style="margin:0 0 4px">What a review uses <span style="font-weight:400;color:var(--muted);font-size:12.5px">an estimate, not a bill</span></h3>
@@ -2189,6 +2211,7 @@ async function renderReviewLoop() {
       <div style="color:var(--muted);font-size:12px;margin-top:8px">A review left open and saved more than three hours later is not counted as a duration. Reviews run in a Claude chat on a seat, so there is no charge per review to show; the size saved is the nearest measure of how heavy one was.</div>
     </div>
     ${usageCard}
+    ${skillCard}
     ${toolCard}
     <div class="card">
       <h3 style="margin:0 0 8px">Open loops (${rep.open.length})</h3>

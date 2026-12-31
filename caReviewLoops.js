@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "4";
+  var CA_REVIEW_LOOPS_VERSION = "5";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -221,6 +221,43 @@
     };
   }
 
-  root.CaReviewLoops = { TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
+  // ── Which skills are used, as far as the connector can tell ──
+  // The connector is never told which skill a chat loaded. Some skills have a
+  // tool only they use (the review packet, the save), so calls of that tool
+  // stand in for the skill. `start` is the tool a run opens with, `save` the
+  // one it ends with. A skill with no tool of its own cannot be counted and
+  // is listed under UNSEEN_SKILLS so the card says so.
+  var WORK = [
+    { skill: "submittal-rfi-review", label: "RFI and submittal review", start: "get_ca_review_packet", save: "save_ca_review" },
+    { skill: "pms-checker", label: "PMS Checker (QA review)", start: "get_qa_review_packet", save: "record_qa_findings" },
+    { skill: "cost-estimate-review", label: "Cost estimate review", start: "get_cost_estimate_packet", save: "save_cost_estimate_review" },
+    { skill: "review-comment-responses", label: "Review comment responses", save: "save_comment_responses" },
+    { skill: "meeting-minutes", label: "Meeting minutes", save: "file_meeting_minutes" },
+    { skill: null, label: "Proposal set-up from the request", save: "save_proposal_intake" },
+    { skill: null, label: "Add service drafted in Claude", start: "get_add_service_template", save: "log_add_service_draft" },
+    { skill: null, label: "Photo tagging through a chat", start: "photo_tagging_plan", save: "save_photo_tags" },
+    { skill: null, label: "Scope reconstructed from the records", save: "save_scope_record" },
+  ];
+  var UNSEEN_SKILLS = ["invoice-tracking", "design-narrative", "project-risk-review"];
+  function skillReport(rows) {
+    var by = {};
+    (Array.isArray(rows) ? rows : []).forEach(function (r) { if (r && r.tool) by[r.tool] = r; });
+    function pick(tool) {
+      var r = tool && by[tool];
+      return r ? { tool: tool, calls: num(r.calls), sessions: num(r.sessions), people: num(r.people) } : null;
+    }
+    var out = WORK.map(function (w) {
+      var start = pick(w.start), save = pick(w.save);
+      var main = save || start;
+      return { skill: w.skill, label: w.label, start: start, save: save,
+        sessions: Math.max(start ? start.sessions : 0, save ? save.sessions : 0),
+        people: Math.max(start ? start.people : 0, save ? save.people : 0),
+        used: !!main };
+    });
+    out.sort(function (a, b) { return b.sessions - a.sessions || String(a.label).localeCompare(String(b.label)); });
+    return out;
+  }
+
+  root.CaReviewLoops = { WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);

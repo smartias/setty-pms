@@ -1061,6 +1061,11 @@ browser (PMS pages) or from the connector (app permissions).
   20261231130000; `toolReport`, `toolFlags`, `TOOL_LIMITS`) lists every tool:
   calls, answer size, time, failed, empty and asked twice. It returns counts
   only: do not add a person, a project or a question's text to it.
+  "Skills and Claude work" above it reads the same rows (`WORK`,
+  `UNSEEN_SKILLS`, `skillReport`): the connector is never told which skill a
+  chat loaded, so a skill is counted by the tool only it uses. A new skill
+  with its own save tool gets a line in `WORK`; one without goes in
+  `UNSEEN_SKILLS`, never guessed from shared tools.
 - Check 6 of `pms_cron_problems()` emails `CRON_ALERT_TO` when three or more
   reviews started in a day and never saved (key `ca-reviews-stalled`). One
   abandoned chat is normal and is only on the tab.
