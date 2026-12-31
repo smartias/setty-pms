@@ -270,6 +270,35 @@ export function caRowToItem(r: CaSearchRow, ranked: boolean): Record<string, unk
   };
 }
 
+// The rows as search_rfis_submittals sends them. A chat re-reads the answer on
+// every later step, and one answer of 86 rows ran to 44,800 characters
+// (2026-12-31), so the answer says each thing once:
+// - a field with no value is left out (most rows have no closed date);
+// - the note about linked items is said once for the answer, not per row
+//   (the row keeps its linkCount);
+// - a plain LIST (no question asked) carries the first CA_LIST_SNIPPET
+//   characters of each item, since no words were matched to show. A row found
+//   by a question keeps its whole snippet.
+// Nothing else changes: caRowToItem's rows go to other callers untouched.
+export const CA_LIST_SNIPPET = 120;
+export const CA_LINK_NOTE = "A row with linkCount has linked items: read_rfi_submittal shows them.";
+export function trimCaSearchRows(rows: Array<Record<string, unknown>>, listed: boolean): { items: Array<Record<string, unknown>>; linkNote?: string } {
+  let linked = false;
+  const items = (Array.isArray(rows) ? rows : []).map((row) => {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(row ?? {})) {
+      if (v === null || v === undefined || v === "") continue;
+      if (k === "linkNote") { linked = true; continue; }
+      if (k === "snippet" && listed && typeof v === "string" && v.length > CA_LIST_SNIPPET) {
+        out[k] = v.slice(0, CA_LIST_SNIPPET).trimEnd() + "…"; continue;
+      }
+      out[k] = v;
+    }
+    return out;
+  });
+  return { items, ...(linked ? { linkNote: CA_LINK_NOTE } : {}) };
+}
+
 // A hybrid answer in which no row matched the words is only "the nearest by
 // meaning", which for an off-topic question is noise. Say so once. Null when
 // the rows do not carry keyword_hit (the older function) or any row matched.

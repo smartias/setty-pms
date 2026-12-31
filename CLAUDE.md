@@ -1478,6 +1478,14 @@ browser (PMS pages) or from the connector (app permissions).
   `feeAuditLog`, `scopeAuditLog`, `costDocFlags` and `shortcutsFingerprint`
   are left out too; `_shaped` names what was. A tool that needs the markup or
   a box reads the record itself (`getProjectById`), not this answer.
+- `search_rfis_submittals` says each thing once (`trimCaSearchRows` in
+  `caItems.ts`, `caItems.test.mjs`; since 2026-12-31): a field with no value
+  is left out, the note about linked items is one line for the answer, and a
+  plain list (no query) carries 120 characters of each item where a row found
+  by a question keeps 300. An 86-row list went from 54,000 to 35,000
+  characters. `caRowToItem` is unchanged: the review packet reads its rows.
+  `read_document` was looked at the same day and left alone: its size is the
+  document the chat asked for, already capped at 50,000 characters.
 - Do NOT edit `BUILD` in `pms-mcp/index.ts`. Since 2026-11-25 it names itself
   from the deployment (`deploy-<n>`, `buildLabel.ts`), because a hand-bumped
   string made every two changes in flight conflict on that one line. To tell
