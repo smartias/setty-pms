@@ -15,7 +15,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>SETTY Field Photos</title>
+<title>Field Photos · Setty PMS</title>
 <link rel="icon" type="image/png" href="brand/favicon.png"/>
 <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
 <script src="errorReport.js"></script>
@@ -344,17 +344,18 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
   }
 }
 </style>
+<!-- The suite logo in the header (suiteBrand.js). -->
+<script src="suiteBrand.js?v=2026-12-31-1"></script>
 </head>
 <body>
 
 <!-- Auth Screen -->
 <div id="authScreen">
   <div class="auth-logo">
-    <div class="logo-box">S&amp;A</div>
-    <h1>SETTY <span>&amp;</span> Associates</h1>
+    <a class="suite-brand sb-lg" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img class="sb-white" src="brand/setty-pms-logo-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img class="sb-navy" src="brand/setty-pms-logo.png" alt=""></a>
   </div>
   <div class="auth-card">
-    <p style="font-size:20px;font-weight:700;color:var(--text);margin-bottom:8px;">Field Photos</p>
+    <h1 style="font-size:20px;font-weight:700;color:var(--text);margin-bottom:8px;">Field Photos</h1>
     <p>Sign in with your Setty Microsoft account to upload and browse field photos.</p>
     <button class="btn-primary" style="width:100%;" onclick="signIn()">Sign In with Microsoft</button>
     <p id="authError" style="color:var(--red);margin-top:12px;font-size:13px;display:none;"></p>
@@ -365,8 +366,7 @@ header { background: var(--navy); padding: 0 20px; height: 56px; display: flex; 
 <div id="app">
   <header>
     <div class="hdr-logo">
-      <div class="logo-box">S&amp;A</div>
-      <span>SETTY</span>
+      <a class="suite-brand" style="margin:0" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img style="height:16px" class="sb-white" src="brand/setty-pms-mark-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img style="height:16px" class="sb-navy" src="brand/setty-pms-mark.png" alt=""></a>
     </div>
     <div class="hdr-divider"></div>
     <h1 class="hdr-title">Field Photos</h1>

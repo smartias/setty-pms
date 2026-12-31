@@ -7,7 +7,7 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/>
   <meta http-equiv="Pragma" content="no-cache"/>
   <meta http-equiv="Expires" content="0"/>
-  <title>Setty — Site Report</title>
+  <title>Site Report · Setty PMS</title>
   <link rel="icon" type="image/png" href="brand/favicon.png"/>
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
@@ -275,12 +275,15 @@
       }
     });
   </script>
+<!-- The suite logo in the header (suiteBrand.js). -->
+<script src="suiteBrand.js?v=2026-12-31-1"></script>
 </head>
 <body>
 
 <!-- Sign-in overlay -->
 <div class="sign-in-overlay" id="signInOverlay" role="dialog" aria-modal="true" aria-labelledby="signInTitle">
-  <h2 id="signInTitle" style="font-size: 22px; font-weight: 700;">SETTY Site Report</h2>
+  <a class="suite-brand sb-lg" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img class="sb-white" src="brand/setty-pms-logo-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img class="sb-navy" src="brand/setty-pms-logo.png" alt=""></a>
+  <h2 id="signInTitle" style="font-size: 22px; font-weight: 700;">Site Report</h2>
   <div style="color: var(--dim); max-width: 420px;">Sign in with your Setty Microsoft account to load project info and generate site reports.</div>
   <button class="btn btn-primary" id="signInBtn">Sign in</button>
 </div>
@@ -288,6 +291,7 @@
 <!-- Header bar -->
 <div class="header-bar no-print">
   <div>
+    <a class="suite-brand" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img class="sb-white" src="brand/setty-pms-mark-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img class="sb-navy" src="brand/setty-pms-mark.png" alt=""></a>
     <h1>Site Report</h1>
     <div style="font-size: 12px; color: var(--dim);">Single-visit punchlist · grouped by discipline · printable</div>
   </div>
