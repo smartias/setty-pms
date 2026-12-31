@@ -85,6 +85,7 @@ import { assignSheetsFromList, assignSheetsFromProjectList, DRAWING_LIST_LAYOUT,
 import { rankByQuery, closeByQuery, CLOSE_QUERY_NOTE, pickByMeaning, BY_MEANING_NOTE } from "./knowledgeQuery.ts";
 import { lazyModule } from "./lazyModule.ts";
 import { buildLabel, deploymentIdFromEnv } from "./buildLabel.ts";
+import { answerSize, isUnknownSizeColumn, withoutAnswerSize, type AnswerSize } from "./answerSize.ts";
 import { buildQaReviewPacket } from "./qaReviewPacket.ts";
 import { commentLessonCandidates, verbatimRun, commentLessonScopeError, COMMENT_LINK_TYPE } from "./commentLessons.ts";
 import { COVERING_LESSON_STATUSES } from "./lessonCoverage.ts";
@@ -2008,7 +2009,7 @@ const MISSING_PROJECT_REF = {
 // simply rides on whatever lifetime the isolate has left, same as before.
 function logTelemetry(row: Record<string, unknown>): void {
   try {
-    const insert = fetch(`${SUPABASE_URL}/rest/v1/pms_mcp_telemetry`, {
+    const post = (body: Record<string, unknown>) => fetch(`${SUPABASE_URL}/rest/v1/pms_mcp_telemetry`, {
       method: "POST",
       headers: {
         apikey: SERVICE_KEY,
@@ -2016,10 +2017,21 @@ function logTelemetry(row: Record<string, unknown>): void {
         "Content-Type": "application/json",
         Prefer: "return=minimal",
       },
-      body: JSON.stringify(row),
+      body: JSON.stringify(body),
     });
+    const insert = post(row);
     const settled = Promise.race([
-      insert.then((r) => { if (!r.ok) return r.text().then((t) => console.warn("[telemetry]", r.status, t.slice(0, 200))); }),
+      insert.then(async (r) => {
+        if (r.ok) return;
+        const t = await r.text();
+        // A database without the answer-size columns yet: log the call anyway.
+        if (isUnknownSizeColumn(r.status, t)) {
+          const again = await post(withoutAnswerSize(row));
+          if (!again.ok) console.warn("[telemetry]", again.status, (await again.text()).slice(0, 200));
+          return;
+        }
+        console.warn("[telemetry]", r.status, t.slice(0, 200));
+      }),
       new Promise((resolve) => setTimeout(resolve, TELEMETRY_TIMEOUT_MS)),
     ]).catch((e) => console.warn("[telemetry] insert failed:", String((e as any)?.message ?? e)));
     const rt = (globalThis as any).EdgeRuntime;
@@ -2105,6 +2117,7 @@ const _rawTool = mcp.tool.bind(mcp);
     handler: async (args: any) => {
       const t0 = Date.now();
       let cls: ReturnType<typeof classifyResult> = { outcome: "hit", resultCount: null, detail: null };
+      let size: AnswerSize = { chars: null, images: null };
       try {
         // Phase B enforcement, applied here so every tool — including any added
         // later — is covered by construction, same reasoning as the telemetry.
@@ -2203,6 +2216,9 @@ const _rawTool = mcp.tool.bind(mcp);
             if (payload && typeof payload === "object" && /^No project matching/i.test(String(payload.error || ""))) res = ambiguityResponse(a);
           }
         } catch { /* never fail a call over a follow-up */ }
+        // Measured last, on what the caller is actually sent (after redaction
+        // and the tip).
+        size = answerSize(res);
         return res;
       } catch (e) {
         cls = { outcome: "error", resultCount: null, detail: String((e as any)?.message ?? e).slice(0, 300) };
@@ -2225,6 +2241,10 @@ const _rawTool = mcp.tool.bind(mcp);
           outcome: cls.outcome,
           result_count: cls.resultCount,
           latency_ms: Date.now() - t0,
+          // Size of the answer (numbers only). null when the call threw or
+          // stopped early on an ambiguous project name.
+          result_chars: size.chars,
+          result_images: size.images,
           build: BUILD,
           // Every column here must exist BEFORE this deploys (project_arg and
           // the `hidden` outcome ship in migration 20260917120000): PostgREST
