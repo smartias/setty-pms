@@ -1057,6 +1057,10 @@ browser (PMS pages) or from the connector (app permissions).
   there, never in the page. It is not a bill. A review whose window overlaps
   another on the same project is left out (calls are matched by project and
   time), and one with an unsized call is counted but not priced.
+  "Connector calls by tool" on the same tab (`pms_mcp_tool_usage`, migration
+  20261231130000; `toolReport`, `toolFlags`, `TOOL_LIMITS`) lists every tool:
+  calls, answer size, time, failed, empty and asked twice. It returns counts
+  only: do not add a person, a project or a question's text to it.
 - Check 6 of `pms_cron_problems()` emails `CRON_ALERT_TO` when three or more
   reviews started in a day and never saved (key `ca-reviews-stalled`). One
   abandoned chat is normal and is only on the tab.

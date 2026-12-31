@@ -133,3 +133,36 @@ test("usage: the function reads, stores nothing, and the tab says it is an estim
   assert.ok(page.includes("an estimate, not a bill"));
   assert.ok(page.includes("L.usageReport(L.ofType(state.reviewUsage, kind))"));
 });
+
+test("tools: the ones that send the most text come first, and only real problems are marked", () => {
+  const rows = [
+    { tool: "quiet", calls: 100, failed: 1, empty: 2, repeated: 1, ms_median: 300, ms_p90: 900, sized: 100, chars_avg: 500, chars_max: 900, chars_total: 50000, images: 0 },
+    { tool: "big", calls: 10, failed: 0, empty: 0, repeated: 0, ms_median: 2000, ms_p90: 9000, sized: 10, chars_avg: 15000, chars_max: 40000, chars_total: 150000, images: 4 },
+    { tool: "broken", calls: 40, failed: 4, empty: 20, repeated: 12, ms_median: 200, ms_p90: 400, sized: 0, chars_avg: null, chars_max: null, chars_total: null, images: 0 },
+    { tool: "rare", calls: 2, failed: 2, empty: 0, repeated: 0, ms_median: 100, ms_p90: 100, sized: 0, chars_total: null },
+  ];
+  const rep = L.toolReport(rows);
+  assert.deepEqual(rep.tools.map((o) => o.row.tool), ["big", "quiet", "broken", "rare"]);
+  assert.equal(rep.tools[0].share, 0.75);
+  assert.deepEqual(rep.tools[0].flags, ["slow"]);
+  assert.deepEqual(rep.tools[1].flags, [], "1 failure in 100 is not marked");
+  assert.deepEqual(rep.tools[2].flags, ["fails", "empty", "repeated"]);
+  assert.deepEqual(rep.tools[3].flags, [], "two calls are too few to mark");
+  assert.equal(rep.calls, 152); assert.equal(rep.failed, 7); assert.equal(rep.flagged, 2); assert.equal(rep.sized, true);
+  const unsized = L.toolReport([{ tool: "a", calls: 3 }, { tool: "b", calls: 9 }]);
+  assert.deepEqual(unsized.tools.map((o) => o.row.tool), ["b", "a"], "by calls until sizes are on record");
+  assert.equal(unsized.sized, false); assert.equal(unsized.tools[0].share, null);
+  for (const f of Object.keys(L.TOOL_FLAGS)) assert.ok(L.TOOL_FLAGS[f]);
+});
+
+test("tools: the function returns counts only", () => {
+  const sql = readFileSync(new URL("./supabase/migrations/20261231130000_mcp_tool_usage.sql", import.meta.url), "utf8");
+  const code = sql.replace(/^--.*$/gm, "");
+  assert.match(code, /security invoker/);
+  const cols = /returns table \(([\s\S]*?)\)\s*language/.exec(code)[1];
+  assert.equal(/email|project|query|detail/.test(cols), false, "no person, project or question in what it returns");
+  assert.equal(/\b(insert|update|delete)\s/i.test(code), false);
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("/rest/v1/rpc/pms_mcp_tool_usage"));
+  assert.ok(page.includes("L.toolReport(state.toolUsage)"));
+});

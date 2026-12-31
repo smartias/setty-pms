@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "3";
+  var CA_REVIEW_LOOPS_VERSION = "4";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -185,6 +185,42 @@
     };
   }
 
-  root.CaReviewLoops = { USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
+  // ── The call log by tool (pms_mcp_tool_usage) ──
+  // What to look at first: a tool that fails, one that often finds nothing,
+  // one that is slow, and the ones that send the most text. The lines are
+  // deliberately high so the table is not a wall of warnings.
+  var TOOL_FLAGS = { fails: "Fails", empty: "Often empty", slow: "Slow", repeated: "Asked twice" };
+  var TOOL_LIMITS = { failRate: 0.05, failMin: 3, emptyRate: 0.3, emptyMin: 5, slowMs: 8000, repeatRate: 0.2, repeatMin: 5 };
+  function toolFlags(r) {
+    var calls = num(r && r.calls), out = [];
+    if (!calls) return out;
+    if (num(r.failed) >= TOOL_LIMITS.failMin && num(r.failed) / calls >= TOOL_LIMITS.failRate) out.push("fails");
+    if (num(r.empty) >= TOOL_LIMITS.emptyMin && num(r.empty) / calls >= TOOL_LIMITS.emptyRate) out.push("empty");
+    if (num(r.ms_p90) >= TOOL_LIMITS.slowMs) out.push("slow");
+    if (num(r.repeated) >= TOOL_LIMITS.repeatMin && num(r.repeated) / calls >= TOOL_LIMITS.repeatRate) out.push("repeated");
+    return out;
+  }
+  // Rows in the order worth reading: most text sent first once sizes are on
+  // record, most calls first until then. `share` is a tool's part of all the
+  // text sent in the period.
+  function toolReport(rows) {
+    var list = (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.tool; });
+    var total = list.reduce(function (s, r) { return s + num(r.chars_total); }, 0);
+    var out = list.map(function (r) {
+      return { row: r, flags: toolFlags(r), share: total ? num(r.chars_total) / total : null };
+    });
+    out.sort(function (a, b) {
+      return num(b.row.chars_total) - num(a.row.chars_total) || num(b.row.calls) - num(a.row.calls) || String(a.row.tool).localeCompare(String(b.row.tool));
+    });
+    return {
+      tools: out, sized: total > 0,
+      calls: list.reduce(function (s, r) { return s + num(r.calls); }, 0),
+      failed: list.reduce(function (s, r) { return s + num(r.failed); }, 0),
+      empty: list.reduce(function (s, r) { return s + num(r.empty); }, 0),
+      flagged: out.filter(function (o) { return o.flags.length; }).length,
+    };
+  }
+
+  root.CaReviewLoops = { TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);
