@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "1";
+  var CA_REVIEW_LOOPS_VERSION = "2";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -100,6 +100,22 @@
     };
   }
 
+  // The tab covers RFIs and submittals together, or one kind at a time. An
+  // RFI review and a submittal review are different work, so their times are
+  // worth reading apart. Anything not logged as an RFI is a submittal.
+  var TYPES = { all: "RFIs and submittals", rfi: "RFIs", submittal: "Submittals" };
+  function typeOf(r) { return String(r && r.item_type || "").toLowerCase() === "rfi" ? "rfi" : "submittal"; }
+  function ofType(rows, type) {
+    var list = Array.isArray(rows) ? rows : [];
+    return type === "rfi" || type === "submittal" ? list.filter(function (r) { return typeOf(r) === type; }) : list;
+  }
+  // { all, rfi, submittal }: how many rows of each, for the picker's labels.
+  function typeCounts(rows) {
+    var list = Array.isArray(rows) ? rows : [];
+    var rfi = list.filter(function (r) { return typeOf(r) === "rfi"; }).length;
+    return { all: list.length, rfi: rfi, submittal: list.length - rfi };
+  }
+
   // "3 days", "5 hours": how long a loop has been open.
   function ago(sinceMs, nowMs) {
     var d = (nowMs == null ? Date.now() : nowMs) - sinceMs;
@@ -109,6 +125,6 @@
     return h + (h === 1 ? " hour" : " hours");
   }
 
-  root.CaReviewLoops = { VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, median: median, percentile: percentile,
+  root.CaReviewLoops = { VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);

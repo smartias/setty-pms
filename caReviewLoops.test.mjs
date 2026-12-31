@@ -62,7 +62,7 @@ test("the Admin console loads the file at its version and has the tab", () => {
   assert.match(admin, /rpc\/pms_ca_review_loops/);
   const tab = admin.slice(admin.indexOf("async function renderReviewLoop"), admin.indexOf("async function renderDriveMap"));
   for (const k of Object.keys(L.KINDS)) assert.doesNotMatch(tab, new RegExp('"' + k + '"'), "the tab keeps no copy of the rules");
-  assert.match(tab, /L\.report\(state\.reviewLoop\)/);
+  assert.match(tab, /L\.report\(L\.ofType\(state\.reviewLoop, kind\)\)/);
 });
 
 test("the migration reads only the record and adds the stalled-review check to the alert", () => {
@@ -78,4 +78,21 @@ test("the migration reads only the record and adds the stalled-review check to t
   const body = (s) => /create or replace function public\.pms_cron_problems\(\)[\s\S]*?\$function\$([\s\S]*?)\$function\$/.exec(s)[1];
   const carried = body(old).slice(0, body(old).lastIndexOf("\n  return out;"));
   assert.ok(body(sql).startsWith(carried), "checks 1 to 5 unchanged");
+});
+
+test("RFIs and submittals are both in the report, and can be read one kind at a time", () => {
+  const rows = [
+    { item_type: "rfi", saved_at: "2026-12-30T10:10:00Z", started_at: "2026-12-30T10:00:00Z" },
+    { item_type: "submittal", saved_at: "2026-12-30T10:30:00Z", started_at: "2026-12-30T10:00:00Z" },
+    { item_type: "Submittal", saved_at: "2026-12-30T10:50:00Z", started_at: "2026-12-30T10:00:00Z" },
+  ];
+  assert.deepEqual(L.typeCounts(rows), { all: 3, rfi: 1, submittal: 2 });
+  assert.equal(L.ofType(rows, "all").length, 3);
+  assert.equal(L.ofType(rows, "nonsense").length, 3, "an unknown pick shows everything");
+  assert.equal(L.report(L.ofType(rows, "all")).reviewed, 3);
+  assert.equal(L.report(L.ofType(rows, "rfi")).runMedianMin, 10);
+  assert.equal(L.report(L.ofType(rows, "submittal")).runMedianMin, 40);
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("L.ofType(state.reviewLoop, kind)"), "the tab filters through the shared rule");
+  assert.ok(page.includes(`caReviewLoops.js?v=${L.VERSION}"`), "the page loads this version");
 });
