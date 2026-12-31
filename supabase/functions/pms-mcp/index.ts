@@ -192,6 +192,7 @@ import {
   type SyncState, DOCS_TABLE_MAX_ROWS, tableIsFresh, buildDocumentsQuery, rowToFile, unlabelledFor,
   otherDriveNumber, unownedDriveNumber, driveFilesToAdd, liveRecordForNumber, linkedFolderIsFree,
 } from "./documentSearch.ts";
+import { crashPlan, doneNoteFor, progressNoteFor, skippedPagesOf } from "./drawingCrashPlan.ts";
 import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
 import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
 // Outgoing follow-ups (pms_followups): kinds, cadence and due rules. Pure; see its tests.
@@ -9920,7 +9921,6 @@ const DRAWING_INDEX_RANGED_PAGE_WINDOW = 400;             // upper bound; bytes 
 // read 1.0s where the process had used 1.75s (other threads, GC), and the
 // rest of the request spends CPU too. Hence 600, not 2000.
 const DRAWING_INDEX_CPU_BUDGET_MS = 600;
-const RANGED_RETRY_NOTE = "reading in ranges after a whole-file read died";
 const DRAWING_INDEX_RANGED_FLUSH_EVERY = 5;               // pages per progress write for a ranged file
 const DRAWING_INDEX_RANGED_BYTE_BUDGET = 64 * 1024 * 1024; // stop the window once this much has been fetched
 
@@ -10666,16 +10666,18 @@ async function indexDrawingFiles(a: {
       web_url: f.webUrl, size_bytes: Number(f.size) || null, updated_at: new Date().toISOString(),
     };
     // Over the whole-download cap: ranged. Also ranged: a retry of a file whose
-    // last attempt left no error, which means the request died mid-file (the
-    // attempt is marked before the read, the error after). Two 10 to 20MB
-    // consultant sets on BPL killed the worker that way three times each;
-    // reading in ranges holds less at once and stops on a byte budget.
-    // The choice sticks for the rest of the file through RANGED_RETRY_NOTE in
-    // the row's error column (progress writes would otherwise reset it).
+    // last attempt died mid-file (the attempt is marked before the read). Two
+    // 10 to 20MB consultant sets on BPL killed the worker that way three times
+    // each; reading in ranges holds less at once and stops on a byte budget.
+    // Such a file is also read one page at a time, and a page that kills two
+    // runs is skipped (drawingCrashPlan.ts).
     const bySize = Number(f.size) > DRAWING_INDEX_MAX_BYTES;
-    const diedLastTime = prev?.status === "pending" && Number(prev?.attempts) >= 1 && !prev?.error;
-    const ranged = bySize || diedLastTime || prev?.error === RANGED_RETRY_NOTE;
-    const progressNote = ranged && !bySize ? RANGED_RETRY_NOTE : null;
+    const plan = crashPlan(prev);
+    const ranged = bySize || plan.ranged;
+    const noteArgs = { careful: plan.careful, ranged, bySize, skipped: plan.skipped };
+    const progressNote = progressNoteFor(noteArgs);
+    // A new skip is progress: the pages after it get their own three attempts.
+    const runAttempts = plan.newSkip ? 1 : attempts;
     if (Number(f.size) > DRAWING_INDEX_RANGED_MAX_BYTES) {
       const sizeMB = Math.round(Number(f.size) / 104857.6) / 10;
       await drawingIndexWrite("pms_drawing_index_files?on_conflict=item_id",
@@ -10689,7 +10691,10 @@ async function indexDrawingFiles(a: {
     // out would be retried on every call forever, starving the rest.
     try {
       await drawingIndexWrite("pms_drawing_index_files?on_conflict=item_id",
-        { ...base, status: "pending", attempts }, "resolution=merge-duplicates,return=minimal");
+        // Careful: the note is rewritten without a page, so a death while
+        // opening the file is never blamed on the last page read.
+        { ...base, status: "pending", attempts: runAttempts, ...(plan.careful ? { error: progressNote } : {}) },
+        "resolution=merge-duplicates,return=minimal");
     } catch (e) {
       throw new Error(`Could not write to the drawing index: ${String((e as any)?.message ?? e)}`);
     }
@@ -10725,7 +10730,7 @@ async function indexDrawingFiles(a: {
       // every page step races that failure, so it ends the file, not the request.
       const step = <T>(work: Promise<T>): Promise<T> => rp ? Promise.race([work, rp.failed]) : work;
       const pageWindow = rp ? DRAWING_INDEX_RANGED_PAGE_WINDOW : DRAWING_INDEX_PAGE_WINDOW;
-      const flushEvery = rp ? DRAWING_INDEX_RANGED_FLUSH_EVERY : DRAWING_INDEX_FLUSH_EVERY;
+      const flushEvery = plan.careful ? 1 : rp ? DRAWING_INDEX_RANGED_FLUSH_EVERY : DRAWING_INDEX_FLUSH_EVERY;
       const total: number = pdf.numPages;
       // Page-windowed resume (see DRAWING_INDEX_PAGE_WINDOW). Start where the
       // last attempt stopped; pms_drawing_text rows upsert on (item_id,page)
@@ -10764,6 +10769,19 @@ async function indexDrawingFiles(a: {
         // A ranged file also stops on bytes: pdf.js holds what it has fetched.
         if (rp && i > startPage && rp.bytesFetched() > DRAWING_INDEX_RANGED_BYTE_BUDGET) break;
         if (i > startPage && cpuMs > DRAWING_INDEX_CPU_BUDGET_MS) break;
+        if (plan.skipped.includes(i)) { stoppedAt = i; continue; }
+        if (plan.careful) {
+          // Written BEFORE the page is read: if the worker dies here, the next
+          // run knows which page did it. A run that already got further starts
+          // its count again.
+          await drawingIndexWrite("pms_drawing_index_files?on_conflict=item_id",
+            {
+              ...base, status: "pending", attempts: lastFlushed > startPage - 1 ? 1 : runAttempts,
+              pages: total, pages_done: lastFlushed, text_pages: flushedTextPages,
+              error: progressNoteFor({ ...noteArgs, page: i }),
+            },
+            "resolution=merge-duplicates,return=minimal").catch(() => {});
+        }
         const pg: any = await timed(() => step(pdf.getPage(i)), rp);
         const tc: any = await timed(() => step(pg.getTextContent()), rp);
         // Null bytes appear in some PDFs' text layers (seen: a ProjNet
@@ -10799,7 +10817,8 @@ async function indexDrawingFiles(a: {
           // Progress RESETS the attempt clock: only a book that crashes
           // without advancing pages_done can ever reach MAX_ATTEMPTS.
           attempts: lastFlushed > Number(prev?.pages_done || 0) ? 0 : attempts,
-          pages: total, pages_done: lastFlushed, text_pages: flushedTextPages, error: progressNote,
+          pages: total, pages_done: lastFlushed, text_pages: flushedTextPages,
+          error: finished ? doneNoteFor(noteArgs) : progressNote,
           ...(finished ? { indexed_at: new Date().toISOString() } : {}),
         },
         "resolution=merge-duplicates,return=minimal");
@@ -10807,6 +10826,7 @@ async function indexDrawingFiles(a: {
         file: f.name, folderPath: f.folderPath, pages: total, textPages: flushedTextPages,
         ...(finished ? {} : { pagesDone: lastFlushed, resumes: "large file — the next call continues from where this one stopped" }),
         ...(rp ? { readInRanges: { fetchedMB: Math.round(rp.bytesFetched() / 104857.6) / 10, ofMB: Math.round(Number(f.size) / 104857.6) / 10 } } : {}),
+        ...(plan.skipped.length ? { pagesNotRead: plan.skipped } : {}),
         sheets: [...sheetsSeen],
       });
       if (rp) await rp.destroy();
@@ -10919,9 +10939,17 @@ mcp.tool("search_drawings", {
     });
 
     // ── 3. Index a few, time-boxed ────────────────────────────────────────────
+    // A file that has cut off a worker is read by the background sweep only:
+    // reading it here could take this answer down with it. Not when a folder
+    // was asked for: the sweep reads the default list, so a combined book or a
+    // folder outside it would then never be read by anything.
+    const safeToRead = subfolder ? pending : pending.filter((f) => {
+      const k = knownById.get(f.itemId);
+      return !k || !crashPlan(k).careful;
+    });
     let run: DrawingIndexRun;
     try {
-      run = await indexDrawingFiles({ numPrefix, pending, knownById, fileBudget, t0, deadlineMs: DRAWING_INDEX_DEADLINE_MS });
+      run = await indexDrawingFiles({ numPrefix, pending: safeToRead, knownById, fileBudget, t0, deadlineMs: DRAWING_INDEX_DEADLINE_MS });
     } catch (e) {
       return asText({ project, error: String((e as any)?.message ?? e) });
     }
@@ -10954,6 +10982,9 @@ mcp.tool("search_drawings", {
     const filesPending = all.filesPending;
     const textless = known.filter((k) => k.status === "done" && Number(k.pages) > 0 && Number(k.text_pages) === 0)
       .map((k) => ({ file: k.file_name, folderPath: k.folder_path }));
+    const unreadPages = known.filter((k) => k.status === "done" && skippedPagesOf(k.error).length)
+      .map((k) => ({ file: k.file_name, folderPath: k.folder_path, pages: skippedPagesOf(k.error) }));
+    const slowFiles = pending.length - safeToRead.length;
     const coverage = {
       scope: scope.scopePath,
       filesInScope: ordered.length,
@@ -10969,6 +11000,8 @@ mcp.tool("search_drawings", {
       ...(skippedAll ? { filesSkippedForSize: skippedAll } : {}),
       ...(givenUp.length ? { filesGivenUp: givenUp.map((f) => ({ file: f.name, folderPath: f.folderPath, lastError: knownById.get(f.itemId)?.error })) } : {}),
       ...(textless.length ? { textlessFiles: textless } : {}),
+      // Read to the end except for pages too heavy to process here.
+      ...(unreadPages.length ? { pagesNotRead: unreadPages } : {}),
       indexedThisCall: indexedNow,
       // Pages already in the index that gained a sheet number from their file
       // name on this call (sheetFromFilename.ts). Reported so the change is visible.
@@ -10976,6 +11009,7 @@ mcp.tool("search_drawings", {
       ...(listNumbered.pages ? { sheetNumbersFromDrawingList: listNumbered.pages } : {}),
       ...(skippedNow.length ? { skippedThisCall: skippedNow.map(({ itemId: _i, ...s }) => s) } : {}),
       ...(failedNow.length ? { failedThisCall: failedNow } : {}),
+      ...(slowFiles ? { filesLeftToBackgroundRead: slowFiles, backgroundReadNote: "These crashed an earlier read, so the background job reads them a page at a time; calling again does not speed them up." } : {}),
       ...(scope.truncated ? { crawlWarning: "The SharePoint folder crawl hit its request cap, so some files under this path were not seen and filesInScope is an undercount." } : {}),
       complete: filesPending === 0 && !scope.truncated,
       ...(filesPending > 0
