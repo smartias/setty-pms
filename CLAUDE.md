@@ -1518,6 +1518,14 @@ browser (PMS pages) or from the connector (app permissions).
   cannot choose which connector a chat uses, so the PMS says what to do when
   it has nothing. A new search tool gets a line there, at most 600 characters;
   it says "nothing on file in the PMS", never that a thing does not exist.
+  On the same miss, a signed-in person with no PMS activity (no sign-in or
+  Outlook add-in action in 60 days, no page save in 30:
+  `pms_caller_uses_pms`, migration 20261231190000, asked only on a miss and
+  kept ten minutes) also gets `notAPmsUser` (`NOT_A_PMS_USER_NOTE`): direct
+  access to the office drives may suit them better, and they can turn the
+  connector off. Never say it on a hit (35 such people got an answer on 82%
+  of their calls that day), and never let it promise every file: SharePoint
+  files, filed emails, the logs and saved reviews are in the PMS alone.
 - Do NOT edit `BUILD` in `pms-mcp/index.ts`. Since 2026-11-25 it names itself
   from the deployment (`deploy-<n>`, `buildLabel.ts`), because a hand-bumped
   string made every two changes in flight conflict on that one line. To tell

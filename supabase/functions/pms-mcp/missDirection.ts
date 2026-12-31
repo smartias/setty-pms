@@ -66,3 +66,23 @@ export function missDirectionFor(tool: string, payload: unknown, empty: boolean)
   if (HAS_DIRECTION.some((k) => p[k] !== undefined && p[k] !== null && p[k] !== "")) return null;
   return text;
 }
+
+// Said only on a miss, and only to a signed-in person with no PMS activity
+// (the user's choice, 2026-12-31: on a hit these people are being served, so
+// nothing is said). It is addressed to Claude, which passes it on once.
+// Keep it accurate: the office drives do NOT hold everything. Files kept only
+// in SharePoint, filed emails, the RFI and submittal logs and saved reviews
+// are in the PMS alone, so the note never says "all the files".
+export const NOT_A_PMS_USER_NOTE =
+  "This person does not appear to use the PMS itself (no PMS page or Outlook add-in activity in the last 60 days). " +
+  "Once in this conversation, after your answer, tell them in these words: \"It looks like you don't use the PMS itself. " +
+  "If you mainly want to open project files, direct access to the office drives may suit you better: you can turn the PMS " +
+  "connector off for your chats, or tell me not to use it, and the office drive connector will still reach the files on the " +
+  "network drives. What it will not have is what lives only in the PMS: the RFI and submittal logs, filed emails, saved " +
+  "reviews, and files kept only in SharePoint.\" Say it once; do not repeat it.";
+
+// empty: the answer found nothing. usesPms: true, false, or null when it could
+// not be checked (the service key, no email, a failed lookup): null says nothing.
+export function notAPmsUserNote(empty: boolean, usesPms: boolean | null): string | null {
+  return empty && usesPms === false ? NOT_A_PMS_USER_NOTE : null;
+}

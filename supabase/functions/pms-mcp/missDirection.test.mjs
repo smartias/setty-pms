@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MISS_DIRECTIONS, missDirectionFor } from "./missDirection.ts";
+import { MISS_DIRECTIONS, missDirectionFor, NOT_A_PMS_USER_NOTE, notAPmsUserNote } from "./missDirection.ts";
 
 const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 
@@ -35,6 +35,29 @@ test("the file tools point at the office drive, and the knowledge tools say empt
 });
 
 test("the wrapper adds the direction after the handler's answer", () => {
-  assert.match(index, /missDirectionFor\(name, payload, classifyResult\(payload\)\.outcome === "empty"\)/);
+  assert.match(index, /missDirectionFor\(name, payload, empty\)/);
   assert.match(index, /ifNothingFound: direction/);
+});
+
+test("the not-a-PMS-user note is said only on a miss, only when the lookup said no", () => {
+  assert.equal(notAPmsUserNote(true, false), NOT_A_PMS_USER_NOTE);
+  assert.equal(notAPmsUserNote(false, false), null, "nothing on a hit");
+  assert.equal(notAPmsUserNote(true, true), null, "nothing to a PMS user");
+  assert.equal(notAPmsUserNote(true, null), null, "nothing when it could not be checked");
+});
+
+test("the note is accurate: it never promises every file, and says what only the PMS has", () => {
+  assert.equal(/all (of )?the files|every file/i.test(NOT_A_PMS_USER_NOTE), false);
+  assert.match(NOT_A_PMS_USER_NOTE, /files kept only in SharePoint/);
+  assert.match(NOT_A_PMS_USER_NOTE, /filed emails/);
+  assert.match(NOT_A_PMS_USER_NOTE, /It looks like/);
+  assert.match(NOT_A_PMS_USER_NOTE, /Say it once/);
+});
+
+test("the connector asks the database only on a miss and treats a failed lookup as unknown", () => {
+  assert.match(index, /notAPmsUserNote\(true, await callerUsesPms\(\)\)/);
+  assert.match(index, /sbRpc\("pms_caller_uses_pms", \{ p_email: email \}\)/);
+  const sql = readFileSync(new URL("../../migrations/20261231190000_caller_uses_pms.sql", import.meta.url), "utf8");
+  assert.match(sql, /grant execute on function public\.pms_caller_uses_pms\(text, integer\) to service_role/);
+  assert.match(sql, /revoke all on function public\.pms_caller_uses_pms\(text, integer\) from public, anon, authenticated/);
 });

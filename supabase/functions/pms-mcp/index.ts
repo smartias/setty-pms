@@ -85,7 +85,7 @@ import { assignSheetsFromList, assignSheetsFromProjectList, DRAWING_LIST_LAYOUT,
 import { rankByQuery, closeByQuery, CLOSE_QUERY_NOTE, pickByMeaning, BY_MEANING_NOTE } from "./knowledgeQuery.ts";
 import { lazyModule } from "./lazyModule.ts";
 import { buildLabel, deploymentIdFromEnv } from "./buildLabel.ts";
-import { missDirectionFor } from "./missDirection.ts";
+import { missDirectionFor, notAPmsUserNote } from "./missDirection.ts";
 import { answerSize, isUnknownSizeColumn, withoutAnswerSize, type AnswerSize } from "./answerSize.ts";
 import { buildQaReviewPacket } from "./qaReviewPacket.ts";
 import { commentLessonCandidates, verbatimRun, commentLessonScopeError, COMMENT_LINK_TYPE } from "./commentLessons.ts";
@@ -305,6 +305,24 @@ const SERVICE_CAPS: ResolvedCaps = { email: null, role: "service", team: null, i
 // team null on the fallback errs toward the untagged pool, never toward a
 // team the caller might not be on.
 const FALLBACK_CAPS: ResolvedCaps = { email: null, role: "staff", team: null, isAdmin: false, caps: { "projects.view": true }, projects: {} };
+// Whether the signed-in caller uses the PMS itself (pms_caller_uses_pms,
+// migration 20261231190000). null = could not tell (the service key, no
+// email, a failed lookup), which says nothing to anyone.
+const USES_PMS_TTL_MS = 600_000;
+const _usesPmsCache = new Map<string, { at: number; uses: boolean }>();
+async function callerUsesPms(): Promise<boolean | null> {
+  const caller = currentCaller();
+  const email = caller.kind === "service" ? "" : String(caller.email ?? "").trim().toLowerCase();
+  if (!email) return null;
+  const hit = _usesPmsCache.get(email);
+  if (hit && Date.now() - hit.at < USES_PMS_TTL_MS) return hit.uses;
+  try {
+    const res = await sbRpc("pms_caller_uses_pms", { p_email: email });
+    if (typeof res !== "boolean") return null;
+    _usesPmsCache.set(email, { at: Date.now(), uses: res });
+    return res;
+  } catch { return null; }
+}
 const CAPS_TTL_MS = 60_000;
 const _capsCache = new Map<string, { at: number; res: ResolvedCaps }>();
 async function resolveCaps(): Promise<ResolvedCaps> {
@@ -2244,8 +2262,14 @@ const _rawTool = mcp.tool.bind(mcp);
         try {
           const singleText = Array.isArray(res?.content) && res.content.length === 1 && res.content[0]?.type === "text";
           const payload = singleText ? JSON.parse(res?.content?.[0]?.text ?? "null") : null;
-          const direction = missDirectionFor(name, payload, classifyResult(payload).outcome === "empty");
-          if (direction) res = asText({ ...payload, ifNothingFound: direction });
+          const empty = classifyResult(payload).outcome === "empty";
+          const direction = missDirectionFor(name, payload, empty);
+          // Asked only on a miss: one small database call, kept ten minutes.
+          const notUser = empty && payload && typeof payload === "object" && !Array.isArray(payload)
+            ? notAPmsUserNote(true, await callerUsesPms()) : null;
+          if (direction || notUser) {
+            res = asText({ ...payload, ...(direction ? { ifNothingFound: direction } : {}), ...(notUser ? { notAPmsUser: notUser } : {}) });
+          }
         } catch { /* a note is never worth failing a call over */ }
         // Measured last, on what the caller is actually sent (after redaction
         // and the tip).
