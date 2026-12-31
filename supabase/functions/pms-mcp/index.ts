@@ -201,7 +201,7 @@ import {
 } from "./followups.ts";
 import { nearSheets } from "./sheetNear.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES, isNotFoundMessage } from "./caLookup.ts";
-import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, rateCaRisk, caStageEvidence, caCheckedStage, CA_STAGES, CA_STAGE_GUIDE, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
 import { cleanComplianceRows, complianceCounts, complianceStampWarning, CA_COMPLIANCE_STATUSES, CA_COMPLIANCE_EARLIER, CA_COMPLIANCE_MAX, CA_COMPLIANCE_ASK } from "./caCompliance.ts";
 import { cleanHardestCall, CA_HARDEST_CALL_ASK } from "./caHardestCall.ts";
 import { termContractContacts, termContractParties, termContractSearchText } from "./termContractShape.ts";
@@ -15462,12 +15462,16 @@ mcp.tool("save_ca_review", {
       level: z.enum(CA_RISK_LEVELS).describe("Sorted by whether the problem is an error or omission in Setty's own documents. critical (red): ours, and a large cost or a life-safety problem. high (orange): ours, and a moderate cost or a delay to the job. elevated (yellow): ours, and small. medium (blue, shown as Moderate): not ours, but it needs a careful read: a life-safety issue, a moderate or large cost, a delay, a Rejected stamp. caution (teal, shown as Minor items): not ours and small: small costs, an agency flag, comments, an unconfirmed selection, a Revise and Resubmit. low (green): straightforward, sign off after a double check. A problem that is not ours is never above medium: say critical, high or elevated only for an error of ours, or with a reason in `why` that a reviewer would accept."),
       why: z.string().describe("One sentence a reviewer can act on: what makes it that level, values and sheets included."),
     }).optional().describe("How much care this item needs. Pass it on every full review. The PMS shows it on the item. The saved level is never lower than the red flags imply (a flag marked designError: large cost or life-safety = critical, moderate cost or scheduleImpact = high, anything else = elevated; a flag not marked designError: life-safety, a moderate or large cost, scheduleImpact, or a Rejected stamp = medium; a small cost, an agency, rfi-bait or polish flag, an unconfirmed selection or a Revise and Resubmit stamp = caution): you can raise it, not lower it. The result's `risk` is what was stored."),
+    stage: z.object({
+      status: z.enum(CA_STAGES).describe(CA_STAGE_GUIDE),
+      why: z.string().describe("The record you relied on, e.g. 'submittal 238129-001-0 approved' or 'RFI says line sizes installed to date'. Under 25 words."),
+    }).optional().describe("Construction stage for this item. Pass it on every full review. The saved risk level goes up a step when installed and down a step when not ordered (life safety is never lowered), so leave timing out of `risk`."),
     sheets: z.array(z.string()).max(40).optional().describe("Every drawing sheet the review relied on, e.g. ['M-601 Rev 11','E-610']. Saved as structured links so find_related can answer 'what touched E-610' later."),
     equipmentTags: z.array(z.string()).max(30).optional().describe("Every equipment tag the item covers or the review checked, e.g. ['EF-7','RTU-1']. Saved as structured links, like sheets."),
     rootCause: z.object(ROOT_CAUSE_SHAPE).optional().describe("RFIs: why this RFI was asked and which QA check would have caught it. Pass it on EVERY RFI review: it is how the RFI log feeds the next project's QA review. Internal; never shown to the contractor."),
     merge: z.boolean().optional().describe("MERGE into the item's existing aiReview instead of replacing it: fields you pass overwrite their counterparts; everything else (markedSelection, redFlags, docLinks, coverage, the ledger backlink) is PRESERVED, and the QA ledger is left untouched unless you also pass redFlags. Use for pull-reply capture and other partial updates — a full re-review omits this so stale flags get superseded."),
   }),
-  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, reviewerQuestions, compliance, hardestCall, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
+  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, reviewerQuestions, compliance, hardestCall, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk, stage }) => {
     const who = qaLedgerCaller();
     if (!who.ok) return who.response;
     if (type === "rfi" && suggestedStamp) return asText({ error: "suggestedStamp applies to submittals only — RFIs have no stamp." });
@@ -15539,17 +15543,19 @@ mcp.tool("save_ca_review", {
         const item = requireCaItem(arr, number, type, "run backload_ca_item first to log it.");
         itemSubject = item.title || item.description || null;
         itemNumber = String(item.number || number);
-        const merged = merge && item.aiReview ? { ...item.aiReview, ...providedOnly } : fullBlock;
+        const checkedStage = caCheckedStage(stage, caStageEvidence(proj.submittals, item));
+        const merged: any = { ...(merge && item.aiReview ? { ...item.aiReview, ...providedOnly } : fullBlock), ...(checkedStage ? { stage: checkedStage } : {}) };
         // The risk level (caRisk.ts) is rated from the block as it will be
         // stored, so a merge that changes the stamp or the flags re-rates it.
         // A merge that passed none of those keeps the level already there.
-        const rerate = !merge || !item.aiReview || risk !== undefined || redFlags !== undefined || suggestedStamp !== undefined || markedSelection !== undefined;
+        const rerate = !merge || !item.aiReview || risk !== undefined || redFlags !== undefined || suggestedStamp !== undefined || markedSelection !== undefined || stage !== undefined;
         savedRisk = rerate
           ? { ...rateCaRisk({
               type, redFlags: (merged as any).redFlags, suggestedStamp: (merged as any).suggestedStamp, markedSelection: (merged as any).markedSelection,
               signals: caRiskSignals({ type, number: item.number, specSection: item.specSection, discipline: item.discipline,
                 text: caRiskItemText(item) }),
               stated: risk ?? (merge ? (item.aiReview?.risk?.statedLevel ? { level: item.aiReview.risk.statedLevel } : null) : null),
+              stage: merged.stage,
             }), at: now }
           : (item.aiReview?.risk ?? null);
         const block = savedRisk ? { ...merged, risk: savedRisk } : merged;

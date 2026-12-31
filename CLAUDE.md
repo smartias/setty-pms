@@ -532,6 +532,18 @@ browser (PMS pages) or from the connector (app permissions).
   Dashboard and the Tracker list. It is never stored, and those items stay
   counted under "No review yet", not with the reviewed levels. Do not raise
   its ceiling or draw it like a saved level: no document was read.
+- The level also moves with construction (the user, 2026-12-31: highest risk
+  late, lower before anything is bought or installed). `save_ca_review` takes
+  `stage {status, why}` (not-ordered, ordered, installed, unknown), saved as
+  `aiReview.stage`; `rateCaRisk` moves the finished level one step up when
+  installed and one down when not ordered. A step stays on its side (ours
+  elevated-critical, not ours low-medium), life safety is never lowered and
+  `low` is never raised. "not-ordered" with no submittal logged for the trade
+  is saved as unknown (`caCheckedStage`). The stage is the first of
+  `risk.reasons`, which is how the pages show it. The packet's `stage` block
+  lists the trade's approved submittals. Schedule dates are not used: on
+  2026-12-31 one project of 34 with a log had a confirmed construction date.
+  QA ledger rows mirrored from a review do not move with the stage.
 - A QA finding carries the same six levels: `pms_qa_findings.risk_level`, a
   GENERATED column (migration 20261228110000), so the rule lives in one place
   and nothing writes it. At QA every finding is in our own drawings, so the

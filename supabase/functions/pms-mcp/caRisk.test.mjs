@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { caRiskSignals, caRiskItemText, rateCaRisk, riskTextOf, submittalRound, CA_RISK_LEVELS } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, rateCaRisk, riskTextOf, submittalRound, CA_RISK_LEVELS, caStageEvidence, caCheckedStage } from "./caRisk.ts";
 
 const here = new URL(".", import.meta.url);
 const keys = (a) => caRiskSignals(a).map((s) => s.key);
@@ -131,4 +131,34 @@ test("the cost sizes have dollar lines, the same in the tools and both skills", 
     for (const l of lines) assert.ok(text.includes(l), skill + ": " + l);
     assert.ok(text.includes("state the estimate"), skill + " asks for the estimate");
   }
+});
+
+test("the construction stage moves the level one step, on its own side of the line", () => {
+  const ours = (costSize) => [{ severity: "cost", designError: true, costSize }];
+  const at = (redFlags, status, extra = {}) => rateCaRisk({ type: "rfi", redFlags, stage: status ? { status, why: "w" } : null, ...extra }).level;
+  assert.equal(at(ours("moderate")), "high");
+  assert.equal(at(ours("moderate"), "not-ordered"), "elevated");
+  assert.equal(at(ours("moderate"), "ordered"), "high");
+  assert.equal(at(ours("moderate"), "installed"), "critical");
+  assert.equal(at(ours("moderate"), "unknown"), "high");
+  assert.equal(at(ours("small"), "not-ordered"), "elevated", "our error stays on our side");
+  const theirs = [{ severity: "cost", costSize: "moderate" }];
+  assert.equal(at(theirs, "installed"), "medium", "not ours is never above medium");
+  assert.equal(at(theirs, "not-ordered"), "caution");
+  assert.equal(at([], "installed"), "low", "nothing to raise stays routine");
+  assert.equal(at([{ severity: "life-safety", designError: true }], "not-ordered"), "critical");
+  assert.equal(at([], "not-ordered", { signals: [{ key: "life-safety-system" }] }), "caution");
+  assert.equal(at(ours("moderate"), "not-ordered", { stated: { level: "high", why: "x" } }), "elevated");
+  assert.match(rateCaRisk({ type: "rfi", redFlags: ours("moderate"), stage: { status: "installed", why: "piping run" } }).reasons[0], /^stage: installed \(piping run\): raised one level$/);
+});
+
+test("stage evidence is the trade's approved submittals, and an empty log cannot prove nothing was ordered", () => {
+  const log = [{ number: "238129-001-0", stamp: "Approved as Noted", status: "Returned" }, { number: "233113-001-0", stamp: "Revise and Resubmit" }, { number: "260000-001-0", stamp: "Approved" }];
+  const e = caStageEvidence(log, { discipline: "Mechanical" });
+  assert.equal(e.loggedInTrade, 2);
+  assert.deepEqual(e.approved.map((s) => s.number), ["238129-001-0"]);
+  assert.equal(caStageEvidence(log, {}).loggedInTrade, 3);
+  assert.equal(caCheckedStage({ status: "not-ordered", why: "w" }, { loggedInTrade: 0 }).status, "unknown");
+  assert.equal(caCheckedStage({ status: "installed", why: "w" }, { loggedInTrade: 0 }).status, "installed");
+  assert.equal(caCheckedStage(null, e), null);
 });

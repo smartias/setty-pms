@@ -26,7 +26,7 @@ export interface PacketFile {
   note?: string;           // said about a file that is listed, not read (a zip archive)
 }
 
-import { caRiskSignals, caRiskItemText, CA_RISK_NOTE } from "./caRisk.ts";
+import { caRiskSignals, caRiskItemText, caStageEvidence, CA_RISK_NOTE } from "./caRisk.ts";
 import { CA_HARDEST_CALL_ASK } from "./caHardestCall.ts";
 import { openComplianceRows, CA_COMPLIANCE_ASK, CA_COMPLIANCE_CARRY_NOTE } from "./caCompliance.ts";
 
@@ -1072,6 +1072,11 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
     ...(projectThread ? { projectThread } : {}),
     ...(issuedPrecedent ? { issuedPrecedent } : {}),
     risk: { signals: riskSignals.map((s) => s.label), note: CA_RISK_NOTE },
+    stage: (() => {
+      const e = caStageEvidence(a.project?.submittals, a.item);
+      return { submittalsLoggedInTrade: e.loggedInTrade, approvedSubmittals: e.approved,
+        note: "Decide the construction stage of what this item is about (save_ca_review `stage`): look for its equipment among the approved submittals, then for signs it is installed in the item, its attachments, projectThread and site photos or reports." };
+    })(),
     coverage: { included, gaps },
     nextSteps: [
       "Look at the sheets with view_drawing (each sheet row carries ready `view` arguments) and at image-only attachment pages with view_drawing {itemId, page}. Nothing here replaces looking at the drawing.",
