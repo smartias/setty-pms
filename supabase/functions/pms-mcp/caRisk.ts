@@ -46,6 +46,53 @@ export const CA_COST_SIZE_GUIDE =
 export type CaRiskLevel = (typeof CA_RISK_LEVELS)[number];
 export type CaRiskSignal = { key: string; label: string };
 
+// Where construction stands on what the item is about (the user, 2026-12-31:
+// "highest risk over time, lower risk at the beginning before anything has been
+// purchased or installed"). Installed raises the level one step, not ordered
+// lowers it one step. A step stays on its own side of the line: ours runs
+// elevated < high < critical, not ours low < caution < medium. Life safety is
+// never lowered, and "low" (nothing to raise it) is never raised.
+export const CA_STAGES = ["not-ordered", "ordered", "installed", "unknown"] as const;
+export type CaStage = (typeof CA_STAGES)[number];
+export const CA_STAGE_GUIDE =
+  "Where construction stands on the equipment or work the item is about. installed: the item, a photo, a site report or an email shows it is in, even partly (pipe run, breaker set, unit on the roof). " +
+  "ordered: its submittal is approved (packet.stage.approvedSubmittals) or a record says it was released or ordered, and nothing shows it installed. " +
+  "not-ordered: its submittal is not approved yet and nothing shows it bought or built. unknown: the records do not say. " +
+  "Approved is not proof of an order, and long-lead equipment is sometimes released early: say what you relied on.";
+const STAGE_WORDS: Record<CaStage, string> = { "not-ordered": "not ordered yet", ordered: "ordered", installed: "installed", unknown: "unknown" };
+const LADDERS: CaRiskLevel[][] = [["elevated", "high", "critical"], ["low", "caution", "medium"]];
+
+const DISCIPLINE_DIVISION: Array<[RegExp, string]> = [[/fire alarm/i, "28"], [/fire prot|sprinkler/i, "21"], [/plumb/i, "22"], [/mech|hvac/i, "23"], [/elec/i, "26"]];
+export function caDivisionOf(item: any): string {
+  const spec = String(item?.specSection ?? "").replace(/\D/g, "");
+  if (spec.length >= 2) return spec.slice(0, 2);
+  const numbered = /^(\d{6})-\d/.exec(String(item?.number ?? "").trim());
+  if (numbered) return numbered[1].slice(0, 2);
+  return DISCIPLINE_DIVISION.find(([re]) => re.test(String(item?.discipline ?? "")))?.[1] ?? "";
+}
+
+// What this project's submittal log says about the item's trade. An item of no
+// known trade is compared with every submittal.
+export function caStageEvidence(submittals: any, item: any): { loggedInTrade: number; approved: any[] } {
+  const div = caDivisionOf(item);
+  const trade = (Array.isArray(submittals) ? submittals : [])
+    .filter((s: any) => s && String(s.status) !== "Void" && (!div || caDivisionOf(s) === div));
+  const approved = trade.filter((s: any) => /^approved/i.test(String(s.stamp ?? "")))
+    .map((s: any) => ({ number: s.number ?? null, title: flat(s.title || s.description).slice(0, 120), stamp: s.stamp,
+      date: s.dateReturned || s.dateResponded || s.dateReceived || null }))
+    .sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")));
+  return { loggedInTrade: trade.length, approved: approved.slice(0, 40) };
+}
+
+// The stage as it is saved. "Not ordered" on a project that logs no submittals
+// for the trade only means nothing was logged: it counts as unknown.
+export function caCheckedStage(stated: { status?: unknown; why?: unknown } | null | undefined, evidence: { loggedInTrade: number }): { status: CaStage; why: string } | null {
+  if (!stated || !(CA_STAGES as readonly string[]).includes(String(stated.status))) return null;
+  const status = String(stated.status) as CaStage;
+  if (status === "not-ordered" && !evidence.loggedInTrade) return { status: "unknown", why: "no submittals are logged for this trade, so the log cannot show it was not ordered" };
+  return { status, why: flat(stated.why).slice(0, 200) };
+}
+
 const RANK: Record<string, number> = { low: 0, caution: 1, medium: 2, elevated: 3, high: 4, critical: 5 };
 const flat = (s: unknown): string => String(s ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
@@ -108,7 +155,10 @@ export const CA_RISK_NOTE =
   "an unconfirmed selection and a Revise and Resubmit stamp are caution; nothing to raise it is low. The saved level cannot be lower than the flags imply. " +
   "On EVERY red flag say designError (true only when the documents show the error is ours, with the sheet or section in evidence), on every cost flag say costSize, " +
   "and say scheduleImpact wherever a delay is real: a flag that does not say designError is treated as not ours, which hides a real exposure. " +
-  "Cost sizes: " + CA_COST_SIZE_GUIDE;
+  "Cost sizes: " + CA_COST_SIZE_GUIDE + " " +
+  "Also pass stage {status, why} on every full review: the PMS raises the level a step when the work is installed and lowers it a step when nothing is ordered, " +
+  "so do not adjust risk.level or costSize for timing yourself. " + CA_STAGE_GUIDE + " " +
+  "Write the response for that stage: when the work is installed, look first for a correction that keeps what is in place; if it must be replaced, say what that disturbs. When ordered, say whether the order must change.";
 
 
 // The level for a finished review. `stated` is the review's own call.
@@ -119,6 +169,7 @@ export function rateCaRisk(a: {
   markedSelection?: { confirmed?: unknown } | null;
   signals?: CaRiskSignal[] | null;
   stated?: { level?: unknown; why?: unknown } | null;
+  stage?: { status?: unknown; why?: unknown } | null;
 }): { level: CaRiskLevel; reasons: string[]; statedLevel?: CaRiskLevel } {
   const reasons: string[] = [];
   let level: CaRiskLevel = "low";
@@ -169,5 +220,18 @@ export function rateCaRisk(a: {
   else if (statedLevel && why && statedLevel === level) reasons.unshift(`review: ${why}`);
   else if (statedLevel && RANK[statedLevel] < RANK[level]) reasons.push(`the review rated it ${statedLevel}; kept at ${level} by rule`);
   if (!reasons.length) reasons.push("no red flags and nothing in the item that raises it");
+  // The stage moves the finished level, the review's own call included.
+  const stage = (CA_STAGES as readonly string[]).includes(String(a.stage?.status)) ? (String(a.stage?.status) as CaStage) : "unknown";
+  if (stage !== "unknown") {
+    const lifeSafety = flags.some((f) => sev(f) === "life-safety") || (a.signals ?? []).some((s) => s?.key === "life-safety-system");
+    const step = stage === "installed" ? (level === "low" ? 0 : 1) : stage === "not-ordered" ? (lifeSafety ? 0 : -1) : 0;
+    const ladder = LADDERS.find((l) => l.includes(level))!;
+    const moved = ladder[Math.max(0, Math.min(ladder.length - 1, ladder.indexOf(level) + step))];
+    const effect = moved !== level ? (step > 0 ? ": raised one level" : ": lowered one level")
+      : stage === "not-ordered" && lifeSafety ? ": life safety is not lowered" : "";
+    level = moved;
+    const basis = flat(a.stage?.why).slice(0, 200);
+    reasons.unshift(`stage: ${STAGE_WORDS[stage]}${basis ? ` (${basis})` : ""}${effect}`);
+  }
   return { level, reasons: reasons.slice(0, 6), ...(statedLevel ? { statedLevel } : {}) };
 }

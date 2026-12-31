@@ -145,6 +145,18 @@ response wording on any contested RFI or rejected submittal.
      level is never lower than your red flags imply (the six levels above are
      the floor), so do not rate an item low to keep it quiet: the PMS shows
      the level on the item so a person knows which returns to read hard.
+   - **Construction stage.** Say where the job stands on what the item is
+     about and pass **`stage {status, why}`** in `save_ca_review`:
+     **installed** (the item, a photo, a site report or an email shows it is
+     in, even partly), **ordered** (its submittal is approved, see
+     `stage.approvedSubmittals`, or a record says it was released, and nothing
+     shows it installed), **not-ordered** (not approved yet and nothing shows
+     it bought or built) or **unknown**. The PMS raises the level a step when
+     installed and lowers it a step when not ordered (life safety is never
+     lowered), so leave timing out of `risk` and `costSize`. Write the
+     response for the stage: when the work is installed, look first for a
+     correction that keeps what is in place, and if it must be replaced say
+     what that disturbs; when it is ordered, say whether the order must change.
    - For a submittal, **`issuedPrecedent`** lists returns Setty issued for the
      same spec section on other projects. Use them to see what the office
      usually checks and how it words a comment. They are another job's spec and
