@@ -85,14 +85,49 @@ export function findCaItemLoose(arr: any[], number: unknown, type: CaType): CaMa
     if (bySep) return bySep;
     const byBase = pick((x) => submittalBaseKey(x.number) === sep);
     if (byBase) return byBase;
+    // The spec section typed in front of a number the log holds without it:
+    // "260923-128-01" for "128-01" (SAPX236006.00, 2026-12-17). Only a logged
+    // number of two parts or more, so "1" never fits "230523-1".
+    const byTail = pick((x) => {
+      const k = submittalSepKey(x.number);
+      return k.includes("-") && sep.length > k.length && sep.endsWith("-" + k);
+    });
+    if (byTail) return byTail;
   }
-  // Nearest numbers: the asked digits appear in the logged number's digits.
-  const digits = asked.replace(/\D/g, "").replace(/^0+/, "");
-  const similar = digits
-    ? list.filter((x) => String(x?.number ?? "").replace(/\D/g, "").includes(digits))
-        .map((x) => String(x.number)).slice(0, SIMILAR_MAX)
-    : [];
-  return { ...none, similar };
+  return { ...none, similar: similarNumbers(list, asked, type) };
+}
+
+// The nearest numbers in the log for a miss, best first: the asked digits
+// inside a logged number ("345" → "BID-RFI-345"), a logged number's digits
+// inside the asked one ("260923-126-01" → "126-01"), then, for a submittal,
+// the other items of the same spec section ("260533-019-01" → "260533-...").
+// They are only offered. A near number is often a DIFFERENT item (a bid RFI
+// with the same digits as a construction RFI not logged yet), so none is
+// ever taken as the answer.
+export function similarNumbers(list: any[], asked: string, type: CaType): string[] {
+  const dg = (s: unknown) => String(s ?? "").replace(/\D/g, "");
+  const digits = dg(asked).replace(/^0+/, "");
+  if (!digits) return [];
+  const out: string[] = [];
+  const add = (x: any) => { const n = String(x.number); if (!out.includes(n)) out.push(n); };
+  const live = list.filter((x) => x?.number != null && !isVoid(x));
+  live.filter((x) => dg(x.number).includes(digits)).forEach(add);
+  live.filter((x) => { const d = dg(x.number).replace(/^0+/, ""); return d.length >= 4 && digits.includes(d); }).forEach(add);
+  if (type === "submittal") {
+    const section = submittalSepKey(asked).split("-")[0];
+    if (section.length >= 5) live.filter((x) => submittalSepKey(x.number).split("-")[0] === section).forEach(add);
+  }
+  return out.slice(0, SIMILAR_MAX);
+}
+
+// True for the answer a tool gives when the thing asked for is not there: an
+// item not in the log, a number that fits several, a project that matches
+// nothing. The call log counts these as "empty", not "error": nothing broke.
+// Until 2026-12-31 they were errors, and the review packet looked as if it
+// failed 16% of the time (35 of its 36 errors in 30 days were these).
+export function isNotFoundMessage(msg: unknown): boolean {
+  const s = String(msg ?? "");
+  return /^No (rfi|submittal) "/.test(s) || /^"[^"]*" fits \d+ (rfi|submittal)s /.test(s) || /^No project matching /.test(s);
 }
 
 // The message for a lookup that found no single item. `tail` is the tool's own

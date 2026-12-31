@@ -140,3 +140,46 @@ test("the same number written exactly still wins over a revision-less match", ()
   const log = [sub("078413-013"), sub("078413-013-0")];
   assert.equal(findCaItemLoose(log, "78413-13", "submittal").item, log[0]);
 });
+
+// ── 2026-12-31: the misses of the 30 days before (call log) ──
+import { similarNumbers, isNotFoundMessage } from "./caLookup.ts";
+import { readFileSync } from "node:fs";
+
+test("a submittal typed with its spec section finds the one logged without it", () => {
+  const log = [rfi("128-01"), rfi("126-01"), rfi("238126-001-0")];
+  assert.equal(findCaItemLoose(log, "260923-128-01", "submittal").item, log[0]);
+  assert.equal(findCaItemLoose(log, "260923-126-01", "submittal").item, log[1]);
+  // A one-part logged number is never a tail.
+  assert.equal(findCaItemLoose([rfi("1")], "230523-1", "submittal").item, null);
+  // Two that fit are candidates, not a guess.
+  const two = findCaItemLoose([rfi("128-01"), rfi("128-1")], "260923-128-01", "submittal");
+  assert.equal(two.item, null);
+});
+
+test("a near number is offered, never taken: a bid RFI is not the construction RFI", () => {
+  const log = [rfi("BID-RFI-345"), rfi("RFI-327")];
+  const m = findCaItemLoose(log, "345", "rfi");
+  assert.equal(m.item, null);
+  assert.deepEqual(m.similar, ["BID-RFI-345"]);
+  assert.match(caMissMessage(m, "rfi", "345", "on project X", 2), /Closest numbers in the log: BID-RFI-345/);
+});
+
+test("a miss offers the same spec section's items and skips voided ones", () => {
+  const log = [rfi("260533-001-0"), rfi("260533-002-0", { status: "Void" }), rfi("230713-001-0"), rfi("19-01")];
+  assert.deepEqual(similarNumbers(log, "260533-019-01", "submittal"), ["19-01", "260533-001-0"]);
+  assert.deepEqual(similarNumbers(log, "23 07 13-4.0", "submittal"), ["230713-001-0"]);
+  assert.deepEqual(similarNumbers(log, "abc", "submittal"), []);
+  const many = Array.from({ length: 20 }, (_, i) => rfi(`260533-0${10 + i}-0`));
+  assert.equal(similarNumbers(many, "260533-099-0", "submittal").length, 8);
+});
+
+test("not found is not a failure in the call log", () => {
+  assert.ok(isNotFoundMessage('No submittal "230713-001-0" on project SAPX246004.00.'));
+  assert.ok(isNotFoundMessage('No rfi "345" on this project — run backload_ca_item first.'));
+  assert.ok(isNotFoundMessage('"012" fits 2 rfis on this project: 012, RFI-012. Pass the number exactly as one of these is written.'));
+  assert.ok(isNotFoundMessage('No project matching "SUNY Old Westbury".'));
+  assert.equal(isNotFoundMessage("Supabase 503: upstream"), false);
+  assert.equal(isNotFoundMessage("Could not write the review onto the record: Project changed since it was read"), false);
+  const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.equal((index.match(/isNotFoundMessage\(/g) || []).length, 2, "both the returned error and the thrown one");
+});

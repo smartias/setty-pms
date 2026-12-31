@@ -199,7 +199,7 @@ import {
   FOLLOWUP_KINDS, FOLLOWUP_SOURCES, FOLLOWUP_CADENCE_DAYS, type FollowupKind,
   addDays, nextFollowupAfter, toneForReminder, daysOutstanding, isDue,
 } from "./followups.ts";
-import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
+import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES, isNotFoundMessage } from "./caLookup.ts";
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
 import { cleanComplianceRows, complianceCounts, complianceStampWarning, CA_COMPLIANCE_STATUSES, CA_COMPLIANCE_EARLIER, CA_COMPLIANCE_MAX, CA_COMPLIANCE_ASK } from "./caCompliance.ts";
 import { cleanHardestCall, CA_HARDEST_CALL_ASK } from "./caHardestCall.ts";
@@ -2087,6 +2087,7 @@ function relatedResultCount(payload: any): number {
 function classifyResult(payload: any, recordTool = false): { outcome: TelemetryOutcome; resultCount: number | null; detail: string | null } {
   if (!payload || typeof payload !== "object") return { outcome: "hit", resultCount: null, detail: null };
   if (payload.error) {
+    if (isNotFoundMessage(payload.error)) return { outcome: "empty", resultCount: 0, detail: String(payload.error).slice(0, 300) };
     return { outcome: "error", resultCount: null, detail: String(payload.error).slice(0, 300) };
   }
   let count: number | null = typeof payload.count === "number" ? payload.count : null;
@@ -2221,7 +2222,10 @@ const _rawTool = mcp.tool.bind(mcp);
         size = answerSize(res);
         return res;
       } catch (e) {
-        cls = { outcome: "error", resultCount: null, detail: String((e as any)?.message ?? e).slice(0, 300) };
+        const msg = String((e as any)?.message ?? e);
+        cls = isNotFoundMessage(msg)
+          ? { outcome: "empty", resultCount: 0, detail: msg.slice(0, 300) }
+          : { outcome: "error", resultCount: null, detail: msg.slice(0, 300) };
         throw e;
       } finally {
         // Not awaited: see logTelemetry. Everything the row needs is read
