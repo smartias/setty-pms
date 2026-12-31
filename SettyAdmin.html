@@ -157,7 +157,7 @@
 <script src="timesheetImport.js"></script>
 <script src="driveMapping.js?v=1"></script>
 <!-- The review loop read off each RFI and submittal record. Bump ?v= with CA_REVIEW_LOOPS_VERSION. -->
-<script src="caReviewLoops.js?v=1"></script>
+<script src="caReviewLoops.js?v=2"></script>
 <script type="module">import * as Onboarding from "./onboarding.js"; window.Onboarding = Onboarding;</script>
 <script>
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2079,7 +2079,10 @@ async function renderReviewLoop() {
     catch (e) { v.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
     if (state.tab !== "reviewloop") return;
   }
-  const L = window.CaReviewLoops, rep = L.report(state.reviewLoop);
+  const L = window.CaReviewLoops;
+  const kind = L.TYPES[state.reviewLoopType] ? state.reviewLoopType : "all";
+  const kindCounts = L.typeCounts(state.reviewLoop);
+  const rep = L.report(L.ofType(state.reviewLoop, kind));
   const stat = (n, label) => `<div class="stat"><b>${n == null ? "–" : esc(String(n))}</b><span>${label}</span></div>`;
   const d = (x) => x ? esc(String(x).slice(0, 10)) : "";
   const rows = rep.open.map((o) => { const r = o.row; return `<tr>
@@ -2102,6 +2105,7 @@ async function renderReviewLoop() {
     <div class="card">
       <div class="row" style="gap:10px;align-items:center;margin-bottom:10px">
         <select onchange="state.reviewLoopDays=Number(this.value);render()">${opt(30)}${opt(60)}${opt(180)}</select>
+        <select onchange="state.reviewLoopType=this.value;render()" title="Show RFIs, submittals or both">${Object.keys(L.TYPES).map((k) => `<option value="${k}" ${kind === k ? "selected" : ""}>${esc(L.TYPES[k])} (${kindCounts[k]})</option>`).join("")}</select>
         <button class="btn" onclick="state.reviewLoop=null;render()">Refresh</button>
       </div>
       ${stat(rep.reviewed, "reviews saved")}
@@ -2115,7 +2119,7 @@ async function renderReviewLoop() {
     <div class="card">
       <h3 style="margin:0 0 8px">Open loops (${rep.open.length})</h3>
       ${rep.open.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Where it stopped</th><th>Item</th><th>Status</th><th>Stamps</th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : '<div class="empty">Every review in this period was saved, sent and answered or closed.</div>'}
+        : '<div class="empty">Every review in this period${kind === "all" ? "" : " (" + esc(L.TYPES[kind]) + ")"} was saved, sent and answered or closed.</div>'}
     </div>`;
 }
 
