@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "7";
+  var CA_REVIEW_LOOPS_VERSION = "8";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -277,6 +277,81 @@
     return out;
   }
 
+  // ── Rough cost by day and by month (pms_mcp_usage_daily) ──
+  // The tools that tell one kind of work from another: the page sends this
+  // list to the database, which says which of them each chat used.
+  var OTHER_WORK = "Everything else (questions, searches, look-ups)";
+  function usageMarkers() {
+    var out = [];
+    WORK.forEach(function (w) { [w.start, w.save].forEach(function (t) { if (t && out.indexOf(t) < 0) out.push(t); }); });
+    return out;
+  }
+  // The kind of work a call was filed under, from its marker tool: the line
+  // of WORK that names it. No marker, or one the list does not know: null.
+  function workOfMarker(marker) {
+    if (!marker) return null;
+    for (var i = 0; i < WORK.length; i++) {
+      if (WORK[i].start === marker || WORK[i].save === marker) return WORK[i];
+    }
+    return null;
+  }
+  // Low and high dollars for a group of calls: answers read once, read again
+  // on the later calls of the same chat (at most rereadStepsLow / High of them), what the chat carries on every call
+  // (the skill; in the high case every tool description too) and the request
+  // it writes for each call. Steps with no connector call are not in the log,
+  // so they are not in the figure.
+  function groupCost(g) {
+    var calls = num(g.calls);
+    var answers = num(g.chars) / USAGE.charsPerToken + num(g.images) * USAGE.imageTokens;
+    var output = calls * USAGE.outputTokensPerCall;
+    function side(s, chars, images) {
+      var reread = num(chars) / USAGE.charsPerToken + num(images) * USAGE.imageTokens;
+      return (answers * s.input + (reread + calls * s.fixedTokensPerStep) * s.cacheRead + output * s.output) / 1e6;
+    }
+    return { low: side(USAGE.low, g.reread_low_chars, g.reread_low_images),
+      high: side(USAGE.high, g.reread_high_chars, g.reread_high_images) };
+  }
+  var MONTH_DAYS = 30;
+  var HEAVIEST_SHARE_MIN = 0.2;
+  function dailyReport(rows, days) {
+    var list = Array.isArray(rows) ? rows : [];
+    var period = Math.max(1, num(days) || 30);
+    function blank(label, skill) {
+      return { label: label, skill: skill || null, calls: 0, sized: 0, chars: 0, images: 0, reread_low_chars: 0, reread_low_images: 0, reread_high_chars: 0, reread_high_images: 0, byDay: {} };
+    }
+    var all = blank("Whole connector"), rest = blank("Without the heaviest user"), by = {}, order = [], heavyCalls = 0;
+    function add(g, r) {
+      g.calls += num(r.calls); g.sized += num(r.sized_calls);
+      g.chars += num(r.chars); g.images += num(r.images);
+      g.reread_low_chars += num(r.reread_low_chars); g.reread_low_images += num(r.reread_low_images);
+      g.reread_high_chars += num(r.reread_high_chars); g.reread_high_images += num(r.reread_high_images);
+      var c = groupCost(r), d = String(r.day || "");
+      if (!g.byDay[d]) g.byDay[d] = { low: 0, high: 0 };
+      g.byDay[d].low += c.low; g.byDay[d].high += c.high;
+    }
+    list.forEach(function (r) {
+      var w = workOfMarker(r.marker), key = w ? w.label : OTHER_WORK;
+      if (!by[key]) { by[key] = blank(key, w && w.skill); by[key].other = !w; order.push(key); }
+      add(by[key], r); add(all, r);
+      if (r.heaviest === true) heavyCalls += num(r.calls); else add(rest, r);
+    });
+    function finish(g) {
+      var c = groupCost(g), busiest = null;
+      Object.keys(g.byDay).forEach(function (d) { if (!busiest || g.byDay[d].high > busiest.high) busiest = { day: d, low: g.byDay[d].low, high: g.byDay[d].high }; });
+      return { label: g.label, skill: g.skill, other: !!g.other, calls: g.calls,
+        sizedShare: g.calls ? g.sized / g.calls : null,
+        period: c, perDay: { low: c.low / period, high: c.high / period },
+        perMonth: { low: c.low / period * MONTH_DAYS, high: c.high / period * MONTH_DAYS },
+        daysUsed: Object.keys(g.byDay).length, busiest: busiest };
+    }
+    var work = order.map(function (k) { return finish(by[k]); });
+    work.sort(function (a, b) { return (a.other ? 1 : 0) - (b.other ? 1 : 0) || b.period.high - a.period.high; });
+    // `rest` only when one person stands out: a fifth of the calls or more.
+    var share = all.calls ? heavyCalls / all.calls : 0;
+    return { days: period, monthDays: MONTH_DAYS, all: finish(all), work: work,
+      heaviestShare: share, rest: share >= HEAVIEST_SHARE_MIN ? finish(rest) : null };
+  }
+
   // ── The Outlook pane's own log (pms_addin_usage) ──
   // What each recorded action is, in the words the pane uses. An action the
   // list does not know is shown under its own name, never dropped.
@@ -319,6 +394,6 @@
     };
   }
 
-  root.CaReviewLoops = { ADDIN_OPS: ADDIN_OPS, ADDIN_LIMITS: ADDIN_LIMITS, addinFlags: addinFlags, addinReport: addinReport, WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolCost: toolCost, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
+  root.CaReviewLoops = { OTHER_WORK: OTHER_WORK, usageMarkers: usageMarkers, workOfMarker: workOfMarker, groupCost: groupCost, dailyReport: dailyReport, ADDIN_OPS: ADDIN_OPS, ADDIN_LIMITS: ADDIN_LIMITS, addinFlags: addinFlags, addinReport: addinReport, WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolCost: toolCost, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);

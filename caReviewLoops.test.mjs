@@ -237,3 +237,42 @@ test("tool cost: one typical answer, low to high, and times the calls", () => {
   assert.match(page, /Rough cost<\/th>/);
   assert.match(page, /It is not a bill/);
 });
+
+test("cost per day and month: by kind of work, with and without the heaviest user", () => {
+  const U = L.USAGE;
+  assert.ok(L.usageMarkers().includes("get_ca_review_packet") && L.usageMarkers().includes("save_scope_record"));
+  assert.equal(new Set(L.usageMarkers()).size, L.usageMarkers().length);
+  assert.equal(L.workOfMarker("save_ca_review").skill, "submittal-rfi-review");
+  assert.equal(L.workOfMarker(null), null);
+  assert.equal(L.workOfMarker("read_document"), null);
+  const row = (day, marker, heaviest, calls) => ({ day, marker, heaviest, calls, sized_calls: 0, chars: calls * 8000, images: 0,
+    reread_low_chars: calls * 8000 * 5, reread_low_images: 0, reread_high_chars: calls * 8000 * 20, reread_high_images: 0 });
+  const rep = L.dailyReport([row("2026-12-01", "get_ca_review_packet", true, 60), row("2026-12-01", "save_ca_review", false, 10),
+    row("2026-12-02", null, false, 30), row("2026-12-02", "record_qa_findings", true, 20)], 30);
+  assert.equal(rep.all.calls, 120);
+  assert.deepEqual(rep.work.map((g) => g.label), ["RFI and submittal review", "PMS Checker (QA review)", L.OTHER_WORK]);
+  assert.equal(rep.work[0].calls, 70, "start and save tools are one kind of work");
+  assert.equal(rep.work[0].skill, "submittal-rfi-review");
+  const one = L.groupCost(row("d", null, false, 120));
+  const tokens = 120 * 8000 / U.charsPerToken;
+  const low = (tokens * U.low.input + (tokens * 5 + 120 * U.low.fixedTokensPerStep) * U.low.cacheRead + 120 * U.outputTokensPerCall * U.low.output) / 1e6;
+  assert.ok(Math.abs(one.low - low) < 1e-9);
+  assert.ok(Math.abs(rep.all.period.low - low) < 1e-9, "the parts add up to the whole");
+  assert.ok(Math.abs(rep.all.perDay.low - low / 30) < 1e-9);
+  assert.ok(Math.abs(rep.all.perMonth.high - rep.all.perDay.high * 30) < 1e-9);
+  assert.ok(rep.all.period.low < rep.all.period.high);
+  assert.equal(rep.all.daysUsed, 2);
+  assert.equal(rep.all.busiest.day, "2026-12-01");
+  assert.ok(Math.abs(rep.heaviestShare - 80 / 120) < 1e-9);
+  assert.equal(rep.rest.calls, 40, "everyone but the person with the most calls");
+  assert.equal(L.dailyReport([row("d", null, true, 1), row("d", null, false, 9)], 30).rest, null, "no second row when nobody stands out");
+  assert.equal(L.dailyReport([], 30).all.calls, 0);
+  const sql = readFileSync(new URL("./supabase/migrations/20261231160000_mcp_usage_daily.sql", import.meta.url), "utf8").replace(/^--.*$/gm, "");
+  assert.match(sql, /security invoker/);
+  const cols = /returns table \(([\s\S]*?)\)\s*language/.exec(sql)[1];
+  assert.equal(/email|who|project|query|detail/.test(cols), false, "counts only");
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("/rest/v1/rpc/pms_mcp_usage_daily") && page.includes("L.dailyReport(state.usageDaily, days)"));
+  assert.match(page, /Rough cost per day and per month/);
+  assert.ok(page.includes(`caReviewLoops.js?v=${L.VERSION}`));
+});

@@ -1092,6 +1092,18 @@ browser (PMS pages) or from the connector (app permissions).
   Its "Rough cost" column (`toolCost`) is one typical answer read once and
   then again on later steps (`rereadStepsLow` 10, `rereadStepsHigh` 40 in
   `USAGE`), low to high, and that range times the period's calls.
+  "Rough cost per day and per month" (`pms_mcp_usage_daily`, migration
+  20261231160000; `dailyReport`, `groupCost`, `usageMarkers`) is the whole
+  connector and each kind of work in `WORK`, low to high, at the same list
+  prices. The log does not say which chat a call came from: a call is filed
+  under the skill whose own tool the same person last used in that sitting
+  (no gap over 30 minutes), and an answer is counted as read again on at
+  most `rereadStepsLow` / `rereadStepsHigh` later calls. Do not drop that
+  cap or split sittings by project: one person's day read as a single chat
+  of 2,400 calls, and most of a review's calls carry no project number. The
+  second row leaves out the ONE person with the most calls (81% of them on
+  2026-12-31, the person who builds the PMS); the function marks those calls
+  `heaviest` and never says who. It is not a bill: the office runs on seats.
   "Skills and Claude work" above it reads the same rows (`WORK`,
   `UNSEEN_SKILLS`, `skillReport`): the connector is never told which skill a
   chat loaded, so a skill is counted by the tool only it uses. A new skill
