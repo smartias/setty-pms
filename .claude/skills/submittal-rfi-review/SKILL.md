@@ -396,6 +396,17 @@ the internal notes saying why it still holds. The rows are saved in Step 3 as
 `compliance`. They are internal: the reviewer reads the table on the item in
 the PMS, and the contractor never sees it.
 
+**The hardest call, argued the other way (every review).** Before saving,
+pick the one call you were least sure of. It is usually the stamp, or whether
+a deviation is acceptable. Argue the other side as hard as the documents
+allow: what would the reviewer who disagrees point to? If the call does not
+survive, change the review first. Save it in Step 3 as `hardestCall`: `call`
+(what you decided), `counter` (the strongest case against it, with its
+evidence), `held` (true if it stood), and `change` (what you changed, when it
+did not). This is you checking yourself. It is not a second opinion and must
+not be described as one, and the decision still goes to the reviewer in
+`reviewerQuestions`.
+
 **Resubmittal** — the packet's `resubmittal` block names the earlier rounds
 (on this project or a related one). Read every comment from the earlier return
 first and list each in `internalNotes` as addressed, partly addressed or not
@@ -537,7 +548,8 @@ Call **`save_ca_review`** with: `reviewedAgainstSet`, `specSections` checked,
 an honest `coverage` note, the `suggestedResponse`, `suggestedStamp` (submittals
 only), the `markedSelection` you confirmed from the cut sheet (submittals —
 `confirmed:false` with a `note` when nothing/multiple/illegible), the
-`compliance` rows from the spec check (submittals), `internalNotes`,
+`compliance` rows from the spec check (submittals), the `hardestCall`,
+`internalNotes`,
 and `redFlags` (each with a severity — **life-safety > agency > cost > rfi-bait >
 polish**).
 

@@ -9,7 +9,7 @@
 // ignores most CSS, so the email parts use tables and inline styles only.
 (function (root) {
   "use strict";
-  var CA_REVIEW_EMAIL_VERSION = "2026-12-31a";
+  var CA_REVIEW_EMAIL_VERSION = "2026-12-31b";
 
   function esc(v) {
     return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -134,6 +134,24 @@
       + "<div style='font-size:11px;opacity:.65;margin-top:6px'>Internal. Claude's reading of the spec section against the package: check the rows that matter before relying on it.</div>";
   }
 
+  // ── The hardest call, argued the other way (aiReview.hardestCall) ──────────
+  // The same model checking itself (caHardestCall.ts), and labelled so: never
+  // call it a second opinion. Internal only.
+  function hardestCall(ai) {
+    var h = ai && ai.hardestCall;
+    return h && h.call && h.counter && typeof h.held === "boolean" ? h : null;
+  }
+  var HARDEST_CALL_LABEL = "Hardest call, argued the other way";
+  var HARDEST_CALL_NOTE = "Claude checking its own review, not a second reviewer.";
+  function hardestCallHtml(ai) {
+    var h = hardestCall(ai);
+    if (!h) return "";
+    var row = function (k, v) { return "<div style='margin:0 0 4px'><b>" + k + "</b> " + esc(v) + "</div>"; };
+    return "<div style='font-size:12.5px;line-height:1.5'>" + row("The call:", h.call) + row("The case against it:", h.counter)
+      + row("After that:", h.held ? "the call stood." : "the review was changed." + (h.change ? " " + h.change : ""))
+      + "<div style='font-size:11px;opacity:.65;margin-top:4px'>" + HARDEST_CALL_NOTE + "</div></div>";
+  }
+
   // ── Email parts ────────────────────────────────────────────────────────────
   // Small grey caption used above each block of an email.
   function label(t) { return "<div style='font-size:11px;color:#6B7280;letter-spacing:.6px;text-transform:uppercase;margin-bottom:6px'>" + t + "</div>"; }
@@ -206,6 +224,7 @@
     var spec = o.internal && !o.isRFI ? complianceSummary(ai) : "";
     if (spec) h += "<div style='font-size:12px;color:#374151;margin-top:10px'>Spec check: " + esc(spec) + ". The table is on the item in the PMS.</div>";
     if (ai.suggestedResponse) h += sub("Suggested " + (o.isRFI ? "response" : "review comments")) + textHtml(ai.suggestedResponse);
+    if (o.internal && hardestCall(ai)) h += sub(HARDEST_CALL_LABEL) + hardestCallHtml(ai);
     if (o.internal && ai.internalNotes) h += sub("Internal notes &middot; verify before returning") + textHtml(ai.internalNotes);
     var links = Array.isArray(o.links) ? o.links : [];
     if (links.length) h += sub("References") + "<div style='font-size:12px'>" + links.map(function (l) {
@@ -265,6 +284,7 @@
     VERSION: CA_REVIEW_EMAIL_VERSION,
     esc: esc, nl: nl, textBlocks: textBlocks, textHtml: textHtml, reviewerQuestions: reviewerQuestions,
     complianceRows: complianceRows, complianceSummary: complianceSummary, complianceHtml: complianceHtml,
+    hardestCall: hardestCall, hardestCallHtml: hardestCallHtml, HARDEST_CALL_LABEL: HARDEST_CALL_LABEL,
     label: label, questionHtml: questionHtml, questionBlock: questionBlock, driveBlock: driveBlock, buttons: buttons,
     aiSection: aiSection, assignEmail: assignEmail,
   };

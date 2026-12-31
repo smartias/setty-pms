@@ -63,3 +63,18 @@ test("the skill tells the review to make the rows, save them and carry the open 
   assert.match(skill, /`openRequirements`[\s\S]{0,260}`resolved` or `still-open`/);
   assert.match(skill, /the contractor never sees it/);
 });
+
+test("the hardest call shows in both panels and the internal email only, labelled as Claude checking itself", () => {
+  const hc = { ...ai, hardestCall: { call: "R&R <not> AAN", counter: "The switch meets 26 27 26", held: false, change: "Stamp now AAN" } };
+  const h = C.hardestCallHtml(hc);
+  assert.match(h, /R&amp;R &lt;not&gt; AAN/);
+  assert.match(h, /the review was changed\. Stamp now AAN/);
+  assert.match(h, /Claude checking its own review, not a second reviewer\./);
+  assert.match(C.hardestCallHtml({ hardestCall: { call: "a", counter: "b", held: true } }), /the call stood\./);
+  assert.equal(C.hardestCallHtml({ hardestCall: { call: "a", counter: "b" } }), "");
+  assert.match(C.aiSection({ ai: hc, isRFI: true, internal: true }), /Hardest call, argued the other way/);
+  assert.doesNotMatch(C.aiSection({ ai: hc, isRFI: true, internal: false }), /Hardest call|26 27 26/);
+  const pms = read("./SettyPMS.html"), tracker = read("./RFISubmittalSync_Preview.html");
+  assert.match(pms, /<CaComplianceMatrix ai=\{ai\} \/>\}\r?\n\s*<CaHardestCall ai=\{ai\} \/>/);
+  assert.match(tracker, /window\.CaReviewEmail\.hardestCallHtml\(ai\)/);
+});
