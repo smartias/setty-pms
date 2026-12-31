@@ -9,7 +9,7 @@
 // ignores most CSS, so the email parts use tables and inline styles only.
 (function (root) {
   "use strict";
-  var CA_REVIEW_EMAIL_VERSION = "2026-12-28a";
+  var CA_REVIEW_EMAIL_VERSION = "2026-12-31a";
 
   function esc(v) {
     return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -89,6 +89,51 @@
     return (ai && Array.isArray(ai.reviewerQuestions) ? ai.reviewerQuestions : []).map(function (q) { return String(q || "").trim(); }).filter(Boolean);
   }
 
+  // ── The requirement-by-requirement check (aiReview.compliance) ─────────────
+  // Saved by save_ca_review (supabase/functions/pms-mcp/caCompliance.ts, whose
+  // test fails if these four keys differ). Internal: shown in the PMS and the
+  // Tracker, one summary line in the INTERNAL assignment email, never in a
+  // forward to an outside firm.
+  var COMPLIANCE_STATUS = { "complies": ["Complies", "#16A34A"], "does-not-comply": ["Does not comply", "#DC2626"], "cannot-verify": ["Cannot verify", "#D97706"], "not-submitted": ["Not submitted", "#D97706"] };
+  function complianceRows(ai) {
+    return (ai && Array.isArray(ai.compliance) ? ai.compliance : []).filter(function (r) { return r && r.requirement && COMPLIANCE_STATUS[r.status]; });
+  }
+  // "20 requirements checked: 3 do not comply, 2 could not be verified, 1 not submitted, 14 comply".
+  function complianceSummary(ai) {
+    var rows = complianceRows(ai);
+    if (!rows.length) return "";
+    var n = function (s) { return rows.filter(function (r) { return r.status === s; }).length; };
+    var bad = n("does-not-comply"), cv = n("cannot-verify"), ns = n("not-submitted"), ok = n("complies");
+    var parts = [bad ? bad + (bad === 1 ? " does not comply" : " do not comply") : "", cv ? cv + " could not be verified" : "", ns ? ns + " not submitted" : "", ok ? ok + (ok === 1 ? " complies" : " comply") : ""].filter(Boolean);
+    return rows.length + (rows.length === 1 ? " requirement checked: " : " requirements checked: ") + parts.join(", ");
+  }
+  function complianceTable(rows) {
+    var cell = "padding:5px 8px;vertical-align:top;border-top:1px solid rgba(128,128,128,.25)";
+    return "<div style='overflow-x:auto'><table style='border-collapse:collapse;width:100%;font-size:12px;line-height:1.4'>"
+      + "<tr style='text-align:left;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;opacity:.7'><th style='padding:3px 8px;font-weight:700'>Requirement</th><th style='padding:3px 8px;font-weight:700'>Submitted</th><th style='padding:3px 8px;font-weight:700'>Result</th></tr>"
+      + rows.map(function (r) {
+        var s = COMPLIANCE_STATUS[r.status];
+        var was = r.earlier === "resolved" ? "Open last round, resolved" : r.earlier === "still-open" ? "Open last round, still open" : "";
+        return "<tr><td style='" + cell + "'>" + esc(r.requirement) + (r.specRef ? "<div style='opacity:.65;font-size:11px'>" + esc(r.specRef) + "</div>" : "") + "</td>"
+          + "<td style='" + cell + "'>" + (r.submitted ? esc(r.submitted) : "<span style='opacity:.5'>&ndash;</span>") + "</td>"
+          + "<td style='" + cell + ";white-space:nowrap'><span style='color:" + s[1] + ";font-weight:700'>" + s[0] + "</span>"
+          + (was ? "<div style='font-size:11px;opacity:.75;white-space:normal'>" + was + "</div>" : "")
+          + (r.note ? "<div style='font-size:11px;opacity:.75;white-space:normal'>" + esc(r.note) + "</div>" : "") + "</td></tr>";
+      }).join("") + "</table></div>";
+  }
+  // The panel for the PMS item window and the Tracker: the rows that need the
+  // reviewer first, the ones that comply folded away. Order within each group
+  // is the order saved (the order of the spec section).
+  function complianceHtml(ai) {
+    var rows = complianceRows(ai);
+    if (!rows.length) return "";
+    var open = rows.filter(function (r) { return r.status !== "complies"; }), ok = rows.filter(function (r) { return r.status === "complies"; });
+    return "<div style='font-size:12.5px;margin-bottom:6px'>" + esc(complianceSummary(ai)) + "</div>"
+      + (open.length ? complianceTable(open) : "")
+      + (ok.length ? "<details style='margin-top:6px'" + (open.length ? "" : " open") + "><summary style='cursor:pointer;font-size:12px;opacity:.8'>" + (open.length ? "Show the " + ok.length + " that " + (ok.length === 1 ? "complies" : "comply") : "All " + ok.length + " comply") + "</summary>" + complianceTable(ok) + "</details>" : "")
+      + "<div style='font-size:11px;opacity:.65;margin-top:6px'>Internal. Claude's reading of the spec section against the package: check the rows that matter before relying on it.</div>";
+  }
+
   // ── Email parts ────────────────────────────────────────────────────────────
   // Small grey caption used above each block of an email.
   function label(t) { return "<div style='font-size:11px;color:#6B7280;letter-spacing:.6px;text-transform:uppercase;margin-bottom:6px'>" + t + "</div>"; }
@@ -158,6 +203,8 @@
     if (qs.length) h += "<div style='margin:12px 0 0;padding:10px 12px;background:#FEF9C3;border:1px solid #EAB308'>"
       + "<div style='font-size:12px;font-weight:700;color:#111827;margin-bottom:6px'>Questions for you &middot; please answer before this goes back</div>"
       + textHtml(qs.map(function (q, i) { return (i + 1) + ". " + q.replace(/\s*\n\s*/g, " "); }).join("\n"), { gap: 5 }) + "</div>";
+    var spec = o.internal && !o.isRFI ? complianceSummary(ai) : "";
+    if (spec) h += "<div style='font-size:12px;color:#374151;margin-top:10px'>Spec check: " + esc(spec) + ". The table is on the item in the PMS.</div>";
     if (ai.suggestedResponse) h += sub("Suggested " + (o.isRFI ? "response" : "review comments")) + textHtml(ai.suggestedResponse);
     if (o.internal && ai.internalNotes) h += sub("Internal notes &middot; verify before returning") + textHtml(ai.internalNotes);
     var links = Array.isArray(o.links) ? o.links : [];
@@ -217,6 +264,7 @@
   root.CaReviewEmail = {
     VERSION: CA_REVIEW_EMAIL_VERSION,
     esc: esc, nl: nl, textBlocks: textBlocks, textHtml: textHtml, reviewerQuestions: reviewerQuestions,
+    complianceRows: complianceRows, complianceSummary: complianceSummary, complianceHtml: complianceHtml,
     label: label, questionHtml: questionHtml, questionBlock: questionBlock, driveBlock: driveBlock, buttons: buttons,
     aiSection: aiSection, assignEmail: assignEmail,
   };
