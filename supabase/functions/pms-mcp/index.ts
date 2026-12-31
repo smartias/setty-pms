@@ -81,7 +81,7 @@ import { pickRecordedFolderName, matchRecordedFolder } from "./recordedFolder.ts
 // A single-sheet PDF named for its sheet, confirmed by the page text, for
 // title blocks no pattern reads. Pure; see sheetFromFilename.test.mjs.
 import { sheetFromFilename, filenameSheetNo, FILENAME_LAYOUT, FILENAME_LAYOUT_OLD } from "./sheetFromFilename.ts";
-import { assignSheetsFromList, assignSheetsFromProjectList, DRAWING_LIST_LAYOUT, PROJECT_LIST_LAYOUT } from "./sheetFromDrawingList.ts";
+import { assignSheetsFromList, assignSheetsFromProjectList, DRAWING_LIST_LAYOUT, PROJECT_LIST_LAYOUT, PROJECT_LIST_LAYOUT_OLD, registerKnownSheets } from "./sheetFromDrawingList.ts";
 import { rankByQuery, closeByQuery, CLOSE_QUERY_NOTE, pickByMeaning, BY_MEANING_NOTE } from "./knowledgeQuery.ts";
 import { lazyModule } from "./lazyModule.ts";
 import { buildLabel, deploymentIdFromEnv } from "./buildLabel.ts";
@@ -10620,7 +10620,23 @@ async function projectKnownSheets(prefix: string): Promise<Array<{ sheetNo: stri
     const rows = parseDrawingList(String(r.text || ""));
     if (rows.length >= 2) out.push(...rows);
   }
+  out.push(...await registerSheetsForPrefix(prefix));
   return out;
+}
+// The sheets recorded in the transmittal register for the project(s) carrying
+// this number. Advisory: a failed read leaves the pass with what it had.
+async function registerSheetsForPrefix(prefix: string): Promise<Array<{ sheetNo: string; sheetTitle: string }>> {
+  try {
+    const recs: any[] = await sbGet("pms_projects?select=id&project_number=ilike." + encodeURIComponent(prefix) + "&limit=5");
+    const out: Array<{ sheetNo: string; sheetTitle: string }> = [];
+    for (const r of (Array.isArray(recs) ? recs : [])) {
+      for (const row of await transmittalRows(String(r.id))) out.push(...registerKnownSheets(sheetsOf(row)));
+    }
+    return out;
+  } catch (e) {
+    console.warn("[drawings] register sheets not read:", String((e as any)?.message ?? e));
+    return [];
+  }
 }
 async function numberSheetsFromProject(file: { item_id: string }, known: Array<{ sheetNo: string; sheetTitle: string }>): Promise<number> {
   const id = encodeURIComponent(file.item_id);
@@ -10648,7 +10664,11 @@ async function numberSheetsFromProject(file: { item_id: string }, known: Array<{
 }
 // Files the own-list pass still has to read (never read, or read under an older rule).
 const SHEETS_FIRST_PASS_TODO = "&pages=gte.2&or=(sheets_rule.is.null,and(sheets_rule.neq." + DRAWING_LIST_LAYOUT +
-  ",sheets_rule.neq." + PROJECT_LIST_LAYOUT + "))";
+  ",sheets_rule.neq." + PROJECT_LIST_LAYOUT + PROJECT_LIST_LAYOUT_OLD.map((l) => ",sheets_rule.neq." + l).join("") + "))";
+// Files the project pass still has to read: fresh from the own-list pass, a
+// one-page file never read, or read under an older project rule.
+const SHEETS_SECOND_PASS_TODO = "&or=(sheets_rule.eq." + DRAWING_LIST_LAYOUT + ",and(pages.eq.1,sheets_rule.is.null)" +
+  PROJECT_LIST_LAYOUT_OLD.map((l) => ",sheets_rule.eq." + l).join("") + ")";
 async function backfillListSheets(a: { prefix?: string; budgetMs: number; maxFiles: number }): Promise<{ files: number; pages: number }> {
   const t0 = Date.now();
   const out = { files: 0, pages: 0 };
@@ -10666,7 +10686,7 @@ async function backfillListSheets(a: { prefix?: string; budgetMs: number; maxFil
     // straight from "never read".
     const second: any[] = await sbGet(
       "pms_drawing_index_files?select=item_id,project_prefix&status=eq.done" +
-      "&or=(sheets_rule.eq." + DRAWING_LIST_LAYOUT + ",and(pages.eq.1,sheets_rule.is.null))" + scope +
+      SHEETS_SECOND_PASS_TODO + scope +
       "&order=project_prefix.asc,updated_at.desc&limit=" + a.maxFiles);
     const knownBy = new Map<string, Array<{ sheetNo: string; sheetTitle: string }> | null>();
     for (const f of (Array.isArray(second) ? second : [])) {

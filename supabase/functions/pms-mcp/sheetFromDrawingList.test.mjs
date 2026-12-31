@@ -5,7 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
   sheetTokenRe, pageCandidates, resolveSheetAssignments, assignSheetsFromList, DRAWING_LIST_LAYOUT,
-  assignSheetsFromProjectList, projectSheetIndex, PROJECT_LIST_LAYOUT,
+  assignSheetsFromProjectList, projectSheetIndex, PROJECT_LIST_LAYOUT, PROJECT_LIST_LAYOUT_OLD, registerKnownSheets,
 } from "./sheetFromDrawingList.ts";
 
 const LIST = [
@@ -256,10 +256,42 @@ test("nothing known, nothing numbered", () => {
 
 test("the connector runs the project pass after the book's own list, and only fills empty rows", () => {
   const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  assert.equal(PROJECT_LIST_LAYOUT, "project-list.1");
+  assert.equal(PROJECT_LIST_LAYOUT, "project-list.2");
   assert.ok(shipped.includes("title_block_layout: PROJECT_LIST_LAYOUT,"), "rows it fills are stamped, so they can be found and undone");
   assert.ok(shipped.includes("{ sheets_rule: PROJECT_LIST_LAYOUT }"), "a file is marked done");
   assert.ok(shipped.includes('"pms_drawing_text?select=page,text&item_id=eq." + id + "&sheet_no=is.null&order=page.asc"'), "only unnumbered pages are read");
   assert.ok(shipped.includes("knownBy.set(prefix, Array.isArray(waiting) && waiting.length ? null : await projectKnownSheets(prefix))"),
     "a project waits until every file has had its own-list pass");
+});
+
+test("the transmittal register's sheets are known sheets, drawings with a number and a title only", () => {
+  const known = registerKnownSheets([
+    { sheetNo: "M-101", title: "FIRST FLOOR HVAC PLAN", kind: "drawing", source: "title-block" },
+    { sheetNo: "", title: "Electrical drawing set", kind: "drawing", source: "filename" },
+    { sheetNo: "23 09 00", title: "Instrumentation and Control", kind: "spec" },
+    { sheetNo: "P-201", title: "", kind: "drawing" },
+    null,
+  ]);
+  assert.deepEqual(known, [{ sheetNo: "M-101", sheetTitle: "FIRST FLOOR HVAC PLAN" }]);
+  assert.deepEqual(registerKnownSheets(undefined), []);
+});
+
+test("a register sheet numbers a page only when the page carries its number and its title", () => {
+  const known = registerKnownSheets([
+    { sheetNo: "M-101", title: "FIRST FLOOR HVAC PLAN", kind: "drawing" },
+    { sheetNo: "E-999", title: "ELECTRICAL RISER DIAGRAM", kind: "drawing" },
+  ]);
+  const got = assignSheetsFromProjectList([
+    page(1, "KEY PLAN FIRST FLOOR HVAC PLAN SCALE 1/8 M-101"),
+    page(2, "ELECTRICAL RISER DIAGRAM NOT TO SCALE E-401"),
+  ], known);
+  assert.deepEqual(got.map((g) => [g.page, g.sheetNo]), [[1, "M-101"]], "a wrong number in the register is never written");
+});
+
+test("files read under the old project rule take the project pass again, not the own-list pass", () => {
+  const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.deepEqual(PROJECT_LIST_LAYOUT_OLD, ["project-list.1"]);
+  assert.ok(shipped.includes('PROJECT_LIST_LAYOUT_OLD.map((l) => ",sheets_rule.neq." + l)'), "not sent back through the first pass");
+  assert.ok(shipped.includes('PROJECT_LIST_LAYOUT_OLD.map((l) => ",sheets_rule.eq." + l)'), "picked up by the second pass");
+  assert.ok(shipped.includes("out.push(...await registerSheetsForPrefix(prefix));"), "the register feeds the known sheets");
 });

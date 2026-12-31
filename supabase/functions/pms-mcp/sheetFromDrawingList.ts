@@ -171,7 +171,28 @@ export function assignSheetsFromList(
 // using only what OTHER files of the project said: 1,582 got an answer, 1,576
 // right. The 6 wrong were the two cases guarded above ("FA1.1" found inside
 // "FA1.1-IS", which sheetTokenRe refuses, and a shared "PLUMBING DETAILS").
-export const PROJECT_LIST_LAYOUT = "project-list.1";
+// .2 (2026-12-31): the sheets the transmittal register recorded when a set was
+// issued are known sheets too (registerKnownSheets). Files read under .1 take
+// the project pass once more; their own-list pass is not repeated.
+export const PROJECT_LIST_LAYOUT = "project-list.2";
+export const PROJECT_LIST_LAYOUT_OLD = ["project-list.1"];
+
+// The transmittal register's sheets, as known sheets for the project pass. A
+// register row is what a person issued, but its number can still be a guess
+// from a file name, so it is never written to a page on its own word: it goes
+// through assignSheetsFromProjectList, which needs the number AND the title on
+// the page. Spec sections and rows with no number or no title say nothing
+// about a drawing page and are left out.
+export function registerKnownSheets(sheets: any[]): ListEntry[] {
+  const out: ListEntry[] = [];
+  for (const s of Array.isArray(sheets) ? sheets : []) {
+    if (!s || s.kind === "spec" || s.kind === "other") continue;
+    const sheetNo = String(s.sheetNo ?? "").trim(), sheetTitle = String(s.title ?? "").trim();
+    if (!sheetNo || !sheetTitle) continue;
+    out.push({ sheetNo, sheetTitle });
+  }
+  return out;
+}
 
 const MIN_PROJECT_TITLE_CHARS = 10;
 const sheetKey = (s: unknown) => String(s ?? "").toUpperCase().replace(/[-\s]/g, "");
