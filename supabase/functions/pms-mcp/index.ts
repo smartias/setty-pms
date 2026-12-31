@@ -85,6 +85,7 @@ import { assignSheetsFromList, assignSheetsFromProjectList, DRAWING_LIST_LAYOUT,
 import { rankByQuery, closeByQuery, CLOSE_QUERY_NOTE, pickByMeaning, BY_MEANING_NOTE } from "./knowledgeQuery.ts";
 import { lazyModule } from "./lazyModule.ts";
 import { buildLabel, deploymentIdFromEnv } from "./buildLabel.ts";
+import { missDirectionFor } from "./missDirection.ts";
 import { answerSize, isUnknownSizeColumn, withoutAnswerSize, type AnswerSize } from "./answerSize.ts";
 import { buildQaReviewPacket } from "./qaReviewPacket.ts";
 import { commentLessonCandidates, verbatimRun, commentLessonScopeError, COMMENT_LINK_TYPE } from "./commentLessons.ts";
@@ -2237,6 +2238,14 @@ const _rawTool = mcp.tool.bind(mcp);
             const folder = driveFolderForMissingNumber(await getDriveCandidates(), m[1]);
             if (folder) res = asText({ ...payload, driveFolderNoRecord: folder, driveFolderNote: DRIVE_FOLDER_NO_RECORD_NOTE, withoutARecord: NO_RECORD_WORK_NOTE });
           }
+        } catch { /* a note is never worth failing a call over */ }
+        // An empty answer with no next step of its own gets one line of
+        // direction for that tool (missDirection.ts).
+        try {
+          const singleText = Array.isArray(res?.content) && res.content.length === 1 && res.content[0]?.type === "text";
+          const payload = singleText ? JSON.parse(res?.content?.[0]?.text ?? "null") : null;
+          const direction = missDirectionFor(name, payload, classifyResult(payload).outcome === "empty");
+          if (direction) res = asText({ ...payload, ifNothingFound: direction });
         } catch { /* a note is never worth failing a call over */ }
         // Measured last, on what the caller is actually sent (after redaction
         // and the tip).
