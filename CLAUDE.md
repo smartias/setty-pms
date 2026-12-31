@@ -100,6 +100,14 @@ browser (PMS pages) or from the connector (app permissions).
   `SUITE_BRAND_VERSION` and the `?v=` on every page together). The script
   reads the background the browser painted and shows the copy that fits,
   because the pages do not share one theme switch. It is hidden in print.
+- The pages' colours follow the logo (since 2026-12-31): navy `#0b1e4a`, blue
+  `#0a6bd6` (`#2b7de9` on a dark background), teal `#10b5a0`. Each page keeps
+  its own CSS variables, set to the same values: dark background `#0a1020`,
+  card `#111a33`, border `#24325a`; light accent `#0a6bd6`, link `#0857b0`.
+  Change a colour in the variables, never by find-and-replace on a hex value:
+  the same hex is also in emails, printed forms and the risk-level colours
+  (`CA_RISK_STYLE`), which must not move. Red, green and yellow keep their
+  meaning (error, done, warning).
 - The RED Setty logo (`setty-logo.png`) is the firm's, and stays on everything
   a client sees: proposals, transmittals, site reports, the RFI and submittal
   forms. Do not swap it for the suite logo. The connector is still named
