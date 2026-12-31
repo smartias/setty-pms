@@ -11,7 +11,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-30-pms-v399-pms-checker-skill";
+    window.__appVersion = "2026-12-31-pms-v400-spec-check-matrix";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -93,7 +93,7 @@
        match CA_DRIVE_GHOST_VERSION in the file: browsers cache it. -->
   <script src="caDriveGhost.js?v=11"></script>
   <!-- The reviewer's assignment email and the layout of a Claude review's long texts, shared with the Tracker. Bump ?v= with CA_REVIEW_EMAIL_VERSION. -->
-  <script src="caReviewEmail.js?v=2026-12-28a"></script>
+  <script src="caReviewEmail.js?v=2026-12-31a"></script>
   <script src="caRiskProvisional.js?v=2026-12-30b"></script>
   <!-- Previews of pictures that stay on the network drive (Photos tab), shared
        with the Field Photos and Site Report pages. drivePhotoImport.js holds
@@ -13051,6 +13051,20 @@ function CaReviewerQuestions({ ai }) {
     </div>
   );
 }
+// The requirement-by-requirement check a submittal review saves
+// (aiReview.compliance): the rows that need the reviewer, then the ones that
+// comply, folded. Laid out by caReviewEmail.js, which escapes every value, so
+// the Tracker shows the same table. Internal: never part of the response.
+function CaComplianceMatrix({ ai }) {
+  const html = window.CaReviewEmail && window.CaReviewEmail.complianceHtml ? window.CaReviewEmail.complianceHtml(ai) : "";
+  if (!html) return null;
+  return (
+    <div style={{ marginBottom: 12, border: "1px solid " + P.border, borderRadius: 6, background: P.card, padding: "8px 10px", color: P.text }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: P.textMuted, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 4 }}>Spec check, requirement by requirement</div>
+      <div dangerouslySetInnerHTML={{ __html: html }} />
+    </div>
+  );
+}
 // The "Send to Claude for review" request for one RFI or submittal: the item
 // window, and the Send to Claude button on the Dashboard rows, open the same text.
 function caReviewSeatUrl(project, item, isRFI) {
@@ -15644,6 +15658,7 @@ function RFIDetailModal({ item, project, staff, clients, onSave, onClose, type, 
             </div>
             <CaRiskReasons ai={ai} />
             <CaReviewerQuestions ai={ai} />
+            {!isRFI && <CaComplianceMatrix ai={ai} />}
 
             {ai.markedSelection && (
               <div style={{ marginBottom: 12, border: "1px solid " + (ai.markedSelection.confirmed ? P.border : P.yellow), borderRadius: 6, background: P.card, padding: "8px 10px" }}>

@@ -525,6 +525,20 @@ browser (PMS pages) or from the connector (app permissions).
   the reviewer must see goes in the saved block, not in the chat reply. The
   Outlook pane shows them too, first in its review panel (setty-pms-addin,
   since 2026-12-28).
+- A submittal review also saves a spec check, requirement by requirement:
+  `aiReview.compliance` (`caCompliance.ts`, `complianceMatrix.test.mjs`; since
+  2026-12-31), at most 60 rows of {requirement, specRef, submitted, status},
+  status one of complies, does-not-comply, cannot-verify, not-submitted.
+  Submittals only; `save_ca_review` refuses it on an RFI. It lives on the
+  item, not in a table of its own, so the next round reads it: the packet's
+  `resubmittal.rounds[].openRequirements` are the rows an earlier round left
+  open, and the new review marks each `earlier: resolved | still-open`. Those
+  rows are Claude's, not the reviewer's: the comments the office returned
+  still govern. `caReviewEmail.js` draws the table (`complianceHtml`) for the
+  PMS item window (`CaComplianceMatrix`) and the Tracker; the INTERNAL
+  assignment email carries one summary line and an outside forward nothing
+  (`complianceMatrixPages.test.mjs`). It rates nothing and picks no stamp;
+  a stamp that disagrees with it only gets a `complianceWarning` back.
 - The reviewer's assignment email is built in ONE place, `caReviewEmail.js`
   (`assignEmail`, `caReviewEmail.test.mjs`; a plain `<script src>`, bump
   `CA_REVIEW_EMAIL_VERSION` and the `?v=` in `SettyPMS.html` and the Tracker

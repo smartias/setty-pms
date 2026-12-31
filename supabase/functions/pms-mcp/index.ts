@@ -200,6 +200,7 @@ import {
 } from "./followups.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES } from "./caLookup.ts";
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
+import { cleanComplianceRows, complianceCounts, complianceStampWarning, CA_COMPLIANCE_STATUSES, CA_COMPLIANCE_EARLIER, CA_COMPLIANCE_MAX, CA_COMPLIANCE_ASK } from "./caCompliance.ts";
 import { termContractContacts, termContractParties, termContractSearchText } from "./termContractShape.ts";
 import { cleanEmailRead, emailReadsForReply, EMAIL_READS_PER_EMAIL } from "./emailRead.ts";
 import { planScopeRecord, compsRow, compsMatch, compsView, hasScope, SERVICE_TYPES, SCOPE_CONFIDENCE, SCOPE_RECORD_REFUSED_STATUSES, type ScopeRecordPlan } from "./scopeRecord.ts";
@@ -15386,6 +15387,14 @@ mcp.tool("save_ca_review", {
     suggestedStamp: z.enum(["Approved", "Approved as Noted", "Revise and Resubmit", "Rejected"]).optional().describe("Submittals only: the suggested review stamp."),
     internalNotes: z.string().optional().describe("Internal notes for the reviewer — what to human-verify before returning, spec paragraphs to read, field conditions to confirm. Not sent externally."),
     reviewerQuestions: z.array(z.string()).max(8).optional().describe("Questions the REVIEWING ENGINEER has to answer before this goes back: a judgment call you made for them (the stamp, an assumption about scope), something only they or another party can confirm, a choice between two readings of the documents. One question per entry, each able to stand alone: name the sheet, spec section, product or other item it is about, and say what you assumed so they can just confirm it. The reviewer reads these in the PMS item window and in the assignment email and usually never sees the chat, so every question you would otherwise end the chat with goes HERE. Omit when there is nothing to ask. Internal: never sent to the contractor."),
+    compliance: z.array(z.object({
+      requirement: z.string().describe("The requirement in a few words, as the spec states it (e.g. 'Working pressure 300 psig at 70 F, NPS 2-1/2 to 4')."),
+      specRef: z.string().optional().describe("Section and paragraph, e.g. '22 05 16, 2.2.A.5'."),
+      submitted: z.string().optional().describe("What the package shows against it, with the page (e.g. '200 psi at 250 F, PDF p.3'). Empty when nothing was submitted."),
+      status: z.enum(CA_COMPLIANCE_STATUSES).describe("complies | does-not-comply | cannot-verify (evidence missing or unreadable) | not-submitted (required and not in the package)."),
+      note: z.string().optional().describe("One line: why, or what would settle it."),
+      earlier: z.enum(CA_COMPLIANCE_EARLIER).optional().describe("Resubmittals only: this row was open on the earlier round (the packet's resubmittal.rounds[].openRequirements) and is now 'resolved' or 'still-open'."),
+    })).max(CA_COMPLIANCE_MAX).optional().describe("SUBMITTALS ONLY. The requirement-by-requirement check against the governing spec section, saved on the item and read back by the next round. " + CA_COMPLIANCE_ASK),
     markedSelection: z.object({
       confirmed: z.boolean().describe("true only if ONE selection was legibly identified on the submitted cut sheet. false when nothing is marked, several options are marked, or the page is a scan the render can't resolve — each of which is itself a flag."),
       product: z.string().optional().describe("What the item is, e.g. 'VAV terminal unit', 'centrifugal pump'."),
@@ -15420,10 +15429,11 @@ mcp.tool("save_ca_review", {
     rootCause: z.object(ROOT_CAUSE_SHAPE).optional().describe("RFIs: why this RFI was asked and which QA check would have caught it. Pass it on EVERY RFI review: it is how the RFI log feeds the next project's QA review. Internal; never shown to the contractor."),
     merge: z.boolean().optional().describe("MERGE into the item's existing aiReview instead of replacing it: fields you pass overwrite their counterparts; everything else (markedSelection, redFlags, docLinks, coverage, the ledger backlink) is PRESERVED, and the QA ledger is left untouched unless you also pass redFlags. Use for pull-reply capture and other partial updates — a full re-review omits this so stale flags get superseded."),
   }),
-  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, reviewerQuestions, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
+  handler: async ({ projectNumber, type, number, reviewedAgainstSet, specSections, coverage, suggestedResponse, suggestedStamp, internalNotes, reviewerQuestions, compliance, markedSelection, redFlags, docLinks, sheets, equipmentTags, rootCause, merge, risk }) => {
     const who = qaLedgerCaller();
     if (!who.ok) return who.response;
     if (type === "rfi" && suggestedStamp) return asText({ error: "suggestedStamp applies to submittals only — RFIs have no stamp." });
+    if (type === "rfi" && compliance?.length) return asText({ error: "compliance applies to submittals only: an RFI is a question, not a package checked against a spec section." });
     const pid = await resolveProjectId(projectNumber);
     if (!pid) return asText({ error: `No project matching "${projectNumber}".`, nextStep: "Confirm with search_projects." });
     const flags = redFlags ?? [];
@@ -15437,6 +15447,9 @@ mcp.tool("save_ca_review", {
     // What the reviewer must answer: shown in the item window and carried in
     // the assignment email, because the reviewer does not read the chat.
     const questions = cleanReviewerQuestions(reviewerQuestions);
+    // The requirement-by-requirement check (caCompliance.ts), kept on the item so
+    // the next round of this submittal starts from its open rows.
+    const matrix = cleanComplianceRows(compliance);
     const fullBlock = {
       by: who.email, at: now,
       reviewedAgainstSet: reviewedAgainstSet ?? null,
@@ -15447,6 +15460,7 @@ mcp.tool("save_ca_review", {
       ...(markedSelection ? { markedSelection } : {}),
       internalNotes: internalNotes ?? null,
       ...(questions.length ? { reviewerQuestions: questions } : {}),
+      ...(matrix.length ? { compliance: matrix } : {}),
       redFlags: flags,
       ...(links.length ? { docLinks: links } : {}),
     };
@@ -15461,6 +15475,7 @@ mcp.tool("save_ca_review", {
     if (markedSelection !== undefined) providedOnly.markedSelection = markedSelection;
     if (internalNotes !== undefined) providedOnly.internalNotes = internalNotes;
     if (reviewerQuestions !== undefined) providedOnly.reviewerQuestions = questions;
+    if (compliance !== undefined) providedOnly.compliance = matrix;
     if (redFlags !== undefined) providedOnly.redFlags = flags;
     if (docLinks !== undefined) providedOnly.docLinks = links;
 
@@ -15522,6 +15537,7 @@ mcp.tool("save_ca_review", {
       return asText({
         project, type, number: itemNumber, subject: itemSubject, savedBy: who.email,
         merged: true,
+        ...(compliance !== undefined ? { compliance: complianceCounts(matrix) } : {}),
         ledger: { mirrored: 0, note: "merge without redFlags — ledger untouched" },
         ...(linksNotSaved ? { linksNotSaved } : {}),
         note: "Merged into the existing aiReview (fields you passed overwrote their counterparts; everything else preserved). The modal shows it as an accept/dismiss suggestion; the human response/stamp was not changed.",
@@ -15634,6 +15650,8 @@ mcp.tool("save_ca_review", {
       type, number: itemNumber, subject: itemSubject, savedBy: who.email,
       ...(linksNotSaved ? { linksNotSaved } : {}),
       redFlags: flags.length, ledger,
+      ...(matrix.length ? { compliance: complianceCounts(matrix) } : (type === "submittal" && !merge ? { complianceHint: "No compliance rows passed. " + CA_COMPLIANCE_ASK } : {})),
+      ...(matrix.length && complianceStampWarning(matrix, suggestedStamp) ? { complianceWarning: complianceStampWarning(matrix, suggestedStamp) } : {}),
       ...(savedRisk ? { risk: { level: savedRisk.level, reasons: savedRisk.reasons } } : {}),
       ...(rootCauseResult ? { rootCause: rootCauseResult } : (type === "rfi" ? { rootCauseHint: "No rootCause passed. Tag why this RFI was asked (rootCause, or tag_rfi_root_causes) so the log feeds the next project's QA review." } : {})),
       ...(refs ? { links: refs } : { linksHint: "Pass sheets and equipmentTags so this review's basis is findable later (find_related)." }),

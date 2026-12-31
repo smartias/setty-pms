@@ -27,6 +27,7 @@ export interface PacketFile {
 }
 
 import { caRiskSignals, caRiskItemText, CA_RISK_NOTE } from "./caRisk.ts";
+import { openComplianceRows, CA_COMPLIANCE_ASK, CA_COMPLIANCE_CARRY_NOTE } from "./caCompliance.ts";
 
 export interface FileText {
   totalPages?: number;
@@ -593,6 +594,9 @@ export function relatedItems(project: any, item: any, type: CaKind, sheetKeys: s
     }
     if (!why) return;
     const answer = String(x.response || x.comments || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    // An earlier round's saved matrix: the rows its review left open are what
+    // this round has to answer (caCompliance.ts).
+    const open = why === ROUND ? openComplianceRows(x.aiReview?.compliance) : [];
     out.push({
       score,
       row: {
@@ -600,6 +604,7 @@ export function relatedItems(project: any, item: any, type: CaKind, sheetKeys: s
         status: x.status || null, ...(x.stamp && x.stamp !== "—" ? { stamp: x.stamp } : {}),
         closed: x.dateResponded || x.dateReturned || null, why,
         ...(answer ? { answer: answer.slice(0, 400) + (answer.length > 400 ? "…" : "") } : {}),
+        ...(open.length ? { openRequirements: open } : {}),
       },
     });
   };
@@ -989,7 +994,9 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
   if (related.length) included.push(`${related.length} related item(s)`);
   const revision = Number(a.item?.resubNumber) || 0;
   const rounds = !isRFI ? related.filter((r) => r.why === "earlier or later submission of this submittal") : [];
-  const resubmittal = !isRFI && (revision > 0 || rounds.length) ? { revision: revision || null, rounds, note: RESUBMITTAL_NOTE } : null;
+  const carried = rounds.some((r) => Array.isArray(r.openRequirements) && r.openRequirements.length);
+  const resubmittal = !isRFI && (revision > 0 || rounds.length) ? { revision: revision || null, rounds, note: RESUBMITTAL_NOTE + (carried ? " " + CA_COMPLIANCE_CARRY_NOTE : "") } : null;
+  if (carried) included.push("requirements an earlier round left open");
   if (resubmittal && !rounds.length) gaps.push("This is a resubmittal, but no earlier round was found in the log of this project or its related projects: find the earlier return (find_document, search_emails) before judging what was answered.");
 
   // ── What the item says about its own risk, before anything is read ──
@@ -1070,6 +1077,7 @@ export async function buildCaReviewPacket(deps: PacketDeps, a: PacketArgs): Prom
       isRFI ? "Check related items first: a follow-up or neighbouring RFI may already have settled the question."
             : "Reconcile the submitted model, size and options against the schedule (read_drawing_schedule) and the spec text above." + (defaultResponse ? " Start the suggested response from defaultResponse, keeping only the lines that apply." : ""),
       ...(projectThread ? ["Read projectThread before writing: open any email or item that looks like it settled this, and look at the other disciplines' sheets it lists."] : []),
+      ...(isRFI ? [] : [CA_COMPLIANCE_ASK]),
       "Carry every line of coverage.gaps into the review's coverage note, then finish with save_ca_review (reviewedAgainstSet above), with risk {level, why}.",
       "The reviewing engineer usually never sees this chat (the chat is typically the person who logged the item): they read only what save_ca_review stores, in the PMS item window and the assignment email. Put every question the reviewer has to answer in save_ca_review's reviewerQuestions, not only in your chat reply.",
     ],

@@ -365,11 +365,48 @@ does accepting it cost?
   the bid documents, the stamp and the red flags must both reflect that even
   when the product itself is fine.
 
+**The spec check, requirement by requirement (submittals).** The mismatch
+review above finds what is wrong with what was submitted. It can miss a
+requirement nobody submitted anything for. So after it, go through the
+governing spec section paragraph by paragraph and write one row per
+requirement: the requirement in a few words, the paragraph (`specRef`), what
+the package shows against it with the page (`submitted`), and one of four
+results.
+
+- `complies`: you saw the value in the package and it meets the paragraph.
+- `does-not-comply`: you saw the value and it does not.
+- `cannot-verify`: the evidence is not in the package, or you could not read
+  it (a scan that did not render, a page that did not load). Never pass an
+  item you could not check.
+- `not-submitted`: the spec requires it (a certificate, a schedule, a
+  delegated design, a warranty) and the package does not include it.
+
+Cover the Part 1 submittal requirements and the Part 2 product requirements.
+Leave out Part 3 execution paragraphs unless the submittal has to show them.
+Keep the rows in the order of the spec section, at most 60; on a long section
+combine paragraphs that say one thing and keep every row that is not
+`complies`. If the spec section could not be read, write no rows and say so in
+the coverage note: a matrix built from the drawings alone would look like a
+spec check it is not.
+
+Then reconcile the two passes. Every row that is not `complies` appears in the
+suggested response or, when it is the reviewer's call, in the internal notes
+or `reviewerQuestions`. A stamp of Approved with open rows needs a sentence in
+the internal notes saying why it still holds. The rows are saved in Step 3 as
+`compliance`. They are internal: the reviewer reads the table on the item in
+the PMS, and the contractor never sees it.
+
 **Resubmittal** — the packet's `resubmittal` block names the earlier rounds
 (on this project or a related one). Read every comment from the earlier return
 first and list each in `internalNotes` as addressed, partly addressed or not
 addressed, with where you looked. That is the review's core: an owner expects a
-resubmittal back faster than a first submission. Carry open comments into the
+resubmittal back faster than a first submission. When an earlier round carries
+`openRequirements` (the rows its Claude review did not mark `complies`), check
+each one against this package and include it in `compliance` with `earlier`:
+`resolved` or `still-open`. Those rows came from the earlier Claude review,
+not from the reviewer: the comments the office actually returned still govern,
+and a row the reviewer chose not to send back is not the contractor's to
+answer. Carry open comments into the
 suggested response, and list new material separately. If most of the earlier
 comments are not addressed, suggest **Rejected** rather than Revise and
 Resubmit (the owner's ask on EDC work, December 2026); the reviewer decides.
@@ -499,7 +536,8 @@ record it as a QA finding.
 Call **`save_ca_review`** with: `reviewedAgainstSet`, `specSections` checked,
 an honest `coverage` note, the `suggestedResponse`, `suggestedStamp` (submittals
 only), the `markedSelection` you confirmed from the cut sheet (submittals —
-`confirmed:false` with a `note` when nothing/multiple/illegible), `internalNotes`,
+`confirmed:false` with a `note` when nothing/multiple/illegible), the
+`compliance` rows from the spec check (submittals), `internalNotes`,
 and `redFlags` (each with a severity — **life-safety > agency > cost > rfi-bait >
 polish**).
 
