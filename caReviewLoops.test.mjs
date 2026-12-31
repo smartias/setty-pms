@@ -62,7 +62,7 @@ test("the Admin console loads the file at its version and has the tab", () => {
   assert.match(admin, /rpc\/pms_ca_review_loops/);
   const tab = admin.slice(admin.indexOf("async function renderReviewLoop"), admin.indexOf("async function renderDriveMap"));
   for (const k of Object.keys(L.KINDS)) assert.doesNotMatch(tab, new RegExp('"' + k + '"'), "the tab keeps no copy of the rules");
-  assert.match(tab, /L\.report\(L\.ofType\(state\.reviewLoop, kind\)\)/);
+  assert.match(tab, /L\.report\(L\.ofType\(state\.reviewLoop \|\| \[\], kind\)\)/);
 });
 
 test("the migration reads only the record and adds the stalled-review check to the alert", () => {
@@ -93,7 +93,7 @@ test("RFIs and submittals are both in the report, and can be read one kind at a 
   assert.equal(L.report(L.ofType(rows, "rfi")).runMedianMin, 10);
   assert.equal(L.report(L.ofType(rows, "submittal")).runMedianMin, 40);
   const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
-  assert.ok(page.includes("L.ofType(state.reviewLoop, kind)"), "the tab filters through the shared rule");
+  assert.ok(page.includes("L.ofType(state.reviewLoop || [], kind)"), "the tab filters through the shared rule");
   assert.ok(page.includes(`caReviewLoops.js?v=${L.VERSION}"`), "the page loads this version");
 });
 
@@ -281,4 +281,11 @@ test("usage totals are added up in the database, not from fetched rows", () => {
   const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
   assert.ok(page.includes("/rest/v1/rpc/pms_mcp_audit_summary"));
   assert.ok(!/pms_mcp_telemetry\?[^"]*limit=1000/.test(page));
+});
+
+test("the Telemetry overview ignores the RFI / submittal pick", () => {
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  const overview = page.slice(page.indexOf("// Overview: the headline numbers"), page.indexOf("const body = {", page.indexOf("// Overview: the headline numbers")));
+  assert.ok(overview.includes("L.report(state.reviewLoop || [])"));
+  assert.doesNotMatch(overview, /\brep\.(reviewed|open)/);
 });

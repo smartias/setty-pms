@@ -120,7 +120,7 @@
     <div>
       <a class="suite-brand" href="SettyPMS.html" title="Setty PMS: Project Intelligence Suite"><img class="sb-white" src="brand/setty-pms-mark-reversed.png" alt="Setty PMS: Project Intelligence Suite"><img class="sb-navy" src="brand/setty-pms-mark.png" alt=""></a>
       <h1>Admin Console</h1>
-      <div class="header-sub">Sign-ins · users &amp; roles · backups · filing log · integration · system guide · Claude/MCP ·
+      <div class="header-sub">Telemetry · users &amp; roles · backups · integration · system guide · Claude/MCP ·
         <a href="https://smartias.github.io/setty-pms/SettyPMS.html">← Back to PMS</a></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -393,22 +393,20 @@ const rel = (iso) => {
 };
 
 const TABS = [
-  { key: "signins", label: "👥 Sign-ins" },
+  { key: "reviewloop", label: "📊 Telemetry" },
   { key: "roles",   label: "🔑 Users & Roles" },
   { key: "backups", label: "🗄️ Backups" },
-  { key: "filing",  label: "📨 Filing Log" },
   { key: "integration", label: "🔗 Integration" },
   { key: "regions", label: "🌎 Regions" },
   { key: "discovery", label: "📥 Drive discovery" },
   { key: "drivemap", label: "🗂 Drive folders" },
-  { key: "reviewloop", label: "📊 Telemetry" },
   { key: "library", label: "📚 Proposal Library" },
   { key: "accolades", label: "🏆 Accolades" },
   { key: "qachecklist", label: "✅ QA Checklist" },
   { key: "guide", label: "📖 System Guide" },
   { key: "mcp",   label: "🤖 Claude / MCP" },
 ];
-const state = { tab: "signins", qaRoutine: null, qaItemsFilter: { q: "", section: "", source: "", show: "" }, roster: null, staffCount: null, roles: null, backups: null, filing: null, filingFilter: "all",
+const state = { tab: "reviewloop", qaRoutine: null, qaItemsFilter: { q: "", section: "", source: "", show: "" }, roster: null, telemetryFor: null, telemetryView: "overview", staffCount: null, roles: null, backups: null, filing: null, filingFilter: "all",
                 integ: null, integProjects: null, integMaps: null, integFilter: "", tokenShown: false, feedTest: null,
                 tsLoads: null, tsPreview: null, tsBusy: false, tsFeedTest: "",
                 sovOpen: null, sovMaps: null, sovMilestones: {},
@@ -645,7 +643,7 @@ function render() {
   $("tabs").style.display = "flex";
   $("tabs").innerHTML = TABS.map(t =>
     `<button type="button" class="tab ${state.tab === t.key ? "active" : ""}" onclick="setTab('${t.key}')">${t.label}</button>`).join("");
-  ({ signins: renderSignins, roles: renderRoles, backups: renderBackups, filing: renderFiling, integration: renderIntegration,
+  ({ roles: renderRoles, backups: renderBackups, integration: renderIntegration,
      regions: renderRegions, discovery: renderDiscovery, drivemap: renderDriveMap, reviewloop: renderReviewLoop, library: renderLibrary, accolades: renderAccolades, qachecklist: renderQaChecklist, guide: renderGuide, mcp: renderMcp })[state.tab]();
   // Restore focus/caret if the focused element was rebuilt (cached renderers
   // set #view synchronously, so the replacement element exists by now).
@@ -658,44 +656,6 @@ function render() {
   }
 }
 function setTab(k) { state.tab = k; render(); }
-
-// ── Sign-ins (the flip-readiness dashboard) ─────────────────────────────────
-async function renderSignins() {
-  const v = $("view");
-  if (!state.roster) {
-    v.innerHTML = '<div class="empty">Loading sign-ins…</div>';
-    try {
-      const [roster, dataRows] = await Promise.all([
-        sb("POST", "/rest/v1/rpc/admin_signin_roster", {}),
-        sb("GET", "/rest/v1/pms_data?id=eq.singleton&select=staff").catch(() => []),
-      ]);
-      state.roster = roster || [];
-      const staff = (dataRows && dataRows[0] && dataRows[0].staff) || [];
-      state.staffCount = Array.isArray(staff) ? staff.length : null;
-    } catch (e) { v.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
-  }
-  const r = state.roster;
-  const fresh = r.filter(x => x.last_sign_in_at && (Date.now() - new Date(x.last_sign_in_at)) < 14 * 86400000).length;
-  v.innerHTML = `
-    <div class="card">
-      <div class="stat"><b>${r.length}</b><span>accounts have signed in</span></div>
-      ${state.staffCount != null ? `<div class="stat"><b>${state.staffCount}</b><span>people on the PMS staff list</span></div>` : ""}
-      <div class="stat"><b>${fresh}</b><span>active in the last 14 days</span></div>
-      <div style="margin-top:10px" class="row">
-        <button class="btn" onclick="state.roster=null;render()">↻ Refresh</button>
-        <span style="color:var(--muted);font-size:12px">Before the RLS flip, everyone on the staff list should appear here.</span>
-      </div>
-    </div>
-    <div class="card">
-      <table><thead><tr><th>Email</th><th>Provider</th><th>First signed in</th><th>Last signed in</th></tr></thead>
-      <tbody>${r.map(x => `
-        <tr><td>${esc(x.email)}</td>
-            <td><span class="pill info">${esc(x.provider)}</span></td>
-            <td title="${esc(x.created_at || "")}">${rel(x.created_at)}</td>
-            <td title="${esc(x.last_sign_in_at || "")}">${rel(x.last_sign_in_at)}</td></tr>`).join("") ||
-        '<tr><td colspan="4" class="empty">Nobody has signed in yet.</td></tr>'}</tbody></table>
-    </div>`;
-}
 
 // ── Users & Roles + Phase 5 permissions ──────────────────────────────────────
 async function renderRoles() {
@@ -1567,42 +1527,6 @@ async function renderQaChecklist() {
     ${qaItemsCardHTML(q.allItems)}`;
 }
 
-// ── Filing Log ───────────────────────────────────────────────────────────────
-async function renderFiling() {
-  const v = $("view");
-  if (!state.filing) {
-    v.innerHTML = '<div class="empty">Loading filing log…</div>';
-    try { state.filing = await sb("GET", "/rest/v1/pms_filing_log?select=created_at,project_id,operation,email_subject,status,error,user_email&order=created_at.desc&limit=150") || []; }
-    catch (e) { v.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
-  }
-  const rows = state.filing.filter(x => state.filingFilter === "all" || (state.filingFilter === "error" ? x.status !== "success" : x.status === "success"));
-  const errCount = state.filing.filter(x => x.status !== "success").length;
-  v.innerHTML = `
-    <div class="card row">
-      <div class="stat"><b>${state.filing.length}</b><span>recent entries</span></div>
-      <div class="stat"><b class="${errCount ? "" : ""}" style="color:${errCount ? "var(--red)" : "var(--green)"}">${errCount}</b><span>not successful</span></div>
-      <label class="sr-only" for="filingFilter">Filter filing log by status</label>
-      <select id="filingFilter" onchange="state.filingFilter=this.value;render()">
-        <option value="all" ${state.filingFilter === "all" ? "selected" : ""}>All</option>
-        <option value="error" ${state.filingFilter === "error" ? "selected" : ""}>Problems only</option>
-        <option value="success" ${state.filingFilter === "success" ? "selected" : ""}>Successes only</option>
-      </select>
-      <button class="btn" onclick="state.filing=null;render()">↻ Refresh</button>
-      <span style="color:var(--muted);font-size:12px">The deeper Filing Health reconcile (cross-checking SharePoint) still lives in the PMS toolbar; it relocates here in a later pass.</span>
-    </div>
-    <div class="card">
-      <table><thead><tr><th>When</th><th>Project</th><th>Op</th><th>Subject</th><th>Status</th><th>By</th><th>Error</th></tr></thead>
-      <tbody>${rows.map(x => `
-        <tr><td title="${esc(x.created_at)}">${rel(x.created_at)}</td>
-            <td>${esc(x.project_id || "")}</td><td>${esc(x.operation || "")}</td>
-            <td>${esc((x.email_subject || "").slice(0, 60))}</td>
-            <td><span class="pill ${x.status === "success" ? "ok" : "bad"}">${esc(x.status || "?")}</span></td>
-            <td>${esc((x.user_email || "").split("@")[0])}</td>
-            <td style="color:var(--red);font-size:12px">${esc((x.error || "").slice(0, 80))}</td></tr>`).join("") ||
-        '<tr><td colspan="7" class="empty">Nothing matches this filter.</td></tr>'}</tbody></table>
-    </div>`;
-}
-
 // ── Regions (multi-region SharePoint routing for the PMS connector) ──────────
 // One row per PMS TEAM CODE ('NY', 'DC', ...) — the value in a project's Team
 // field, never a drive letter or an office nickname: the connector matches
@@ -2073,32 +1997,105 @@ function driveMapDetail(r) {
 // How long Claude's reviews of RFIs and submittals take, and where a review
 // has stopped, read off each item's own stamps (pms_ca_review_loops; rules in
 // caReviewLoops.js). Nothing is stored and nothing here changes an item.
+// ── Telemetry: sign-ins and filing log ──────────────────────────────────────
+async function loadSignins() {
+  const [roster, dataRows] = await Promise.all([
+    sb("POST", "/rest/v1/rpc/admin_signin_roster", {}),
+    sb("GET", "/rest/v1/pms_data?id=eq.singleton&select=staff").catch(() => []),
+  ]);
+  state.roster = roster || [];
+  const staff = (dataRows && dataRows[0] && dataRows[0].staff) || [];
+  state.staffCount = Array.isArray(staff) ? staff.length : null;
+}
+const activeSignins = (r) => r.filter(x => x.last_sign_in_at && (Date.now() - new Date(x.last_sign_in_at)) < 14 * 86400000).length;
+function signinsCards() {
+  const r = state.roster;
+  if (!r) return `<div class="card"><div class="empty">Could not load sign-ins: ${esc(state.rosterError || "no answer")}</div></div>`;
+  return `
+    <div class="card">
+      <h3 style="margin:0 0 8px">Sign-ins</h3>
+      <div class="stat"><b>${r.length}</b><span>accounts have signed in</span></div>
+      ${state.staffCount != null ? `<div class="stat"><b>${state.staffCount}</b><span>people on the PMS staff list</span></div>` : ""}
+      <div class="stat"><b>${activeSignins(r)}</b><span>active in the last 14 days</span></div>
+      <div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>Email</th><th>Provider</th><th>First signed in</th><th>Last signed in</th></tr></thead>
+      <tbody>${r.map(x => `
+        <tr><td>${esc(x.email)}</td>
+            <td><span class="pill info">${esc(x.provider)}</span></td>
+            <td title="${esc(x.created_at || "")}">${rel(x.created_at)}</td>
+            <td title="${esc(x.last_sign_in_at || "")}">${rel(x.last_sign_in_at)}</td></tr>`).join("") ||
+        '<tr><td colspan="4" class="empty">Nobody has signed in yet.</td></tr>'}</tbody></table></div>
+    </div>`;
+}
+function filingCard() {
+  if (!state.filing) return `<div class="card"><div class="empty">Could not load the filing log: ${esc(state.filingError || "no answer")}</div></div>`;
+  const rows = state.filing.filter(x => state.filingFilter === "all" || (state.filingFilter === "error" ? x.status !== "success" : x.status === "success"));
+  const errCount = state.filing.filter(x => x.status !== "success").length;
+  return `
+    <div class="card">
+      <h3 style="margin:0 0 8px">Email filing log</h3>
+      <div class="row" style="gap:18px;align-items:center;flex-wrap:wrap">
+        <div class="stat"><b>${state.filing.length}</b><span>most recent entries</span></div>
+        <div class="stat"><b style="color:${errCount ? "var(--red)" : "var(--green)"}">${errCount}</b><span>not successful</span></div>
+        <label class="sr-only" for="filingFilter">Filter filing log by status</label>
+        <select id="filingFilter" onchange="state.filingFilter=this.value;render()">
+          <option value="all" ${state.filingFilter === "all" ? "selected" : ""}>All</option>
+          <option value="error" ${state.filingFilter === "error" ? "selected" : ""}>Problems only</option>
+          <option value="success" ${state.filingFilter === "success" ? "selected" : ""}>Successes only</option>
+        </select>
+      </div>
+      <div style="overflow:auto;max-height:520px;margin-top:10px"><table><thead><tr><th>When</th><th>Project</th><th>Op</th><th>Subject</th><th>Status</th><th>By</th><th>Error</th></tr></thead>
+      <tbody>${rows.map(x => `
+        <tr><td title="${esc(x.created_at)}">${rel(x.created_at)}</td>
+            <td>${esc(x.project_id || "")}</td><td>${esc(x.operation || "")}</td>
+            <td>${esc((x.email_subject || "").slice(0, 60))}</td>
+            <td><span class="pill ${x.status === "success" ? "ok" : "bad"}">${esc(x.status || "?")}</span></td>
+            <td>${esc((x.user_email || "").split("@")[0])}</td>
+            <td style="color:var(--red);font-size:12px">${esc((x.error || "").slice(0, 80))}</td></tr>`).join("") ||
+        '<tr><td colspan="7" class="empty">Nothing matches this filter.</td></tr>'}</tbody></table></div>
+    </div>`;
+}
+const TELEMETRY_VIEWS = [
+  { key: "overview", label: "Overview" },
+  { key: "reviews", label: "RFI & submittal reviews" },
+  { key: "claude", label: "Claude usage" },
+  { key: "outlook", label: "Outlook & filing" },
+  { key: "people", label: "People" },
+];
+function setTelemetryView(k) { state.telemetryView = k; render(); window.scrollTo(0, 0); }
+function refreshTelemetry() { state.telemetryFor = null; state.mcpAudit = null; render(); }
+
 async function renderReviewLoop() {
   const v = $("view");
   const days = state.reviewLoopDays || 60;
-  if (!state.reviewLoop || state.reviewLoopFor !== days) {
-    v.innerHTML = '<div class="empty">Reading the RFI and submittal records…</div>';
-    try { state.reviewLoop = await sb("POST", "/rest/v1/rpc/pms_ca_review_loops", { p_days: days }) || []; state.reviewLoopFor = days; }
-    catch (e) { v.innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
-    // What the reviews asked of the connector. A separate read: if it fails
-    // (the function is newer than the tab) the rest of the tab still shows.
-    try { state.reviewUsage = await sb("POST", "/rest/v1/rpc/pms_ca_review_usage", { p_days: days }) || []; }
-    catch (e) { state.reviewUsage = null; state.reviewUsageError = e.message; }
-    // The Outlook pane's own log, by kind of action.
-    try { state.addinUsage = await sb("POST", "/rest/v1/rpc/pms_addin_usage", { p_days: days }) || []; }
-    catch (e) { state.addinUsage = null; state.addinUsageError = e.message; }
-    // The call log by tool: every use of the connector, not only reviews.
-    try { state.toolUsage = await sb("POST", "/rest/v1/rpc/pms_mcp_tool_usage", { p_days: days }) || []; }
-    catch (e) { state.toolUsage = null; state.toolUsageError = e.message; }
-    // The same log by day and by kind of work, for the cost per day and month.
-    try { state.usageDaily = await sb("POST", "/rest/v1/rpc/pms_mcp_usage_daily", { p_days: days, p_markers: window.CaReviewLoops.usageMarkers(), p_steps_low: window.CaReviewLoops.USAGE.rereadStepsLow, p_steps_high: window.CaReviewLoops.USAGE.rereadStepsHigh }) || []; }
-    catch (e) { state.usageDaily = null; state.usageDailyError = e.message; }
+  if (state.telemetryFor !== days) {
+    v.innerHTML = '<div class="empty">Loading telemetry…</div>';
+    // Each read stands alone: one that fails says so in its own card and the
+    // rest of the tab still shows.
+    const read = async (key, fn) => {
+      try { state[key] = await fn() || []; state[key + "Error"] = null; }
+      catch (e) { state[key] = null; state[key + "Error"] = e.message; }
+    };
+    await Promise.all([
+      read("reviewLoop", () => sb("POST", "/rest/v1/rpc/pms_ca_review_loops", { p_days: days })),
+      // What the reviews asked of the connector.
+      read("reviewUsage", () => sb("POST", "/rest/v1/rpc/pms_ca_review_usage", { p_days: days })),
+      // The Outlook pane's own log, by kind of action.
+      read("addinUsage", () => sb("POST", "/rest/v1/rpc/pms_addin_usage", { p_days: days })),
+      // The call log by tool: every use of the connector, not only reviews.
+      read("toolUsage", () => sb("POST", "/rest/v1/rpc/pms_mcp_tool_usage", { p_days: days })),
+      // The same log by day and by kind of work, for the cost per day and month.
+      read("usageDaily", () => sb("POST", "/rest/v1/rpc/pms_mcp_usage_daily", { p_days: days, p_markers: window.CaReviewLoops.usageMarkers(), p_steps_low: window.CaReviewLoops.USAGE.rereadStepsLow, p_steps_high: window.CaReviewLoops.USAGE.rereadStepsHigh })),
+      read("filing", () => sb("GET", "/rest/v1/pms_filing_log?select=created_at,project_id,operation,email_subject,status,error,user_email&order=created_at.desc&limit=150")),
+      loadSignins().then(() => { state.rosterError = null; }, (e) => { state.roster = null; state.rosterError = e.message; }),
+      loadMcpAudit().catch(() => {}),
+    ]);
+    state.telemetryFor = days;
     if (state.tab !== "reviewloop") return;
   }
   const L = window.CaReviewLoops;
   const kind = L.TYPES[state.reviewLoopType] ? state.reviewLoopType : "all";
-  const kindCounts = L.typeCounts(state.reviewLoop);
-  const rep = L.report(L.ofType(state.reviewLoop, kind));
+  const kindCounts = L.typeCounts(state.reviewLoop || []);
+  const rep = L.report(L.ofType(state.reviewLoop || [], kind));
   const stat = (n, label) => `<div class="stat"><b>${n == null ? "–" : esc(String(n))}</b><span>${label}</span></div>`;
   const d = (x) => x ? esc(String(x).slice(0, 10)) : "";
   const rows = rep.open.map((o) => { const r = o.row; return `<tr>
@@ -2134,10 +2131,10 @@ async function renderReviewLoop() {
   const toolCard = !tools ? `<div class="card"><h3 style="margin:0 0 8px">Connector calls by tool</h3><div class="empty">Could not load: ${esc(state.toolUsageError || "no answer")}</div></div>` : `
     <div class="card">
       <h3 style="margin:0 0 4px">Connector calls by tool</h3>
-      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">About these numbers</summary><div style="margin-top:6px">
         Every call the connector answered in this period, for any work (reviews, the PMS Checker, proposals, questions), grouped by tool.
         The tools that send the most text are first: those are the answers worth shortening. Counts only: no person, project or question is shown.
-      </div>
+      </div></details>
       ${stat(tools.calls.toLocaleString(), "calls")}
       ${stat(tools.tools.length, "tools used")}
       ${stat(tools.failed ? tools.failed + " (" + pct(tools.failed, tools.calls) + ")" : "0", "failed")}
@@ -2145,14 +2142,14 @@ async function renderReviewLoop() {
       ${stat(tools.flagged, "tools to look at")}
       ${tools.tools.length ? `<div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>Tool</th><th style="text-align:right">Calls</th><th style="text-align:right">Answer size</th><th style="text-align:right">Rough cost</th><th style="text-align:right">Typical time</th><th style="text-align:right">Failed</th><th style="text-align:right">Empty</th><th style="text-align:right">Asked twice</th></tr></thead><tbody>${toolRows}</tbody></table></div>
         ${tools.tools.length > 20 ? `<button class="btn" style="margin-top:8px" onclick="state.toolUsageAll=!state.toolUsageAll;render()">${state.toolUsageAll ? "Show the first 20" : "Show all " + tools.tools.length}</button>` : ""}` : '<div class="empty">No connector calls in this period.</div>'}
-      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">Notes and limits</summary><div style="margin-top:6px">
         ${tools.sized ? "" : "Answer sizes are recorded from 2026-12-31, so until calls are made after that date the table is in order of calls. "}
         Rough cost is what one typical answer adds to a chat at API list prices (${esc(U.pricesAsOf)}): read once as new text, then again on each later step.
         Low is ${esc(U.low.model)} with ${U.rereadStepsLow} steps after it, high is ${esc(U.high.model)} with ${U.rereadStepsHigh}; a picture counts as ${U.imageTokens.toLocaleString()} tokens.
         The second line is that range times the calls in the period, as if every call were typical. It is not a bill: on a seat nothing is charged per call.
         A tool is marked Fails at ${Math.round(L.TOOL_LIMITS.failRate * 100)}% of calls or more, Often empty at ${Math.round(L.TOOL_LIMITS.emptyRate * 100)}%, Slow when 1 call in 10 takes over ${L.TOOL_LIMITS.slowMs / 1000} seconds, and Asked twice when ${Math.round(L.TOOL_LIMITS.repeatRate * 100)}% of its calls repeat a question the same person asked on the same project within the hour.
         An empty answer is not always a fault: a search can rightly find nothing.
-      </div>
+      </div></details>
     </div>`;
   const daily = state.usageDaily ? L.dailyReport(state.usageDaily, days) : null;
   const dailyRow = (g, top) => `<tr${top ? ' style="font-weight:700"' : ""}>
@@ -2165,33 +2162,33 @@ async function renderReviewLoop() {
   const dailyCard = !daily ? `<div class="card"><h3 style="margin:0 0 8px">Rough cost per day and per month</h3><div class="empty">Could not load: ${esc(state.usageDailyError || "no answer")}</div></div>` : `
     <div class="card">
       <h3 style="margin:0 0 4px">Rough cost per day and per month <span style="font-weight:400;color:var(--muted);font-size:12.5px">an estimate, not a bill</span></h3>
-      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">About these numbers</summary><div style="margin-top:6px">
         What the connector's work in the last ${daily.days} days would cost at API list prices, low (${esc(L.USAGE.low.model)}) to high (${esc(L.USAGE.high.model)}).
         Per day is the period's total over ${daily.days} days, weekends included; per month is ${daily.monthDays} such days.
         The office's chats run on seats, so nothing here is charged.
-      </div>
+      </div></details>
       ${daily.all.calls ? `<div style="overflow-x:auto"><table><thead><tr><th>Work</th><th style="text-align:right">Calls</th><th style="text-align:right">Per day</th><th style="text-align:right">Per month</th><th style="text-align:right">Last ${daily.days} days</th></tr></thead><tbody>
       ${dailyRow(daily.all, true)}
       ${daily.rest ? dailyRow(daily.rest, true) : ""}
       ${daily.work.map((g) => dailyRow(g, false)).join("")}
       </tbody></table></div>
-      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">Notes and limits</summary><div style="margin-top:6px">
         ${daily.all.busiest ? `Busiest day: ${esc(daily.all.busiest.day)}, ${coins(daily.all.busiest.low, daily.all.busiest.high)}. The connector was used on ${daily.all.daysUsed} of the ${daily.days} days. ` : ""}
         ${daily.rest ? `One person made ${Math.round(daily.heaviestShare * 100)}% of the calls in this period; the second row is everyone else. The rows by kind of work include everyone. ` : ""}
         The log does not say which chat a call came from, so a call is filed under the skill whose own tool the same person last used in that sitting (calls with no gap over 30 minutes); a sitting that used no skill's own tool is the last row.
         ${daily.all.sizedShare != null && daily.all.sizedShare < 0.95 ? `Only ${Math.round(daily.all.sizedShare * 100)}% of these calls have their answer's size on record (sizes are kept since 2026-12-31); the rest use each tool's average, so the figures firm up over the coming weeks. ` : ""}
         Counted: each answer read once and again on the later calls of the sitting (up to ${L.USAGE.rereadStepsLow} low, ${L.USAGE.rereadStepsHigh} high), the skill and tool list carried on every call, and the request written for each call.
         Not counted: what the person typed or attached, the chat's own replies, and steps with no connector call. Prices as of ${esc(L.USAGE.pricesAsOf)}.
-      </div>` : '<div class="empty">No connector calls in this period.</div>'}
+      </div></details>` : '<div class="empty">No connector calls in this period.</div>'}
     </div>`;
   const skills = state.toolUsage ? L.skillReport(state.toolUsage) : null;
   const skillCard = !skills ? "" : `
     <div class="card">
       <h3 style="margin:0 0 4px">Skills and Claude work <span style="font-weight:400;color:var(--muted);font-size:12.5px">as far as the connector can tell</span></h3>
-      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">About these numbers</summary><div style="margin-top:6px">
         The connector is not told which skill a chat loaded. A skill is counted by the tool only it uses: the one a run opens with and the one it saves with.
         A session is one person working on one project on one day, so several reviews on the same job in a day count once.
-      </div>
+      </div></details>
       <div style="overflow-x:auto"><table><thead><tr><th>Work</th><th style="text-align:right">Sessions</th><th style="text-align:right">People</th><th style="text-align:right">Started</th><th style="text-align:right">Saved</th></tr></thead><tbody>
       ${skills.map((s) => `<tr${s.used ? "" : ' style="color:var(--muted)"'}>
         <td><b>${esc(s.label)}</b>${s.skill ? `<div style="color:var(--muted);font-size:12px">skill: ${esc(s.skill)}</div>` : '<div style="color:var(--muted);font-size:12px">a PMS button, no skill</div>'}</td>
@@ -2201,18 +2198,18 @@ async function renderReviewLoop() {
         <td style="text-align:right;font-size:12px">${s.save ? `${s.save.calls} calls<div style="color:var(--muted)">${esc(s.save.tool)}</div>` : ""}</td>
       </tr>`).join("")}
       </tbody></table></div>
-      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">Notes and limits</summary><div style="margin-top:6px">
         Not countable: ${L.UNSEEN_SKILLS.map(esc).join(", ")}. They use only tools other work uses too, so the connector cannot tell them apart.
         Skills that never call the connector (writing style, email replies) are not seen at all. Many more started than saved means runs that were abandoned or failed before the save.
-      </div>
+      </div></details>
     </div>`;
   const addin = state.addinUsage ? L.addinReport(state.addinUsage) : null;
   const addinCard = !addin ? `<div class="card"><h3 style="margin:0 0 8px">Outlook add-in</h3><div class="empty">Could not load: ${esc(state.addinUsageError || "no answer")}</div></div>` : `
     <div class="card">
       <h3 style="margin:0 0 4px">Outlook add-in</h3>
-      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">About these numbers</summary><div style="margin-top:6px">
         What people did in the Outlook pane in this period, from the pane's own log: one row per action it timed. Counts only: no person, project or email is shown.
-      </div>
+      </div></details>
       ${stat(addin.uses.toLocaleString(), "actions")}
       ${stat(addin.people, "people (most on any one action)")}
       ${stat(addin.failed ? addin.failed + " (" + pct(addin.failed, addin.uses) + ")" : "0", "failed")}
@@ -2227,49 +2224,42 @@ async function renderReviewLoop() {
           <td style="text-align:right;font-size:12px">${esc(r.last_day || "")}</td>
         </tr>`; }).join("")}
         </tbody></table></div>` : '<div class="empty">No add-in actions in this period.</div>'}
-      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">Notes and limits</summary><div style="margin-top:6px">
         ${addin.newestVersion ? `Newest pane version seen: ${esc(addin.newestVersion)}. ` : ""}Only actions the pane times are here. Opening the pane, reading a review in it, "Have Claude read the attachments" and the Word pane are not recorded.
         An action is marked Fails at ${Math.round(L.ADDIN_LIMITS.failRate * 100)}% or more, and Slow when 1 in 10 takes over ${L.ADDIN_LIMITS.slowMs / 1000} seconds. Partly done means the email was filed but one step (usually a SharePoint save) did not finish.
-      </div>
+      </div></details>
     </div>`;
   const usageCard = !use ? `<div class="card"><h3 style="margin:0 0 8px">What a review uses</h3><div class="empty">Could not load: ${esc(state.reviewUsageError || "no answer")}</div></div>` : `
     <div class="card">
       <h3 style="margin:0 0 4px">What a review uses <span style="font-weight:400;color:var(--muted);font-size:12.5px">an estimate, not a bill</span></h3>
-      <div style="color:var(--dim);font-size:12.5px;line-height:1.5;margin-bottom:10px">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">About these numbers</summary><div style="margin-top:6px">
         Reviews run in a Claude chat on a seat, so nothing is charged per review and the PMS cannot see the chat's own token count.
         It can see its own side: every connector call a review made and how much each sent back. The range below is what that
         work would cost at API list prices.
-      </div>
+      </div></details>
       ${stat(use.callsMedian, "connector calls per review (median)")}
       ${stat(use.callsP90, "9 in 10 reviews make at most")}
       ${stat(k(use.answerTokensMedian), "tokens sent back by the connector (median)")}
       ${stat(span(use.tokensLowMedian, use.tokensHighMedian, k), "tokens the chat reads and writes (median)")}
       ${stat(span(use.dollarsLowMedian, use.dollarsHighMedian, usd), "rough cost per review (median)")}
       ${stat(span(use.dollarsLowP90, use.dollarsHighP90, usd), "rough cost, 9 in 10 at most")}
-      <div style="color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5">
+      <details style="margin:6px 0 10px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">Notes and limits</summary><div style="margin-top:6px">
         ${use.sized ? `Tokens and cost are from ${use.sized} review${use.sized === 1 ? "" : "s"} whose calls all have a size on record.` : "No tokens or cost yet: answer sizes are recorded from 2026-12-31, and no review in this period has run since. The call counts are real."}
         ${use.shared ? ` ${use.shared} review${use.shared === 1 ? "" : "s"} ran at the same time as another on the same project and ${use.shared === 1 ? "is" : "are"} left out, because their calls cannot be told apart.` : ""}
         <br>How the range is made: ${U.charsPerToken} characters to a token; ${U.imageTokens.toLocaleString()} tokens a picture; a chat reads every earlier answer again on each step, at the cached price.
         Low is ${esc(U.low.model)} ($${U.low.input} in, $${U.low.output} out, $${U.low.cacheRead.toFixed(2)} cached, per million) with the skill loaded on each step.
         High is ${esc(U.high.model)} ($${U.high.input}, $${U.high.output}, $${U.high.cacheRead.toFixed(2)}) carrying every tool description as well. List prices as of ${esc(U.pricesAsOf)}.
         What the chat thinks and the person types are not counted.
-      </div>
+      </div></details>
     </div>`;
-  v.innerHTML = `
+  const view = TELEMETRY_VIEWS.some((t) => t.key === state.telemetryView) ? state.telemetryView : "overview";
+  const how = (text) => `<details style="margin-top:8px;font-size:12.5px;color:var(--dim);line-height:1.5"><summary style="cursor:pointer;color:var(--muted)">How this is worked out</summary><div style="margin-top:6px">${text}</div></details>`;
+
+  const reviewStats = !state.reviewLoop ? `<div class="card"><div class="empty">Could not load reviews: ${esc(state.reviewLoopError || "no answer")}</div></div>` : `
     <div class="card">
-      <h3 style="margin:0 0 4px">Review loop</h3>
-      <div style="color:var(--dim);font-size:12.5px;line-height:1.5">
-        Each RFI and submittal already records when Claude's review started and was saved, when it was emailed to the reviewers, when the
-        answer was handed to CA and when the item closed. This reads those stamps: how long reviews take, and where one has stopped.
-        Nothing is stored and nothing here changes an item. The PMS sees its own stamps only: on a job that issues through Procore or
-        Newforma it does not see the send, so "Response written, still open" can be an item that went out and was never closed here.
-      </div>
-    </div>
-    <div class="card">
-      <div class="row" style="gap:10px;align-items:center;margin-bottom:10px">
-        <select onchange="state.reviewLoopDays=Number(this.value);render()">${opt(30)}${opt(60)}${opt(180)}</select>
+      <div class="row" style="gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px">
+        <h3 style="margin:0">Review timing</h3>
         <select onchange="state.reviewLoopType=this.value;render()" title="Show RFIs, submittals or both">${Object.keys(L.TYPES).map((k) => `<option value="${k}" ${kind === k ? "selected" : ""}>${esc(L.TYPES[k])} (${kindCounts[k]})</option>`).join("")}</select>
-        <button class="btn" onclick="state.reviewLoop=null;state.reviewUsage=null;state.toolUsage=null;state.addinUsage=null;state.mcpAudit=null;render()">Refresh</button>
       </div>
       ${stat(rep.reviewed, "reviews saved")}
       ${stat(rep.runMedianMin == null ? null : rep.runMedianMin + " min", "typical review (median of " + rep.timed + ")")}
@@ -2277,27 +2267,77 @@ async function renderReviewLoop() {
       ${stat(rep.saveToEmailMedianHours == null ? null : rep.saveToEmailMedianHours + " h", "saved to emailed (median)")}
       ${stat(rep.saveToCloseMedianDays == null ? null : rep.saveToCloseMedianDays + " d", "saved to closed (median)")}
       ${stat(rep.reviewCharsMedian == null ? null : Math.round(rep.reviewCharsMedian / 1000) + "k", "characters saved per review")}
-      <div style="color:var(--muted);font-size:12px;margin-top:8px">A review left open and saved more than three hours later is not counted as a duration. Reviews run in a Claude chat on a seat, so there is no charge per review to show; the size saved is the nearest measure of how heavy one was.</div>
-    </div>
-    ${usageCard}
-    ${skillCard}
-    ${dailyCard}
-    ${toolCard}
-    <div class="card doc">
-      <div class="sechead">📊 Usage &amp; audit — who asked what (last 7 days)</div>
-      <p style="font-size:12.5px;color:var(--muted);margin-top:2px">Every tool call is logged to <code>pms_mcp_telemetry</code>
-        (admin-only) with the signed-in caller's email. <i>Service</i> is the shared-secret lane (Claude Code and scripts)
-        or a call from before sign-in was recorded. <b>Empty</b> is the number to watch: a person asked and got nothing.
-        <b>Hidden</b> is a project the caller's role may not view; it is not counted as an error.</p>
-      <div id="mcpAuditBox"><div class="empty">Loading usage…</div></div>
-    </div>
-    ${addinCard}
+      ${how(`Each RFI and submittal already records when Claude's review started and was saved, when it was emailed to the reviewers, when the
+        answer was handed to CA and when the item closed. This reads those stamps: nothing is stored and nothing here changes an item.
+        A review left open and saved more than three hours later is not counted as a duration. On a job that issues through Procore or
+        Newforma the PMS does not see the send, so "Response written, still open" can be an item that went out and was never closed here.`)}
+    </div>`;
+  const openCard = !state.reviewLoop ? "" : `
     <div class="card">
       <h3 style="margin:0 0 8px">Open loops (${rep.open.length})</h3>
-      ${rep.open.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Where it stopped</th><th>Item</th><th>Status</th><th>Stamps</th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : '<div class="empty">Every review in this period${kind === "all" ? "" : " (" + esc(L.TYPES[kind]) + ")"} was saved, sent and answered or closed.</div>'}
+      ${rep.open.length ? `<div style="overflow:auto;max-height:520px"><table><thead><tr><th>Where it stopped</th><th>Item</th><th>Status</th><th>Stamps</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<div class="empty">Every review in this period${kind === "all" ? "" : " (" + esc(L.TYPES[kind]) + ")"} was saved, sent and answered or closed.</div>`}
     </div>`;
-  fillMcpAudit();
+  const auditCard = `
+    <div class="card doc">
+      <div class="sechead">📊 Usage &amp; audit — who asked what (always the last 7 days)</div>
+      <div id="mcpAuditBox"><div class="empty">Loading usage…</div></div>
+      ${how(`Every tool call is logged to <code>pms_mcp_telemetry</code> (admin-only) with the signed-in caller's email.
+        <i>Service</i> is the shared-secret lane (Claude Code and scripts) or a call from before sign-in was recorded.
+        <b>Empty</b> is the number to watch: a person asked and got nothing. <b>Hidden</b> is a project the caller's role may
+        not view; it is not counted as an error.`)}
+    </div>`;
+
+  // Overview: the headline numbers, and what needs a person. It counts both
+  // kinds: the RFI / submittal pick belongs to the Reviews section only.
+  const allReviews = L.report(state.reviewLoop || []);
+  const tile = (n, label, to) => `<button type="button" class="btn" onclick="setTelemetryView('${to}')" style="text-align:left;min-width:150px;padding:12px 14px">
+      <b style="display:block;font-size:22px">${n == null ? "–" : esc(String(n))}</b><span style="color:var(--dim);font-size:12px">${label}</span></button>`;
+  const filingBad = state.filing ? state.filing.filter((x) => x.status !== "success").length : null;
+  const total = state.mcpAudit && state.mcpAudit.sum && state.mcpAudit.sum.total;
+  const badTools = tools ? tools.flagged : null;
+  const badOps = addin ? addin.ops.filter((o) => o.flags.includes("fails")).length : null;
+  const missing = [["reviews", state.reviewLoop], ["connector calls", state.mcpAudit], ["tools", state.toolUsage], ["add-in", state.addinUsage], ["filing log", state.filing], ["sign-ins", state.roster]].filter((x) => !x[1]).map((x) => x[0]);
+  const todo = [
+    allReviews.open.length && [allReviews.open.length, "review loops still open", "reviews"],
+    filingBad && [filingBad, "email filings not successful, of the last " + state.filing.length, "outlook"],
+    badTools && [badTools, "connector tools marked as failing, slow, often empty or asked twice", "claude"],
+    badOps && [badOps, "add-in actions that often fail", "outlook"],
+  ].filter(Boolean);
+  const overview = `
+    <div class="card">
+      <div class="row" style="gap:10px;flex-wrap:wrap">
+        ${tile(state.reviewLoop ? allReviews.reviewed : null, "reviews saved, last " + days + " days", "reviews")}
+        ${tile(total ? total.calls.toLocaleString() : null, "connector calls, last 7 days", "claude")}
+        ${tile(total ? total.error : null, "of those failed", "claude")}
+        ${tile(addin ? addin.uses.toLocaleString() : null, "add-in actions, last " + days + " days", "outlook")}
+        ${tile(state.roster ? activeSignins(state.roster) : null, "people active, last 14 days", "people")}
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 8px">Needs a look</h3>
+      ${missing.length ? `<div style="color:var(--red);font-size:12.5px;margin-bottom:8px">Could not load: ${esc(missing.join(", "))}. This list may be incomplete.</div>` : ""}
+      ${todo.length ? todo.map(([n, label, to]) => `<div class="row" style="gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">
+          <span class="pill warn">${n}</span><span style="flex:1">${esc(label)}</span><button type="button" class="btn" onclick="setTelemetryView('${to}')">Show</button></div>`).join("")
+        : (missing.length ? "" : '<div class="empty">Nothing stands out.</div>')}
+    </div>`;
+
+  const body = {
+    overview: () => overview,
+    reviews: () => reviewStats + openCard + usageCard,
+    claude: () => auditCard + dailyCard + toolCard + skillCard,
+    outlook: () => addinCard + filingCard(),
+    people: () => signinsCards(),
+  }[view]();
+  v.innerHTML = `
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+      ${TELEMETRY_VIEWS.map((t) => `<button type="button" class="tab ${view === t.key ? "active" : ""}" onclick="setTelemetryView('${t.key}')">${esc(t.label)}</button>`).join("")}
+      <span style="flex:1"></span>
+      <select onchange="state.reviewLoopDays=Number(this.value);render()" title="Period for reviews, tools, cost and the add-in">${opt(30)}${opt(60)}${opt(180)}</select>
+      <button type="button" class="btn" onclick="refreshTelemetry()">↻ Refresh</button>
+    </div>
+    ${body}`;
+  if (view === "claude") fillMcpAudit();
 }
 
 async function renderDriveMap() {
@@ -3896,7 +3936,7 @@ python prep.py subagreement    # or just one</code></pre>
             This tenant runs the <b>admin consent workflow</b>, so hitting that screen <i>submits a request</i> rather than granting anything. The request then sits until an admin actions it and expires after about 30 days. Look in <b>Entra → Enterprise applications → Admin consent requests</b> before investigating anything else. On 28 Jul 2026 a fortnight of prompts turned out to be a request submitted on 26 July that nobody had approved.
             <div style="margin-top:6px"><b>A missing "Request for access received" email is evidence, not a non-event.</b> Microsoft emails you when a request is submitted, but Entra <b>suppresses duplicates</b> while one is already pending for that app. So no email means a request is <i>already queued</i> — which is exactly when to go and look at the queue, rather than assuming nothing was sent.</div>
             <div style="margin-top:6px">Then, in order: confirm <b>which</b> app is prompting (the <code>client_id</code> in the address bar during the prompt, or the scope list — see the Entra row above), check whether the missing piece is a <b>single scope</b> rather than the whole grant, and only then suspect the browser. Stale MSAL state in browser storage can replay a consent requirement after the grant exists; a private window settles that in thirty seconds.</div></li>
-        <li><b>Filing/add-in problems:</b> the Filing Log tab shows per-email success/errors with the user and error text.</li>
+        <li><b>Filing/add-in problems:</b> Telemetry → Outlook &amp; filing shows per-email success/errors with the user and error text.</li>
         <li><b>Locked out of this console</b> (no admins left in the roles list): from the Supabase dashboard SQL editor run
             <code>insert into pms_user_roles (email, role) values ('you@setty.com','admin');</code> — the service role bypasses RLS.</li>
       </ol>
@@ -3925,7 +3965,7 @@ python prep.py subagreement    # or just one</code></pre>
       </tbody></table>
       <p style="font-size:12.5px"><b>What IT already has today:</b> every sign-in runs through the Setty Entra tenant
          (all three app registrations live there — sign-in logs are theirs now), and every Claude-connector request is
-         logged per caller in the Usage &amp; audit card on the Telemetry tab of this console.</p>
+         logged per caller in the Telemetry → Claude usage card of this console.</p>
       <p style="font-size:12.5px;border-left:3px solid var(--amber,#b45309);padding-left:10px">
         <b>Why this is a coordinated cutover, not a transfer click:</b> the Pages origin
         (<code>smartias.github.io</code>) is load-bearing. Entra redirect URIs, the add-in URLs, sign-in persistence
@@ -3947,7 +3987,7 @@ python prep.py subagreement    # or just one</code></pre>
         <li><b>Sweep for the old origin:</b> grep every repo and edge function for <code>smartias.github.io</code> —
             the in-app updater, deep links, jobcard "Ask Claude" links, welcome-email and digest links, add-in manifest.
             Bump every app's version marker.</li>
-        <li><b>Cutover day:</b> staff re-sign-in once (token caches are per-origin); watch the Filing Log and the
+        <li><b>Cutover day:</b> staff re-sign-in once (token caches are per-origin); watch the filing log (Telemetry → Outlook &amp; filing) and the
             connector health endpoint through a full workday.</li>
         <li><b>Decommission:</b> old origin serves a redirect for a transition period, then retires; rotate the
             connector's shared secret so no legacy lane survives the move.</li>
@@ -4291,22 +4331,20 @@ function renderMcp() {
 // (pms_mcp_audit_summary): the API returns at most 1,000 rows, so totals made
 // here from fetched rows let one busy person push everyone else out. Only the
 // 30 most recent calls are fetched as rows.
+async function loadMcpAudit() {
+  if (state.mcpAudit) return state.mcpAudit;
+  const [sum, recent] = await Promise.all([
+    sb("POST", "/rest/v1/rpc/pms_mcp_audit_summary", { p_days: 7 }),
+    sb("GET", "/rest/v1/pms_mcp_telemetry?select=created_at,tool,project_number,outcome,result_count,latency_ms,caller_email,detail&order=id.desc&limit=30"),
+  ]);
+  return (state.mcpAudit = { sum, recent: recent || [] });
+}
 async function fillMcpAudit() {
   const box = $("mcpAuditBox");
   if (!box) return;
-  let data = state.mcpAudit;
-  if (!data) {
-    try {
-      const [sum, recent] = await Promise.all([
-        sb("POST", "/rest/v1/rpc/pms_mcp_audit_summary", { p_days: 7 }),
-        sb("GET", "/rest/v1/pms_mcp_telemetry?select=created_at,tool,project_number,outcome,result_count,latency_ms,caller_email,detail&order=id.desc&limit=30"),
-      ]);
-      state.mcpAudit = data = { sum, recent: recent || [] };
-    } catch (e) {
-      box.innerHTML = `<div class="empty">Could not load telemetry: ${esc(e.message)}</div>`;
-      return;
-    }
-  }
+  let data;
+  try { data = await loadMcpAudit(); }
+  catch (e) { box.innerHTML = `<div class="empty">Could not load telemetry: ${esc(e.message)}</div>`; return; }
   const { total, callers, tools } = data.sum || {};
   if (!total || !total.calls) {
     box.innerHTML = '<div class="empty">No connector calls in the last 7 days.</div>';
@@ -4325,8 +4363,7 @@ async function fillMcpAudit() {
       <div>${total.empty ? `<span class="pill warn">${total.empty} empty</span>` : '<span class="pill ok">0 empty</span>'}
            ${total.error ? ` <span class="pill bad">${total.error} errors</span>` : ' <span class="pill ok">0 errors</span>'}
            ${total.hidden ? ` <span class="pill info">${total.hidden} hidden</span>` : ''}</div>
-      <button class="btn" onclick="state.mcpAudit = null; fillMcpAudit()">↻ Refresh</button>
-    </div>
+          </div>
     <div style="display:flex;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:260px">
         <div class="sechead" style="font-size:13px">By caller</div>
@@ -4355,7 +4392,7 @@ async function fillMcpAudit() {
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────
-settyAuth.onChange(() => { state.roster = state.roles = state.backups = state.filing = null;
+settyAuth.onChange(() => { state.roster = state.roles = state.backups = state.filing = state.telemetryFor = null;
   state.permCatalog = state.permMatrix = state.permOverrides = null;
   state.teamProjects = state.mcpAudit = null; state.myRole = undefined; render(); });
 settyAuth.init().catch(e => toast("Sign-in: " + e.message, "error")).then(render);
