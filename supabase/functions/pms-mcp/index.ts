@@ -199,6 +199,7 @@ import {
   FOLLOWUP_KINDS, FOLLOWUP_SOURCES, FOLLOWUP_CADENCE_DAYS, type FollowupKind,
   addDays, nextFollowupAfter, toneForReminder, daysOutstanding, isDue,
 } from "./followups.ts";
+import { nearSheets } from "./sheetNear.ts";
 import { findCaItemLoose, caMissMessage, canonicalCaStatus, CA_STATUSES, isNotFoundMessage } from "./caLookup.ts";
 import { caRiskSignals, caRiskItemText, rateCaRisk, CA_RISK_LEVELS, CA_COST_SIZES, CA_COST_SIZE_GUIDE } from "./caRisk.ts";
 import { cleanComplianceRows, complianceCounts, complianceStampWarning, CA_COMPLIANCE_STATUSES, CA_COMPLIANCE_EARLIER, CA_COMPLIANCE_MAX, CA_COMPLIANCE_ASK } from "./caCompliance.ts";
@@ -12658,7 +12659,7 @@ async function resolveIndexedSheet(projectNumber: string | undefined, sheet: str
     if (askedKey) matches = rowsAll.filter((r) => canonicalSheet({ sheetNo: r.sheet_no })?.key === askedKey);
   }
   if (!matches.length) {
-    const closeMatches = [...new Set(rowsAll.map((r) => r.sheet_no).filter(Boolean))].slice(0, 12);
+    const closeMatches = nearSheets(rowsAll.map((r) => r.sheet_no), sheet);
     let indexedFiles = 0, filesPending = 0;
     try {
       const known: any[] = await sbGetAll("pms_drawing_index_files?select=status&project_prefix=eq." + encodeURIComponent(numPrefix));
