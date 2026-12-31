@@ -276,6 +276,43 @@ export function searchProjectPool(pool: any[], terms: string[], aliasOf?: (p: an
 // carries the project number in the query, or every term at the start of a
 // word of its number or names.
 export const DRIVE_CANDIDATE_MAX = 5;
+// A tool was asked for ONE project by number and the PMS has no record of it.
+// When the office drive has a folder under that number (a row of
+// pms_project_candidates nobody has made a project of), say so: on
+// 2026-12-31, 39 of Charlottesville's folders had no record, and every tool
+// but search_projects answered only "No project matching", which read as a
+// broken connector. It confirms the number the caller typed and the office
+// whose drive holds it, never the folder's name. A reference with no number in
+// it (a name) gets nothing: search_projects handles names.
+// A number with no ".NN" suffix matches a folder with any suffix.
+export function driveFolderForMissingNumber(rows: any[], ref: string): { projectNumber: string; team?: string } | null {
+  const want = String(ref ?? "").trim().toUpperCase().replace(/\s+/g, "");
+  if (!/^[A-Z]{0,6}\d{4,}[A-Z0-9]*(\.\d{1,3})?$/.test(want)) return null;
+  const list = Array.isArray(rows) ? rows : [];
+  const num = (r: any) => String(r?.project_number || "").trim().toUpperCase();
+  const hit = list.find((r) => num(r) === want) ?? (want.includes(".") ? undefined : list.find((r) => num(r).startsWith(want + ".")));
+  if (!hit) return null;
+  return { projectNumber: num(hit), ...(hit.team ? { team: String(hit.team) } : {}) };
+}
+export const DRIVE_FOLDER_NO_RECORD_NOTE =
+  "The office drive has a folder under this number, but it has NO PMS project record yet, so no PMS connector tool can read it. " +
+  "Tell the user exactly that (the connector is working; this job was never set up in the PMS). " +
+  "A PMS admin creates the record from the Admin console (Drive discovery).";
+// What still works with no record (the user, 2026-12-31: point them at the
+// drive and say which skills work). The skills are instructions, so their
+// reading and drafting can run on files from the drive; every step that reads
+// or writes the PROJECT RECORD cannot. Keep the two lists honest: a skill
+// moves to the first only if its work needs nothing from the record.
+export const NO_RECORD_WORK_NOTE =
+  "WHERE THE FILES ARE: on that office's network drive, under this project number. Open them with a connector that reads the office " +
+  "drives if one is available in this chat, or ask the user to upload the files. " +
+  "WHAT STILL WORKS from those files, with the result given in the chat only: reviewing a submittal or RFI against the drawings and " +
+  "specs (submittal-rfi-review), meeting minutes (meeting-minutes), a design narrative (design-narrative), responses to review " +
+  "comments (review-comment-responses), and reading a cost estimate (cost-estimate-review). " +
+  "WHAT DOES NOT WORK until the record exists: anything saved to or read from the PMS. No saved review, risk level, RFI or " +
+  "submittal log entry, assignment email, filed minutes or QA findings, and no invoice-tracking, project-risk-review or PMS " +
+  "Checker, which read the record itself. Say plainly that nothing was saved to the PMS.";
+
 export function matchDriveCandidates(rows: any[], terms: string[], numberToken: string | null): any[] {
   if (!terms.length && !numberToken) return [];
   const num = (numberToken || "").toLowerCase();
