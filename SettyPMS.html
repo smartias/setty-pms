@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v404-suite-colours";
+    window.__appVersion = "2026-12-31-pms-v405-suite-colours";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -3021,6 +3021,15 @@ const CSS = `
   .pms-nav::-webkit-scrollbar{display:none;}
   .pms-nav > *,.pms-nav-top > *{flex-shrink:0;white-space:nowrap;}
   .pms-tools-link:hover{background:${P.cardHover};}
+  /* The six main tabs: semi-bold, with a brand-coloured bar under the open
+     one (the blue-to-teal of the logo). The bar grows in on hover. */
+  .pms-tab{position:relative;background:none;border:none;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:600;letter-spacing:.01em;color:${P.text};opacity:.78;padding:6px 2px 9px;transition:opacity .15s,color .15s;}
+  .pms-tab::after{content:"";position:absolute;left:0;right:0;bottom:1px;height:3px;border-radius:3px;background:linear-gradient(90deg,#0a6bd6,#10b5a0);transform:scaleX(0);transform-origin:left;transition:transform .18s ease;}
+  .pms-tab:hover{opacity:1;}
+  .pms-tab:hover::after{transform:scaleX(.45);}
+  .pms-tab.on{opacity:1;font-weight:700;color:${P.accentLight};}
+  .pms-tab.on::after{transform:scaleX(1);}
+  .pms-tools-head{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${P.textDim};padding:8px 10px 4px;}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;}}
 `;
 
@@ -44149,29 +44158,48 @@ function pmsTimeOfDayGreeting() {
 // add-in features, PMS workflows, and AEC-specific helpers so daily users
 // keep discovering things across the whole app.
 const PMS_TIPS = [
-  // ── The new wave (My Projects era) ──
-  "★ My Projects is your personal portfolio — join a project there and you're on its Team tab instantly. Leave the same way.",
-  "⚙ My Settings (under My Projects) controls your weekly email digest, the daily hello, this tip card, and which view the app opens on.",
-  "📬 Opt into the Monday digest in My Projects → ⚙ My Settings — a planner-style email of everything due on your projects in the next 3 weeks.",
+  // Rewritten 2026-12-31. Each tip names a button or tab as the page labels
+  // it; when a label changes, change the tip.
+  // ── Finding your way ──
+  "🧰 The Tools menu (top right) holds the Global Directory, Team WBS, Staff, Archive, the CSV export, and the pages that open in their own tab: Site Reports, Field Photos, the RFI / Submittal Tracker.",
+  "★ My Projects is your own list. Join a project there and you are on its Team tab; leave the same way.",
+  "⚙ My Settings (under My Projects) turns the Monday email, the daily hello and this tip card on or off, and picks the page the PMS opens on.",
+  "Each project has a link you can share: '🔗 Copy Link' at the top of the project.",
+  "🔗 Related projects (task orders, add services with their own record, phases) are grouped. The widget in the project header jumps between them.",
+  "⏸ An On Hold project is left out of the dashboards and the Monday email. Take it off hold when work starts again.",
+  // ── Files on the office drive ──
+  "🔎 Search drive files, in a project's header, finds files on the office drive by file name or folder name and opens them with no VPN.",
+  "Files that are only on the office drive show in the PMS as rows. 'Show files' lists the folder and opens a file with no VPN.",
+  "The Photos tab shows the drive's PHOTOS folder as previews. 'Save to SharePoint' under a picture copies that one picture to the project's Photos folder.",
+  "On the RFI and Submittals tabs, 'On the network drive, not in this log' lists drive folders with no log entry. Tick the ones you want and press 'Log selected'.",
+  // ── RFIs and submittals ──
+  "A saved Claude review carries a risk colour. Red and orange mean a possible error or omission in our own documents, so look there first.",
+  "The row of counts under the tiles on the RFI and Submittals tabs is a filter: press a risk level to see only those open items.",
+  "A Claude review's questions for the reviewer are at the top of the review, in the item window and in the assignment email. Answer those before the response goes back.",
+  "A submittal review now saves a spec check, requirement by requirement. On a resubmittal the next review reads the rows the last round left open.",
+  "'Generate Response / Return' makes one PDF: Setty's form as the cover and the contractor's PDF behind it, with the review stamp on a submittal.",
+  "'Answer ready - hand to CA' on an item emails the CA group once, so nobody has to send a separate note.",
+  "A resubmittal gets a shorter due date (5 working days unless the project sets another). The item window offers the date; you decide.",
+  // ── Schedule ──
+  "In the NY office a milestone date counts once it is on the NYC Shared Calendar. Until then the dashboard tags it 'Placeholder' and does not show it as late.",
+  "'Run a Readiness check' on a Schedule milestone opens a Claude chat that compares the firm's task list for that phase with what is on file.",
+  // ── Add services and fee ──
+  "Something outside the scope came up? '+ Flag possible add service' keeps it on the record until someone decides. Nothing becomes an add service without a press.",
+  "'✨ Scope review: send to Claude' on the Add Services tab compares the scope with what happened since: added scope, redesign, a longer schedule, more meetings or site visits.",
+  "When the construction cost grows 10% past the figure the fee was set on, the PMS asks whether our scope grew with it.",
+  "Several possible add services on one project can become one: tick them and press 'Start one add service'.",
+  "The Add Services page (top bar) lists every possible, draft and sent add service, and filters by project manager.",
+  // ── Proposals and term contracts ──
+  "Step 1 of a proposal is 'Set up from the request': Claude reads the RFP and stages the facts, and you tick what goes on the record.",
+  "One job pursued with two primes? 'Add another prime' on the pursuit's Overview copies the job facts to a second record. The pipeline total counts the job once.",
+  "'Send Proposal' builds one bound PDF (scope, fee, terms, rates) and an Outlook draft.",
+  "After award the Scope tab opens as a page to read: the scope, fee by phase, alternates and approved change orders. 'Edit scope / proposal tools' opens the editor.",
+  "The Term Contracts page groups contracts by agency and can hide expired ones. A task order reads its contract's hourly rates in force today.",
+  "Drop a contract and its attachments together on the Contract tab: one review, with the rates and contacts found offered for you to tick.",
+  // ── Directory and Outlook ──
+  "A company can carry its legal name and other names (an AKA such as 'SCA'). The directory search and the firm pickers find it by any of them.",
+  "The Outlook add-in suggests the project from the subject and sender, so filing an email is usually one click. Pin the pane (📌) to keep it open.",
   "📋 The Timesheet Helper on My Projects builds a summary of your week from your own project activity.",
-  "⏸ On Hold projects are hidden from dashboards and weekly digests — take a project off hold when work resumes so it shows up again.",
-  "The Construction Administration tabs appear automatically once a project's status is In Construction Administration.",
-  "Has subs? Click '+ Subconsultants' in a project's section row to turn on the Subconsultants tab.",
-  "🔗 Related projects (task orders, siblings, phases) can be grouped — the header widget jumps between them.",
-  "The Project Intelligence brief on the Overview tab pulls milestones, emails and agency requirements into one live summary.",
-  // ── Evergreen keepers ──
-  "Each project has a shareable deep link — click '🔗 Copy Link' at the top of any project to share with a teammate.",
-  "The Outlook add-in suggests the right project based on subject + sender — usually one click to file an email.",
-  "Date detection in the add-in catches 'May 18', '5/18', 'next Friday', 'by Tuesday' — much smarter than just looking for the word 'deadline'.",
-  "Keep the Outlook task pane pinned (📌 in top-right) so it stays open as you switch between emails.",
-  "The Add Services tab shows every possible, draft and sent add service across all projects in one place — useful for chasing approvals on Friday.",
-  "The dashboard filters by PM let you focus on just your own projects when the firm-wide list gets noisy.",
-  "Cash Flow tab projects revenue based on milestone due dates and % complete — a quick look at the next 90 days.",
-  "Photos tab supports per-project image uploads — drag from File Explorer or paste from clipboard.",
-  "The Outlook add-in's 📤 Share button creates a forwardable Outlook draft from any saved email — no new permissions required.",
-  "📸 Field Photos and 📋 Site Reports have their own pages (links in the nav) — built for phones on site.",
-  "Send Proposal generates a single bound PDF (SOW + Fee + Terms + Rates) plus an Outlook draft — one click, all the documents.",
-  "Locking the Scope of Services also locks the Terms & Conditions and Hourly Rate Schedule — they're a unit.",
 ];
 
 const PMS_LAST_TIP_KEY = "setty_pms_last_tip_v1";  // { date, index }
@@ -44339,9 +44367,18 @@ function PmsBrand(props) {
 // The top bar is two rows tall (42 + 35 + the border).
 const NAV_HEIGHT = 78;
 
-// "Tools" in the top bar: the pages that open in their own tab. They used to
-// sit in the bar as five links and pushed it off the right of the window.
-function NavToolsMenu() {
+// "Tools" in the top bar: the PMS views few people open every day (Global
+// Directory, Team WBS, Staff, Archive; since 2026-12-31) and the pages that
+// open in their own tab. The view keys are unchanged (deep links such as
+// #archive still work); only where the button sits moved. Team WBS and Staff
+// still need the staffing.view capability.
+const NAV_TOOLS_VIEWS = [
+  { label: "Global Directory", key: "clients", icon: "📇", note: "Companies and contacts" },
+  { label: "Team WBS", key: "teamwbs", cap: "staffing.view", icon: "👥", note: "Who is on what, all projects" },
+  { label: "Staff", key: "staff", cap: "staffing.view", icon: "🪪", note: "Staff directory" },
+  { label: "Archive", key: "archive", icon: "🗄", note: "Archived projects" },
+];
+function NavToolsMenu({ view, onGo, onExport }) {
   const [open, setOpen] = useState(false);
   const boxRef = React.useRef(null);
   React.useEffect(() => {
@@ -44354,28 +44391,51 @@ function NavToolsMenu() {
   }, [open]);
   const base = "https://smartias.github.io/setty-pms/";
   const links = [
-    { label: "Site Reports", href: base + "SiteReport.html", title: "Open Site Reports tool (separate page)" },
-    { label: "Field Photos", href: base + "SettyFieldPhotos.html", title: "Open Field Photos uploader (separate page)" },
-    { label: "RFI / Submittal Tracker", href: base + "RFISubmittalSync_Preview.html", title: "Open RFI / Submittal Tracker (separate page)" },
-    { label: "Accolade-O-Meter", href: "Accolades.html", title: "Open the Accolade-O-Meter: kudos wall, daily guess and season race (separate page)" },
-    ...(pmsCan("heatmap.view") ? [{ label: "Heat Map", href: base + "SettyIntelligence.html?tab=heatmap", title: "Open the Setty Intelligence portfolio Heat Map (separate page)" }] : []),
+    { icon: "📋", label: "Site Reports", note: "Opens in a new tab", href: base + "SiteReport.html", title: "Open Site Reports tool (separate page)" },
+    { icon: "📸", label: "Field Photos", note: "Opens in a new tab", href: base + "SettyFieldPhotos.html", title: "Open Field Photos uploader (separate page)" },
+    { icon: "📑", label: "RFI / Submittal Tracker", note: "Opens in a new tab", href: base + "RFISubmittalSync_Preview.html", title: "Open RFI / Submittal Tracker (separate page)" },
+    { icon: "🏆", label: "Accolade-O-Meter", note: "Kudos wall, daily guess and season race", href: "Accolades.html", title: "Open the Accolade-O-Meter: kudos wall, daily guess and season race (separate page)" },
+    ...(pmsCan("heatmap.view") ? [{ icon: "🔥", label: "Heat Map", note: "Setty Intelligence portfolio view", href: base + "SettyIntelligence.html?tab=heatmap", title: "Open the Setty Intelligence portfolio Heat Map (separate page)" }] : []),
   ];
+  const views = NAV_TOOLS_VIEWS.filter(v => !v.cap || pmsCan(v.cap));
+  // The button says which of its views is open, so the person is never on a
+  // page with nothing lit in the bar.
+  const here = views.find(v => v.key === view);
+  const rowStyle = { display: "block", width: "100%", textAlign: "left", background: "none", border: 0, fontFamily: "inherit", color: P.text, textDecoration: "none", padding: "7px 10px", borderRadius: 6, cursor: "pointer", boxSizing: "border-box" };
+  // One row: icon and name, then a quiet line saying what it is.
+  const row = (icon, label, note, on) => (
+    <React.Fragment>
+      <span style={{ display: "block", fontSize: 13.5, fontWeight: on ? 700 : 500, color: on ? P.accentLight : P.text }}><span aria-hidden="true" style={{ display: "inline-block", width: 22 }}>{icon}</span>{label}</span>
+      <span style={{ display: "block", fontSize: 11.5, color: P.textMuted, paddingLeft: 22, marginTop: 1 }}>{note}</span>
+    </React.Fragment>
+  );
   return (
     <div ref={boxRef} style={{ position: "relative" }}>
       <button onClick={() => setOpen(o => !o)} aria-haspopup="true" aria-expanded={open}
-        title="Site Reports, Field Photos, the RFI / Submittal Tracker and the other pages"
-        style={{ background: open ? P.accentDim : "none", border: `1px solid ${P.border}`, color: P.textMuted, borderRadius: 999, padding: "4px 12px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
-        Tools <span aria-hidden="true" style={{ fontSize: 9 }}>▾</span>
+        title="Global Directory, Team WBS, Staff, Archive, the other pages (Site Reports, Field Photos, the RFI / Submittal Tracker) and the CSV export"
+        style={{ background: open || here ? P.accentDim : "none", border: `1px solid ${here ? P.accent : P.border}`, color: here ? P.accentLight : P.textMuted, fontWeight: here ? 700 : 400, borderRadius: 999, padding: "4px 12px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap" }}>
+        {here ? "Tools · " + here.label : "Tools"} <span aria-hidden="true" style={{ fontSize: 9 }}>▾</span>
       </button>
       {open && (
-        <div style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", minWidth: 220, background: P.card, border: `1px solid ${P.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(0,0,0,.35)", padding: 6, zIndex: 200 }}>
+        <div style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", minWidth: 270, maxHeight: "calc(100vh - 70px)", overflowY: "auto", background: P.card, border: `1px solid ${P.border}`, borderRadius: 10, boxShadow: "0 12px 32px rgba(0,0,0,.35)", padding: 6, zIndex: 200 }}>
+          <div className="pms-tools-head">In the PMS</div>
+          {views.map(v => (
+            <button key={v.key} type="button" className="pms-tools-link" onClick={() => { setOpen(false); onGo(v.key); }} style={rowStyle}>
+              {row(v.icon, v.label, v.note, v.key === view)}
+            </button>
+          ))}
+          <div className="pms-tools-head" style={{ borderTop: `1px solid ${P.border}`, marginTop: 6, paddingTop: 10 }}>Other pages</div>
           {links.map(l => (
             <a key={l.label} href={l.href} target="_blank" rel="noreferrer" title={l.title} onClick={() => setOpen(false)}
-              className="pms-tools-link"
-              style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, color: P.text, fontSize: 13, textDecoration: "none", padding: "8px 10px", borderRadius: 6 }}>
-              <span>{l.label}</span><span aria-hidden="true" style={{ fontSize: 10, color: P.textDim }}>↗</span>
+              className="pms-tools-link" style={rowStyle}>
+              {row(l.icon, l.label, l.note, false)}
             </a>
           ))}
+          <div style={{ borderTop: `1px solid ${P.border}`, marginTop: 6, paddingTop: 6 }}>
+            <button type="button" className="pms-tools-link" onClick={() => { setOpen(false); onExport(); }} style={rowStyle}>
+              {row("⬇", "Export projects (CSV)", "Downloads the project list", false)}
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -45608,22 +45668,18 @@ function renameCompanyAcrossProjects(oldName, newName) {
           </span>
         )}
         <div style={{ flex: 1, minWidth: 0 }} />
-        <NavToolsMenu />
+        <NavToolsMenu view={view} onGo={setView} onExport={exportCSV} />
         <ThemeToggle />
         <SaveBadge status={appStatus} lastSaved={lastSaved} onRetry={manualRetry} errorDetail={saveErrorDetail} />
-        <Btn small variant="ghost" onClick={exportCSV}><span aria-hidden="true">⬇</span> CSV</Btn>
         <Btn small onClick={addProject}>+ New Project</Btn>
         </div>
-        <div className="pms-nav" style={{ display: "flex", alignItems: "center", gap: 24, height: 35, padding: "0 32px" }}>
-        {/* Staff + Team WBS are Operations-facing (staffing.view capability,
-            managed in the Admin Console); everyone gets My Projects instead. */}
+        <div className="pms-nav" style={{ display: "flex", alignItems: "center", gap: 26, height: 35, padding: "0 32px" }}>
+        {/* The six views people open every day. Global Directory, Team WBS,
+            Staff and Archive are in the Tools menu (NAV_TOOLS_VIEWS). */}
         {[{ label: "Dashboard", key: "dashboard" }, { label: "My Projects", key: "myprojects" }, { label: "Pipeline", key: "pipeline" }, { label: "Projects", key: "list" }, { label: "Term Contracts", key: "termcontracts" },
-          ...(pmsCan("staffing.view") ? [{ label: "Team WBS", key: "teamwbs" }] : []),
-          { label: "Add Services", key: "pendingcos" },
-          ...(pmsCan("staffing.view") ? [{ label: "Staff", key: "staff" }] : []),
-          { label: "Global Directory", key: "clients" }, { label: "Archive", key: "archive" }].map(({ label, key }) => (
+          { label: "Add Services", key: "pendingcos" }].map(({ label, key }) => (
           // My Projects is everyone's home base — render it as a filled pill so
-          // it reads as the primary tab; the rest keep the quiet underline style.
+          // it reads as the primary tab; the rest are bold with the brand bar.
           key === "myprojects" ? (
             <button key={key} onClick={() => setView(key)}
               style={{ background: view === key ? "#0a6bd6" : P.accentDim, border: "1px solid " + (view === key ? P.accentLight : P.accent),
@@ -45632,8 +45688,8 @@ function renameCompanyAcrossProjects(oldName, newName) {
               ★ {label}
             </button>
           ) : (
-          <button key={key} onClick={() => setView(key)}
-            style={{ background: "none", border: "none", cursor: "pointer", color: (view === key || (view.startsWith("project:") && key === "list")) ? P.accentLight : P.textMuted, fontWeight: view === key ? 600 : 400, fontSize: 13, padding: "4px 0", borderBottom: view === key ? `2px solid ${P.accentLight}` : "2px solid transparent" }}>
+          <button key={key} onClick={() => setView(key)} aria-current={view === key ? "page" : undefined}
+            className={"pms-tab" + ((view === key || (view.startsWith("project:") && key === "list")) ? " on" : "")}>
             {label}
           </button>
           )
