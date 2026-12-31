@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { normaliseFileStorage, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
+import { normaliseFileStorage, pickFileStorage, storageWalkPlan, driveFallbackWanted, preferDriveScope } from "./projectStorage.ts";
 
 test("an empty or unknown value means the region's rule", () => {
   for (const v of [undefined, null, "", "auto", "Automatic", "onedrive", 3]) assert.equal(normaliseFileStorage(v), "auto");
@@ -53,10 +53,26 @@ test("projectTree plans its walk from the setting, and the PMS page no longer se
   assert.ok(shipped.includes("if (plan.drive && team) {"));
   // Drawings: the drive is the fallback, never a second copy of the same set.
   assert.ok(shipped.includes("if (plan.drive && !plan.sharepoint && team) return azureDrawingScope("));
-  assert.ok(shipped.includes("if (!resolved && plan.drive && team) {"));
+  assert.ok(shipped.includes("if (driveFallbackWanted({ resolved, files: files.length, explicitSubfolder }) && plan.drive && team) {"));
   // The Overview tab's selector was removed on 2026-12-22 (1 of 678 projects
   // had ever set it). The connector still honours a stored value; the page
   // must not write the key.
   const page = readFileSync(new URL("../../../SettyPMS.html", import.meta.url), "utf8");
   assert.ok(!page.includes("fileStorage"), "the PMS page no longer sets project.fileStorage");
+});
+
+test("an empty SharePoint answer still reads the drive, and is not called complete", () => {
+  // Folder or shortcut found, no PDF behind it.
+  assert.equal(driveFallbackWanted({ resolved: true, files: 0, explicitSubfolder: false }), true);
+  assert.equal(driveFallbackWanted({ resolved: false, files: 0, explicitSubfolder: true }), true);
+  // Drawings found, or a named folder that is simply empty.
+  assert.equal(driveFallbackWanted({ resolved: true, files: 3, explicitSubfolder: false }), false);
+  assert.equal(driveFallbackWanted({ resolved: true, files: 0, explicitSubfolder: true }), false);
+  assert.equal(preferDriveScope(true, { resolved: true, files: 5 }), true);
+  assert.equal(preferDriveScope(true, { resolved: true, files: 0 }), false);
+  assert.equal(preferDriveScope(false, { resolved: true, files: 0 }), true);
+  assert.equal(preferDriveScope(false, { resolved: false, files: 0 }), false);
+  const shipped = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.match(shipped, /complete: ordered\.length > 0 && filesPending === 0/);
+  assert.match(shipped, /complete: ordered\.length > 0 && cur\.filesPending === 0/);
 });

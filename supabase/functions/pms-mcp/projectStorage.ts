@@ -66,3 +66,23 @@ export function storageWalkPlan(mode: FileStorageMode, regionKind: "sharepoint" 
   }
   return mode === "drive" ? { sharepoint: false, drive: true } : { sharepoint: true, drive: true };
 }
+
+// Whether the drive is read after SharePoint, for a project that has one.
+// Finding the folder is not the same as finding drawings in it: a project can
+// have a shortcut to another site with no PDF behind it while its sets sit on
+// the drive (SAPX208037.00 and 16 more, 2026-12-31). An explicit subfolder
+// that exists and is empty stays the answer: the caller named it.
+export function driveFallbackWanted(found: { resolved: boolean; files: number; explicitSubfolder: boolean }): boolean {
+  return !found.resolved || (!found.explicitSubfolder && !found.files);
+}
+
+// The drive's answer replaces SharePoint's when it has something to read, or
+// when SharePoint had no folder at all.
+export function preferDriveScope(sharepointResolved: boolean, drive: { resolved: boolean; files: number }): boolean {
+  return drive.resolved && (drive.files > 0 || !sharepointResolved);
+}
+
+// Said in place of "complete" when there was no PDF to read.
+export const NOTHING_TO_READ =
+  "No drawing PDF was found to read, in SharePoint or on a drive, so this covers only pages read earlier and a miss says nothing. " +
+  "Do not call again to index. Tell the person; list_project_documents shows where the drawings are.";

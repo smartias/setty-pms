@@ -196,7 +196,7 @@ import {
 import { crashPlan, doneNoteFor, progressNoteFor, skippedPagesOf } from "./drawingCrashPlan.ts";
 import { makeWithUnreadDrawings } from "./unreadDrawings.ts";
 import { planSweepCandidates, NO_DRAWINGS_KEY_SUFFIX, SWEEP_NO_DRAWINGS_TTL_MS } from "./drawingSweepPlan.ts";
-import { type FileStorageMode, pickFileStorage, storageWalkPlan } from "./projectStorage.ts";
+import { type FileStorageMode, pickFileStorage, storageWalkPlan, driveFallbackWanted, preferDriveScope, NOTHING_TO_READ } from "./projectStorage.ts";
 // Outgoing follow-ups (pms_followups): kinds, cadence and due rules. Pure; see its tests.
 import {
   FOLLOWUP_KINDS, FOLLOWUP_SOURCES, FOLLOWUP_CADENCE_DAYS, type FollowupKind,
@@ -10501,10 +10501,10 @@ async function drawingScopeWalk(numPrefix: string, subfolder?: string): Promise<
   // SharePoint holds no drawings for this project and it also has a drive
   // folder: read the drive's Outgoing. Only as a fallback: a set saved in both
   // places must not be indexed, and answered, twice.
-  if (!resolved && plan.drive && team) {
+  if (driveFallbackWanted({ resolved, files: files.length, explicitSubfolder }) && plan.drive && team) {
     try {
       const onDrive = await azureDrawingScope(String(team).toUpperCase().trim(), numPrefix, subfolder);
-      if (onDrive.resolved) return onDrive;
+      if (preferDriveScope(resolved, { resolved: onDrive.resolved, files: onDrive.files.length })) return onDrive;
     } catch (e) {
       console.warn("[drawings] drive scope not read for", numPrefix, String((e as any)?.message ?? e));
     }
@@ -11051,7 +11051,7 @@ mcp.tool("search_drawings", {
       // so "what is on the drawings now" is answerable long before the whole
       // Outgoing history is read.
       baselineSet: plan.baselineSet,
-      currentSets: { sets: cur.sets, filesInScope: cur.filesInScope, filesIndexed: cur.filesIndexed, filesPending: cur.filesPending, complete: cur.filesPending === 0 && !scope.truncated },
+      currentSets: { sets: cur.sets, filesInScope: cur.filesInScope, filesIndexed: cur.filesIndexed, filesPending: cur.filesPending, complete: ordered.length > 0 && cur.filesPending === 0 && !scope.truncated },
       ...(old.filesInScope ? { supersededSets: { sets: old.sets, filesInScope: old.filesInScope, filesIndexed: old.filesIndexed, filesPending: old.filesPending, note: "Sets older than the baseline; indexed after the current sets. Needed only for 'when did it FIRST appear'." } } : {}),
       ...(plan.duplicateBooks.length ? { duplicateBooksSkipped: plan.duplicateBooks.length, duplicateBooksNote: "Combined-PDF books in sets that also ship INDIVIDUAL PDFs hold the same sheets twice and are not indexed. Pass the combined folder as `subfolder` to read one anyway." } : {}),
       ...(skippedAll ? { filesSkippedForSize: skippedAll } : {}),
@@ -11068,7 +11068,8 @@ mcp.tool("search_drawings", {
       ...(failedNow.length ? { failedThisCall: failedNow } : {}),
       ...(slowFiles ? { filesLeftToBackgroundRead: slowFiles, backgroundReadNote: "These crashed an earlier read, so the background job reads them a page at a time; calling again does not speed them up." } : {}),
       ...(scope.truncated ? { crawlWarning: "The SharePoint folder crawl hit its request cap, so some files under this path were not seen and filesInScope is an undercount." } : {}),
-      complete: filesPending === 0 && !scope.truncated,
+      complete: ordered.length > 0 && filesPending === 0 && !scope.truncated,
+      ...(ordered.length ? {} : { nothingToRead: NOTHING_TO_READ }),
       ...(filesPending > 0
         ? {
           nextStep: cur.filesPending > 0
@@ -11189,6 +11190,7 @@ mcp.tool("search_drawings", {
           "have been there from the base issue. Revisions not yet indexed are simply unknown, not absent."
         : coverage.complete
         ? "No indexed sheet carries this text. The index covers every PDF in scope, so this is a real miss on the text layer (graphics-only content, or a scanned sheet, would not be found)."
+        : coverage.nothingToRead ? NOTHING_TO_READ
         : "No hit YET — the index is incomplete, see coverage.nextStep.",
     });
   }), {
