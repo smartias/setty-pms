@@ -651,6 +651,15 @@ browser (PMS pages) or from the connector (app permissions).
 - Encode Graph paths per segment with `encodeSpPath`, not one
   `encodeURIComponent` over the whole path.
 
+## Drawings the connector could not read
+
+- The drawing tools' answers carry `unreadDrawings` (`withUnreadDrawings`,
+  `unreadDrawings.ts`): files and pages the indexer skipped or gave up on, with
+  an instruction to tell the person. A new tool that answers from
+  `pms_drawing_index_files` / `pms_drawing_text` is wrapped too (the test
+  lists them). The Overview tab lists the same files (`UnreadDrawingsField`,
+  `pms_project_unread_drawings`, migration 20261231190000): one rule, in both.
+
 ## Add services (Setty's own fee with the client)
 
 - An add service is one entry in `project.changeOrders`, and its tab is still

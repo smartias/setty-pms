@@ -186,7 +186,7 @@ test("the photo, drawing-set and CA readers fall back to the drive folder number
   assert.match(src, /sameProjectNumber\(gate\.projectNumber, w\.num\) \|\| sameProjectNumber\(gate\.projectNumber, w\.project\?\.driveNumber\)/, "save_photo_tags accepts the drive folder number");
   const sib = body("drawingSiblingsOf", "const withRelatedDrawings");
   assert.match(sib, /await getProjects\(\)/, "visibility-filtered list");
-  assert.equal((src.match(/handler: withRelatedDrawings\(/g) || []).length, 2, "search_drawings and find_equipment");
+  assert.equal((src.match(/handler: (withUnreadDrawings\()?withRelatedDrawings\(/g) || []).length, 2, "search_drawings and find_equipment");
 });
 
 test("a drive folder number that no live record carries belongs to the project that names it", () => {

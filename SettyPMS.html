@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-31-pms-v406-project-aka";
+    window.__appVersion = "2026-12-31-pms-v407-unread-drawings";
 
     // Auto-update check — see SettyFieldPhotos.html for full explanation.
     // Critical for iOS Safari home-screen icons + browsers with aggressive cache.
@@ -29250,6 +29250,7 @@ function ProjectDetail({ project, onUpdate, onEagerSave, onBack, termContracts, 
             )}
 
             {!isPipeline(project) && <DriveNumberField project={project} onUpdate={updateField} />}
+            <UnreadDrawingsField projectNumber={project.projectNumber} />
             {!isPipeline(project) && <CaLogProjectField project={project} projects={projects} onUpdate={updateField} />}
 
             <Field label="External Sites & Links" style={{ gridColumn: "1 / -1" }}>
@@ -39913,6 +39914,37 @@ function CaLogNotice({ project, projects, onNavigate }) {
       RFIs and submittals for this job are logged on <strong>{caLogName(home)}</strong>. Add new ones there.
       {onNavigate && <button type="button" onClick={() => onNavigate(home.id)} style={{ marginLeft: 8, cursor: "pointer" }}>Open it</button>}
     </div>
+  );
+}
+
+// Drawings Claude could not read (too heavy or too large for the server), so a
+// search that found nothing is not proof. Shows only when there are some.
+function UnreadDrawingsField({ projectNumber }) {
+  const [rows, setRows] = React.useState([]);
+  React.useEffect(() => {
+    let live = true;
+    setRows([]);
+    const number = String(projectNumber || "").trim();
+    if (!number) return;
+    sbFetchV2("POST", "/rest/v1/rpc/pms_project_unread_drawings", { p_project_number: number })
+      .then((r) => { if (live) setRows(Array.isArray(r) ? r : []); })
+      .catch((e) => window.settyReportError?.(e, "unread drawings list"));
+    return () => { live = false; };
+  }, [projectNumber]);
+  if (!rows.length) return null;
+  return (
+    <details style={{ gridColumn: "1 / -1", fontSize: 13 }}>
+      <summary style={{ cursor: "pointer" }}>⚠ {rows.length} drawing file{rows.length === 1 ? "" : "s"} Claude could not fully read</summary>
+      <div style={{ margin: "6px 0", opacity: 0.8 }}>A search by Claude can miss what is on these. Open them yourself if it matters.</div>
+      <ul style={{ margin: 0, paddingLeft: 18 }}>
+        {rows.map((r, i) => (
+          <li key={i}>
+            {/^https:/.test(r.web_url || "") ? <a href={r.web_url} target="_blank" rel="noreferrer">{r.file_name}</a> : r.file_name}
+            {" "}: {r.not_read} <span style={{ opacity: 0.6 }}>({r.folder_path})</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
