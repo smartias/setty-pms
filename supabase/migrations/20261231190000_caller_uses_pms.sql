@@ -15,6 +15,11 @@
 --
 -- 20 ms as the owner on 2026-12-31 (two sequential scans of small tables).
 -- SECURITY DEFINER because it reads auth.users; the service role only.
+-- pms_projects_history was made by hand in production and no migration creates
+-- it, so a database built from this folder (a PR preview) could not check the
+-- body and stopped here. The check is off for this one function only.
+set check_function_bodies = off;
+
 create or replace function public.pms_caller_uses_pms(p_email text, p_days integer default 60)
 returns boolean
 language sql
@@ -34,6 +39,8 @@ as $$
                   and lower(h.changed_by) = lower(trim(p_email)))
   );
 $$;
+
+reset check_function_bodies;
 
 revoke all on function public.pms_caller_uses_pms(text, integer) from public, anon, authenticated;
 grant execute on function public.pms_caller_uses_pms(text, integer) to service_role;
