@@ -96,3 +96,40 @@ test("RFIs and submittals are both in the report, and can be read one kind at a 
   assert.ok(page.includes("L.ofType(state.reviewLoop, kind)"), "the tab filters through the shared rule");
   assert.ok(page.includes(`caReviewLoops.js?v=${L.VERSION}"`), "the page loads this version");
 });
+
+test("usage: a review's calls become a low and a high, and unsized or shared reviews stay out", () => {
+  const U = L.USAGE;
+  const r = { calls: 2, sized_calls: 2, chars: 8000, images: 1, reread_chars: 4000, reread_images: 0, review_chars: 4000 };
+  const e = L.usageOf(r);
+  // answers: 8000/4 + 1 picture; read again: 4000/4; written: 4000/4 x 3 + 2 x 150
+  const answers = 2000 + U.imageTokens, reread = 1000, out = 3000 + 300;
+  assert.equal(e.answerTokens, answers);
+  assert.equal(e.low.tokens, answers + reread + 2 * U.low.fixedTokensPerStep + out);
+  const want = (s) => (answers * s.input + (reread + 2 * s.fixedTokensPerStep) * s.cacheRead + out * s.output) / 1e6;
+  assert.ok(Math.abs(e.low.dollars - want(U.low)) < 1e-9);
+  assert.ok(Math.abs(e.high.dollars - want(U.high)) < 1e-9);
+  assert.ok(e.high.dollars > e.low.dollars);
+  // A call with no size on record: counted, never priced.
+  assert.equal(L.usageOf({ calls: 3, sized_calls: 2, chars: 100 }), null);
+  assert.equal(L.usageOf({ calls: 0, sized_calls: 0 }), null);
+  const rep = L.usageReport([r, { ...r, calls: 40, sized_calls: 0 }, { ...r, shared_window: true, calls: 500, sized_calls: 500 }]);
+  assert.equal(rep.reviews, 3);
+  assert.equal(rep.shared, 1);
+  assert.equal(rep.sized, 1);
+  assert.equal(rep.callsMedian, 21, "the shared review's 500 calls are not in the median");
+  assert.equal(rep.dollarsLowMedian, Math.round(want(U.low) * 100) / 100);
+  const none = L.usageReport([{ calls: 40, sized_calls: 0 }]);
+  assert.equal(none.callsMedian, 40);
+  assert.equal(none.dollarsLowMedian, null, "no size on record means no cost shown");
+});
+
+test("usage: the function reads, stores nothing, and the tab says it is an estimate", () => {
+  const sql = readFileSync(new URL("./supabase/migrations/20261231120000_ca_review_usage.sql", import.meta.url), "utf8");
+  assert.match(sql, /security invoker/);
+  assert.equal(/\b(insert|update|delete)\s/i.test(sql.replace(/^--.*$/gm, "")), false);
+  assert.equal((sql.match(/as materialized/g) || []).length, 3);
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("/rest/v1/rpc/pms_ca_review_usage"));
+  assert.ok(page.includes("an estimate, not a bill"));
+  assert.ok(page.includes("L.usageReport(L.ofType(state.reviewUsage, kind))"));
+});

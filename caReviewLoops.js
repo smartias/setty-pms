@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "2";
+  var CA_REVIEW_LOOPS_VERSION = "3";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -125,6 +125,66 @@
     return h + (h === 1 ? " hour" : " hours");
   }
 
-  root.CaReviewLoops = { VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
+  // ── What a review uses, as a rough range ──
+  // Reviews run in a Claude chat on a seat, so there is NO charge per review
+  // and the PMS cannot see the chat's real token count. What it can see is
+  // the connector's side: each call and how much it sent back
+  // (pms_ca_review_usage). These figures turn that into tokens and into what
+  // the same work would cost at API list prices, as a low and a high. Every
+  // number here is an assumption; change one and the page changes with it.
+  var USAGE = {
+    pricesAsOf: "2026-12-10",       // list prices, US$ per million tokens
+    charsPerToken: 4,               // English text and JSON, roughly
+    imageTokens: 1500,              // one drawing or photo view, roughly
+    outputFactor: 3,                // words written in the chat per character of saved review
+    outputTokensPerCall: 150,       // the request the chat writes for each call
+    // Low: the smaller model, and the chat loads only the skill each step.
+    // High: the larger model, and the chat also carries every tool description.
+    low: { model: "Sonnet 5.6", input: 2, output: 10, cacheRead: 0.10, fixedTokensPerStep: 11000 },
+    high: { model: "Opus 5.6", input: 4, output: 20, cacheRead: 0.20, fixedTokensPerStep: 58000 },
+  };
+  function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+  // One review's estimate, or null when a call in its window has no size on
+  // record (calls made before 2026-12-31 have none).
+  function usageOf(r) {
+    var calls = num(r && r.calls);
+    if (!calls || num(r.sized_calls) < calls) return null;
+    var answers = num(r.chars) / USAGE.charsPerToken + num(r.images) * USAGE.imageTokens;
+    var reread = num(r.reread_chars) / USAGE.charsPerToken + num(r.reread_images) * USAGE.imageTokens;
+    var output = num(r.review_chars) / USAGE.charsPerToken * USAGE.outputFactor + calls * USAGE.outputTokensPerCall;
+    function side(s) {
+      var fixed = calls * s.fixedTokensPerStep;
+      return {
+        tokens: Math.round(answers + reread + fixed + output),
+        dollars: (answers * s.input + (reread + fixed) * s.cacheRead + output * s.output) / 1e6,
+      };
+    }
+    return { calls: calls, answerTokens: Math.round(answers), low: side(USAGE.low), high: side(USAGE.high) };
+  }
+  // The card's numbers. Reviews that shared their window with another review
+  // on the same project are counted (shared) and left out of the medians.
+  function usageReport(rows) {
+    var list = Array.isArray(rows) ? rows : [];
+    var own = list.filter(function (r) { return !r.shared_window; });
+    var est = own.map(usageOf).filter(Boolean);
+    function col(f) { return est.map(f); }
+    function money(v) { return v == null ? null : Math.round(v * 100) / 100; }
+    return {
+      reviews: list.length,
+      shared: list.length - own.length,
+      callsMedian: own.length ? Math.round(median(own.map(function (r) { return num(r.calls); }))) : null,
+      callsP90: own.length ? Math.round(percentile(own.map(function (r) { return num(r.calls); }), 0.9)) : null,
+      sized: est.length,
+      answerTokensMedian: est.length ? Math.round(median(col(function (e) { return e.answerTokens; }))) : null,
+      tokensLowMedian: est.length ? Math.round(median(col(function (e) { return e.low.tokens; }))) : null,
+      tokensHighMedian: est.length ? Math.round(median(col(function (e) { return e.high.tokens; }))) : null,
+      dollarsLowMedian: est.length ? money(median(col(function (e) { return e.low.dollars; }))) : null,
+      dollarsHighMedian: est.length ? money(median(col(function (e) { return e.high.dollars; }))) : null,
+      dollarsLowP90: est.length ? money(percentile(col(function (e) { return e.low.dollars; }), 0.9)) : null,
+      dollarsHighP90: est.length ? money(percentile(col(function (e) { return e.high.dollars; }), 0.9)) : null,
+    };
+  }
+
+  root.CaReviewLoops = { USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);
