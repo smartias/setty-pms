@@ -14,7 +14,7 @@
 // an item that went out and was never closed here.
 (function (root) {
   "use strict";
-  var CA_REVIEW_LOOPS_VERSION = "6";
+  var CA_REVIEW_LOOPS_VERSION = "7";
   var HOUR = 3600000, DAY = 24 * HOUR;
   // A review that takes longer than this was not one sitting: the chat was
   // left and picked up later, so it is not counted as a duration.
@@ -138,6 +138,11 @@
     imageTokens: 1500,              // one drawing or photo view, roughly
     outputFactor: 3,                // words written in the chat per character of saved review
     outputTokensPerCall: 150,       // the request the chat writes for each call
+    // One answer is read once as new text and again on every later step of
+    // the chat. Low: few steps follow it. High: it came early in a long run
+    // (a review makes about 42 calls).
+    rereadStepsLow: 10,
+    rereadStepsHigh: 40,
     // Low: the smaller model, and the chat loads only the skill each step.
     // High: the larger model, and the chat also carries every tool description.
     low: { model: "Sonnet 5.6", input: 2, output: 10, cacheRead: 0.10, fixedTokensPerStep: 11000 },
@@ -200,6 +205,20 @@
     if (num(r.repeated) >= TOOL_LIMITS.repeatMin && num(r.repeated) / calls >= TOOL_LIMITS.repeatRate) out.push("repeated");
     return out;
   }
+  // What ONE typical answer of a tool costs a chat: its tokens (text, plus
+  // pictures at USAGE.imageTokens each), read once at the input price and then
+  // again at the cached price on the steps that follow. Low and high are the
+  // two models and the two step counts in USAGE. `period` is that range times
+  // the calls in the period, as if every call were typical. Null until the
+  // tool has a sized call. An estimate at list prices, not a bill.
+  function toolCost(r) {
+    var sized = num(r && r.sized), calls = num(r && r.calls);
+    if (!sized) return null;
+    var tokens = num(r.chars_avg) / USAGE.charsPerToken + num(r.images) / sized * USAGE.imageTokens;
+    function per(s, steps) { return tokens * (s.input + steps * s.cacheRead) / 1e6; }
+    var low = per(USAGE.low, USAGE.rereadStepsLow), high = per(USAGE.high, USAGE.rereadStepsHigh);
+    return { tokens: Math.round(tokens), low: low, high: high, periodLow: low * calls, periodHigh: high * calls };
+  }
   // Rows in the order worth reading: most text sent first once sizes are on
   // record, most calls first until then. `share` is a tool's part of all the
   // text sent in the period.
@@ -207,7 +226,7 @@
     var list = (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.tool; });
     var total = list.reduce(function (s, r) { return s + num(r.chars_total); }, 0);
     var out = list.map(function (r) {
-      return { row: r, flags: toolFlags(r), share: total ? num(r.chars_total) / total : null };
+      return { row: r, flags: toolFlags(r), share: total ? num(r.chars_total) / total : null, cost: toolCost(r) };
     });
     out.sort(function (a, b) {
       return num(b.row.chars_total) - num(a.row.chars_total) || num(b.row.calls) - num(a.row.calls) || String(a.row.tool).localeCompare(String(b.row.tool));
@@ -300,6 +319,6 @@
     };
   }
 
-  root.CaReviewLoops = { ADDIN_OPS: ADDIN_OPS, ADDIN_LIMITS: ADDIN_LIMITS, addinFlags: addinFlags, addinReport: addinReport, WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
+  root.CaReviewLoops = { ADDIN_OPS: ADDIN_OPS, ADDIN_LIMITS: ADDIN_LIMITS, addinFlags: addinFlags, addinReport: addinReport, WORK: WORK, UNSEEN_SKILLS: UNSEEN_SKILLS, skillReport: skillReport, TOOL_FLAGS: TOOL_FLAGS, TOOL_LIMITS: TOOL_LIMITS, toolFlags: toolFlags, toolCost: toolCost, toolReport: toolReport, USAGE: USAGE, usageOf: usageOf, usageReport: usageReport, VERSION: CA_REVIEW_LOOPS_VERSION, KINDS: KINDS, PILL: PILL, classify: classify, report: report, ago: ago, TYPES: TYPES, typeOf: typeOf, ofType: ofType, typeCounts: typeCounts, median: median, percentile: percentile,
     STALLED_AFTER_MS: STALLED_AFTER_MS, RUN_MAX_MS: RUN_MAX_MS };
 })(typeof window !== "undefined" ? window : globalThis);

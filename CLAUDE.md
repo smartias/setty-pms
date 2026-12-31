@@ -1077,6 +1077,9 @@ browser (PMS pages) or from the connector (app permissions).
   20261231130000; `toolReport`, `toolFlags`, `TOOL_LIMITS`) lists every tool:
   calls, answer size, time, failed, empty and asked twice. It returns counts
   only: do not add a person, a project or a question's text to it.
+  Its "Rough cost" column (`toolCost`) is one typical answer read once and
+  then again on later steps (`rereadStepsLow` 10, `rereadStepsHigh` 40 in
+  `USAGE`), low to high, and that range times the period's calls.
   "Skills and Claude work" above it reads the same rows (`WORK`,
   `UNSEEN_SKILLS`, `skillReport`): the connector is never told which skill a
   chat loaded, so a skill is counted by the tool only it uses. A new skill
