@@ -57,7 +57,7 @@ test("the Admin console loads the file at its version and has the tab", () => {
   const admin = read("./SettyAdmin.html"), js = read("./caReviewLoops.js");
   const v = /CA_REVIEW_LOOPS_VERSION = "([^"]+)"/.exec(js)[1];
   assert.ok(admin.includes(`<script src="caReviewLoops.js?v=${v}"></script>`));
-  assert.match(admin, /\{ key: "reviewloop", label: "[^"]*Review loop" \}/);
+  assert.match(admin, /\{ key: "reviewloop", label: "[^"]*Telemetry" \}/);
   assert.match(admin, /reviewloop: renderReviewLoop/);
   assert.match(admin, /rpc\/pms_ca_review_loops/);
   const tab = admin.slice(admin.indexOf("async function renderReviewLoop"), admin.indexOf("async function renderDriveMap"));
@@ -275,4 +275,10 @@ test("cost per day and month: by kind of work, with and without the heaviest use
   assert.ok(page.includes("/rest/v1/rpc/pms_mcp_usage_daily") && page.includes("L.dailyReport(state.usageDaily, days)"));
   assert.match(page, /Rough cost per day and per month/);
   assert.ok(page.includes(`caReviewLoops.js?v=${L.VERSION}`));
+});
+
+test("usage totals are added up in the database, not from fetched rows", () => {
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  assert.ok(page.includes("/rest/v1/rpc/pms_mcp_audit_summary"));
+  assert.ok(!/pms_mcp_telemetry\?[^"]*limit=1000/.test(page));
 });

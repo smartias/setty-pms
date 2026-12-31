@@ -171,7 +171,11 @@ const admin = readFileSync(new URL("../../../SettyAdmin.html", import.meta.url),
 check(admin.includes('const SERVICE_LABEL = "(shared-secret)";') &&
       admin.includes("const isService = (r) => !r.caller_email || r.caller_email === SERVICE_LABEL;"),
   "Admin Usage & audit card recognises the service-lane label");
-check(admin.includes('const callers = by(r => isService(r) ? "—" : r.caller_email);'),
+// The totals are added up in the database: the label becomes "no caller" there,
+// and the page counts only rows that have one.
+const summary = readFileSync(new URL("../../migrations/20261231180000_mcp_audit_summary.sql", import.meta.url), "utf8");
+check(summary.includes("nullif(m.caller_email, '(shared-secret)') as caller") &&
+      admin.includes("callers.filter(c => c.caller).length"),
   "Admin card's signed-in caller count excludes the service lane");
 
 console.log(failures
