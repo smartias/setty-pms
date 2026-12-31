@@ -401,7 +401,7 @@ const TABS = [
   { key: "regions", label: "🌎 Regions" },
   { key: "discovery", label: "📥 Drive discovery" },
   { key: "drivemap", label: "🗂 Drive folders" },
-  { key: "reviewloop", label: "🔁 Review loop" },
+  { key: "reviewloop", label: "📊 Telemetry" },
   { key: "library", label: "📚 Proposal Library" },
   { key: "accolades", label: "🏆 Accolades" },
   { key: "qachecklist", label: "✅ QA Checklist" },
@@ -2269,7 +2269,7 @@ async function renderReviewLoop() {
       <div class="row" style="gap:10px;align-items:center;margin-bottom:10px">
         <select onchange="state.reviewLoopDays=Number(this.value);render()">${opt(30)}${opt(60)}${opt(180)}</select>
         <select onchange="state.reviewLoopType=this.value;render()" title="Show RFIs, submittals or both">${Object.keys(L.TYPES).map((k) => `<option value="${k}" ${kind === k ? "selected" : ""}>${esc(L.TYPES[k])} (${kindCounts[k]})</option>`).join("")}</select>
-        <button class="btn" onclick="state.reviewLoop=null;state.reviewUsage=null;state.toolUsage=null;state.addinUsage=null;render()">Refresh</button>
+        <button class="btn" onclick="state.reviewLoop=null;state.reviewUsage=null;state.toolUsage=null;state.addinUsage=null;state.mcpAudit=null;render()">Refresh</button>
       </div>
       ${stat(rep.reviewed, "reviews saved")}
       ${stat(rep.runMedianMin == null ? null : rep.runMedianMin + " min", "typical review (median of " + rep.timed + ")")}
@@ -2283,12 +2283,21 @@ async function renderReviewLoop() {
     ${skillCard}
     ${dailyCard}
     ${toolCard}
+    <div class="card doc">
+      <div class="sechead">📊 Usage &amp; audit — who asked what (last 7 days)</div>
+      <p style="font-size:12.5px;color:var(--muted);margin-top:2px">Every tool call is logged to <code>pms_mcp_telemetry</code>
+        (admin-only) with the signed-in caller's email. <i>Service</i> is the shared-secret lane (Claude Code and scripts)
+        or a call from before sign-in was recorded. <b>Empty</b> is the number to watch: a person asked and got nothing.
+        <b>Hidden</b> is a project the caller's role may not view; it is not counted as an error.</p>
+      <div id="mcpAuditBox"><div class="empty">Loading usage…</div></div>
+    </div>
     ${addinCard}
     <div class="card">
       <h3 style="margin:0 0 8px">Open loops (${rep.open.length})</h3>
       ${rep.open.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Where it stopped</th><th>Item</th><th>Status</th><th>Stamps</th></tr></thead><tbody>${rows}</tbody></table></div>`
         : '<div class="empty">Every review in this period${kind === "all" ? "" : " (" + esc(L.TYPES[kind]) + ")"} was saved, sent and answered or closed.</div>'}
     </div>`;
+  fillMcpAudit();
 }
 
 async function renderDriveMap() {
@@ -3916,7 +3925,7 @@ python prep.py subagreement    # or just one</code></pre>
       </tbody></table>
       <p style="font-size:12.5px"><b>What IT already has today:</b> every sign-in runs through the Setty Entra tenant
          (all three app registrations live there — sign-in logs are theirs now), and every Claude-connector request is
-         logged per caller in the Usage &amp; audit view on the Claude/MCP tab of this console.</p>
+         logged per caller in the Usage &amp; audit card on the Telemetry tab of this console.</p>
       <p style="font-size:12.5px;border-left:3px solid var(--amber,#b45309);padding-left:10px">
         <b>Why this is a coordinated cutover, not a transfer click:</b> the Pages origin
         (<code>smartias.github.io</code>) is load-bearing. Entra redirect URIs, the add-in URLs, sign-in persistence
@@ -3985,17 +3994,6 @@ function renderMcp() {
         platform errors that have nothing to do with our code. Moving it is one CNAME on a Setty domain, with no admin consent and
         no Graph scopes involved, and the worker itself does not change because every URL it emits derives from the origin of the
         incoming request.</p>
-    </div>
-
-    <div class="card doc">
-      <div class="sechead">📊 Usage &amp; audit — who asked what (Phase D)</div>
-      <p style="font-size:12.5px;color:var(--muted);margin-top:2px">Every tool call is logged to <code>pms_mcp_telemetry</code>
-        (admin-only RLS) with the signed-in caller's email since 22 Aug (identity Phase A). <i>Service</i> is the shared-secret
-        lane (Claude Code / scripts; logged as <code>(shared-secret)</code> since 7 Sep, null before) or a call from before
-        identity landed. An <b>empty</b> outcome is the number to watch: it is a person who asked and got nothing, and it
-        sends them back to the N: drive. <b>hidden</b> is a project the caller's role may not view (answered as not-found,
-        tool not run); it is listed apart from errors so access denials do not read as failures.</p>
-      <div id="mcpAuditBox"><div class="empty">Loading usage…</div></div>
     </div>
 
     <div class="card doc">
@@ -4286,86 +4284,66 @@ function renderMcp() {
             untagged portfolio is the legacy pool.</li>
       </ul>
     </div>`;
-  fillMcpAudit();
 }
 
 // ── Claude / MCP usage & audit (Phase D) ─────────────────────────────────────
-// Reads pms_mcp_telemetry (admin-only RLS) and renders a 7-day rollup plus the
-// most recent calls. caller_email exists on rows written since identity
-// Phase A (22 Aug); older rows and shared-secret (service-lane) calls have it
-// null. All aggregation is client-side over at most 1000 rows — PostgREST caps
-// responses there anyway, and a busier week than that is a milestone worth a
-// real report.
+// Telemetry tab. The totals are added up in the database over the whole 7 days
+// (pms_mcp_audit_summary): the API returns at most 1,000 rows, so totals made
+// here from fetched rows let one busy person push everyone else out. Only the
+// 30 most recent calls are fetched as rows.
 async function fillMcpAudit() {
   const box = $("mcpAuditBox");
   if (!box) return;
-  let rows = state.mcpAudit;
-  if (!rows) {
+  let data = state.mcpAudit;
+  if (!data) {
     try {
-      const since = new Date(Date.now() - 7 * 86400 * 1000).toISOString();
-      rows = await sb("GET", "/rest/v1/pms_mcp_telemetry?select=created_at,tool,project_number,outcome,result_count,latency_ms,caller_email,detail" +
-        "&created_at=gte." + encodeURIComponent(since) + "&order=id.desc&limit=1000");
-      state.mcpAudit = rows = rows || [];
+      const [sum, recent] = await Promise.all([
+        sb("POST", "/rest/v1/rpc/pms_mcp_audit_summary", { p_days: 7 }),
+        sb("GET", "/rest/v1/pms_mcp_telemetry?select=created_at,tool,project_number,outcome,result_count,latency_ms,caller_email,detail&order=id.desc&limit=30"),
+      ]);
+      state.mcpAudit = data = { sum, recent: recent || [] };
     } catch (e) {
       box.innerHTML = `<div class="empty">Could not load telemetry: ${esc(e.message)}</div>`;
       return;
     }
   }
-  if (!rows.length) {
+  const { total, callers, tools } = data.sum || {};
+  if (!total || !total.calls) {
     box.innerHTML = '<div class="empty">No connector calls in the last 7 days.</div>';
     return;
   }
-  // The connector labels the shared-secret lane "(shared-secret)" (not null)
-  // since 7 Sep; rows from before that, and pre-identity rows, are null. Both
-  // are the service lane here, never a signed-in caller.
   const SERVICE_LABEL = "(shared-secret)";
   const isService = (r) => !r.caller_email || r.caller_email === SERVICE_LABEL;
-  const by = (key) => {
-    const m = new Map();
-    for (const r of rows) {
-      const k = key(r) || "—";
-      const e = m.get(k) || { n: 0, empty: 0, error: 0, hidden: 0 };
-      e.n++; if (r.outcome === "empty") e.empty++; if (r.outcome === "error") e.error++; if (r.outcome === "hidden") e.hidden++;
-      m.set(k, e);
-    }
-    return [...m.entries()].sort((a, b) => b[1].n - a[1].n);
-  };
-  const callers = by(r => isService(r) ? "—" : r.caller_email);
-  const tools = by(r => r.tool).slice(0, 10);
-  const empties = rows.filter(r => r.outcome === "empty").length;
-  const errors = rows.filter(r => r.outcome === "error").length;
-  const hidden = rows.filter(r => r.outcome === "hidden").length;
   const statPill = (e) => (e.empty ? ` <span class="pill warn">${e.empty} empty</span>` : "") +
                           (e.error ? ` <span class="pill bad">${e.error} err</span>` : "") +
                           (e.hidden ? ` <span class="pill info">${e.hidden} hidden</span>` : "");
   const outcomePill = (o) => o === "hit" ? "ok" : o === "empty" ? "warn" : o === "hidden" ? "info" : "bad";
-  const recent = rows.slice(0, 30);
   box.innerHTML = `
     <div class="row" style="gap:18px;flex-wrap:wrap;margin-bottom:10px">
-      <div><b>${rows.length}</b> calls · 7 days${rows.length >= 1000 ? " <span class='pill info'>capped at 1000</span>" : ""}</div>
-      <div><b>${callers.filter(([k]) => k !== "—").length}</b> signed-in callers</div>
-      <div>${empties ? `<span class="pill warn">${empties} empty</span>` : '<span class="pill ok">0 empty</span>'}
-           ${errors ? ` <span class="pill bad">${errors} errors</span>` : ' <span class="pill ok">0 errors</span>'}
-           ${hidden ? ` <span class="pill info">${hidden} hidden</span>` : ''}</div>
+      <div><b>${total.calls}</b> calls · 7 days</div>
+      <div><b>${callers.filter(c => c.caller).length}</b> signed-in callers</div>
+      <div>${total.empty ? `<span class="pill warn">${total.empty} empty</span>` : '<span class="pill ok">0 empty</span>'}
+           ${total.error ? ` <span class="pill bad">${total.error} errors</span>` : ' <span class="pill ok">0 errors</span>'}
+           ${total.hidden ? ` <span class="pill info">${total.hidden} hidden</span>` : ''}</div>
       <button class="btn" onclick="state.mcpAudit = null; fillMcpAudit()">↻ Refresh</button>
     </div>
     <div style="display:flex;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:260px">
         <div class="sechead" style="font-size:13px">By caller</div>
         <table><thead><tr><th>Caller</th><th>Calls</th></tr></thead><tbody>
-          ${callers.map(([k, e]) => `<tr><td>${k === "—" ? '<span style="color:var(--muted)">service lane / pre-identity</span>' : esc(k)}</td>
-            <td>${e.n}${statPill(e)}</td></tr>`).join("")}</tbody></table>
+          ${callers.map(c => `<tr><td>${c.caller ? esc(c.caller) : '<span style="color:var(--muted)">service lane / pre-identity</span>'}</td>
+            <td>${c.calls}${statPill(c)}</td></tr>`).join("")}</tbody></table>
       </div>
       <div style="flex:1;min-width:260px">
         <div class="sechead" style="font-size:13px">Top tools</div>
         <table><thead><tr><th>Tool</th><th>Calls</th></tr></thead><tbody>
-          ${tools.map(([k, e]) => `<tr><td><code>${esc(k)}</code></td><td>${e.n}${statPill(e)}</td></tr>`).join("")}</tbody></table>
+          ${tools.map(t => `<tr><td><code>${esc(t.tool)}</code></td><td>${t.calls}${statPill(t)}</td></tr>`).join("")}</tbody></table>
       </div>
     </div>
     <div class="sechead" style="font-size:13px;margin-top:10px">Recent calls</div>
     <div style="overflow-x:auto"><table>
       <thead><tr><th>When</th><th>Caller</th><th>Tool</th><th>Project</th><th>Outcome</th><th>ms</th></tr></thead>
-      <tbody>${recent.map(r => `
+      <tbody>${data.recent.map(r => `
         <tr><td title="${esc(r.created_at || "")}">${rel(r.created_at)}</td>
             <td>${isService(r) ? '<span style="color:var(--muted)">service</span>' : esc(r.caller_email.split("@")[0])}</td>
             <td><code>${esc(r.tool)}</code></td>

@@ -1055,6 +1055,12 @@ browser (PMS pages) or from the connector (app permissions).
 
 ## The review loop, read off the record (since 2026-12-31)
 
+- The Admin console's tab is labelled "Telemetry" (key `reviewloop`, do not
+  rename it); "Review loop" is its first card, and "Usage & audit" (moved from
+  the Claude / MCP tab) is on it too. Its 7-day totals come from
+  `pms_mcp_audit_summary` (migration 20261231180000): never add them up from
+  fetched rows, the API returns at most 1,000.
+
 - Every stage of a Claude review already stamps the item: `aiReviewStarted`,
   `aiReview.at`, `assignEmailed`, `answerReady`, the dates. So timing and
   "where did it stop" are READ from `pms_ca_items`, never logged somewhere
