@@ -216,7 +216,7 @@ import {
 import { trimProjectDetail } from "./projectDetailTrim.ts";
 import { MSG_MAX_BYTES, MSG_PICTURE_EXTS, MSG_PICTURE_MAX_BYTES, parseMsg, pickMsgAttachment, msgReadResult, msgText, msgAttachmentPaths, msgPacketFiles, msgPicturesToShow } from "./msgFile.ts";
 import {
-  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, driveFolderForMissingNumber, DRIVE_FOLDER_NO_RECORD_NOTE, matchDriveCandidates, projectNameAliases, projectAka,
+  SEARCH_STOPWORDS, searchTerms, projectSearchExtras, searchProjectPool, companyAliasLookup, companyPhrases, driveFolderForMissingNumber, DRIVE_FOLDER_NO_RECORD_NOTE, NO_RECORD_WORK_NOTE, matchDriveCandidates, projectNameAliases, projectAka,
 } from "./projectSearch.ts";
 import { agenciesForOwner, preferenceAppliesToOwner } from "./agencyMatch.ts";
 // log_completed_milestones: site visits and other finished non-billable work. Pure; see its tests.
@@ -2235,7 +2235,7 @@ const _rawTool = mcp.tool.bind(mcp);
             ? /^No project matching \\?"([^"\\]+)/i.exec(String(payload.error || "")) : null;
           if (m && capFor(await resolveCaps(), "projects.view")) {
             const folder = driveFolderForMissingNumber(await getDriveCandidates(), m[1]);
-            if (folder) res = asText({ ...payload, driveFolderNoRecord: folder, driveFolderNote: DRIVE_FOLDER_NO_RECORD_NOTE + " " + DRIVE_TOOL_HANDOFF });
+            if (folder) res = asText({ ...payload, driveFolderNoRecord: folder, driveFolderNote: DRIVE_FOLDER_NO_RECORD_NOTE, withoutARecord: NO_RECORD_WORK_NOTE });
           }
         } catch { /* a note is never worth failing a call over */ }
         // Measured last, on what the caller is actually sent (after redaction
@@ -2420,6 +2420,7 @@ mcp.tool("search_projects", {
         ...(notSetUp.length ? {
           notSetUpInPms: notSetUp,
           notSetUpNote: "These project folders exist on the office drive but have NO PMS record yet, so no PMS connector tool can read them. Tell the user that; a PMS admin creates the record from the Admin console (Drive discovery). " + DRIVE_TOOL_HANDOFF,
+          withoutARecord: NO_RECORD_WORK_NOTE,
         } : {}),
       };
       return asText({

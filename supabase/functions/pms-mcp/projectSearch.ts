@@ -298,6 +298,20 @@ export const DRIVE_FOLDER_NO_RECORD_NOTE =
   "The office drive has a folder under this number, but it has NO PMS project record yet, so no PMS connector tool can read it. " +
   "Tell the user exactly that (the connector is working; this job was never set up in the PMS). " +
   "A PMS admin creates the record from the Admin console (Drive discovery).";
+// What still works with no record (the user, 2026-12-31: point them at the
+// drive and say which skills work). The skills are instructions, so their
+// reading and drafting can run on files from the drive; every step that reads
+// or writes the PROJECT RECORD cannot. Keep the two lists honest: a skill
+// moves to the first only if its work needs nothing from the record.
+export const NO_RECORD_WORK_NOTE =
+  "WHERE THE FILES ARE: on that office's network drive, under this project number. Open them with a connector that reads the office " +
+  "drives if one is available in this chat, or ask the user to upload the files. " +
+  "WHAT STILL WORKS from those files, with the result given in the chat only: reviewing a submittal or RFI against the drawings and " +
+  "specs (submittal-rfi-review), meeting minutes (meeting-minutes), a design narrative (design-narrative), responses to review " +
+  "comments (review-comment-responses), and reading a cost estimate (cost-estimate-review). " +
+  "WHAT DOES NOT WORK until the record exists: anything saved to or read from the PMS. No saved review, risk level, RFI or " +
+  "submittal log entry, assignment email, filed minutes or QA findings, and no invoice-tracking, project-risk-review or PMS " +
+  "Checker, which read the record itself. Say plainly that nothing was saved to the PMS.";
 
 export function matchDriveCandidates(rows: any[], terms: string[], numberToken: string | null): any[] {
   if (!terms.length && !numberToken) return [];

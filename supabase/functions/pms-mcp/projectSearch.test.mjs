@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 // Project search: describing a job rather than naming it.
 //
 // Runs the shipped rules (projectSearch.ts). The fixtures are REAL rows: the
@@ -9,7 +10,7 @@ import test from "node:test";
 
 import {
   searchTerms as termsOf, projectHaystack, projectAka, projectSearchExtras, matchProject, searchProjectPool,
-  matchDriveCandidates, driveFolderForMissingNumber, DRIVE_FOLDER_NO_RECORD_NOTE, wordStartMatch, CLOSE_MATCH_MAX, projectNameAliases,
+  matchDriveCandidates, driveFolderForMissingNumber, DRIVE_FOLDER_NO_RECORD_NOTE, NO_RECORD_WORK_NOTE, wordStartMatch, CLOSE_MATCH_MAX, projectNameAliases,
 } from "./projectSearch.ts";
 import { companyPhrases, companyAliasLookup, searchProjectPool as poolSearch } from "./projectSearch.ts";
 
@@ -333,4 +334,20 @@ test("a missing project number that has an office-drive folder is named as not s
   assert.equal(JSON.stringify(driveFolderForMissingNumber(rows, "SAPX259004.00")).includes("Glasgow"), false, "the folder name is never returned");
   assert.match(DRIVE_FOLDER_NO_RECORD_NOTE, /NO PMS project record/);
   assert.match(DRIVE_FOLDER_NO_RECORD_NOTE, /connector is working/);
+});
+
+test("the no-record note names only skills that exist, and puts the record-bound ones under what does not work", () => {
+  const dir = new URL("../../../.claude/skills/", import.meta.url);
+  const [works, doesNot] = NO_RECORD_WORK_NOTE.split("WHAT DOES NOT WORK");
+  for (const s of ["submittal-rfi-review", "meeting-minutes", "design-narrative", "review-comment-responses", "cost-estimate-review"]) {
+    assert.ok(works.includes(s), s + " is listed as working from files");
+    assert.ok(existsSync(new URL(s + "/SKILL.md", dir)), s + " exists");
+  }
+  for (const s of ["invoice-tracking", "project-risk-review"]) {
+    assert.ok(doesNot.includes(s), s + " needs the record");
+    assert.ok(existsSync(new URL(s + "/SKILL.md", dir)), s + " exists");
+  }
+  assert.match(doesNot, /PMS\s+Checker/);
+  assert.match(NO_RECORD_WORK_NOTE, /nothing was saved to the PMS/);
+  assert.match(NO_RECORD_WORK_NOTE, /network drive/);
 });

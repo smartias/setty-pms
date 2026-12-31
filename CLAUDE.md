@@ -1495,6 +1495,11 @@ browser (PMS pages) or from the connector (app permissions).
   Charlottesville folders (numbers `SAP[QX]2y9nnn`, on the DC drive) had no
   record, and "No project matching" read as a broken connector. Making the
   records is a person's job in Drive discovery.
+  The same answer, and `search_projects`' `notSetUpInPms`, carry
+  `withoutARecord` (`NO_RECORD_WORK_NOTE`): where the files are, which skills
+  can still work from them with the result in chat only, and what cannot work
+  until the record exists. A new skill goes in one of its two lists; the test
+  checks the names against `.claude/skills/`.
 - Do NOT edit `BUILD` in `pms-mcp/index.ts`. Since 2026-11-25 it names itself
   from the deployment (`deploy-<n>`, `buildLabel.ts`), because a hand-bumped
   string made every two changes in flight conflict on that one line. To tell
