@@ -282,3 +282,10 @@ test("usage totals are added up in the database, not from fetched rows", () => {
   assert.ok(page.includes("/rest/v1/rpc/pms_mcp_audit_summary"));
   assert.ok(!/pms_mcp_telemetry\?[^"]*limit=1000/.test(page));
 });
+
+test("the Telemetry overview ignores the RFI / submittal pick", () => {
+  const page = readFileSync(new URL("./SettyAdmin.html", import.meta.url), "utf8");
+  const overview = page.slice(page.indexOf("// Overview: the headline numbers"), page.indexOf("const body = {", page.indexOf("// Overview: the headline numbers")));
+  assert.ok(overview.includes("L.report(state.reviewLoop || [])"));
+  assert.doesNotMatch(overview, /\brep\.(reviewed|open)/);
+});

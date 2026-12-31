@@ -2288,7 +2288,9 @@ async function renderReviewLoop() {
         not view; it is not counted as an error.`)}
     </div>`;
 
-  // Overview: the headline numbers, and what needs a person.
+  // Overview: the headline numbers, and what needs a person. It counts both
+  // kinds: the RFI / submittal pick belongs to the Reviews section only.
+  const allReviews = L.report(state.reviewLoop || []);
   const tile = (n, label, to) => `<button type="button" class="btn" onclick="setTelemetryView('${to}')" style="text-align:left;min-width:150px;padding:12px 14px">
       <b style="display:block;font-size:22px">${n == null ? "–" : esc(String(n))}</b><span style="color:var(--dim);font-size:12px">${label}</span></button>`;
   const filingBad = state.filing ? state.filing.filter((x) => x.status !== "success").length : null;
@@ -2297,7 +2299,7 @@ async function renderReviewLoop() {
   const badOps = addin ? addin.ops.filter((o) => o.flags.includes("fails")).length : null;
   const missing = [["reviews", state.reviewLoop], ["connector calls", state.mcpAudit], ["tools", state.toolUsage], ["add-in", state.addinUsage], ["filing log", state.filing], ["sign-ins", state.roster]].filter((x) => !x[1]).map((x) => x[0]);
   const todo = [
-    rep.open.length && [rep.open.length, "review loops still open", "reviews"],
+    allReviews.open.length && [allReviews.open.length, "review loops still open", "reviews"],
     filingBad && [filingBad, "email filings not successful, of the last " + state.filing.length, "outlook"],
     badTools && [badTools, "connector tools marked as failing, slow, often empty or asked twice", "claude"],
     badOps && [badOps, "add-in actions that often fail", "outlook"],
@@ -2305,7 +2307,7 @@ async function renderReviewLoop() {
   const overview = `
     <div class="card">
       <div class="row" style="gap:10px;flex-wrap:wrap">
-        ${tile(state.reviewLoop ? rep.reviewed : null, "reviews saved, last " + days + " days", "reviews")}
+        ${tile(state.reviewLoop ? allReviews.reviewed : null, "reviews saved, last " + days + " days", "reviews")}
         ${tile(total ? total.calls.toLocaleString() : null, "connector calls, last 7 days", "claude")}
         ${tile(total ? total.error : null, "of those failed", "claude")}
         ${tile(addin ? addin.uses.toLocaleString() : null, "add-in actions, last " + days + " days", "outlook")}
