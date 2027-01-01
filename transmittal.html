@@ -13,7 +13,7 @@
   <!-- First on purpose: reports this page's JavaScript errors (errorReport.js). -->
   <script src="errorReport.js"></script>
   <script>
-    window.__appVersion = "2026-12-22-transmittal-v40-drive-revision-padding";
+    window.__appVersion = "2026-12-31-transmittal-v41-unnumbered-warning";
 
     // Theme, applied before the stylesheet paints so there is no flash of the
     // other scheme. Remembered per browser; first visit follows the OS setting.
@@ -4029,6 +4029,51 @@ async function generateDocx() {
   }
 }
 
+// Drawing PDFs going out with no sheet number. The register then holds one
+// row for the whole file and no sheets, so nothing can find a sheet in it by
+// number or say which revision is current (about 420 such rows on
+// 2026-12-31, most of them a combined set issued without "Read title
+// blocks"). The person is told at issue and may still issue: a deadline is
+// not the moment to be blocked (the user's choice, 2026-12-31).
+function unnumberedDrawings(rows) {
+  const out = [];
+  for (const s of rows || []) {
+    if (!s || !s.include || s.kind === "spec" || s.kind === "other") continue;
+    if (String(s.sheetNo || "").trim()) continue;
+    const name = String(s.filename || "").trim();
+    if (!/\.pdf$/i.test(name) || out.includes(name)) continue;
+    out.push(name);
+  }
+  return out;
+}
+const UNNUMBERED_LISTED = 8;
+function unnumberedWarning(names) {
+  const n = names.length;
+  return n + " drawing file" + (n === 1 ? " has" : "s have") + " no sheet number:\n\n" +
+    names.slice(0, UNNUMBERED_LISTED).map(x => "  \u2022 " + x).join("\n") +
+    (n > UNNUMBERED_LISTED ? "\n  \u2022 and " + (n - UNNUMBERED_LISTED) + " more" : "") +
+    "\n\nThe register will record " + (n === 1 ? "it as one file" : "each as one file") +
+    " with no sheets, so the sheets inside cannot be found by number or tracked by revision.\n\n" +
+    "Cancel: go back and press \u201cRead title blocks\u201d, or type the sheet numbers.\n" +
+    "OK: issue anyway.";
+}
+// Asked once per list of files, so Download, Save and Send do not each ask.
+let unnumberedAcceptedFor = "";
+function unnumberedCheck(included) {
+  const names = unnumberedDrawings(included);
+  if (!names.length) return true;
+  const key = names.join("\n");
+  if (key === unnumberedAcceptedFor) return true;
+  if (!window.confirm(unnumberedWarning(names))) {
+    setStatus("deliverStatus", "warn", "\u26a0 Not issued. " + names.length + " drawing file" + (names.length === 1 ? " has" : "s have") +
+      " no sheet number: press \u201cRead title blocks\u201d in step 2, or type the numbers in the sheet list.");
+    document.getElementById("readTitleBlocksBtn")?.focus();
+    return false;
+  }
+  unnumberedAcceptedFor = key;
+  return true;
+}
+
 // Every deliver action calls this first, so the cover always reflects the
 // form and the sheet list as they are NOW. (The old flow generated once and
 // let the blob go stale behind later edits.) Returns false, with focus on the
@@ -4044,6 +4089,7 @@ async function ensureCover() {
     else document.getElementById("selectAllBtn").focus();
     return false;
   }
+  if (!unnumberedCheck(included)) return false;
   setStatus("deliverStatus", "info", "⏳ Building the cover sheet…");
   await buildCoverDocx(included);
   return true;
